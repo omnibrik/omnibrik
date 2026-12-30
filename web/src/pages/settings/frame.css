@@ -1,0 +1,34 @@
+/* Настройки: группы страниц слева, страница справа */
+.st { display: grid; grid-template-columns: 218px minmax(0, 1fr); max-width: 1398px; margin-inline: auto; }
+.st-nav { position: sticky; top: 0; align-self: start; max-height: 100dvh; padding: 30px 0 30px 22px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.st-title { padding: 0 10px; font-size: 17px; font-weight: 600; line-height: 1.9; }
+.st-nav h2 { padding: 0 10px 4px; color: var(--ink-3); font-size: 13px; font-weight: 500; }
+.st-nav section { margin-top: 16px; }
+.st-nav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 5px 10px; border-radius: 9px; color: var(--ink-2); font-weight: 500; text-decoration: none; }
+.st-nav a:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.st-nav a[aria-current] { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
+.st-nav a > svg { display: none; flex: none; color: var(--ink-3); }
+.st-nav > .hint { margin-top: 16px; padding: 0 10px; }
+.st-search { position: relative; display: block; margin-top: 8px; }
+.st-search > svg { position: absolute; top: 11px; left: 11px; color: var(--ink-3); }
+.st-search > .input { height: 36px; padding-left: 33px; }
+.st-page { min-width: 0; }
+.st-page > .page { margin-inline: 0; }
+
+@media (max-width: 860px) {
+  .st { display: block; }
+  .st-nav { position: static; max-height: none; padding: 20px 16px 64px; }
+  .st-title { padding: 0; font-size: 25px; letter-spacing: -0.015em; line-height: 1.25; }
+  .st-nav h2 { padding: 0 2px 6px; }
+  .st-nav section { margin-top: 20px; }
+  .st-nav a { min-height: 50px; padding: 8px 14px; border: 1px solid var(--line); border-bottom-width: 0; border-radius: 0; background: var(--surface); color: var(--ink); }
+  .st-nav h2 + a { border-radius: 14px 14px 0 0; }
+  .st-nav a:last-child { border-bottom-width: 1px; border-radius: 0 0 14px 14px; }
+  .st-nav h2 + a:last-child { border-radius: 14px; }
+  .st-nav a > svg { display: block; }
+  .st-search { margin-top: 14px; }
+  .st-search > svg { top: 15px; }
+  .st-search > .input { height: 44px; font-size: 16px; }
+  .st-back { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 16px 0; color: var(--ink-2); font-weight: 500; text-decoration: none; }
+  .st-back + .page { padding-top: 6px; }
+}

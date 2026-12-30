@@ -1,0 +1,789 @@
+{
+ "payment": {
+  "requests": [
+   {
+    "key": "payment",
+    "title": "Платёж: Аренда офиса",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "pay_sum": 20000050,
+     "pay_what": "Аренда офиса"
+    },
+    "steps": {
+     "pay_do": {
+      "at": "время",
+      "status": "done",
+      "userId": "id1"
+     },
+     "pay_money": {
+      "amount": 20000050,
+      "operationId": "id2"
+     },
+     "pay_approve": {
+      "at": "время",
+      "status": "done",
+      "userId": "id3",
+      "comment": null,
+      "decision": "ok"
+     },
+     "pay_request": {
+      "at": "время",
+      "status": "done",
+      "userId": "id4"
+     }
+    },
+    "log": [
+     "start |  | Заявка создана | Роль lead",
+     "task | pay_request | «Заполняет заявку на оплату»: выполняет Роль lead | Роль lead",
+     "done | pay_request | «Заполняет заявку на оплату»: выполнено | Роль lead",
+     "condition | pay_big | Сумма больше 100 000?: Да | Роль lead",
+     "task | pay_approve | «Подтверждает платёж»: решает Роль findir | Роль lead",
+     "rejected | pay_approve | «Подтверждает платёж»: отказ | Роль findir",
+     "return_to | pay_approve | Заявка возвращена на шаг «Заполняет заявку на оплату» | Роль findir",
+     "task | pay_request | «Заполняет заявку на оплату»: выполняет Роль lead | Роль findir",
+     "done | pay_request | «Заполняет заявку на оплату»: выполнено | Роль lead",
+     "condition | pay_big | Сумма больше 100 000?: Да | Роль lead",
+     "task | pay_approve | «Подтверждает платёж»: решает Роль findir | Роль lead",
+     "approved | pay_approve | «Подтверждает платёж»: подтверждено | Роль findir",
+     "task | pay_do | «Оплачивает и прикладывает подтверждение»: выполняет Роль finance | Роль findir",
+     "done | pay_do | «Оплачивает и прикладывает подтверждение»: выполнено | Роль finance",
+     "money | pay_money | Расход: 200 000,50. Счёт «Основной» | Роль finance",
+     "finish |  | Заявка закрыта: Заявка выполнена | Роль finance"
+    ]
+   }
+  ],
+  "rows": [],
+  "issued": [],
+  "money": [
+   {
+    "kind": "expense",
+    "amount": 20000050,
+    "comment": "Аренда офиса",
+    "name": "Прочие расходы"
+   }
+  ],
+  "accruals": [],
+  "notices": [
+   "Роль lead: Заявка № «Платёж: Аренда офиса»: Заявка выполнена"
+  ]
+ },
+ "payment-small": {
+  "requests": [
+   {
+    "key": "payment",
+    "title": "Платёж: Бумага",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "pay_sum": 50000,
+     "pay_what": "Бумага"
+    },
+    "steps": {
+     "pay_do": {
+      "at": "время",
+      "status": "done",
+      "userId": "id1"
+     },
+     "pay_money": {
+      "amount": 50000,
+      "operationId": "id2"
+     },
+     "pay_request": {
+      "at": "время",
+      "status": "done",
+      "userId": "id3"
+     }
+    },
+    "log": [
+     "start |  | Заявка создана | Роль lead",
+     "task | pay_request | «Заполняет заявку на оплату»: выполняет Роль lead | Роль lead",
+     "done | pay_request | «Заполняет заявку на оплату»: выполнено | Роль lead",
+     "condition | pay_big | Сумма больше 100 000?: Нет | Роль lead",
+     "task | pay_do | «Оплачивает и прикладывает подтверждение»: выполняет Роль finance | Роль lead",
+     "done | pay_do | «Оплачивает и прикладывает подтверждение»: выполнено | Роль finance",
+     "money | pay_money | Расход: 500. Счёт «Основной» | Роль finance",
+     "finish |  | Заявка закрыта: Заявка выполнена | Роль finance"
+    ]
+   }
+  ],
+  "rows": [],
+  "issued": [],
+  "money": [
+   {
+    "kind": "expense",
+    "amount": 50000,
+    "comment": "Бумага",
+    "name": "Прочие расходы"
+   }
+  ],
+  "accruals": [],
+  "notices": [
+   "Роль lead: Заявка № «Платёж: Бумага»: Заявка выполнена"
+  ]
+ },
+ "service_testing": {
+  "requests": [
+   {
+    "key": "service_testing",
+    "title": "Проверка: Новый сервис",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "sv_url": "https://example.com",
+     "sv_name": "Новый сервис",
+     "sv_login": true,
+     "sv_errors": "Не входит",
+     "sv_result": "works",
+     "sv_reward": 1550,
+     "sv_country": "gb"
+    },
+    "steps": {
+     "sv_check": {
+      "at": "время",
+      "status": "done",
+      "userId": "id1"
+     },
+     "sv_ready": {
+      "count": 1,
+      "rowId": "id2",
+      "rowIds": [
+       "id2"
+      ]
+     },
+     "sv_create": {
+      "count": 1,
+      "rowId": "id2",
+      "rowIds": [
+       "id2"
+      ]
+     },
+     "sv_launch": {
+      "at": "время",
+      "status": "done",
+      "userId": "id3",
+      "comment": null,
+      "decision": "ok"
+     },
+     "sv_accounts": {
+      "at": "время",
+      "count": 5,
+      "rowId": "id4",
+      "rowIds": [
+       "id4",
+       "id5",
+       "id6",
+       "id7",
+       "id8"
+      ],
+      "userId": "id1"
+     }
+    },
+    "log": [
+     "start |  | Заявка создана | Роль tester",
+     "record | sv_create | В базу «Сервисы» добавлена строка «Новый сервис» | Роль tester",
+     "issue | sv_accounts | Роль tester: выдано 5 строк базы «Тестовые аккаунты» | Роль tester",
+     "task | sv_check | «Проходит проверку по чек-листу»: выполняет Роль tester | Роль tester",
+     "done | sv_check | «Проходит проверку по чек-листу»: выполнено | Роль tester",
+     "condition | sv_what | Итог проверки?: Есть ошибки | Роль tester",
+     "wait | sv_pause | Ожидание до время | Роль tester",
+     "wait | sv_pause | Ожидание закончилось | ",
+     "return_to | sv_again | Заявка возвращена на шаг «Проходит проверку по чек-листу» | ",
+     "task | sv_check | «Проходит проверку по чек-листу»: выполняет Роль tester | ",
+     "done | sv_check | «Проходит проверку по чек-листу»: выполнено | Роль tester",
+     "condition | sv_what | Итог проверки?: Работает | Роль tester",
+     "task | sv_launch | «Подтверждает запуск сервиса»: решает Роль lead | Роль tester",
+     "approved | sv_launch | «Подтверждает запуск сервиса»: подтверждено | Роль lead",
+     "record | sv_ready | В базе «Сервисы» изменена строка «Новый сервис» | Роль lead",
+     "notify | sv_tell | Уведомление: Сервис «Новый сервис» проверен, по нему можно брать задачи | Роль lead",
+     "finish |  | Заявка закрыта: Заявка выполнена | Роль lead"
+    ]
+   }
+  ],
+  "rows": [
+   {
+    "key": "services",
+    "event": "create",
+    "changes": {
+     "srv_url": [
+      null,
+      "https://example.com"
+     ],
+     "srv_name": [
+      null,
+      "Новый сервис"
+     ],
+     "srv_reward": [
+      null,
+      1550
+     ],
+     "srv_status": [
+      null,
+      "testing"
+     ],
+     "srv_country": [
+      null,
+      "gb"
+     ]
+    }
+   },
+   {
+    "key": "services",
+    "event": "change",
+    "changes": {
+     "srv_status": [
+      "testing",
+      "ready"
+     ]
+    }
+   }
+  ],
+  "issued": [
+   {
+    "step_id": "sv_accounts",
+    "status": "done",
+    "n": 5
+   }
+  ],
+  "money": [],
+  "accruals": [],
+  "notices": [
+   "Роль tester: Заявка № «Проверка: Новый сервис»: Заявка выполнена"
+  ]
+ },
+ "service_tasks": {
+  "requests": [
+   {
+    "key": "service_tasks",
+    "title": "Задача: Новый сервис",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "jt_mark": "ok",
+     "jt_notes": "Не всё",
+     "jt_result": "Второй раз",
+     "jt_service": [
+      "id1"
+     ]
+    },
+    "steps": {
+     "jt_do": {
+      "at": "время",
+      "status": "done",
+      "userId": "id2"
+     },
+     "jt_pay": {
+      "amount": 1550,
+      "userId": "id2"
+     },
+     "jt_check": {
+      "at": "время",
+      "status": "done",
+      "userId": "id3"
+     },
+     "jt_accounts": {
+      "at": "время",
+      "lack": {
+       "text": "в базе «{name}» подходит {n} из {need}",
+       "params": {
+        "n": 8,
+        "name": "Тестовые аккаунты",
+        "need": 20
+       }
+      },
+      "count": 8,
+      "rowId": "id4",
+      "rowIds": [
+       "id4",
+       "id5",
+       "id6",
+       "id7",
+       "id8",
+       "id9",
+       "id10",
+       "id11"
+      ],
+      "userId": "id2"
+     }
+    },
+    "log": [
+     "start |  | Заявка создана | Роль junior",
+     "condition | jt_allowed | Сервис проверен?: Да | Роль junior",
+     "issue | jt_accounts | Роль junior: выдано 8 строк базы «Тестовые аккаунты» | Роль junior",
+     "note | jt_accounts | Строк не хватило: в базе «Тестовые аккаунты» подходит 8 из 20 | Роль junior",
+     "task | jt_do | «Выполняет задачу на сервисе»: выполняет Роль junior | Роль junior",
+     "done | jt_do | «Выполняет задачу на сервисе»: выполнено | Роль junior",
+     "task | jt_check | «Проверяет результат»: выполняет Роль tester | Роль junior",
+     "done | jt_check | «Проверяет результат»: выполнено | Роль tester",
+     "condition | jt_what | Что решил тестировщик?: На доработку | Роль tester",
+     "return_to | jt_again | Заявка возвращена на шаг «Выполняет задачу на сервисе» | Роль tester",
+     "task | jt_do | «Выполняет задачу на сервисе»: выполняет Роль junior | Роль tester",
+     "done | jt_do | «Выполняет задачу на сервисе»: выполнено | Роль junior",
+     "task | jt_check | «Проверяет результат»: выполняет Роль tester | Роль junior",
+     "done | jt_check | «Проверяет результат»: выполнено | Роль tester",
+     "condition | jt_what | Что решил тестировщик?: Принято | Роль tester",
+     "money | jt_pay | Начислено Роль junior: 15,50 | Роль tester",
+     "notify | jt_tell | Уведомление: Задача по сервису «Новый сервис» принята | Роль tester",
+     "finish |  | Заявка закрыта: Заявка выполнена | Роль tester"
+    ]
+   }
+  ],
+  "rows": [],
+  "issued": [
+   {
+    "step_id": "jt_accounts",
+    "status": "done",
+    "n": 8
+   }
+  ],
+  "money": [],
+  "accruals": [
+   {
+    "kind": "task",
+    "amount": 1550,
+    "comment": "Задача по сервису Новый сервис"
+   }
+  ],
+  "notices": [
+   "Роль junior: Задача по сервису «Новый сервис» принята",
+   "Роль junior: Заявка № «Задача: Новый сервис»: Заявка выполнена",
+   "Роль lead: Заявка № «Задача: Новый сервис»: строк не хватило, в базе «Тестовые аккаунты» подходит 8 из 20"
+  ]
+ },
+ "assignment": {
+  "requests": [
+   {
+    "key": "assignment",
+    "title": "Поручение: Позвонить клиенту",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "as_who": "id1",
+     "as_what": "Позвонить клиенту",
+     "as_result": "Договорился"
+    },
+    "steps": {
+     "as_do": {
+      "at": "время",
+      "status": "done",
+      "userId": "id1"
+     },
+     "as_accept": {
+      "at": "время",
+      "status": "done",
+      "userId": "id2",
+      "comment": null,
+      "decision": "ok"
+     }
+    },
+    "log": [
+     "start |  | Заявка создана | Роль lead",
+     "task | as_do | «Выполняет поручение: Позвонить клиенту»: выполняет Роль sales | Роль lead",
+     "done | as_do | «Выполняет поручение: Позвонить клиенту»: выполнено | Роль sales",
+     "task | as_accept | «Принимает результат»: решает Роль lead | Роль sales",
+     "rejected | as_accept | «Принимает результат»: отказ | Роль lead",
+     "return_to | as_accept | Заявка возвращена на шаг «Выполняет поручение: …» | Роль lead",
+     "task | as_do | «Выполняет поручение: Позвонить клиенту»: выполняет Роль sales | Роль lead",
+     "done | as_do | «Выполняет поручение: Позвонить клиенту»: выполнено | Роль sales",
+     "task | as_accept | «Принимает результат»: решает Роль lead | Роль sales",
+     "approved | as_accept | «Принимает результат»: подтверждено | Роль lead",
+     "notify | as_tell | Уведомление: Поручение принято: Позвонить клиенту | Роль lead",
+     "finish |  | Заявка закрыта: Заявка выполнена | Роль lead"
+    ]
+   }
+  ],
+  "rows": [],
+  "issued": [],
+  "money": [],
+  "accruals": [],
+  "notices": [
+   "Роль sales: Поручение принято: Позвонить клиенту"
+  ]
+ },
+ "digital_sale": {
+  "requests": [
+   {
+    "key": "digital_sale",
+    "title": "Заказ: Анна",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "sl_paid": "yes"
+    },
+    "steps": {
+     "sl_send": {
+      "at": "время",
+      "status": "done",
+      "userId": "id1"
+     },
+     "sl_sold": {
+      "count": 1,
+      "rowId": "id2",
+      "rowIds": [
+       "id2"
+      ]
+     },
+     "sl_check": {
+      "at": "время",
+      "status": "done",
+      "userId": "id1"
+     },
+     "sl_goods": {
+      "at": "время",
+      "count": 1,
+      "rowId": "id2",
+      "rowIds": [
+       "id2"
+      ],
+      "userId": "id1"
+     },
+     "sl_order": {
+      "count": 1,
+      "rowId": "id3",
+      "rowIds": [
+       "id3"
+      ]
+     },
+     "sl_income": {
+      "amount": 120000,
+      "operationId": "id4"
+     },
+     "sl_refund": {
+      "status": "done",
+      "pay_sum": 120000,
+      "pay_what": "Возврат Анне",
+      "requestId": "id5"
+     }
+    },
+    "log": [
+     "start |  | Заявка создана по строке № | ",
+     "task | sl_check | «Проверяет оплату заказа»: выполняет Роль sales | ",
+     "done | sl_check | «Проверяет оплату заказа»: выполнено | Роль sales",
+     "condition | sl_what | Оплата пришла?: Нет | Роль sales",
+     "wait | sl_pause | Ожидание до время | Роль sales",
+     "wait | sl_pause | Ожидание закончилось | ",
+     "notify | sl_remind | Уведомление: Напомните покупателю Анна об оплате | ",
+     "return_to | sl_again | Заявка возвращена на шаг «Проверяет оплату заказа» | ",
+     "task | sl_check | «Проверяет оплату заказа»: выполняет Роль sales | ",
+     "done | sl_check | «Проверяет оплату заказа»: выполнено | Роль sales",
+     "condition | sl_what | Оплата пришла?: Да | Роль sales",
+     "issue | sl_goods | Роль sales: выдана 1 строка базы «Цифровые товары» | Роль sales",
+     "task | sl_send | «Отправляет товар покупателю»: выполняет Роль sales | Роль sales",
+     "done | sl_send | «Отправляет товар покупателю»: выполнено | Роль sales",
+     "record | sl_sold | В базе «Цифровые товары» изменена строка «Ключ» | Роль sales",
+     "record | sl_order | В базе «Заказы» изменена строка «Анна» | Роль sales",
+     "money | sl_income | Доход: 1 200. Счёт «Основной» | Роль sales",
+     "wait | sl_after | Ожидание до время | Роль sales",
+     "wait | sl_after | Ожидание закончилось | ",
+     "condition | sl_complaint | Покупатель пожаловался?: Да | ",
+     "subprocess | sl_refund | Запущена заявка № «Платёж:» | ",
+     "subprocess | sl_refund | Заявка № «Платёж: Возврат Анне» закончена: Заявка выполнена | ",
+     "finish |  | Заявка закрыта: Заявка выполнена | "
+    ]
+   },
+   {
+    "key": "payment",
+    "title": "Платёж: Возврат Анне",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "pay_sum": 120000,
+     "pay_what": "Возврат Анне"
+    },
+    "steps": {
+     "pay_do": {
+      "at": "время",
+      "status": "done",
+      "userId": "id6"
+     },
+     "pay_money": {
+      "amount": 120000,
+      "operationId": "id7"
+     },
+     "pay_request": {
+      "at": "время",
+      "status": "done",
+      "userId": "id8"
+     }
+    },
+    "log": [
+     "start |  | Заявка создана другой заявкой | ",
+     "task | pay_request | «Заполняет заявку на оплату»: выполняет Администратор | ",
+     "done | pay_request | «Заполняет заявку на оплату»: выполнено | Администратор",
+     "condition | pay_big | Сумма больше 100 000?: Нет | Администратор",
+     "task | pay_do | «Оплачивает и прикладывает подтверждение»: выполняет Роль finance | Администратор",
+     "done | pay_do | «Оплачивает и прикладывает подтверждение»: выполнено | Роль finance",
+     "money | pay_money | Расход: 1 200. Счёт «Основной» | Роль finance",
+     "finish |  | Заявка закрыта: Заявка выполнена | Роль finance"
+    ]
+   }
+  ],
+  "rows": [
+   {
+    "key": "goods",
+    "event": "change",
+    "changes": {
+     "good_status": [
+      "stock",
+      "sold"
+     ]
+    }
+   },
+   {
+    "key": "orders",
+    "event": "change",
+    "changes": {
+     "ord_payment": [
+      null,
+      "paid"
+     ]
+    }
+   }
+  ],
+  "issued": [
+   {
+    "step_id": "sl_goods",
+    "status": "done",
+    "n": 1
+   }
+  ],
+  "money": [
+   {
+    "kind": "income",
+    "amount": 120000,
+    "comment": "Заказ: Анна",
+    "name": "Продажи"
+   },
+   {
+    "kind": "expense",
+    "amount": 120000,
+    "comment": "Возврат Анне",
+    "name": "Прочие расходы"
+   }
+  ],
+  "accruals": [],
+  "notices": [
+   "Администратор: Заявка № «Заказ: Анна»: Заявка выполнена",
+   "Роль sales: Напомните покупателю Анна об оплате"
+  ]
+ },
+ "p2p_deal": {
+  "requests": [
+   {
+    "key": "p2p_deal",
+    "title": "Сделка: 100 $ за USD, Борис",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "p2_to": "USD",
+     "p2_fee": 1,
+     "p2_got": "no",
+     "p2_pay": 25250,
+     "p2_sum": 10000,
+     "p2_from": "USD",
+     "p2_note": "Не проходит",
+     "p2_rate": 2.5,
+     "p2_side": "sell",
+     "p2_used": 2.5,
+     "p2_state": "problem",
+     "p2_total": 25000,
+     "p2_reason": "Деньги нашлись",
+     "p2_details": "Карта 1",
+     "p2_partner": "Борис",
+     "p2_verdict": "go",
+     "p2_commission": 250
+    },
+    "steps": {
+     "p2_judge": {
+      "at": "время",
+      "status": "done",
+      "userId": "id1"
+     },
+     "p2_income": {
+      "amount": 250,
+      "operationId": "id2"
+     },
+     "p2_verify": {
+      "at": "время",
+      "status": "done",
+      "userId": "id1"
+     },
+     "p2_convert_own": {
+      "rate": 2.5
+     },
+     "p2_partner_pay": {
+      "at": "время",
+      "status": "done",
+      "userId": null
+     }
+    },
+    "log": [
+     "start |  | Заявка создана | Роль lead",
+     "condition | p2_which | Курс вписали сами?: Да | Роль lead",
+     "convert | p2_convert_own | 100 $ = 250 $. Курс 2,5 | Роль lead",
+     "calc | p2_calc_fee | «Наша комиссия» = 2,50 $ | Роль lead",
+     "condition | p2_who_pays | Что переводит вторая сторона?: Оплату: мы продаём | Роль lead",
+     "calc | p2_calc_pay | «К оплате» = 252,50 $ | Роль lead",
+     "task | p2_partner_pay | «Переводит 252,50 $ по реквизитам «Карта 1» и подтверждает оплату»: ссылка готова, её нужно передать. Выполняет Вторая сторона | Роль lead",
+     "done | p2_partner_pay | «Переводит 252,50 $ по реквизитам «Карта 1» и подтверждает оплату»: выполнено, Вторая сторона | ",
+     "task | p2_verify | «Проверяет, что деньги пришли»: выполняет Роль lead | ",
+     "done | p2_verify | «Проверяет, что деньги пришли»: выполнено | Роль lead",
+     "condition | p2_dispute | Есть спор?: Да | Роль lead",
+     "task | p2_judge | «Разбирается в споре и решает»: выполняет Роль lead | Роль lead",
+     "done | p2_judge | «Разбирается в споре и решает»: выполнено | Роль lead",
+     "condition | p2_judged | Что решил руководитель команды?: Состоялась | Роль lead",
+     "condition | p2_we_pay | Мы покупали?: Нет | Роль lead",
+     "condition | p2_has_fee | Есть комиссия?: Да | Роль lead",
+     "money | p2_income | Доход: 2,50 $. Счёт «Основной» | Роль lead",
+     "notify | p2_done | Уведомление: Сделка с Борис завершена | Роль lead",
+     "finish |  | Заявка закрыта: Заявка выполнена | Роль lead"
+    ]
+   }
+  ],
+  "rows": [],
+  "issued": [],
+  "money": [
+   {
+    "kind": "income",
+    "amount": 250,
+    "comment": "Сделка с Борис",
+    "name": "Комиссия за сделки"
+   }
+  ],
+  "accruals": [],
+  "notices": []
+ },
+ "hiring": {
+  "requests": [
+   {
+    "key": "hiring",
+    "title": "Приём: Вера Новая",
+    "status": "done",
+    "result": "Заявка выполнена",
+    "error": null,
+    "data": {
+     "hr_job": "Джун",
+     "hr_date": "2026-01-15",
+     "hr_name": "Вера Новая",
+     "hr_rate": 15000000,
+     "hr_role": "id1",
+     "hr_team": "id2",
+     "hr_phone": "+12010000000"
+    },
+    "steps": {
+     "hr_card": {
+      "count": 1,
+      "rowId": "id3",
+      "rowIds": [
+       "id3"
+      ]
+     },
+     "hr_lead": {
+      "at": "время",
+      "status": "done",
+      "userId": "id4",
+      "comment": null,
+      "decision": "ok"
+     },
+     "hr_link": {
+      "count": 1,
+      "rowId": "id3",
+      "rowIds": [
+       "id3"
+      ]
+     },
+     "hr_user": {
+      "login": "vera.novaya",
+      "userId": "id5"
+     },
+     "hr_findir": {
+      "at": "время",
+      "status": "done",
+      "userId": "id6",
+      "comment": null,
+      "decision": "ok"
+     },
+     "hr_contract": {
+      "at": "время",
+      "status": "done",
+      "userId": "id7"
+     }
+    },
+    "log": [
+     "start |  | Заявка создана | Роль hr",
+     "task | hr_lead | «Берёт человека в свою команду»: решает Роль lead | Роль hr",
+     "approved | hr_lead | «Берёт человека в свою команду»: подтверждено | Роль lead",
+     "condition | hr_high | Ставка больше 100 000?: Да | Роль lead",
+     "task | hr_findir | «Утверждает ставку»: решает Роль findir | Роль lead",
+     "approved | hr_findir | «Утверждает ставку»: подтверждено | Роль findir",
+     "record | hr_card | В базу «Сотрудники» добавлена строка «Вера Новая» | Роль findir",
+     "parallel | hr_both | Работа разделилась: 2 ветки | Роль findir",
+     "task | hr_contract | «Оформляет договор»: выполняет Роль hr | Роль findir",
+     "action | hr_user | Выполнено: Создать вход в CRM | Роль findir",
+     "record | hr_link | В базе «Сотрудники» изменена строка «Вера Новая» | Роль findir",
+     "done | hr_contract | «Оформляет договор»: выполнено | Роль hr",
+     "notify | hr_tell | Уведомление: Новый сотрудник Вера Новая готов к работе | Роль hr",
+     "finish |  | Заявка закрыта: Заявка выполнена | Роль hr"
+    ]
+   }
+  ],
+  "rows": [
+   {
+    "key": "staff",
+    "event": "create",
+    "changes": {
+     "st_job": [
+      null,
+      "Джун"
+     ],
+     "st_name": [
+      null,
+      "Вера Новая"
+     ],
+     "st_rate": [
+      null,
+      15000000
+     ],
+     "st_team": [
+      null,
+      "id2"
+     ],
+     "st_hired": [
+      null,
+      "2026-01-15"
+     ],
+     "st_phone": [
+      null,
+      "+12010000000"
+     ],
+     "st_status": [
+      null,
+      "works"
+     ]
+    }
+   },
+   {
+    "key": "staff",
+    "event": "change",
+    "changes": {
+     "st_user": [
+      null,
+      "id5"
+     ]
+    }
+   }
+  ],
+  "issued": [],
+  "money": [],
+  "accruals": [],
+  "notices": []
+ }
+}

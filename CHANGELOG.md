@@ -1,0 +1,85 @@
+# What's new
+
+This is written for the people who work with CRM, not for programmers. The same words are shown in the settings before an update.
+
+A version number has three parts. The third one grows: fixes, install them without a second thought. The second one grows: there are new features. The first one grows: the version needs attention, read the “To do” section.
+
+## 1.2.1, 2026-12-31
+
+The project is open: anyone can install the CRM, and its terms are written down in plain words.
+
+### Changed
+- The license is Elastic License 2.0. Anyone may install the CRM for their own company for free, with any number of people, and change it. Only the owner of the project and its partners may offer it to others as an online service. More on the page “The license in plain words” in the help.
+- The project’s repository on GitHub is public. The CRM learns about new versions without an access key. Did you enter one before? You can remove it: Settings, Updates and backups, at the bottom of the page.
+
+### Fixed
+- The help for Docker named commands that did not bring fresh PostgreSQL and a fresh system inside the image. Now it names the right ones.
+
+## 1.2.0, 2026-12-30
+
+Updates at the press of a button and nightly backups now work in Docker and when the CRM is started from your own folder too, and the CRM finds new versions on GitHub by itself.
+
+### New
+- A notification and the line “Update to …” in the menu tell you about a new version. The window shows what is new and what you need to do. There you also choose where to get the file and when to start: now or at night.
+- The CRM downloads the file of a new version from GitHub by itself. Your server has no internet access? Download the file to your computer and upload it right in the window: a progress bar shows how much has been sent.
+- In Docker and when started from your own folder there are now nightly backups with a check, updates at the press of a button and a way back to the previous version. Before, only a server installed with one command had this.
+- To bring a backup from another server, put it into the folder with backups. It appears in the list, and a button restores the whole system from it.
+- New versions can come from your own GitHub repository, a private one too, or from your website.
+- Omnibrik has a logo. It stands in the menu, on the sign-in screen, in the browser tab and on the phone icon until your company sets its own.
+
+### Changed
+- Once a day the CRM asks the project’s repository on GitHub whether a new version is out. Nothing about your company goes there. To turn it off: Settings, Updates and backups, “From nowhere” at the bottom of the page.
+- The command `npm start` runs the CRM together with the service for updates and backups.
+- An older program does not start on a database that a newer one has already worked with: before, it could quietly damage the data.
+
+### To do
+- Docker and starting from your own folder: move to this version by hand once, in the same folder. For Docker it is `git pull`, `docker compose build` and `docker compose up -d`. After that the button does it. On a server installed with one command the button works already.
+- Check the next day that a backup has appeared: Settings, Updates and backups. In Docker the backups are in the `backups` folder next to `compose.yml`. Take them to another computer: a broken disk takes away both the system and the backups.
+
+### Fixed
+- While the CRM was being updated, open tabs said “No connection”. Now they say that an update is going on and then carry on by themselves.
+- The one-command installation on a clean Ubuntu stopped at the database. If this happened to you, run the script from the file of this version: it repairs what the last attempt left behind and gets to the end.
+- An update or a restore was called off if the first administrator had not changed the temporary password yet.
+
+## 1.1.0, 2026-12-30
+
+### New
+- A word in a table can have a link behind it: the table shows a name, and a click opens the page. Turn it on in the field window, in the list “What clicking the value opens”.
+- Links behind words are carried over from Excel and Google Sheets and stay links when you export to Excel.
+- An address in a “Link” field opens right from the table.
+
+### Changed
+- The project has a name: Omnibrik CRM. Your company still sets a name and a logo of its own. If you have not set them yet, the menu and the sign-in screen now say Omnibrik instead of CRM.
+
+### Fixed
+- The answer “Include in totals below the table” of a rollup field was reset when the fields of the linked table changed.
+- When importing a file, some messages and the “Yes” and “No” from Excel stayed in Russian even for a person working in English.
+
+## 1.0.1, 2026-12-30
+
+### Changed
+- The reason for a fault is shown in Settings, Server and storage: what the program was doing, why it failed and how many times. The list can be copied and sent to the developer. The administrator is notified about a new fault.
+- The file `secret.key` on the server has changed: the settings pages open, the system says which password to enter again and accepts the new one.
+
+### Fixed
+- AI inside the CRM, the shift schedule, People and reports by day did not open on Ubuntu and Debian if the company had one of 18 time zones: Kyiv, Kolkata, Kathmandu, Ho Chi Minh City, Buenos Aires and others. If the database on the server doesn’t know the company’s time zone, everything opens, and Server and storage says what to install.
+- AI spending for past months was counted with a shift of one day if the company’s clock differs from Greenwich.
+- An unreadable AI key stopped setting up through an AI agent and publishing processes, even when AI inside the CRM was off.
+
+## 1.0.0, 2026-12-29
+
+The first version that you install on your own server with one command and then update from the settings.
+
+### New
+- Tables with fields, formulas, boards and calendars, import from Excel and duplicate search.
+- Processes: tasks, approvals, conditions, waiting, documents, requests to other services. A request that has started runs to the end on the version of the process it started with.
+- Roles and permissions down to a single record and field, a second sign-in step, an audit log.
+- Finance: accounts, currencies, budget, payroll runs and commissions.
+- Talking to clients: email, Telegram, website chat, a client portal and booking by link.
+- AI agent connections, an API and modules.
+- Updates from the settings: the system makes a backup, rehearses the update on it, checks the result and returns to the previous version by itself if something does not match.
+- Backups every day. A backup is checked by restoring it, not just by looking for the file.
+- The “Suggest something or report an error” button in the profile menu. Only your administrator sees what is written.
+
+### To do
+- Set a second place for backups: another disk or another server. While backups sit next to the system, a broken disk takes them too.

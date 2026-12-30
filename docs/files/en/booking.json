@@ -1,0 +1,333 @@
+{
+  "version": 1,
+  "name": "Booking an appointment",
+  "about": "Clients pick a specialist and a free time from a link. The day before, the system reminds you to call.",
+  "parts": {
+    "kinds": {
+      "visits": {
+        "name": "Client bookings",
+        "icon": "calendar",
+        "color": "blue",
+        "about": "Appointments with specialists"
+      }
+    },
+    "bases": {
+      "masters": {
+        "name": "Specialists",
+        "icon": "users",
+        "about": "Who clients book with",
+        "title": "name",
+        "fields": {
+          "name": {
+            "name": "Name",
+            "type": "text",
+            "required": true
+          },
+          "does": {
+            "name": "What they do",
+            "type": "text"
+          }
+        }
+      },
+      "visits": {
+        "name": "Bookings",
+        "icon": "calendar",
+        "about": "Who is coming, to whom and when",
+        "title": "client",
+        "fields": {
+          "client": {
+            "name": "Client",
+            "type": "text",
+            "required": true
+          },
+          "phone": {
+            "name": "Phone",
+            "type": "phone"
+          },
+          "master": {
+            "name": "Specialist",
+            "type": "link",
+            "base": "bases.masters",
+            "required": true
+          },
+          "at": {
+            "name": "Time",
+            "type": "datetime",
+            "required": true,
+            "slot": {
+              "by": "master",
+              "minutes": 60,
+              "gap": 0,
+              "hours": [
+                {
+                  "days": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6
+                  ],
+                  "from": "10:00",
+                  "to": "19:00"
+                }
+              ],
+              "notice": 2,
+              "ahead": 30,
+              "cancel": 24
+            }
+          },
+          "state": {
+            "name": "Status",
+            "type": "list",
+            "options": [
+              {
+                "id": "wait",
+                "label": "Expected",
+                "color": "blue"
+              },
+              {
+                "id": "came",
+                "label": "Came",
+                "color": "green"
+              },
+              {
+                "id": "missed",
+                "label": "Did not come",
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "views": {
+          "calendar": {
+            "name": "Calendar",
+            "type": "calendar",
+            "config": {
+              "dateField": "at"
+            }
+          }
+        }
+      }
+    },
+    "processes": {
+      "visit": {
+        "name": "Booking an appointment",
+        "about": "A client opens the link, picks a specialist and a free time",
+        "icon": "calendar",
+        "kind": "kinds.visits",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "link"
+          },
+          "form": [
+            {
+              "id": "vi_name",
+              "name": "Your name",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "vi_phone",
+              "name": "Phone",
+              "type": "phone",
+              "required": true
+            },
+            {
+              "id": "vi_master",
+              "name": "Specialist",
+              "type": "link",
+              "required": true,
+              "linkBaseId": "bases.masters"
+            },
+            {
+              "id": "vi_at",
+              "name": "Time",
+              "type": "datetime",
+              "required": true,
+              "slot": {
+                "same": "bases.visits.at",
+                "by": "vi_master"
+              }
+            }
+          ],
+          "title": "{{data.vi_name}}, {{data.vi_at}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "vi_save",
+              "kind": "record",
+              "op": "create",
+              "baseId": "bases.visits",
+              "target": "source",
+              "filter": {
+                "match": "all",
+                "items": []
+              },
+              "set": [
+                {
+                  "fieldId": "client",
+                  "value": {
+                    "ref": "data.vi_name"
+                  }
+                },
+                {
+                  "fieldId": "phone",
+                  "value": {
+                    "ref": "data.vi_phone"
+                  }
+                },
+                {
+                  "fieldId": "master",
+                  "value": {
+                    "ref": "data.vi_master"
+                  }
+                },
+                {
+                  "fieldId": "at",
+                  "value": {
+                    "ref": "data.vi_at"
+                  }
+                },
+                {
+                  "fieldId": "state",
+                  "value": {
+                    "value": "wait"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "vi_end",
+              "kind": "end",
+              "label": "You are booked",
+              "outcome": "ok"
+            }
+          ]
+        }
+      },
+      "visit_call": {
+        "name": "Remind about a booking",
+        "about": "Creates a task to call the client a day before the visit",
+        "icon": "phone",
+        "kind": "kinds.visits",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "date",
+            "baseId": "bases.visits",
+            "field": "at",
+            "shift": {
+              "n": 1,
+              "unit": "day",
+              "dir": "before"
+            },
+            "time": "10:00",
+            "filter": {
+              "match": "all",
+              "items": [
+                {
+                  "id": "1",
+                  "field": "state",
+                  "op": "eq",
+                  "value": "wait"
+                }
+              ]
+            }
+          },
+          "form": [],
+          "title": "Call: {{row.client}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "vc_call",
+              "kind": "task",
+              "who": {
+                "kind": "role",
+                "roleId": "roles.admin",
+                "team": "any"
+              },
+              "action": "reminds the client about the booking",
+              "form": [
+                {
+                  "id": "vc_result",
+                  "name": "Is the client coming",
+                  "type": "list",
+                  "required": true,
+                  "options": [
+                    {
+                      "id": "yes",
+                      "label": "Coming",
+                      "color": "green"
+                    },
+                    {
+                      "id": "no",
+                      "label": "Not coming",
+                      "color": "red"
+                    }
+                  ]
+                }
+              ],
+              "due": {
+                "n": 4,
+                "unit": "hour"
+              },
+              "late": "remind",
+              "watchers": []
+            },
+            {
+              "id": "vc_if",
+              "kind": "condition",
+              "question": "Is the client coming?",
+              "branches": [
+                {
+                  "id": "vc_yes",
+                  "label": "Yes",
+                  "rule": {
+                    "match": "all",
+                    "items": [
+                      {
+                        "id": "1",
+                        "field": "data.vc_result",
+                        "op": "eq",
+                        "value": "yes"
+                      }
+                    ]
+                  },
+                  "steps": []
+                },
+                {
+                  "id": "vc_no",
+                  "label": "No",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "vc_off",
+                      "kind": "record",
+                      "op": "update",
+                      "baseId": "bases.visits",
+                      "target": "source",
+                      "filter": {
+                        "match": "all",
+                        "items": []
+                      },
+                      "set": [
+                        {
+                          "fieldId": "state",
+                          "value": {
+                            "value": "missed"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

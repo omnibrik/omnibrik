@@ -1,0 +1,28 @@
+name: Предложение / Idea
+description: Чего не хватает в работе / What is missing in your work
+labels: [idea]
+body:
+  - type: textarea
+    id: work
+    attributes:
+      label: Какую работу вы делаете / What work are you doing
+      description: Расскажите о случае из жизни, а не о кнопке / Describe a real case, not a button
+      placeholder: Клиенты просят перенести запись, и мастер каждый раз… / Clients ask to move a booking, and every time…
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: Как вы делаете это сейчас и что мешает / How you do it now and what gets in the way
+    validations:
+      required: true
+  - type: textarea
+    id: wish
+    attributes:
+      label: Как было бы удобно / How it could work
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Участие / Taking part
+      options:
+        - label: Могу помочь сделать или проверить / I can help build or test it

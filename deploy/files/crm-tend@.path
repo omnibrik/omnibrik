@@ -1,0 +1,9 @@
+[Unit]
+Description=CRM %i: requests to the update service
+
+[Path]
+DirectoryNotEmpty=/var/lib/crm/%i/data/ask
+Unit=crm-tend@%i.service
+
+[Install]
+WantedBy=multi-user.target

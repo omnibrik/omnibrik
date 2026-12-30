@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "name": "Склад материалов",
+  "about": "Приход прибавляет остаток, расход отнимает и не пускает его ниже нуля.",
+  "parts": {
+    "kinds": {
+      "warehouse": {
+        "name": "Склад",
+        "icon": "package",
+        "color": "teal",
+        "about": "Приход и расход"
+      }
+    },
+    "bases": {
+      "materials": {
+        "name": "Материалы",
+        "icon": "package",
+        "about": "Из чего делаем заказы и сколько осталось",
+        "title": "name",
+        "fields": {
+          "name": {
+            "name": "Название",
+            "type": "text",
+            "required": true,
+            "unique": true
+          },
+          "left": {
+            "name": "Остаток",
+            "type": "number"
+          },
+          "min": {
+            "name": "Пора заказать, когда осталось",
+            "type": "number"
+          },
+          "price": {
+            "name": "Цена",
+            "type": "money"
+          }
+        }
+      }
+    },
+    "processes": {
+      "material_in": {
+        "name": "Приход материала",
+        "about": "Прибавляет остаток",
+        "icon": "package",
+        "kind": "kinds.warehouse",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "button"
+          },
+          "form": [
+            {
+              "id": "in_what",
+              "name": "Материал",
+              "type": "link",
+              "required": true,
+              "linkBaseId": "bases.materials"
+            },
+            {
+              "id": "in_count",
+              "name": "Сколько пришло",
+              "type": "number",
+              "required": true
+            }
+          ],
+          "title": "Приход: {{data.in_what}}, {{data.in_count}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "in_add",
+              "kind": "record",
+              "op": "update",
+              "baseId": "bases.materials",
+              "target": "ref:data.in_what",
+              "filter": {
+                "match": "all",
+                "items": []
+              },
+              "set": [
+                {
+                  "fieldId": "left",
+                  "op": "add",
+                  "value": {
+                    "ref": "data.in_count"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "material_out": {
+        "name": "Расход материала",
+        "about": "Отнимает остаток. Если не хватает, говорит об этом и ничего не меняет",
+        "icon": "package",
+        "kind": "kinds.warehouse",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "button"
+          },
+          "form": [
+            {
+              "id": "out_what",
+              "name": "Материал",
+              "type": "link",
+              "required": true,
+              "linkBaseId": "bases.materials"
+            },
+            {
+              "id": "out_count",
+              "name": "Сколько забрать",
+              "type": "number",
+              "required": true
+            }
+          ],
+          "title": "Расход: {{data.out_what}}, {{data.out_count}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "out_take",
+              "kind": "record",
+              "op": "update",
+              "baseId": "bases.materials",
+              "target": "ref:data.out_what",
+              "filter": {
+                "match": "all",
+                "items": []
+              },
+              "set": [
+                {
+                  "fieldId": "left",
+                  "op": "sub",
+                  "value": {
+                    "ref": "data.out_count"
+                  },
+                  "min": {
+                    "value": 0
+                  }
+                }
+              ],
+              "branches": [
+                {
+                  "id": "out_ok",
+                  "label": "Хватило",
+                  "rule": null,
+                  "steps": []
+                },
+                {
+                  "id": "out_no",
+                  "label": "Не хватило",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "out_tell",
+                      "kind": "notify",
+                      "who": {
+                        "kind": "starter"
+                      },
+                      "text": "Не хватило: {{data.out_what}}, просили {{data.out_count}}"
+                    },
+                    {
+                      "id": "out_end",
+                      "kind": "end",
+                      "label": "Не хватило",
+                      "outcome": "fail"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+.choices { margin: 0; padding: 0; list-style: none; }
+.choices > li { display: grid; justify-items: start; gap: 10px; padding: 18px 18px 20px; scroll-margin-top: 80px; }
+.choices > li + li { border-top: 1px solid var(--line); }
+.choices h3 { font-size: 15px; font-weight: 500; line-height: 1.4; text-wrap: pretty; }
+.choices .hint { margin: 0; }
+.choices .radios { width: 100%; }
+.choice-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; max-width: 640px; margin-bottom: 26px; }
+.choice-tools .input { flex: 1; min-width: 220px; }
+.choice-number, .choice-hours { display: inline-flex; align-items: center; gap: 8px; }
+.choice-number .input { width: 96px; }
+.choice-country { max-width: 340px; }
+.choice-danger { display: flex; gap: 8px; margin: 0; color: var(--danger); font-size: 14px; line-height: 1.45; }
+.choice-danger svg { flex: none; margin-top: 2px; }
+.choice-rare > summary { width: fit-content; min-height: 44px; padding: 12px 0; color: var(--ink-2); font-size: 14px; cursor: pointer; }
+.choice-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 28px; }
+[data-rules] { max-width: 640px; scroll-margin-top: 80px; }
+[data-rules] > h2 { margin-bottom: 12px; font-size: 17px; font-weight: 600; }
+@media (max-width: 760px) {
+  .choice-nav { flex-wrap: nowrap; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; }
+  .choice-nav .btn { flex: none; min-height: 44px; }
+  .choices .segmented button { height: 44px; padding: 0 20px; }
+  .choices .radio > label { padding-block: 12px; }
+  .choice-tools label:has(input[type='checkbox']) { min-height: 44px; }
+  .choices .input { height: 44px; }
+}
+.new-fields-hint { margin: 0 0 10px; }

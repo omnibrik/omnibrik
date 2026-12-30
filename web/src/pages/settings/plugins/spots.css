@@ -1,0 +1,52 @@
+/* Кнопки, панели и страницы модулей в остальных разделах */
+.mp-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.mp-buttons:empty { display: none; }
+.mp-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.mp-panel > h2 { font-size: 15px; font-weight: 600; }
+.mp-frame { display: block; width: 100%; border: 0; background: transparent; }
+.mp-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.mp-blocks[aria-busy='true'] { opacity: 0.7; }
+.mp-blocks > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.mp-blocks h3 { font-size: 14px; font-weight: 600; }
+.mp-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 0; }
+.mp-numbers > div { min-width: 0; padding: 11px 14px; border-radius: 11px; background: var(--sunken); }
+.mp-numbers dt, .mp-numbers small { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.mp-numbers dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mp-numbers [data-tone='good'] dd { color: var(--ok); }
+.mp-numbers [data-tone='bad'] dd { color: var(--danger); }
+.mp-numbers [data-tone='warn'] dd { color: var(--warn); }
+.mp-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 11px; }
+.mp-table { width: 100%; border-collapse: collapse; background: var(--surface); }
+.mp-table th, .mp-table td { padding: 8px 12px; text-align: left; vertical-align: top; }
+.mp-table th { color: var(--ink-2); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.mp-table td { overflow-wrap: anywhere; }
+.mp-table tbody tr { border-top: 1px solid var(--line); }
+.mp-table [data-type='number'] { text-align: right; font-variant-numeric: tabular-nums; }
+.mp-table [data-type='date'] { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mp-table a { color: var(--accent); text-decoration: none; }
+.mp-table a:hover { text-decoration: underline; }
+.mp-table tr[data-tone='good'] > td:first-child { box-shadow: inset 3px 0 0 var(--ok); }
+.mp-table tr[data-tone='bad'] > td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+.mp-table tr[data-tone='warn'] > td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.mp-acts { white-space: nowrap; text-align: right; }
+.mp-acts > .btn + .btn { margin-left: 6px; }
+.mp-form { max-width: 480px; }
+
+@media (max-width: 700px) {
+  .mp-buttons .btn, .mp-blocks .btn, .mp-blocks .input { min-height: 44px; }
+  /* На телефоне строка таблицы это карточка: название столбца стоит рядом со значением. */
+  .mp-table, .mp-table tbody, .mp-table tr, .mp-table td { display: block; }
+  .mp-table thead { display: none; }
+  .mp-table tr { padding: 8px 0; }
+  .mp-table td { display: grid; grid-template-columns: minmax(90px, 38%) minmax(0, 1fr); gap: 10px; padding: 4px 13px; text-align: left; }
+  .mp-table td:empty { display: none; }
+  .mp-table td::before { content: attr(data-name); color: var(--ink-2); font-size: 13px; }
+  .mp-table td[data-type='number'] { text-align: left; }
+  .mp-table tr[data-tone] > td:first-child { box-shadow: none; }
+  .mp-table tr[data-tone='good'] { box-shadow: inset 3px 0 0 var(--ok); }
+  .mp-table tr[data-tone='bad'] { box-shadow: inset 3px 0 0 var(--danger); }
+  .mp-table tr[data-tone='warn'] { box-shadow: inset 3px 0 0 var(--warn); }
+  .mp-table .mp-acts { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+  .mp-table .mp-acts::before { display: none; }
+  .mp-acts > .btn + .btn { margin-left: 0; }
+}

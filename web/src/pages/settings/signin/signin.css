@@ -1,0 +1,61 @@
+.gate .gate-card { display: grid; gap: 16px; width: min(380px, 100%); padding: 28px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+.gate .gate-card.wide { width: min(520px, 100%); }
+.gate .gate-card form { width: auto; padding: 0; border: 0; border-radius: 0; background: none; }
+.gate .link { justify-self: start; min-height: 32px; }
+
+/* Окно подтверждения открывается поверх другого окна и закрывает его целиком. */
+.dialog ~ .shade { z-index: 42; }
+.dialog ~ .shade ~ .dialog { z-index: 43; }
+
+.code-input { height: 48px; font-size: 22px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
+.other-ways { display: grid; justify-items: start; gap: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
+.other-ways .link { min-height: 32px; }
+
+.signin-part { display: grid; gap: 12px; }
+.signin-part + .signin-part { margin-top: 34px; }
+.signin-part h2 { font-size: 17px; font-weight: 600; }
+.signin .plain-row { flex-wrap: wrap; gap: 8px 14px; }
+.signin .plain-row > svg { flex: none; color: var(--ink-2); }
+.signin .plain-row > span:first-of-type { flex: 1 1 180px; overflow-wrap: anywhere; }
+
+.way-offers { display: grid; gap: 8px; }
+.way-offer { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 60px; padding: 11px 16px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); text-align: left; }
+.way-offer:hover { border-color: var(--ink-3); background: var(--sunken); }
+.way-offer svg { flex: none; color: var(--ink-2); }
+.way-offer b { font-weight: 500; }
+.way-offer small { display: block; margin-top: 2px; color: var(--ink-2); }
+
+.way-list { display: grid; gap: 14px; margin-top: 14px; }
+.way-list .toggle { align-items: flex-start; }
+.way-list .toggle input { margin-top: 2px; }
+.way-list small { display: block; margin-top: 2px; color: var(--ink-2); }
+.way-list .way-why { color: var(--warn); }
+.settings-parts.signin h2 { margin-bottom: 6px; }
+.settings-parts.signin .panel, .settings-parts.signin .form, .presets { margin-top: 14px; }
+.settings-parts.signin .dialog .form { margin-top: 0; }
+.signin-start { display: grid; justify-items: start; gap: 10px; padding: 18px 20px; border-radius: 14px; background: var(--accent-soft); }
+.settings-parts.signin .signin-start h2 { margin: 0; }
+
+/* Рисунок для камеры всегда тёмный на белом: в тёмной теме приложения его иначе не видят. */
+.qr { justify-self: center; width: 200px; height: 200px; padding: 12px; border-radius: 12px; background: #fff; }
+.secret-key { display: block; margin-top: 6px; font-size: 15px; letter-spacing: 0.04em; overflow-wrap: anywhere; user-select: all; }
+.signin summary { min-height: 32px; color: var(--accent); font-weight: 500; line-height: 32px; cursor: pointer; }
+.signin .hint a, .signin-note a { color: var(--accent); }
+.backup-codes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding: 16px; border-radius: 12px; background: var(--sunken); font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; user-select: all; }
+.signin-note { margin: 0; padding: 10px 34px; background: var(--warn-soft); color: var(--warn); }
+
+.header-row .input { flex: 1 1 0; }
+.code-area { font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.sms-answer { display: grid; gap: 6px; padding: 12px 14px; border-radius: 11px; background: var(--sunken); }
+.sms-answer b { font-weight: 500; }
+.sms-answer code { font-size: 12.5px; overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .gate .btn, .gate .input:not(.code-input), .gate .link, .signin .btn, .signin .input:not(textarea):not(.code-input), .signin .link, .signin .icon-btn, .signin summary { min-height: 44px; }
+  .gate .input, .signin .input { font-size: 16px; }
+  .signin .icon-btn { min-width: 44px; }
+  .signin .chip, .signin .toggle, .gate .toggle, .signin .add { min-height: 44px; }
+  .signin summary { line-height: 44px; }
+  .signin .segmented button { height: 38px; }
+  .signin-note { padding-inline: 16px; }
+}

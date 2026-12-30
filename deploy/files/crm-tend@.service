@@ -1,0 +1,20 @@
+# Служба обновлений и копий для копии %i. Просыпается от просьбы CRM или по часам, проверяет подпись и делает работу.
+[Unit]
+Description=CRM %i: updates and backups
+After=postgresql.service
+ConditionPathExists=/etc/crm/%i.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/crm tend %i
+TimeoutStartSec=infinity
+# Копия и репетиция не должны мешать тем, кто работает.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes

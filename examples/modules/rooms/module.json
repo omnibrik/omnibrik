@@ -1,0 +1,78 @@
+{
+  "format": 1,
+  "id": "example.rooms",
+  "name": { "ru": "Бронирование переговорок", "en": "Meeting rooms" },
+  "about": { "ru": "Кто, когда и в какой переговорной. Занять можно только свободное время, а за 15 минут до начала придёт напоминание. Код не нужен: модуль целиком собран в конструкторе.", "en": "Who meets, when and in which room. Only free time can be booked, and a reminder comes 15 minutes before the start. No code: the module is built entirely with the visual tools." },
+  "version": "1.0.0",
+  "author": { "name": "CRM" },
+  "crm": "1.0.0",
+  "icon": "calendar",
+  "config": {
+    "kinds": { "office": { "name": { "ru": "Офис", "en": "Office" }, "icon": "building-2", "color": "teal", "about": { "ru": "Переговорные, пропуска, заявки в офис", "en": "Meeting rooms, passes, office requests" } } },
+    "bases": {
+      "rooms": {
+        "name": { "ru": "Переговорные", "en": "Meeting rooms" }, "icon": "calendar", "about": { "ru": "Какие есть комнаты и сколько человек в них помещается", "en": "Which rooms there are and how many people fit in" }, "title": "name",
+        "fields": {
+          "name": { "name": { "ru": "Название", "en": "Name" }, "type": "text", "required": true, "unique": true },
+          "seats": { "name": { "ru": "Мест", "en": "Seats" }, "type": "number" },
+          "equipment": { "name": { "ru": "Что есть", "en": "Equipment" }, "type": "multi", "options": [{ "id": "screen", "label": { "ru": "Экран", "en": "Screen" }, "color": "blue" }, { "id": "board", "label": { "ru": "Доска", "en": "Whiteboard" }, "color": "green" }, { "id": "camera", "label": { "ru": "Камера", "en": "Camera" }, "color": "violet" }] },
+          "note": { "name": { "ru": "Как найти", "en": "How to find it" }, "type": "text" }
+        }
+      },
+      "bookings": {
+        "name": { "ru": "Брони переговорных", "en": "Room bookings" }, "icon": "clock", "about": { "ru": "Одно и то же время в одной комнате двое не займут", "en": "Two people cannot take the same room at the same time" }, "title": "topic",
+        "fields": {
+          "topic": { "name": { "ru": "О чём встреча", "en": "Topic" }, "type": "text", "required": true },
+          "room": { "name": { "ru": "Переговорная", "en": "Room" }, "type": "link", "base": "bases.rooms", "required": true },
+          "start": { "name": { "ru": "Начало", "en": "Start" }, "type": "datetime", "required": true, "slot": { "by": "room", "minutes": 60, "gap": 0, "hours": [{ "days": [1, 2, 3, 4, 5], "from": "08:00", "to": "20:00" }], "notice": 0, "ahead": 60, "cancel": 0 } },
+          "host": { "name": { "ru": "Кто собирает", "en": "Host" }, "type": "user" }
+        },
+        "views": { "calendar": { "name": { "ru": "Календарь", "en": "Calendar" }, "type": "calendar", "config": { "dateField": "start" } } }
+      }
+    },
+    "processes": {
+      "book": {
+        "name": { "ru": "Забронировать переговорную", "en": "Book a room" }, "about": { "ru": "Выбираете комнату и свободное время, бронь появляется в календаре", "en": "Pick a room and a free time, and the booking appears in the calendar" }, "icon": "calendar", "kind": "kinds.office", "published": true,
+        "def": {
+          "start": { "kind": "button" },
+          "form": [
+            { "id": "topic", "name": { "ru": "О чём встреча", "en": "Topic" }, "type": "text", "required": true },
+            { "id": "room", "name": { "ru": "Переговорная", "en": "Room" }, "type": "link", "linkBaseId": "bases.rooms", "required": true },
+            { "id": "start", "name": { "ru": "Начало", "en": "Start" }, "type": "datetime", "required": true, "slot": { "same": "bases.bookings.start", "by": "room" } }
+          ],
+          "title": "{{data.topic}}", "teams": null,
+          "steps": [
+            { "id": "save", "kind": "record", "op": "create", "baseId": "bases.bookings", "target": "source", "filter": { "match": "all", "items": [] }, "set": [
+              { "fieldId": "topic", "value": { "ref": "data.topic" } }, { "fieldId": "room", "value": { "ref": "data.room" } }, { "fieldId": "start", "value": { "ref": "data.start" } }, { "fieldId": "host", "value": { "ref": "req.starter" } }
+            ] },
+            { "id": "tell", "kind": "notify", "who": { "kind": "starter" }, "text": { "ru": "Переговорная ваша: «{{data.topic}}», {{data.start}}", "en": "The room is yours: “{{data.topic}}”, {{data.start}}" } }
+          ]
+        }
+      },
+      "remind": {
+        "name": { "ru": "Напомнить о встрече", "en": "Meeting reminder" }, "about": { "ru": "За 15 минут до начала", "en": "15 minutes before the start" }, "icon": "bell", "kind": "kinds.office", "published": true,
+        "def": {
+          "start": { "kind": "date", "baseId": "bases.bookings", "field": "start", "shift": { "n": 15, "unit": "min", "dir": "before" }, "time": null, "filter": { "match": "all", "items": [{ "id": "1", "field": "host", "op": "filled" }] } },
+          "form": [], "title": "{{row.topic}}", "teams": null,
+          "steps": [{ "id": "tell", "kind": "notify", "who": { "kind": "ref", "ref": "row.host" }, "text": { "ru": "Через 15 минут встреча «{{row.topic}}»", "en": "“{{row.topic}}” starts in 15 minutes" } }]
+        }
+      }
+    },
+    "reports": {
+      "load": {
+        "name": { "ru": "Загрузка переговорных", "en": "Room usage" }, "about": { "ru": "Сколько встреч в каждой комнате за месяц", "en": "Meetings in each room this month" }, "config": { "source": "base", "of": "bases.bookings", "view": "table", "compare": "none", "period": { "field": "start", "kind": "month" }, "filter": { "match": "all", "items": [] }, "groups": [{ "field": "room" }], "measures": [{ "id": "n", "name": { "ru": "Встреч", "en": "Meetings" }, "fn": "count", "field": null }] }
+      }
+    },
+    "sections": {
+      "rooms": {
+        "name": { "ru": "Переговорные", "en": "Meeting rooms" }, "icon": "calendar",
+        "blocks": [
+          { "id": "go", "kind": "start", "width": "third", "title": { "ru": "Занять", "en": "Book" }, "processIds": ["processes.book"] },
+          { "id": "load", "kind": "report", "width": "half", "title": "", "reportId": "reports.load", "config": null },
+          { "id": "days", "kind": "base", "width": "full", "title": { "ru": "Кто когда", "en": "Who and when" }, "baseId": "bases.bookings", "view": "calendar", "field": "start", "filter": { "match": "all", "items": [] }, "columns": [] },
+          { "id": "rooms", "kind": "base", "width": "full", "title": { "ru": "Комнаты", "en": "Rooms" }, "baseId": "bases.rooms", "view": "table", "field": null, "filter": { "match": "all", "items": [] }, "columns": [] }
+        ]
+      }
+    }
+  }
+}

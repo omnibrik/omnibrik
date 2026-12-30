@@ -1,0 +1,8 @@
+/* Вопрос рядом с заголовком страницы */
+.page-title { display: flex; align-items: flex-start; gap: 2px; min-width: 0; }
+.page-title h1 { min-width: 0; overflow-wrap: anywhere; }
+.help-link { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--ink-3); }
+.help-link:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+@media (pointer: coarse), (max-width: 860px) {
+  .help-link { width: 44px; height: 44px; margin-block: -6px; }
+}

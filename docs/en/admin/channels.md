@@ -1,0 +1,43 @@
+# Email, Telegram and website
+
+Everything clients write comes to the **Inbox**, and the reply goes back the same way. First open the **Inbox**, **Inbox settings** and choose the client table: the system will recognize people by phone and email.
+
+## Email
+
+**Settings**, **Email**, **Connect mailbox**. You need an address and a password. Gmail and many other services ask not for the usual password but for an **App password**: you create it in the mailbox’s security settings, the form tells you how. Press **Check**: the system sends a letter to itself and waits for it.
+
+Outlook and Microsoft 365 cannot be connected: Microsoft no longer accepts passwords from mail programs.
+
+- Old correspondence is not imported, receiving begins with new emails.
+- A mailbox can be opened only to chosen roles or teams.
+- Use a separate mailbox for campaigns: spam complaints will not hurt everyday correspondence.
+
+## Telegram
+
+1. In Telegram open @BotFather, send `/newbot` and copy the token.
+2. **Settings**, **Telegram**, **Connect a bot**. Paste the token and choose who the bot is for: employees, a team or clients.
+3. Employees link themselves in their account, on the **Notifications** tab.
+
+In the bot an employee gets notifications, takes tasks, approves and fills in simple forms. A client writes to an open bot, and the message comes to the **Inbox**.
+
+Messages pass through Telegram’s servers. So by default the bot writes only the gist and the request number, without amounts and names. It does not write personal and hidden fields, and payroll, hiring and permissions cannot be approved in Telegram until you allow it on the **Rules** page. The bot never writes passwords and secrets.
+
+## Client portal
+
+A client signs in with a code from an email or a message, without a password. They create requests, see their progress, the conversation and documents. On a phone the portal can be added to the home screen and opens with an icon of its own.
+
+**Settings**, **Client portal and website**. The portal is off until you turn it on. Before that, decide:
+
+- which table holds clients and how they sign in;
+- whether to let in **Only invited people** or **Everyone who confirms an address**;
+- which processes a client can start and what they see in each.
+
+Use the client preview and check that nothing extra is visible.
+
+## Chat and forms on your site
+
+On the **Chat and forms on your site** tab enter the address of your site and copy one line of code into its pages. The chat and the form will not open on other sites. A form is an ordinary process that starts **From a link**.
+
+## Other channels
+
+WhatsApp, Instagram, telephony and other channels are connected with [modules](../modules.md) or through the [API](../api.md). There are no ready connections in the box: these services require your own contract and keys.

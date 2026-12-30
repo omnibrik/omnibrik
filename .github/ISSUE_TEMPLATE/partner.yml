@@ -1,0 +1,24 @@
+name: Партнёрство / Partnership
+description: Размещать CRM для своих клиентов / Host the CRM for your own clients
+labels: [partner]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Себе и клиентам на их серверы CRM ставят без договора, см. [лицензию](https://github.com/omnibrik/omnibrik/blob/main/docs/ru/license.md). Эта форма для тех, кто хочет держать её у себя и пускать туда своих клиентов.
+
+        Installing the CRM for yourself or on your clients’ own servers needs no agreement, see [the license](https://github.com/omnibrik/omnibrik/blob/main/docs/en/license.md). This form is for those who want to run it themselves and let their clients in.
+
+        Обращение видно всем: не пишите телефоны, суммы и имена клиентов. Владелец проекта ответит здесь и предложит, где продолжить. / The form is public: leave out phone numbers, amounts and client names. The owner of the project answers here and suggests where to continue.
+  - type: textarea
+    id: who
+    attributes:
+      label: Чем вы занимаетесь и в каких странах / What you do and in which countries
+    validations:
+      required: true
+  - type: textarea
+    id: plan
+    attributes:
+      label: Кому и как вы хотите размещать CRM / Who you want to host the CRM for, and how
+    validations:
+      required: true

@@ -1,0 +1,21 @@
+# Поиск ключей и паролей: https://github.com/gitleaks/gitleaks
+title = "CRM"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Вымышленные ключи и пароли в тестах и в стенде для гайда. Каждый назван целиком: настоящий ключ в том же файле найдётся"
+regexTarget = "secret"
+regexes = [
+  '''^q1w2e3r4t5y6u7i8o9p0$''',
+  '''^abcdef123456$''',
+  '''^wrong-key-123456$''',
+  '''^sk-test-0123456789abcdef$''',
+  '''^velosiped-na-dvoih-2027$''',
+]
+
+[[allowlists]]
+description = "Имя раздела рядом со словом api_keys, а не ключ"
+regexTarget = "secret"
+regexes = ['''^motivation/grades$''']

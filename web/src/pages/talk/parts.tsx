@@ -1,0 +1,60 @@
+// Общие части сообщений: текст со ссылками, файлы, время.
+import { FileText } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'wouter';
+import { locale, tr } from '@crm/shared/i18n';
+import { articleOf, pageLink } from '@crm/shared/knowledge';
+import { findMentions, type Mention, type TalkFile } from '@crm/shared/talk';
+import { SafeLink } from './SafeLink';
+
+export const clock = (at: string): string => {
+  const d = new Date(at);
+  const now = new Date();
+  const today = d.toDateString() === now.toDateString();
+  return d.toLocaleString(locale(), { hour: '2-digit', minute: '2-digit', ...(today ? {} : { day: 'numeric', month: 'short' }), ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+};
+export const seconds = (n: number): string => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+
+const URLS = /https?:\/\/[^\s<>"«»]+[^\s<>"«».,;:!?)\]]/g;
+/** Страница этой же системы: по ней переходят внутри, а не в новой вкладке. */
+export const ownPage = (url: string): string | null => (typeof location !== 'undefined' && url.startsWith(`${location.origin}/`) ? pageLink(url.slice(location.origin.length)) : null);
+export const urlsOf = (text: string): string[] => [...text.matchAll(URLS)].map((m) => m[0]);
+/** Длинный адрес мешает читать. Своя страница названа словом, у чужой обрезан конец: сайт виден всегда. */
+function urlText(url: string, page: string | null): string {
+  if (page && /^\/requests\/[0-9a-f-]{36}/.test(page)) return tr('заявка');
+  if (page && articleOf(page)) return tr('статья');
+  return url.length > 60 ? `${url.slice(0, 57)}…` : url;
+}
+/** Текст как написан. Ссылки можно нажать, упомянутые выделены. */
+export function MessageText({ text, mentions = [] }: { text: string; mentions?: Mention[] }) {
+  const marks = [
+    ...[...text.matchAll(URLS)].map((m) => ({ at: m.index, length: m[0].length, link: true })),
+    ...findMentions(text, mentions).map((m) => ({ at: m.at, length: m.length, link: false })),
+  ].sort((a, b) => a.at - b.at);
+  const out: ReactNode[] = [];
+  let from = 0;
+  for (const m of marks) {
+    if (m.at < from) continue;
+    const part = text.slice(m.at, m.at + m.length);
+    const page = m.link && ownPage(part);
+    out.push(text.slice(from, m.at), page ? <Link key={m.at} href={page}>{urlText(part, page)}</Link> : m.link ? <SafeLink key={m.at} href={part}>{urlText(part, null)}</SafeLink> : <b key={m.at} className="talk-at">{part}</b>);
+    from = m.at + m.length;
+  }
+  return <p className="talk-text">{out}{text.slice(from)}</p>;
+}
+
+const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024)).toLocaleString(locale())} KB` : `${(n / 1024 / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`);
+const PICTURE = /^image\/(png|jpeg|gif|webp|avif)$/;
+export function FileList({ files }: { files: TalkFile[] }) {
+  if (!files.length) return null;
+  return (
+    <div className="talk-files">
+      {files.map((f) => {
+        const url = `/api/files/${f.id}`;
+        if (PICTURE.test(f.mime)) return <a key={f.id} href={url} target="_blank" rel="noreferrer" className="talk-picture"><img src={url} alt={f.name} loading="lazy" /></a>;
+        if (/^audio\/(mpeg|ogg|wav|mp4)$/.test(f.mime)) return <audio key={f.id} controls preload="none" src={url} aria-label={f.name} />;
+        return <a key={f.id} href={url} target="_blank" rel="noreferrer" className="file"><FileText size={15} /><span>{f.name}</span><small>{size(f.size)}</small></a>;
+      })}
+    </div>
+  );
+}

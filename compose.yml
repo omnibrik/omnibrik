@@ -1,0 +1,60 @@
+# CRM и PostgreSQL для знакомства: docker compose up
+# Логин и временный пароль первого входа появятся в выводе. Потом откройте http://localhost:4000
+# Настройки (адрес, порт, пароль базы) можно задать в файле .env, образец в .env.example.
+services:
+  db:
+    image: postgres:18-trixie
+    # trixie это система внутри образа. Она закреплена: от неё зависит порядок букв в базе, и сам собой он меняться не должен.
+    environment:
+      POSTGRES_DB: crm
+      POSTGRES_USER: crm
+      # Наружу база не открыта: к ней ходит только CRM внутри этой сети.
+      POSTGRES_PASSWORD: ${CRM_DB_PASSWORD:-crm-only-inside}
+      # Тот же порядок букв, что при запуске без Docker: русский алфавит, правила ICU.
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C --locale-provider=icu --icu-locale=ru-RU
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm -d crm"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    restart: unless-stopped
+
+  crm:
+    build: .
+    image: crm:local
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://crm:${CRM_DB_PASSWORD:-crm-only-inside}@db:5432/crm
+      # Адрес, по которому систему открывают люди. От него зависят ссылки, письма, ключи входа и вход ИИ-агентов.
+      CRM_URL: ${CRM_URL:-http://localhost:4000}
+      CRM_TRUST_PROXY: ${CRM_TRUST_PROXY:-0}
+      CRM_PROCESSES: ${CRM_PROCESSES:-1}
+      CRM_INNER_HOSTS: ${CRM_INNER_HOSTS:-}
+      CRM_CLIENT_STARTS: ${CRM_CLIENT_STARTS:-30}
+      CRM_ROBOT_STARTS: ${CRM_ROBOT_STARTS:-300}
+      CRM_BOT_FORMS: ${CRM_BOT_FORMS:-300}
+      # Язык новой системы: ru или en. Потом его меняют в «Настройках».
+      CRM_LANG: ${CRM_LANG:-ru}
+      # full: сразу поставить готовую компанию с ролями и процессами. Пусто: выбрать в мастере первого запуска.
+      CRM_SEED: ${CRM_SEED:-}
+      CRM_BACKUPS: /backups
+    ports:
+      # По умолчанию систему видно только с этого компьютера.
+      - "${CRM_BIND:-127.0.0.1}:${CRM_PORT:-4000}:4000"
+    volumes:
+      # Файлы, ключ и программы версий.
+      - data:/data
+      # Резервные копии лежат на виду, рядом с этим файлом: их надо забирать на другой компьютер.
+      - "${CRM_BACKUPS:-./backups}:/backups"
+    # Начатые запросы успевают закончиться.
+    stop_grace_period: 40s
+    restart: unless-stopped
+
+volumes:
+  db:
+  data:

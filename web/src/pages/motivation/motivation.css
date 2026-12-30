@@ -1,0 +1,138 @@
+.mot h3 { font-size: 15px; font-weight: 600; }
+.mot small { display: block; color: var(--ink-2); }
+.mot .over { color: var(--danger); }
+.mot .hint.pad { padding: 16px; }
+.mot-foot { margin-top: 12px; }
+.mot-wide { max-width: 1160px; }
+.mot-back { margin-bottom: 6px; color: var(--ink-2); text-decoration: none; }
+.mot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; }
+.mot-tools > .input[type='search'] { width: 220px; }
+.mot-tools > .picker { width: 220px; }
+.mot-grade { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.mot-panel { display: grid; gap: 14px; align-content: start; }
+.mot-panel > .btn { justify-self: start; }
+.mot-panel .fin-section { margin-top: 12px; }
+
+/* Уровень и условия следующего */
+.mot-lines { display: grid; gap: 16px; }
+.mot-lines > .panel + .panel { margin-top: 0; }
+.mot-line { display: grid; gap: 14px; padding: 18px 20px; }
+.mot-line .fin-note { margin: 0; }
+.mot-line-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 16px; }
+.mot-line-head .pill { padding: 3px 13px; font-size: 17px; line-height: 25px; }
+.mot-steps { display: flex; flex-wrap: wrap; gap: 6px 0; margin: 0; padding: 0; list-style: none; color: var(--ink-3); font-size: 13.5px; }
+.mot-steps li { display: flex; align-items: center; }
+.mot-steps li + li::before { content: ''; width: 22px; height: 1px; margin: 0 9px; background: var(--line-2); }
+.mot-steps [data-state] { color: var(--ink); }
+.mot-steps [data-state='now'] { font-weight: 600; }
+.mot-next { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.mot-next .hint { margin-top: -8px; }
+.mot-bar { display: grid; gap: 6px; }
+.mot-bar > span:first-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; }
+.mot-bar b { font-weight: 500; }
+.mot-bar .num-text { color: var(--ink-2); }
+.mot-bar .num-text[data-done] { color: var(--ok); }
+.mot-bar .num-text[data-over] { color: var(--danger); }
+.meter[data-done] { background: color-mix(in srgb, var(--ok) 16%, var(--surface)); }
+.meter[data-done] i { background: var(--ok); }
+.mot-stats { grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); margin: 12px 0 14px; }
+.mot-stats[data-n='1'] { --n: 1; }
+.mot-stats[data-n='3'] { --n: 3; }
+.mot-paid[data-off] .sum { color: var(--ink-3); text-decoration: line-through; }
+.mot-calc { display: grid; gap: 14px; padding: 18px 20px; }
+.mot-result { display: flex; flex-wrap: wrap; gap: 10px 36px; margin: 0; }
+.mot-result dt { color: var(--ink-2); font-size: 13.5px; }
+.mot-result dd { margin: 0; font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mot-when { font-weight: 500; }
+.mot-history { margin: 0; padding: 0; list-style: none; }
+.mot-history li { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 4px 14px; padding: 10px 16px; }
+.mot-history li + li { border-top: 1px solid var(--line); }
+.card-block .mot-history li { grid-template-columns: minmax(0, 1fr); padding-inline: 0; }
+.card-block .mot-history small { display: block; color: var(--ink-2); }
+
+/* Люди */
+.mot-table th[scope='row'] { padding: 0; }
+.mot-name { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 14px; border: 0; background: none; text-align: left; }
+.mot-name b { font-weight: 500; }
+.mot-name:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.mot-table .meter-cell { min-width: 130px; }
+.mot-table .meter-cell + .meter-cell { margin-top: 6px; }
+
+/* Правила */
+.mot-rule .row-tools { align-items: center; gap: 4px; }
+.mot-rule .toggle { margin-right: 8px; }
+.mot-state { display: inline-block; min-width: 82px; color: var(--ink-2); }
+/* Скрытые поля списков стоят абсолютно: без опоры здесь они растягивали бы всю страницу. */
+.mot-editor { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 380px; align-items: start; gap: 28px; }
+.mot-form { display: grid; gap: 16px; }
+.mot-form > h2 { margin-top: 12px; }
+.mot-form > .segmented { justify-self: start; }
+.mot-side { position: sticky; top: 0; display: grid; gap: 14px; }
+.mot-side > .panel { margin: 0; padding: 16px 18px; }
+.mot-phrase p { font-size: 16px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+.mot-phrase-line { padding: 11px 14px; border-radius: 11px; background: var(--sunken); }
+.mot-check { display: grid; gap: 10px; }
+.mot-check-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mot-check .month-nav { margin-left: -8px; }
+.mot-check .month-nav .select { width: 142px; }
+.mot-total { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; font-size: 16px; }
+.mot-check .fin-note { margin: 8px 0 0; }
+.mot-people { max-height: 320px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; }
+.mot-people li { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+.mot-people b { font-weight: 500; }
+.mot-people .num-text { text-align: right; }
+.mot-save { display: grid; gap: 10px; }
+.mot-rates { display: grid; gap: 8px; margin-top: 4px; }
+.mot-rates > div { display: grid; grid-template-columns: minmax(0, 1fr) 150px; align-items: center; gap: 12px; }
+.mot-rates > div > span:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.mot-with-clear { display: flex; gap: 6px; }
+.mot-with-clear > .picker { flex: 1; min-width: 0; }
+.mot-item { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mot-item > .rule-row { grid-column: 1 / -1; }
+.mot-value { display: flex; align-items: center; gap: 10px; }
+.mot-value > span:not(.money-input) { flex: none; color: var(--ink-2); }
+.mot-value > .money-input { flex: 1; }
+
+@media (max-width: 1080px) {
+  .mot-editor { grid-template-columns: minmax(0, 1fr); }
+  .mot-side { position: static; }
+}
+@media (max-width: 720px) {
+  .mot-table, .mot-table tbody { display: block; }
+  .mot-table thead { display: none; }
+  .mot-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 10px; }
+  .mot-table th[scope='row'] { grid-column: 1 / -1; }
+  .mot-table.fin-table td { display: grid; align-content: start; justify-items: start; gap: 2px; padding: 5px 14px; text-align: left; }
+  .mot-table td::before { content: attr(data-label); color: var(--ink-2); font-size: 13px; }
+  .mot-table td:last-child { grid-column: 1 / -1; justify-items: stretch; }
+  .mot-table td:last-child > .pill { justify-self: start; }
+}
+@media (max-width: 620px) {
+  .mot-item { grid-template-columns: minmax(0, 1fr); }
+  .mot-tools > *, .mot-tools > .picker, .mot-tools > .input[type='search'] { width: 100%; }
+  .mot .team-head { flex-wrap: wrap; }
+  .mot .team-head > .month-nav { flex: 1 1 260px; }
+  .mot :is(.mot-tools, .team-head) .month-nav .select { flex: 1; width: auto; }
+  .mot-stats[data-n='3'] { --n: 1; }
+  .mot-stats[data-n='3'] .stat + .stat { border-top: 1px solid var(--line); border-left: 0; }
+  .mot-line, .mot-calc { padding: 16px 14px; }
+  .fin .plain-row.mot-rule { flex-wrap: wrap; }
+  .mot-rule > span:first-child { flex: 1 0 100%; }
+  .mot-rule .row-tools { width: 100%; justify-content: space-between; }
+  .mot-rule .toggle { flex: 1; min-height: 44px; }
+  .fin .mot-paid { flex-wrap: wrap; }
+  .mot-paid > span:first-child { flex-basis: 100%; }
+  .mot-paid > .btn { margin-left: auto; }
+  .mot .icon-btn { width: 44px; height: 44px; }
+  .mot .add { min-height: 44px; }
+  .mot-history li { grid-template-columns: minmax(0, 1fr); padding-inline: 14px; }
+  .mot-with-clear { flex-wrap: wrap; }
+}
+@media (max-width: 860px) {
+  /* Точка стоит рядом с названием, даже когда оно в две строки. */
+  .mot-grade { flex-wrap: nowrap; align-items: baseline; }
+  .mot-grade > .dot { flex: none; }
+}
+@media (pointer: coarse), (max-width: 860px) {
+  .mot-rule > span:first-child a { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; }
+}

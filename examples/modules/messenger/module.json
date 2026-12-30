@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "example.messenger",
+  "name": { "ru": "Свой мессенджер", "en": "Your messenger" },
+  "about": { "ru": "Подключает мессенджер, которого в CRM нет. Сообщения клиентов приходят в общие «Входящие», ответы уходят обратно, а в карточке клиента видна его переписка. Работает программа на вашем сервере.", "en": "Connects a messenger the CRM does not know. Client messages land in the shared inbox, replies go back, and the client card shows the conversation. Runs as a program on your own server." },
+  "version": "1.0.0",
+  "author": { "name": "CRM" },
+  "crm": "1.0.0",
+  "icon": "message-circle",
+  "rights": [{ "scope": "bases", "level": "read", "of": "chosen", "why": { "ru": "Показать переписку в карточке клиента", "en": "Show the conversation on the client card" } }],
+  "settings": [{ "id": "clients", "name": { "ru": "База клиентов", "en": "Client base" }, "kind": "base", "required": true }],
+  "service": { "url": "https://messenger.example.com" },
+  "channels": [{ "id": "chat", "name": { "ru": "Свой мессенджер", "en": "Your messenger" }, "icon": "message-circle", "address": "id", "text": 2000, "first": false, "send": { "url": "/crm/send" } }],
+  "panels": [{ "id": "talk", "name": { "ru": "Переписка в мессенджере", "en": "Messenger conversation" }, "place": "row", "bases": ["clients"], "view": { "url": "/panel" }, "height": 260 }],
+  "check": { "url": "/crm/check" }
+}

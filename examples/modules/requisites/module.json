@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "example.requisites",
+  "name": { "ru": "Реквизиты по номеру компании", "en": "Company details by number" },
+  "about": { "ru": "В форме строки появляется кнопка «Заполнить по номеру». Модуль спрашивает справочник компаний и подставляет название, адрес и руководителя. Сохраняет строку человек.", "en": "Adds a “Fill in by number” button to the row form. The module asks a company registry and fills in the name, address and director. A person saves the row." },
+  "version": "1.0.0",
+  "author": { "name": "CRM" },
+  "crm": "1.0.0",
+  "icon": "building-2",
+  "rights": [{ "scope": "bases", "level": "read", "of": "chosen", "why": { "ru": "Кнопка появляется в форме выбранной базы", "en": "The button appears in the form of the chosen base" } }],
+  "hosts": [{ "host": "companies.example.com", "why": { "ru": "Справочник компаний: туда уходит только номер", "en": "Company registry: only the number is sent" } }],
+  "settings": [
+    { "id": "base", "name": { "ru": "База", "en": "Base" }, "about": { "ru": "Где лежат карточки компаний", "en": "Where company cards are kept" }, "kind": "base", "required": true },
+    { "id": "number", "name": { "ru": "Поле с номером", "en": "Number field" }, "about": { "ru": "Налоговый или регистрационный номер, по которому ищет справочник", "en": "The registration number the registry searches by" }, "kind": "field", "of": "base", "required": true },
+    { "id": "title", "name": { "ru": "Поле для названия", "en": "Name field" }, "kind": "field", "of": "base", "required": true },
+    { "id": "address", "name": { "ru": "Поле для адреса", "en": "Address field" }, "kind": "field", "of": "base" },
+    { "id": "director", "name": { "ru": "Поле для руководителя", "en": "Director field" }, "kind": "field", "of": "base" },
+    { "id": "key", "name": { "ru": "Ключ справочника", "en": "Registry key" }, "about": { "ru": "Выдаёт сам справочник. Код модуля его не видит", "en": "Issued by the registry. The module code never sees it" }, "kind": "secret", "required": true, "host": "companies.example.com" }
+  ],
+  "buttons": [{ "id": "fill", "name": { "ru": "Заполнить по номеру", "en": "Fill in by number" }, "icon": "search", "place": "form", "bases": ["base"], "run": { "fn": "fill" } }],
+  "check": { "fn": "check" }
+}

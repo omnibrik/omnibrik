@@ -1,0 +1,55 @@
+<style>
+  body { margin: 0; padding: 0 1px; font: 15px/1.45 system-ui, sans-serif; color: var(--ink); background: transparent; }
+  .row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .name { min-width: 0; overflow-wrap: anywhere; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .left { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 48px; text-align: right; }
+  .low .left { color: var(--danger); }
+  .acts { display: flex; gap: 6px; }
+  button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); min-height: 44px; }
+  button { min-width: 44px; cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input { width: 64px; text-align: center; }
+  @media (max-width: 480px) { .row { grid-template-columns: 1fr auto; } .acts { grid-column: 1 / -1; } .acts input { flex: 1; } }
+</style>
+<div id="list" class="hint">…</div>
+<script type="module">
+  const words = {
+    ru: { empty: 'Товаров ещё нет. Добавьте их в базе «Товары на складе»', low: 'заканчивается', add: 'Приход', take: 'Расход', count: 'Сколько', done: (n) => `Записано. Осталось: ${n}` },
+    en: { empty: 'Nothing here yet. Add items to the “Goods in stock” table', low: 'running low', add: 'Receive', take: 'Issue', count: 'Quantity', done: (n) => `Saved. Left: ${n}` },
+  };
+  await crm.ready;
+  const t = words[crm.lang] ?? words.en;
+  const box = document.getElementById('list');
+  const el = (tag, props = {}, ...kids) => {
+    const x = Object.assign(document.createElement(tag), props);
+    x.append(...kids);
+    return x;
+  };
+  // Текст ставится через textContent: в названии товара может быть что угодно.
+  async function show() {
+    const list = await crm.run('list');
+    box.className = list.length ? '' : 'hint';
+    box.replaceChildren(...(list.length ? list.map(line) : [t.empty]));
+  }
+  function line(g) {
+    const count = el('input', { type: 'number', min: 1, value: 1, ariaLabel: t.count });
+    const act = (kind, text, title) => {
+      const b = el('button', { textContent: text, title, ariaLabel: `${title}: ${g.name}` });
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          crm.toast(t.done((await crm.run('move', { good: g.id, kind, count: Number(count.value) })).left));
+          await show();
+        } catch (e) {
+          crm.toast(e.message);
+          b.disabled = false;
+        }
+      };
+      return b;
+    };
+    const hint = [g.sku, g.place, g.low ? t.low : ''].filter(Boolean).join(' · ');
+    return el('div', { className: g.low ? 'row low' : 'row' }, el('div', { className: 'name' }, g.name, el('div', { className: 'hint', textContent: hint })), el('div', { className: 'left', textContent: g.left }), el('div', { className: 'acts' }, act('out', '−', t.take), count, act('in', '+', t.add)));
+  }
+  await show().catch((e) => { box.textContent = e.message; });
+</script>

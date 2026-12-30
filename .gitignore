@@ -1,0 +1,41 @@
+node_modules
+dist
+.npm-cache
+data
+backups
+*.log
+.env
+.env.*
+!.env.example
+
+# Готовые выпуски: их выкладывают, а не хранят в истории
+/releases
+
+# Гайд и справка в PDF: собирает npm run guide
+/guide-*.pdf
+/docs-*.pdf
+
+# Рабочие материалы разработки
+.shots
+.snapshots
+.tasks
+Макет конструктора.html
+Спецификация CRM.html
+
+# Временные копии для проверок
+server/test/.files-*/
+server/test/.data-*/
+.*-check/
+.verify/
+
+# Копия для просмотра
+.look
+Посмотреть CRM.cmd
+Создать ключ выпусков.cmd
+
+# Модули: ключ автора никому не отдают, типы собирает npm run module types
+author.key
+examples/modules/crm.d.ts
+
+# Спецификация для владельца проекта
+/SPEC.md

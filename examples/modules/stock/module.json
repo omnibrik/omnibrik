@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "id": "example.stock",
+  "name": { "ru": "Склад", "en": "Warehouse" },
+  "about": { "ru": "Товары, приход и расход. Остаток пересчитывается сам, на отдельной странице видно, что заканчивается, а расход и приход записываются в один тап.", "en": "Goods, receipts and issues. Stock levels update themselves, a dedicated page shows what is running low, and movements are recorded in one tap." },
+  "version": "1.0.0",
+  "author": { "name": "CRM" },
+  "crm": "1.0.0",
+  "icon": "package-open",
+  "rights": [{ "scope": "bases", "level": "write", "of": "own", "why": { "ru": "Пересчитывать остаток товаров и записывать движения", "en": "Update stock levels and record movements" } }],
+  "settings": [{ "id": "few", "name": { "ru": "Мало, если осталось меньше", "en": "Low when fewer than" }, "about": { "ru": "Для товаров, у которых не вписан свой наименьший остаток", "en": "For goods without their own minimum" }, "kind": "number", "default": 5 }],
+  "config": {
+    "bases": {
+      "goods": {
+        "name": { "ru": "Товары на складе", "en": "Goods in stock" }, "icon": "package", "about": { "ru": "Остаток меняет сам модуль по движениям", "en": "The module updates stock from the movements" }, "title": "name",
+        "fields": {
+          "name": { "name": { "ru": "Товар", "en": "Item" }, "type": "text", "required": true },
+          "sku": { "name": { "ru": "Артикул", "en": "SKU" }, "type": "text", "unique": true },
+          "left": { "name": { "ru": "Остаток", "en": "In stock" }, "type": "number", "hint": { "ru": "Считается по движениям", "en": "Counted from the movements" } },
+          "min": { "name": { "ru": "Наименьший остаток", "en": "Minimum" }, "type": "number" },
+          "place": { "name": { "ru": "Место", "en": "Location" }, "type": "text" }
+        }
+      },
+      "moves": {
+        "name": { "ru": "Движения склада", "en": "Stock movements" }, "icon": "arrow-left-right", "about": { "ru": "Приход и расход", "en": "Receipts and issues" }, "title": "note",
+        "fields": {
+          "good": { "name": { "ru": "Товар", "en": "Item" }, "type": "link", "base": "bases.goods", "required": true },
+          "kind": { "name": { "ru": "Что", "en": "Type" }, "type": "list", "required": true, "options": [{ "id": "in", "label": { "ru": "Приход", "en": "Receipt" }, "color": "green" }, { "id": "out", "label": { "ru": "Расход", "en": "Issue" }, "color": "red" }] },
+          "count": { "name": { "ru": "Сколько", "en": "Quantity" }, "type": "number", "required": true },
+          "note": { "name": { "ru": "Комментарий", "en": "Comment" }, "type": "text" }
+        }
+      }
+    },
+    "sections": { "stock": { "name": { "ru": "Склад", "en": "Warehouse" }, "icon": "package-open", "blocks": [{ "id": "board", "kind": "module", "width": "full", "title": { "ru": "Склад", "en": "Warehouse" }, "module": "example.stock", "panel": "board" }, { "id": "moves", "kind": "base", "width": "full", "title": { "ru": "Последние движения", "en": "Latest movements" }, "baseId": "bases.moves", "view": "table", "field": null, "filter": { "match": "all", "items": [] }, "columns": [] }] } }
+  },
+  "events": [
+    { "on": "row.created", "run": { "fn": "recount" }, "bases": ["bases.moves"] },
+    { "on": "row.changed", "run": { "fn": "recount" }, "bases": ["bases.moves"] },
+    { "on": "row.deleted", "run": { "fn": "recountAll" }, "bases": ["bases.moves"] }
+  ],
+  "schedule": [{ "id": "night", "run": { "fn": "recountAll" }, "every": "day", "time": "03:00" }],
+  "buttons": [{ "id": "takeOne", "name": { "ru": "Списать одну", "en": "Issue one" }, "icon": "package-open", "place": "row", "bases": ["bases.goods"], "confirm": { "ru": "Записать расход: одна штука?", "en": "Record one item as issued?" }, "run": { "fn": "takeOne" } }],
+  "panels": [
+    { "id": "board", "name": { "ru": "Склад", "en": "Warehouse" }, "place": "section", "view": { "html": "board" }, "actions": ["list", "move"], "height": 420 },
+    { "id": "history", "name": { "ru": "Движения", "en": "Movements" }, "place": "row", "bases": ["bases.goods"], "view": { "blocks": "history" }, "actions": ["add"] }
+  ]
+}

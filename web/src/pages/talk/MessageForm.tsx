@@ -1,0 +1,75 @@
+// Конструктор: шаг «Сообщение клиенту» и старт «Клиент написал».
+import { Plus } from 'lucide-react';
+import { Link } from 'wouter';
+import { tr } from '@crm/shared/i18n';
+import { textRefs, type MessageStep, type Start } from '@crm/shared/process';
+import type { InboxSettings } from '@crm/shared/talk';
+import { useGet } from '../../app/api';
+import { useCan, useDirectory } from '../../app/session';
+import { Chips, Field, Radios, Segmented, Select, TextField, Toggle } from '../../ui/kit';
+import { DueRow } from '../processes/builder/fields';
+import { RevealField } from '../processes/builder/RevealField';
+import { RefTags, TemplateField, ValueMenu } from '../processes/builder/values';
+import { newField } from '../processes/model/edit';
+import { useStore } from '../processes/store';
+import { useChannels } from './ClientChat';
+import { Words } from './Settings';
+
+/** База клиентов из настроек «Входящих». */
+export const useClientBase = (): string | null => useGet<InboxSettings>('/inbox/settings').data?.baseId ?? null;
+
+export function MessageForm({ step }: { step: MessageStep }) {
+  const patch = useStore((s) => s.patchStep);
+  const set = (p: Partial<MessageStep>, key?: string) => patch(step.id, p, key);
+  return (
+    <>
+      <Field q={tr('Что написать клиенту?')} hint={tr('Сообщение уйдёт туда, откуда клиент писал последним')}>
+        <TemplateField label={tr('Текст сообщения')} rows={3} placeholder={tr('Например, ваш заказ собран')} value={step.text} onChange={(text) => set({ text }, 'text')} />
+        <RefTags value={step.files} onChange={(files) => set({ files })} />
+        <ValueMenu types={['file']} onPick={(v) => !step.files.includes(v.ref) && set({ files: [...step.files, v.ref] })}>
+          <button type="button" className="add"><Plus size={15} /> {tr('Приложить файл из заявки')}</button>
+        </ValueMenu>
+      </Field>
+      <RevealField q={tr('Отправить клиенту целиком')} value={step.reveal ?? []} only={textRefs(step.text)} onChange={(reveal) => set({ reveal })}
+        hint={tr('Без отметки клиент получит точки вместо значения. Выдача один раз отметится в истории заявки, а в переписке значение останется скрытым')} />
+      <Field q={tr('Ждать ответа?')}>
+        <Toggle on={step.wait} onChange={(wait) => set({ wait, reply: wait ? (step.reply ?? newField('text', tr('Ответ клиента'))) : step.reply })}>{tr('Не идти дальше, пока клиент не ответит')}</Toggle>
+        {step.wait && step.reply && (
+          <>
+            <div className="input-field"><span>{tr('В какое поле записать ответ')}</span><TextField label={tr('Название поля')} value={step.reply.name} onChange={(name) => set({ reply: { ...step.reply!, name } }, 'reply')} /></div>
+            <Segmented label={tr('Какой ответ нужен')} value={step.reply.type === 'file' ? 'file' : 'text'} options={[{ value: 'text', label: tr('Текст') }, { value: 'file', label: tr('Файл') }]} onChange={(type) => set({ reply: { ...step.reply!, type } })} />
+            <Select label={tr('Сколько ждать')} value={step.due ? 'due' : 'any'} options={[{ value: 'any', label: tr('Ждать сколько потребуется') }, { value: 'due', label: tr('Ждать ограниченное время') }]} onChange={(v) => set({ due: v === 'due' ? { n: 1, unit: 'day' } : null })} />
+            {step.due && (
+              <>
+                <DueRow due={step.due} onChange={(due, key) => set({ due }, key)} />
+                <p className="hint">{tr('Если клиент не ответит, заявка пойдёт дальше. Ответил он или нет, можно проверить в шаге «Условие».')}</p>
+              </>
+            )}
+          </>
+        )}
+      </Field>
+    </>
+  );
+}
+
+type ClientStartDef = Extract<Start, { kind: 'client' }>;
+export function ClientStart({ start, onChange }: { start: ClientStartDef; onChange: (start: ClientStartDef, key?: string) => void }) {
+  const d = useDirectory();
+  const channels = useChannels();
+  const settings = useCan('settings');
+  const base = useClientBase();
+  const writes = channels.list.filter((c) => c.sends || start.channels.includes(c.id));
+  return (
+    <>
+      <Radios label={tr('На какое сообщение')} value={start.on} onChange={(on) => onChange({ ...start, on })}
+        options={[{ value: 'first', label: tr('Начало переписки'), hint: tr('Клиент написал впервые или после закрытия диалога') }, { value: 'any', label: tr('Любое сообщение'), hint: tr('Пока у клиента нет открытой заявки этого процесса') }]} />
+      <div className="input-field">
+        <span>{tr('Откуда пишет. Не выбрано: отовсюду')}</span>
+        {writes.length ? <Chips options={writes.map((c) => ({ value: c.id, label: c.name }))} value={start.channels} onChange={(v) => onChange({ ...start, channels: v })} /> : <p className="hint">{tr('Каналы ещё не подключены: заявки начнутся, когда появится первый.')}</p>}
+      </div>
+      <div className="input-field"><span>{tr('Слова в сообщении. Пусто: любые')}</span><Words label={tr('Слова в сообщении')} value={start.words} onChange={(words) => onChange({ ...start, words }, 'words')} /></div>
+      {base ? start.baseId !== base && <button type="button" className="link" onClick={() => onChange({ ...start, baseId: base })}>{tr('Подключить базу «{name}», чтобы брать данные клиента', { name: d.base(base)?.name ?? '…' })}</button>
+        : <p className="hint">{tr('База клиентов не выбрана, поэтому данные клиента в процессе недоступны.')} {settings && <Link href="/inbox/settings">{tr('Выбрать')}</Link>}</p>}
+    </>
+  );
+}

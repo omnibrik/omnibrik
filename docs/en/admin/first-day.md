@@ -1,0 +1,47 @@
+# The first day
+
+In an hour you can get from an empty system to the first process that people work with.
+
+## 1. Sign in
+
+On first launch the server prints the login `admin` and a temporary password. It is also in the file `admin.txt` in the data folder. Sign in and choose your own password.
+
+## 2. Go through the wizard
+
+The wizard opens by itself: **Let’s set up the system for you**. You can skip any step and return to it later: **Settings**, **Transfer and history**, **Continue initial setup**.
+
+1. **Name and logo** appear on the sign-in screen, in the menu and in the browser tab.
+2. **Currency and time zone**. Totals are counted in this currency. Other currencies will work too, but the main one cannot be changed after the first transactions. Reminders and deadlines follow the company clock.
+3. **What you do**. Your answer picks a template: roles, tables and processes. Press **View and install**: first you see what will appear. **Turn on processes right away** is already ticked. Without it they stay drafts.
+4. **First people**. Enter a name, choose a role and a team, and press **Create sign-in**. For the person in charge of a team keep **Leads this team** ticked: the team’s approvals and overdue tasks will go to them, not to you. The temporary password is shown once. **Copy all** takes the address, usernames and passwords, so hand them over straight away.
+
+No template fits? Choose **Something else, I’ll set it up myself**: only what HR and finance cannot work without will remain. At the end the wizard shows where to start: roles, tables, processes, or an AI agent that sets everything up from your description.
+
+## 3. Protect your own sign-in
+
+In your account, on the **Sign-in and security** tab, turn on the second step and save the backup codes. Add a second administrator: if one loses access, the other can help.
+
+## 4. See it as an employee
+
+Create a test employee with a manager role and sign in as them in another browser. They have their own menu, tables and processes. Permissions are changed on the **Roles** page and take effect at once.
+
+## 5. Run the first process
+
+Open **Processes**, choose any from the template and press **Dry run**: it goes through the steps without touching real data. Then run it for real and watch the task arrive.
+
+## 6. Set up backups
+
+Do not put this off. A backup is made every night by itself. You see it on the **Updates and backups** page, described [separately](updates.md). What is left for you is a second place, another disk or server: a broken disk takes away both the system and the backups next to it.
+
+Did you install the CRM [with one command](../server.md)? The second place is named with a command too. Do you work in [Docker](../docker.md)? Take the `backups` folder away on a schedule.
+
+Look at this page on the second day: a backup should already be in the list. It is not there? The same page says what is missing.
+
+## What next
+
+- Import clients from Excel: [Tables and fields](tables.md)
+- Build your own process: [Processes](processes.md)
+- Connect email and Telegram: [Channels](channels.md)
+- Hand the setup over to an AI agent: [AI agents](../agents.md)
+- Decide who may approve what for themselves: [Company rules](rules.md)
+- Choose the first day of the week, the look of dates, the paper and the country of phone numbers: [Name, hours and the habits of your country](general.md)

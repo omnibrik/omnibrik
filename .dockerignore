@@ -1,0 +1,18 @@
+# В образ идёт только то, что нужно для сборки и работы
+*
+!package.json
+!package-lock.json
+!LICENSE
+!NOTICE.md
+!CHANGELOG.md
+!CHANGELOG.ru.md
+!shared
+!server
+!web
+!docs
+!deploy
+**/node_modules
+server/test
+server/scripts
+web/dist
+docs/check.mjs

@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "name": "Taking payments",
+  "about": "Issues an invoice in a payment service, waits for the payment, verifies it and records the income.",
+  "parts": {
+    "kinds": {
+      "payments": {
+        "name": "Payments",
+        "icon": "wallet",
+        "color": "green",
+        "about": "Clients’ invoices and payments"
+      }
+    },
+    "processes": {
+      "take_payment": {
+        "name": "Taking payments",
+        "about": "Invoice, waiting, checking the amount and recording the income",
+        "icon": "wallet",
+        "kind": "kinds.payments",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "button"
+          },
+          "form": [
+            {
+              "id": "tp_client",
+              "name": "Client",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "tp_what",
+              "name": "What for",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "tp_sum",
+              "name": "Amount",
+              "type": "money",
+              "required": true
+            }
+          ],
+          "title": "{{data.tp_client}}: {{data.tp_what}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "tp_bill",
+              "kind": "http",
+              "title": "Issue an invoice",
+              "method": "POST",
+              "url": "https://pay.example.com/invoices",
+              "headers": [
+                {
+                  "name": "Authorization",
+                  "value": "Bearer {{secret}}"
+                }
+              ],
+              "body": "{\"amount\": {{data.tp_sum}}, \"order\": {{req.no}}, \"callback\": {{step.tp_wait.url}}}",
+              "secret": "Payment service key",
+              "save": [
+                {
+                  "path": "id",
+                  "field": {
+                    "id": "tp_id",
+                    "name": "Invoice number",
+                    "type": "text"
+                  }
+                },
+                {
+                  "path": "link",
+                  "field": {
+                    "id": "tp_link",
+                    "name": "Payment link",
+                    "type": "url"
+                  }
+                }
+              ],
+              "onError": "stop"
+            },
+            {
+              "id": "tp_send",
+              "kind": "notify",
+              "who": {
+                "kind": "starter"
+              },
+              "text": "Send the client the payment link: {{data.tp_link}}"
+            },
+            {
+              "id": "tp_wait",
+              "kind": "answer",
+              "accept": [
+                {
+                  "path": "status",
+                  "op": "eq",
+                  "value": "paid"
+                }
+              ],
+              "save": [],
+              "sign": null,
+              "due": {
+                "n": 3,
+                "unit": "day"
+              },
+              "branches": [
+                {
+                  "id": "tp_came",
+                  "label": "Response received",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "tp_check",
+                      "kind": "http",
+                      "title": "Verify the payment",
+                      "method": "GET",
+                      "url": "https://pay.example.com/invoices/{{data.tp_id}}",
+                      "headers": [
+                        {
+                          "name": "Authorization",
+                          "value": "Bearer {{secret}}"
+                        }
+                      ],
+                      "body": "",
+                      "secret": "Payment service key",
+                      "save": [
+                        {
+                          "path": "status",
+                          "field": {
+                            "id": "tp_state",
+                            "name": "Invoice state",
+                            "type": "text"
+                          }
+                        },
+                        {
+                          "path": "amount",
+                          "field": {
+                            "id": "tp_paid",
+                            "name": "Paid",
+                            "type": "money"
+                          }
+                        }
+                      ],
+                      "onError": "stop"
+                    },
+                    {
+                      "id": "tp_sure",
+                      "kind": "condition",
+                      "question": "Paid in full?",
+                      "branches": [
+                        {
+                          "id": "tp_yes",
+                          "label": "Yes",
+                          "rule": {
+                            "match": "all",
+                            "items": [
+                              {
+                                "id": "1",
+                                "field": "data.tp_state",
+                                "op": "eq",
+                                "value": "paid"
+                              },
+                              {
+                                "id": "2",
+                                "field": "data.tp_paid",
+                                "op": "gte",
+                                "value": {
+                                  "ref": "data.tp_sum"
+                                }
+                              }
+                            ]
+                          },
+                          "steps": [
+                            {
+                              "id": "tp_money",
+                              "kind": "money",
+                              "op": "income",
+                              "categoryId": "categories.prochie_dohody",
+                              "accountId": "accounts.osnovnoy",
+                              "amount": {
+                                "ref": "data.tp_paid"
+                              },
+                              "who": null,
+                              "comment": "{{data.tp_client}}: {{data.tp_what}}"
+                            },
+                            {
+                              "id": "tp_good",
+                              "kind": "notify",
+                              "who": {
+                                "kind": "starter"
+                              },
+                              "text": "Payment received: {{data.tp_client}}, {{data.tp_paid}}"
+                            },
+                            {
+                              "id": "tp_done",
+                              "kind": "end",
+                              "label": "Paid",
+                              "outcome": "ok"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "tp_no",
+                          "label": "No",
+                          "rule": null,
+                          "steps": [
+                            {
+                              "id": "tp_odd",
+                              "kind": "notify",
+                              "who": {
+                                "kind": "starter"
+                              },
+                              "text": "The payment does not match: {{data.tp_client}}, invoice {{data.tp_id}}"
+                            },
+                            {
+                              "id": "tp_bad",
+                              "kind": "end",
+                              "label": "The payment does not match",
+                              "outcome": "fail"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "tp_late",
+                  "label": "No response",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "tp_tell",
+                      "kind": "notify",
+                      "who": {
+                        "kind": "starter"
+                      },
+                      "text": "{{data.tp_client}} has not paid the invoice in three days"
+                    },
+                    {
+                      "id": "tp_end",
+                      "kind": "end",
+                      "label": "Not paid",
+                      "outcome": "fail"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

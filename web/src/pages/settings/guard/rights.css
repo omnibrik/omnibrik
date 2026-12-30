@@ -1,0 +1,12 @@
+/* Права на скрытое и пределы: открываются из прав роли и из доступа к базе. */
+.guard-limits { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; }
+.guard-limits > legend { padding: 0 0 6px; font-size: 13.5px; font-weight: 500; }
+.guard-limits-head, .guard-limits-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px 130px; align-items: center; gap: 10px; }
+.guard-limits-head { color: var(--ink-2); font-size: 13px; }
+.guard-limits-row small { display: block; }
+@media (max-width: 700px) {
+  .guard-limits-head { display: none; }
+  .guard-limits-row { grid-template-columns: 1fr 1fr; }
+  .guard-limits-row > span { grid-column: 1 / -1; }
+}
+.guard-mark { display: grid; gap: 4px; margin-top: 14px; }

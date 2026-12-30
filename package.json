@@ -1,0 +1,33 @@
+{
+  "name": "crm",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "engines": {
+    "node": ">=26"
+  },
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "db": "node server/scripts/db.mjs",
+    "server": "npm run dev -w server",
+    "web": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "start": "node deploy/box.ts",
+    "check": "node server/scripts/lang/collect.mjs && tsc --noEmit -p server && tsc --noEmit -p web",
+    "test": "npm test -w server",
+    "monkey": "node server/scripts/monkey.ts",
+    "guide": "node server/scripts/guide/make.ts",
+    "guide:docs": "node server/scripts/guide/docs.ts",
+    "module": "node server/src/modules/plugins/cli.ts",
+    "release": "node server/scripts/release/make.ts"
+  },
+  "overrides": {
+    "unzipper": "^0.12.5",
+    "uuid": "^11.1.1"
+  }
+}

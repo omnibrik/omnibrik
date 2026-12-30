@@ -1,0 +1,171 @@
+{
+  "version": 1,
+  "name": "Рассылка",
+  "about": "Письмо получают только те, кто согласился. Перед отправкой видно, сколько их, после отправки приходит итог.",
+  "parts": {
+    "kinds": {
+      "mailings": {
+        "name": "Рассылки",
+        "icon": "mail",
+        "color": "violet",
+        "about": "Письма получателям"
+      }
+    },
+    "bases": {
+      "readers": {
+        "name": "Получатели",
+        "icon": "users",
+        "about": "Кому можно писать",
+        "title": "name",
+        "fields": {
+          "name": {
+            "name": "Имя",
+            "type": "text",
+            "required": true
+          },
+          "email": {
+            "name": "Почта",
+            "type": "email",
+            "unique": true
+          },
+          "agree": {
+            "name": "Согласие на рассылку",
+            "type": "bool"
+          }
+        }
+      }
+    },
+    "processes": {
+      "mailing": {
+        "name": "Рассылка",
+        "about": "Считает получателей, ждёт разрешения и отправляет каждому своё письмо",
+        "icon": "mail",
+        "kind": "kinds.mailings",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "button"
+          },
+          "form": [
+            {
+              "id": "ml_subject",
+              "name": "Тема",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "ml_text",
+              "name": "Текст письма",
+              "type": "long",
+              "required": true
+            }
+          ],
+          "title": "Рассылка: {{data.ml_subject}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "ml_count",
+              "kind": "total",
+              "baseId": "bases.readers",
+              "filter": {
+                "match": "all",
+                "items": [
+                  {
+                    "id": "1",
+                    "field": "agree",
+                    "op": "eq",
+                    "value": true
+                  },
+                  {
+                    "id": "2",
+                    "field": "email",
+                    "op": "filled"
+                  }
+                ]
+              },
+              "op": "count",
+              "of": null,
+              "field": {
+                "id": "ml_people",
+                "name": "Получателей",
+                "type": "number"
+              }
+            },
+            {
+              "id": "ml_ok",
+              "kind": "approval",
+              "who": {
+                "kind": "role",
+                "roleId": "roles.admin",
+                "team": "any"
+              },
+              "action": "разрешает отправить «{{data.ml_subject}}», получателей: {{data.ml_people}}",
+              "form": [],
+              "mode": "one",
+              "due": {
+                "n": 1,
+                "unit": "workday"
+              },
+              "reject": null,
+              "watchers": []
+            },
+            {
+              "id": "ml_all",
+              "kind": "each",
+              "title": "Отправить каждому получателю",
+              "baseId": "bases.readers",
+              "filter": {
+                "match": "all",
+                "items": [
+                  {
+                    "id": "1",
+                    "field": "agree",
+                    "op": "eq",
+                    "value": true
+                  },
+                  {
+                    "id": "2",
+                    "field": "email",
+                    "op": "filled"
+                  }
+                ]
+              },
+              "order": "old",
+              "limit": 1000,
+              "sum": null,
+              "branches": [
+                {
+                  "id": "ml_one",
+                  "label": "С каждой строкой",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "ml_send",
+                      "kind": "mail",
+                      "mailboxId": null,
+                      "to": {
+                        "ref": "step.ml_all.email"
+                      },
+                      "subject": "{{data.ml_subject}}",
+                      "text": "{{step.ml_all.name}}, здравствуйте!\n\n{{data.ml_text}}",
+                      "files": [],
+                      "bulk": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "ml_tell",
+              "kind": "notify",
+              "who": {
+                "kind": "starter"
+              },
+              "text": "Рассылка «{{data.ml_subject}}» закончена. Отправлено: {{step.ml_all.@done}}, не вышло: {{step.ml_all.@failed}}"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

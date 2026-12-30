@@ -1,0 +1,243 @@
+# Все проверки проекта. Действия закреплены по отпечатку: чужая правка метки не подменит код.
+name: Проверка
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Раз в неделю: в старых библиотеках находят новые уязвимости.
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_call:
+  # Кнопка «Run workflow». В закрытом хранилище минуты считаны, поэтому долгое можно запустить по частям.
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Что проверить
+        type: choice
+        options: [всё, тесты, docker, кнопка, установка]
+        default: всё
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}-${{ inputs.only }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  types:
+    name: Типы, тексты и справка
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: node docs/check.mjs
+
+  tests:
+    name: Тесты ${{ matrix.part }} из 6
+    # В закрытом хранилище минуты считаны: долгие проверки идут на метку выпуска и по кнопке «Run workflow».
+    if: github.event_name != 'schedule' && (!github.event.repository.private || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && contains(fromJSON('["", "всё", "тесты"]'), inputs.only || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: crm
+          # База живёт только до конца проверки и снаружи не видна.
+          POSTGRES_PASSWORD: only-for-tests
+          POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C --locale-provider=icu --icu-locale=ru-RU
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U crm"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # Стенд сам создаёт базу на каждый файл тестов, поэтому ему нужен сервер, а не одна готовая база.
+      - run: mkdir -p data && echo '{"port":55432,"user":"crm","password":"only-for-tests"}' > data/db.json
+      # Нагрузочные тесты (*load*) мерят скорость: на чужой машине их числа ничего не значат. Зависший файл обрывается через десять минут и называется.
+      - name: Тесты
+        working-directory: server
+        run: >-
+          node --test --test-concurrency=2 --test-timeout=600000 --test-shard=${{ matrix.part }}/6 --test-reporter=spec
+          $(ls test/*.test.ts | grep -v load)
+
+  build:
+    name: Запуск и обновление в Docker
+    if: github.event_name != 'schedule' && (!github.event.repository.private || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && contains(fromJSON('["", "всё", "docker"]'), inputs.only || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # Новую версию для проверки обновления подпишем сами: настоящий ключ выпусков есть только у владельца.
+      - run: node .github/scripts/box.mjs key
+      - name: Поднять систему так, как это сделает новый человек
+        run: docker compose up --detach --build --wait --wait-timeout 300
+      - name: Система отвечает, интерфейс на месте, пароль первого входа виден
+        run: |
+          curl --fail --silent --show-error http://localhost:4000/api/health
+          curl --fail --silent --show-error http://localhost:4000/ | grep -q '<div id="root"'
+          docker compose logs crm | grep -q 'admin'
+          docker compose exec -T crm test -s /data/admin.txt
+      - name: После перезапуска данные остаются
+        run: |
+          docker compose restart crm
+          docker compose up --detach --wait --wait-timeout 120
+          test "$(docker compose exec -T db psql -U crm -d crm -Atc 'select count(*) from users')" -ge 1
+      - name: Кнопка «Обновить», возврат прежней версии, новый образ, доступ администратора
+        run: node .github/scripts/box.mjs walk
+      # Только узнать: в Compose 2.38 она собирает новый образ, а контейнер оставляет прежний, поэтому справка называет две команды. Исправят, и хватит одной.
+      - name: Меняет ли контейнер «docker compose up --build»
+        if: always()
+        continue-on-error: true
+        run: |
+          docker compose version
+          mkdir "$RUNNER_TEMP/up" && cd "$RUNNER_TEMP/up"
+          printf 'services:\n  a:\n    build: .\n    image: up:local\n    command: sleep 600\n' > compose.yml
+          printf 'FROM busybox\nCOPY x /x\n' > Dockerfile
+          echo 1 > x && docker compose up --detach --build && docker compose up --detach
+          echo 2 > x && docker compose up --detach --build
+          echo "в образе 2, в контейнере $(docker compose exec -T a cat /x)"
+      - if: failure()
+        run: docker compose logs --tail 300
+
+  button:
+    name: Кнопка на давнем сервере
+    # Обещание проекта: новая версия ставится кнопкой на сайте, на самом сервере ничего не меняют. Здесь стоит вышедшая версия, а этот код приходит к ней только так.
+    if: github.event_name != 'schedule' && (!github.event.repository.private || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && contains(fromJSON('["", "всё", "кнопка"]'), inputs.only || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Вышедшие версии берутся по их меткам.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: node .github/scripts/box.mjs key
+      - run: node .github/scripts/box.mjs old
+      - if: failure()
+        run: for c in $(docker ps -aq); do docker logs --tail 200 "$c"; done
+
+  install:
+    name: Установка на чистый сервер (${{ matrix.first }})
+    if: github.event_name != 'schedule' && (!github.event.repository.private || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && contains(fromJSON('["", "всё", "установка"]'), inputs.only || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Что стоит на сервере до обновления: этот же код или первая версия с кнопкой «Обновить», её службы старее всех.
+        first: [этот код, v1.2.1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # Две версии с одним ключом: вторая обновляет первую.
+      - name: Пробный выпуск с одноразовым ключом и следующий за ним
+        env:
+          CRM_TRIAL_KEY: ${{ runner.temp }}/trial.pem
+          FIRST: ${{ matrix.first }}
+        run: |
+          # В чужой копии проекта меток может не быть.
+          git rev-parse --quiet --verify "refs/tags/$FIRST" > /dev/null || FIRST='этот код'
+          if [ "$FIRST" = 'этот код' ]; then
+            npm run release -- "$(grep -m1 -oE '^## \[?[0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md | grep -oE '[0-9.]+$')" --trial
+            npm run release -- "$(node .github/scripts/server.mjs next)" --trial
+          else
+            git worktree add --detach "$RUNNER_TEMP/first" "$FIRST"
+            (cd "$RUNNER_TEMP/first" && npm ci && npm run release -- "${FIRST#v}" --trial --out "$GITHUB_WORKSPACE/releases")
+            npm run release -- "$(node .github/scripts/server.mjs next big)" --trial
+          fi
+      # На машинах GitHub уже стоит своя база, на сервере хозяина её нет.
+      - run: sudo apt-get purge -yq 'postgresql*'
+      - name: Кто уже слушает порты
+        run: sudo ss -ltnup
+      - run: sudo bash .github/scripts/install.sh $(ls releases/crm-*.trial.tar | sort -V)
+
+  secrets:
+    name: Ключи и пароли
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Поставить gitleaks
+        env:
+          VERSION: 8.30.1
+          SUM: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SUM}  ${RUNNER_TEMP}/gitleaks.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/gitleaks.tar.gz" --directory "$RUNNER_TEMP" gitleaks
+      # verbose называет файл и строку, redact закрывает само найденное.
+      - run: '"$RUNNER_TEMP/gitleaks" git . --config .github/gitleaks.toml --verbose --redact --no-banner --no-color'
+
+  libraries:
+    name: Уязвимости и лицензии библиотек
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: node .github/scripts/licenses.mjs list
+      - run: npm audit --audit-level=moderate
+
+  signoff:
+    name: Подпись автора
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sh .github/scripts/signoff.sh "$BASE" "$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}

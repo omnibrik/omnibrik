@@ -1,0 +1,43 @@
+name: Ошибка / Bug
+description: Что-то работает не так / Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Сотрите имена клиентов, телефоны, пароли и ключи. Уязвимость сообщайте закрыто: вкладка Security.
+        Remove client names, phones, passwords and keys. Report vulnerabilities privately: the Security tab.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Что вы сделали / What you did
+      description: По шагам, чтобы это можно было повторить / Step by step, so that it can be repeated
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Что вышло и чего вы ждали / What happened and what you expected
+      description: Текст ошибки приведите целиком / Quote the error message in full
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия и способ установки / Version and how it is installed
+      placeholder: 1.0.0, Docker
+    validations:
+      required: true
+  - type: input
+    id: place
+    attributes:
+      label: Браузер и устройство / Browser and device
+      placeholder: Chrome 143, Windows
+  - type: textarea
+    id: more
+    attributes:
+      label: Снимок экрана или вывод сервера / A screenshot or server output

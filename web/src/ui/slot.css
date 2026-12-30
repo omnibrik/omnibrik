@@ -1,0 +1,17 @@
+.slot { display: grid; gap: 10px; min-width: 0; }
+.slot-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.slot-picked b { font-weight: 600; }
+.slot-days { display: flex; gap: 6px; padding-bottom: 4px; overflow-x: auto; scrollbar-width: thin; }
+.slot-days .chip { flex: none; }
+.slot-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+.slot-times .chip { justify-content: center; font-variant-numeric: tabular-nums; }
+.slot-more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.slot-more:empty { display: none; }
+@media (max-width: 700px) {
+  .slot .chip, .slot .btn, .slot .link { min-height: 44px; }
+}
+.slot-editor { display: grid; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--sunken); }
+.slot-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
+.slot-hours { display: grid; gap: 12px; }
+.slot-hour { display: grid; gap: 6px; }
+.slot-hour .row .input { width: 110px; }

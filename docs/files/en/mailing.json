@@ -1,0 +1,171 @@
+{
+  "version": 1,
+  "name": "Email campaign",
+  "about": "Only those who agreed get the letter. You see how many there are before sending and get a summary after.",
+  "parts": {
+    "kinds": {
+      "mailings": {
+        "name": "Campaigns",
+        "icon": "mail",
+        "color": "violet",
+        "about": "Letters to recipients"
+      }
+    },
+    "bases": {
+      "readers": {
+        "name": "Recipients",
+        "icon": "users",
+        "about": "People we may write to",
+        "title": "name",
+        "fields": {
+          "name": {
+            "name": "Name",
+            "type": "text",
+            "required": true
+          },
+          "email": {
+            "name": "Email",
+            "type": "email",
+            "unique": true
+          },
+          "agree": {
+            "name": "Agreed to receive letters",
+            "type": "bool"
+          }
+        }
+      }
+    },
+    "processes": {
+      "mailing": {
+        "name": "Email campaign",
+        "about": "Counts recipients, waits for approval and sends each of them their own letter",
+        "icon": "mail",
+        "kind": "kinds.mailings",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "button"
+          },
+          "form": [
+            {
+              "id": "ml_subject",
+              "name": "Subject",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "ml_text",
+              "name": "Letter",
+              "type": "long",
+              "required": true
+            }
+          ],
+          "title": "Campaign: {{data.ml_subject}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "ml_count",
+              "kind": "total",
+              "baseId": "bases.readers",
+              "filter": {
+                "match": "all",
+                "items": [
+                  {
+                    "id": "1",
+                    "field": "agree",
+                    "op": "eq",
+                    "value": true
+                  },
+                  {
+                    "id": "2",
+                    "field": "email",
+                    "op": "filled"
+                  }
+                ]
+              },
+              "op": "count",
+              "of": null,
+              "field": {
+                "id": "ml_people",
+                "name": "Recipients count",
+                "type": "number"
+              }
+            },
+            {
+              "id": "ml_ok",
+              "kind": "approval",
+              "who": {
+                "kind": "role",
+                "roleId": "roles.admin",
+                "team": "any"
+              },
+              "action": "allows sending “{{data.ml_subject}}”, recipients: {{data.ml_people}}",
+              "form": [],
+              "mode": "one",
+              "due": {
+                "n": 1,
+                "unit": "workday"
+              },
+              "reject": null,
+              "watchers": []
+            },
+            {
+              "id": "ml_all",
+              "kind": "each",
+              "title": "Send to every recipient",
+              "baseId": "bases.readers",
+              "filter": {
+                "match": "all",
+                "items": [
+                  {
+                    "id": "1",
+                    "field": "agree",
+                    "op": "eq",
+                    "value": true
+                  },
+                  {
+                    "id": "2",
+                    "field": "email",
+                    "op": "filled"
+                  }
+                ]
+              },
+              "order": "old",
+              "limit": 1000,
+              "sum": null,
+              "branches": [
+                {
+                  "id": "ml_one",
+                  "label": "With each record",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "ml_send",
+                      "kind": "mail",
+                      "mailboxId": null,
+                      "to": {
+                        "ref": "step.ml_all.email"
+                      },
+                      "subject": "{{data.ml_subject}}",
+                      "text": "Hello {{step.ml_all.name}},\n\n{{data.ml_text}}",
+                      "files": [],
+                      "bulk": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "ml_tell",
+              "kind": "notify",
+              "who": {
+                "kind": "starter"
+              },
+              "text": "The campaign “{{data.ml_subject}}” is finished. Sent: {{step.ml_all.@done}}, failed: {{step.ml_all.@failed}}"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

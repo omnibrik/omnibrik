@@ -1,0 +1,69 @@
+// Каркас настроек: слева страницы по группам, справа открытая. На телефоне сначала список, потом страница.
+import { ArrowLeft, ChevronRight, Search } from 'lucide-react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Link, useLocation } from 'wouter';
+import { inEvery, tr } from '@crm/shared/i18n';
+import { searchWords } from '../../app/lang';
+import { useMe } from '../../app/session';
+import { Loading } from '../../ui/kit';
+import { GROUPS, settingsTabs } from './tabs';
+import './frame.css';
+
+const PHONE = '(max-width: 860px)';
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+  useEffect(() => {
+    const m = matchMedia(PHONE);
+    const on = () => setPhone(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return phone;
+}
+const plain = (s: string) => s.toLowerCase().replaceAll('ё', 'е');
+
+export default function Frame({ children }: { children: ReactNode }) {
+  const [path, go] = useLocation();
+  const phone = usePhone();
+  const [text, setText] = useState('');
+  useEffect(searchWords, []);
+  const tabs = settingsTabs(useMe().access).filter((t) => t.show);
+  const words = plain(text).split(/\s+/).filter(Boolean);
+  const groups = (Object.keys(GROUPS) as (keyof typeof GROUPS)[])
+    .map((id) => ({ id, name: tr(GROUPS[id]), list: tabs.filter((t) => t.group === id && words.every((w) => plain(inEvery(() => `${tr(t.name)} ${tr(GROUPS[id])} ${tr(t.words ?? '')}`).join(' ')).includes(w))) }))
+    .filter((g) => g.list.length);
+  const best = tabs.filter((t) => path === t.path || path.startsWith(`${t.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
+  // На телефоне по адресу /settings открывается список, поэтому у самой «Системы» там второй адрес.
+  const link = (p: string) => (phone && p === '/settings' ? '/settings/general' : p);
+  // Конструктору раздела нужна вся ширина. Одна страница списком не считается.
+  const bare = /^\/settings\/sections\/./.test(path) || tabs.length < 2;
+  const list = !bare && (!phone || path === '/settings');
+  const Title = phone ? 'h1' : 'p';
+  return (
+    <div className={bare ? undefined : 'st'}>
+      {list && (
+        <nav className="st-nav" aria-label={tr('Настройки')}>
+          <Title className="st-title">{tr('Настройки')}</Title>
+          <label className="st-search">
+            <Search size={15} aria-hidden="true" />
+            <input type="search" className="input" value={text} placeholder={tr('Найти настройку')} aria-label={tr('Найти настройку')} onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && words.length && groups[0]) go(link(groups[0].list[0].path)); else if (e.key === 'Escape') setText(''); }} />
+          </label>
+          {groups.map((g) => (
+            <section key={g.id} aria-label={g.name}>
+              <h2>{g.name}</h2>
+              {g.list.map((t) => <Link key={t.path} href={link(t.path)} aria-current={!phone && t === best ? 'page' : undefined}><span>{tr(t.name)}</span><ChevronRight size={16} aria-hidden="true" /></Link>)}
+            </section>
+          ))}
+          {!groups.length && <p className="hint">{tr('Ничего не нашлось. Попробуйте другое слово.')}</p>}
+        </nav>
+      )}
+      {!(phone && list) && (
+        <div className="st-page">
+          {phone && !bare && <Link href="/settings" className="st-back"><ArrowLeft size={17} aria-hidden="true" /> {tr('Все настройки')}</Link>}
+          <Suspense fallback={<Loading />}>{children}</Suspense>
+        </div>
+      )}
+    </div>
+  );
+}

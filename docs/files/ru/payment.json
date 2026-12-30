@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "name": "Приём оплаты",
+  "about": "Выставляет счёт в платёжном сервисе, ждёт оплату, перепроверяет её и записывает доход.",
+  "parts": {
+    "kinds": {
+      "payments": {
+        "name": "Оплаты",
+        "icon": "wallet",
+        "color": "green",
+        "about": "Счета и оплаты клиентов"
+      }
+    },
+    "processes": {
+      "take_payment": {
+        "name": "Приём оплаты",
+        "about": "Счёт, ожидание, проверка суммы и запись дохода",
+        "icon": "wallet",
+        "kind": "kinds.payments",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "button"
+          },
+          "form": [
+            {
+              "id": "tp_client",
+              "name": "Клиент",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "tp_what",
+              "name": "За что",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "tp_sum",
+              "name": "Сумма",
+              "type": "money",
+              "required": true
+            }
+          ],
+          "title": "{{data.tp_client}}: {{data.tp_what}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "tp_bill",
+              "kind": "http",
+              "title": "Выставить счёт",
+              "method": "POST",
+              "url": "https://pay.example.com/invoices",
+              "headers": [
+                {
+                  "name": "Authorization",
+                  "value": "Bearer {{secret}}"
+                }
+              ],
+              "body": "{\"amount\": {{data.tp_sum}}, \"order\": {{req.no}}, \"callback\": {{step.tp_wait.url}}}",
+              "secret": "Ключ платёжного сервиса",
+              "save": [
+                {
+                  "path": "id",
+                  "field": {
+                    "id": "tp_id",
+                    "name": "Номер счёта",
+                    "type": "text"
+                  }
+                },
+                {
+                  "path": "link",
+                  "field": {
+                    "id": "tp_link",
+                    "name": "Ссылка на оплату",
+                    "type": "url"
+                  }
+                }
+              ],
+              "onError": "stop"
+            },
+            {
+              "id": "tp_send",
+              "kind": "notify",
+              "who": {
+                "kind": "starter"
+              },
+              "text": "Отправьте клиенту ссылку на оплату: {{data.tp_link}}"
+            },
+            {
+              "id": "tp_wait",
+              "kind": "answer",
+              "accept": [
+                {
+                  "path": "status",
+                  "op": "eq",
+                  "value": "paid"
+                }
+              ],
+              "save": [],
+              "sign": null,
+              "due": {
+                "n": 3,
+                "unit": "day"
+              },
+              "branches": [
+                {
+                  "id": "tp_came",
+                  "label": "Ответ пришёл",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "tp_check",
+                      "kind": "http",
+                      "title": "Перепроверить оплату",
+                      "method": "GET",
+                      "url": "https://pay.example.com/invoices/{{data.tp_id}}",
+                      "headers": [
+                        {
+                          "name": "Authorization",
+                          "value": "Bearer {{secret}}"
+                        }
+                      ],
+                      "body": "",
+                      "secret": "Ключ платёжного сервиса",
+                      "save": [
+                        {
+                          "path": "status",
+                          "field": {
+                            "id": "tp_state",
+                            "name": "Состояние счёта",
+                            "type": "text"
+                          }
+                        },
+                        {
+                          "path": "amount",
+                          "field": {
+                            "id": "tp_paid",
+                            "name": "Оплачено",
+                            "type": "money"
+                          }
+                        }
+                      ],
+                      "onError": "stop"
+                    },
+                    {
+                      "id": "tp_sure",
+                      "kind": "condition",
+                      "question": "Оплачено полностью?",
+                      "branches": [
+                        {
+                          "id": "tp_yes",
+                          "label": "Да",
+                          "rule": {
+                            "match": "all",
+                            "items": [
+                              {
+                                "id": "1",
+                                "field": "data.tp_state",
+                                "op": "eq",
+                                "value": "paid"
+                              },
+                              {
+                                "id": "2",
+                                "field": "data.tp_paid",
+                                "op": "gte",
+                                "value": {
+                                  "ref": "data.tp_sum"
+                                }
+                              }
+                            ]
+                          },
+                          "steps": [
+                            {
+                              "id": "tp_money",
+                              "kind": "money",
+                              "op": "income",
+                              "categoryId": "categories.prochie_dohody",
+                              "accountId": "accounts.osnovnoy",
+                              "amount": {
+                                "ref": "data.tp_paid"
+                              },
+                              "who": null,
+                              "comment": "{{data.tp_client}}: {{data.tp_what}}"
+                            },
+                            {
+                              "id": "tp_good",
+                              "kind": "notify",
+                              "who": {
+                                "kind": "starter"
+                              },
+                              "text": "Оплата пришла: {{data.tp_client}}, {{data.tp_paid}}"
+                            },
+                            {
+                              "id": "tp_done",
+                              "kind": "end",
+                              "label": "Оплачено",
+                              "outcome": "ok"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "tp_no",
+                          "label": "Нет",
+                          "rule": null,
+                          "steps": [
+                            {
+                              "id": "tp_odd",
+                              "kind": "notify",
+                              "who": {
+                                "kind": "starter"
+                              },
+                              "text": "Оплата не сошлась: {{data.tp_client}}, счёт {{data.tp_id}}"
+                            },
+                            {
+                              "id": "tp_bad",
+                              "kind": "end",
+                              "label": "Оплата не сошлась",
+                              "outcome": "fail"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "tp_late",
+                  "label": "Не ответили",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "tp_tell",
+                      "kind": "notify",
+                      "who": {
+                        "kind": "starter"
+                      },
+                      "text": "{{data.tp_client}} не оплатил счёт за три дня"
+                    },
+                    {
+                      "id": "tp_end",
+                      "kind": "end",
+                      "label": "Не оплачено",
+                      "outcome": "fail"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

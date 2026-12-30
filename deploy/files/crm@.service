@@ -1,0 +1,56 @@
+# CRM, копия %i. Программа принадлежит root и сама себя изменить не может: писать ей можно только в свою папку данных.
+[Unit]
+Description=CRM %i
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=crm_%i
+Group=crm_%i
+EnvironmentFile=/etc/crm/%i.env
+WorkingDirectory=/opt/crm/sites/%i
+# Прошлое обновление могло прерваться вместе с сервером: сначала данные возвращаются на место. Плюс: эта строка идёт от root.
+ExecStartPre=+/usr/local/bin/crm ready %i
+ExecStart=/opt/crm/sites/%i/node/bin/node server/src/main.ts
+Restart=always
+RestartSec=2
+# Начатые запросы доходят до конца: присмотр сам передаёт просьбу своим процессам.
+KillMode=mixed
+TimeoutStopSec=40
+TimeoutStartSec=infinity
+UMask=0077
+TasksMax=512
+LimitNOFILE=65536
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/crm/%i/data
+ProtectHome=yes
+# Своя /tmp: через неё сервер говорит с пробной копией, а она его дочерний процесс и видит ту же папку.
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+# Unix: база и пробная копия. Netlink: Node узнаёт адреса этого сервера, чтобы не пускать запросы внутрь.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# MemoryDenyWriteExecute здесь нельзя: движок JavaScript собирает машинный код на ходу.
+
+[Install]
+WantedBy=multi-user.target

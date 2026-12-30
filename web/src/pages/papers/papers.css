@@ -1,0 +1,141 @@
+/* Документы по шаблону. Все имена с приставкой paper-, чтобы не пересекаться с другими разделами. */
+.paper-page h1 { overflow-wrap: anywhere; }
+.paper-list { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.paper-list li { display: flex; align-items: center; gap: 12px; padding-right: 12px; }
+.paper-list li + li { border-top: 1px solid var(--line); }
+.paper-list li:hover { background: var(--sunken); }
+.paper-row { display: flex; flex: 1; align-items: center; gap: 13px; min-width: 0; padding: 12px 0 12px 16px; color: inherit; text-decoration: none; }
+.paper-row > span:last-child, .paper-starts button > span:last-child { display: grid; gap: 1px; min-width: 0; }
+.paper-row b, .paper-starts b { font-weight: 500; overflow-wrap: anywhere; }
+.paper-row small, .paper-starts small { color: var(--ink-2); overflow-wrap: anywhere; }
+.paper-row .paper-broken { color: var(--warn); font-weight: 500; }
+.paper-count { display: grid; flex: none; justify-items: end; color: var(--ink-2); font-size: 13.5px; }
+.paper-count small { color: var(--ink-3); }
+.paper-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink-2); }
+.paper-foot { margin-top: 18px; }
+.paper-starts { display: grid; gap: 8px; }
+.paper-starts button { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: none; text-align: left; }
+.paper-starts button:hover { border-color: var(--line-2); background: var(--sunken); }
+
+.paper-board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); align-items: start; gap: 16px; }
+.paper-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.paper-column > .segmented { justify-self: start; }
+.paper-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.paper-panel > .btn, .paper-panel > .add { justify-self: start; }
+.paper-panel h2 { font-size: 15px; font-weight: 600; }
+.paper-panel h2 + .hint { margin-top: -9px; }
+.paper-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.paper-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.paper-line > .select { width: auto; min-width: 150px; }
+.paper-mm { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13.5px; }
+.paper-align { display: inline-flex; gap: 2px; }
+.paper-align .icon-btn[aria-pressed='true'] { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
+.paper-pick { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface); color: var(--ink-2); }
+.paper-icons { width: 320px; max-height: 320px; padding: 10px; overflow: auto; }
+.paper-add { width: 330px; max-height: min(480px, var(--radix-dropdown-menu-content-available-height)); overflow: auto; }
+
+.paper-cards { display: grid; border: 1px solid var(--line-2); border-radius: 11px; }
+.paper-card + .paper-card { border-top: 1px solid var(--line); }
+.paper-card-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 7px 12px; border: 0; border-radius: 11px; background: none; text-align: left; }
+.paper-card-head:hover { background: var(--sunken); }
+.paper-card-head > span { display: grid; flex: 1; min-width: 0; }
+.paper-card-head b, .paper-card-head small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paper-card-head b { font-weight: 500; }
+.paper-card-head small { color: var(--ink-2); }
+.paper-card[data-bad] > .paper-card-head small { color: var(--warn); font-weight: 500; white-space: normal; }
+.paper-card-head svg { flex: none; color: var(--ink-3); transition: transform 0.15s; }
+.paper-card[data-open] > .paper-card-head svg { transform: rotate(180deg); }
+.paper-card-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 6px 12px 10px; }
+.paper-card-acts { justify-content: flex-end; gap: 0; }
+.paper-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; }
+.paper-side legend { padding: 0 4px; font-size: 13.5px; font-weight: 500; }
+.paper-field { display: flex; align-items: center; gap: 2px; }
+.paper-field > span { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; }
+.paper-field b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
+.paper-picture { max-width: 120px; max-height: 60px; border-radius: 6px; background: var(--sunken); object-fit: contain; }
+
+.paper-text { display: grid; gap: 4px; min-width: 0; }
+.paper-text .row { flex-wrap: wrap; gap: 2px; }
+.paper-text .add { white-space: nowrap; }
+.paper-text textarea { min-height: 36px; }
+.paper-menu { width: 330px; }
+.paper-menu h4 { padding: 8px 9px 3px; color: var(--ink-3); font-size: 12.5px; font-weight: 500; }
+.paper-menu .menu-item span { overflow-wrap: anywhere; }
+
+.paper-look { position: sticky; top: 16px; }
+.paper-look header { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.paper-look header h2 { flex: 1; }
+.paper-pages { display: inline-flex; align-items: center; color: var(--ink-2); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.paper-sheet { position: relative; justify-self: center; width: 100%; min-height: 220px; max-height: calc(100dvh - 190px); overflow: hidden; border: 1px solid var(--line-2); border-radius: 8px; background: #fff; }
+.paper-sheet iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.paper-sheet iframe[data-wait] { opacity: 0; }
+.paper-sheet .loading { height: 100%; color: #666; }
+.paper-open { display: none; }
+
+.paper-warn { color: var(--warn); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.paper-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 16px; padding: 10px 14px; border-radius: 11px; background: var(--warn-soft); color: var(--warn); font-weight: 500; }
+.paper-alert .btn { color: var(--ink); }
+.paper-problems { display: grid; gap: 6px; color: var(--warn); font-size: 13.5px; }
+.paper-problems li { display: flex; gap: 8px; overflow-wrap: anywhere; }
+.paper-problems li[data-soft] { color: var(--ink-2); }
+.paper-problems svg { flex: none; margin-top: 2px; }
+.paper-good { display: flex; align-items: center; gap: 7px; color: var(--ok); font-size: 13.5px; font-weight: 500; }
+.paper-file { display: inline-flex; align-items: center; gap: 7px; min-width: 0; margin-right: 4px; font-weight: 500; overflow-wrap: anywhere; }
+.paper-file svg { flex: none; color: var(--ink-3); }
+.paper-names summary { padding: 4px 0; color: var(--accent); font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.paper-names > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-top: 6px; }
+.paper-tags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 260px; overflow: auto; }
+.paper-tag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 9px; border: 1px solid var(--line-2); border-radius: 8px; background: none; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
+.paper-tag:hover { background: var(--sunken); }
+.paper-tag svg { flex: none; color: var(--ink-3); }
+
+
+/* Документы в карточке строки и в заявке */
+.paper-docs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.paper-doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 12px 0; }
+.paper-doc + .paper-doc { border-top: 1px solid var(--line); }
+.paper-doc:first-child { padding-top: 0; }
+.paper-doc header { display: flex; align-items: flex-start; gap: 8px; }
+.paper-doc header > span { display: grid; flex: 1; min-width: 0; }
+.paper-doc header b { font-weight: 500; overflow-wrap: anywhere; }
+.paper-doc small, .paper-ask small { color: var(--ink-2); overflow-wrap: anywhere; }
+.paper-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.paper-ask { display: grid; gap: 6px; padding: 10px 12px; border-radius: 11px; background: var(--sunken); }
+.paper-ask > .row > .input { flex: 1; min-width: 0; }
+.paper-older { justify-self: start; }
+.paper-print { font: 12px/1.45 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+
+/* Страница клиента */
+.paper-agree { display: grid; grid-template-columns: minmax(0, 1fr) 360px; height: 100dvh; background: var(--bg); }
+.paper-agree-doc { position: relative; min-width: 0; background: var(--sunken); }
+.paper-agree-doc iframe { width: 100%; height: 100%; border: 0; }
+.paper-agree aside { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 28px 24px; overflow: auto; border-left: 1px solid var(--line); background: var(--surface); }
+.paper-agree h1 { font-size: 21px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.paper-agree form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.paper-agree .paper-open { justify-content: center; }
+.paper-code { height: 46px; font-size: 22px; letter-spacing: 0.3em; text-align: center; font-variant-numeric: tabular-nums; }
+.paper-agree .btn { min-height: 44px; }
+.paper-agree .link { justify-self: start; }
+.paper-honest { color: var(--ink-2); font-size: 13px; }
+.paper-done { display: grid; gap: 10px; justify-items: start; }
+.paper-done > svg { color: var(--ok); }
+
+@media (max-width: 960px) {
+  .paper-board { grid-template-columns: minmax(0, 1fr); }
+  .paper-look { position: static; }
+}
+@media (max-width: 860px) {
+  .paper-page .btn, .paper-page .input:not(textarea), .paper-text textarea, .paper-page .chip, .paper-page .add, .paper-page .segmented button, .paper-tag, .paper-names summary, .paper-docs .btn, .paper-docs .link, .paper-ask .input, .paper-create, .paper-agree aside .link { min-height: 44px; }
+  .paper-docs a.link, .paper-agree aside .link { display: inline-flex; align-items: center; }
+  .paper-names summary { padding: 11px 0; }
+  .paper-page .icon-btn, .paper-page .paper-pick, .paper-docs .icon-btn { width: 44px; height: 44px; }
+  .paper-panel { padding: 16px; }
+  .paper-list li { flex-wrap: wrap; gap: 0 8px; }
+  .paper-list li > .paper-count { order: 3; flex-basis: 100%; justify-items: start; padding: 0 0 12px 63px; }
+  /* Телефон не показывает PDF внутри страницы: вместо пустого места кнопка. */
+  .paper-sheet { display: none; }
+  .paper-open { display: inline-flex; justify-self: start; }
+  .paper-agree { display: block; height: auto; min-height: 100dvh; background: var(--surface); }
+  .paper-agree-doc { display: none; }
+  .paper-agree aside { padding: 24px 18px 40px; border: 0; }
+}

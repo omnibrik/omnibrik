@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "name": "Material stock",
+  "about": "Receiving adds to the balance, issuing subtracts from it and never lets it go below zero.",
+  "parts": {
+    "kinds": {
+      "warehouse": {
+        "name": "Stock",
+        "icon": "package",
+        "color": "teal",
+        "about": "Receiving and issuing"
+      }
+    },
+    "bases": {
+      "materials": {
+        "name": "Materials",
+        "icon": "package",
+        "about": "What we make orders from and how much is left",
+        "title": "name",
+        "fields": {
+          "name": {
+            "name": "Name",
+            "type": "text",
+            "required": true,
+            "unique": true
+          },
+          "left": {
+            "name": "Balance",
+            "type": "number"
+          },
+          "min": {
+            "name": "Reorder when this much is left",
+            "type": "number"
+          },
+          "price": {
+            "name": "Price",
+            "type": "money"
+          }
+        }
+      }
+    },
+    "processes": {
+      "material_in": {
+        "name": "Receive material",
+        "about": "Adds to the balance",
+        "icon": "package",
+        "kind": "kinds.warehouse",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "button"
+          },
+          "form": [
+            {
+              "id": "in_what",
+              "name": "Material",
+              "type": "link",
+              "required": true,
+              "linkBaseId": "bases.materials"
+            },
+            {
+              "id": "in_count",
+              "name": "How much came in",
+              "type": "number",
+              "required": true
+            }
+          ],
+          "title": "Receiving: {{data.in_what}}, {{data.in_count}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "in_add",
+              "kind": "record",
+              "op": "update",
+              "baseId": "bases.materials",
+              "target": "ref:data.in_what",
+              "filter": {
+                "match": "all",
+                "items": []
+              },
+              "set": [
+                {
+                  "fieldId": "left",
+                  "op": "add",
+                  "value": {
+                    "ref": "data.in_count"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "material_out": {
+        "name": "Issue material",
+        "about": "Subtracts from the balance. If there is not enough, says so and changes nothing",
+        "icon": "package",
+        "kind": "kinds.warehouse",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "button"
+          },
+          "form": [
+            {
+              "id": "out_what",
+              "name": "Material",
+              "type": "link",
+              "required": true,
+              "linkBaseId": "bases.materials"
+            },
+            {
+              "id": "out_count",
+              "name": "How much to take",
+              "type": "number",
+              "required": true
+            }
+          ],
+          "title": "Issue: {{data.out_what}}, {{data.out_count}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "out_take",
+              "kind": "record",
+              "op": "update",
+              "baseId": "bases.materials",
+              "target": "ref:data.out_what",
+              "filter": {
+                "match": "all",
+                "items": []
+              },
+              "set": [
+                {
+                  "fieldId": "left",
+                  "op": "sub",
+                  "value": {
+                    "ref": "data.out_count"
+                  },
+                  "min": {
+                    "value": 0
+                  }
+                }
+              ],
+              "branches": [
+                {
+                  "id": "out_ok",
+                  "label": "Enough",
+                  "rule": null,
+                  "steps": []
+                },
+                {
+                  "id": "out_no",
+                  "label": "Not enough",
+                  "rule": null,
+                  "steps": [
+                    {
+                      "id": "out_tell",
+                      "kind": "notify",
+                      "who": {
+                        "kind": "starter"
+                      },
+                      "text": "Not enough: {{data.out_what}}, asked for {{data.out_count}}"
+                    },
+                    {
+                      "id": "out_end",
+                      "kind": "end",
+                      "label": "Not enough",
+                      "outcome": "fail"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

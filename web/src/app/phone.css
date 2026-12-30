@@ -1,0 +1,90 @@
+/* Каркас на телефоне: строка с «Назад» сверху, полоса снизу, меню на весь экран. Условия те же, что в ui/media.ts. */
+.offline-bar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 16px; background: var(--ink); color: var(--surface); font-size: 13.5px; line-height: 1.35; }
+.offline-bar > svg { flex: none; }
+.offline-bar p { flex: 1; padding-block: 8px; }
+.offline-bar button { flex: none; min-height: 44px; padding: 0 12px; border: 0; background: none; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.offline { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 70dvh; max-width: 380px; margin-inline: auto; padding: 24px; text-align: center; }
+.offline > svg { color: var(--ink-3); }
+.offline h1 { font-size: 22px; font-weight: 600; }
+.offline .btn { min-height: 44px; margin-top: 8px; padding-inline: 24px; }
+
+.notices { display: grid; margin-inline: -16px; }
+.notices .note { width: 100%; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; }
+.notices .note[data-new] { background: var(--accent-soft); }
+
+.install { display: grid; gap: 16px; }
+.install-look { display: flex; align-items: center; gap: 14px; font-size: 16px; }
+.install-look img { border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
+.install ol { display: grid; gap: 14px; counter-reset: step; }
+.install li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 15px; line-height: 1.45; }
+.install li::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--sunken); font-weight: 600; font-size: 14px; }
+.install li > span { padding-top: 3px; }
+.install-sign { display: inline-block; margin-inline: 1px; vertical-align: -4px; color: var(--accent); }
+.install-hint { display: flex; align-items: center; gap: 10px; padding: 8px 4px 8px 16px; border-top: 1px solid var(--line); background: var(--surface); animation: rise 0.2s ease-out; }
+.install-hint > svg { flex: none; color: var(--ink-2); }
+.install-hint p { flex: 1; font-size: 13.5px; line-height: 1.35; }
+.install-hint .btn { padding-inline: 14px; }
+
+@media (max-width: 860px), (max-height: 500px) and (pointer: coarse) {
+  :root { --foot: 57px; }
+  :root:has(.shell) { overflow: hidden; }
+  .shell, .shell[data-compact] { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); height: calc(100dvh - var(--kb, 0px)); }
+  .main { overscroll-behavior: contain; padding-inline: env(safe-area-inset-left) env(safe-area-inset-right); }
+
+  .topbar { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--surface); }
+  .topbar .brand img { height: 26px; }
+  .topbar-back { display: inline-flex; align-items: center; gap: 2px; flex: none; min-height: 48px; margin-left: -12px; padding: 0 12px 0 4px; border: 0; background: none; color: var(--accent); font-size: 16px; font-weight: 500; }
+  .topbar-back + .brand { margin-left: auto; color: var(--ink-3); font-size: 14px; }
+  .topbar-back + .brand b { font-weight: 500; }
+
+  .tabbar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border-top: 1px solid var(--line); background: var(--surface); }
+  .tabbar > * { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 0; height: 56px; padding: 0 2px; border: 0; background: none; color: var(--ink-2); text-decoration: none; }
+  .tabbar small { max-width: 100%; overflow: hidden; font-size: 11px; font-weight: 500; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+  .tabbar :is([aria-current], [aria-expanded='true']) { color: var(--accent); }
+  .tab-icon { position: relative; display: grid; }
+  .tab-icon > b { position: absolute; top: -5px; left: 12px; min-width: 18px; padding: 0 5px; border-radius: 99px; background: var(--danger); color: var(--surface); font-size: 11px; line-height: 18px; text-align: center; }
+  .tab-icon > i { position: absolute; top: -2px; right: -4px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
+  /* Пока открыта клавиатура, место нужнее полю. */
+  [data-typing] .phone-foot { display: none; }
+  [data-typing] { --foot: 0px; }
+
+  .nav { position: fixed; z-index: 35; inset: calc(48px + env(safe-area-inset-top)) 0 calc(var(--foot) + env(safe-area-inset-bottom)); display: none; padding: 12px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); overflow: auto; overscroll-behavior: contain; border: 0; }
+  .shell[data-open] .nav { display: flex; animation: fade 0.12s ease-out; }
+  .nav > .brand-link { display: none; }
+  .nav-list { flex: none; overflow: visible; }
+  .nav-item { font-size: 15.5px; }
+}
+@media (min-width: 560px) and (max-width: 860px) {
+  .nav { padding-inline: max(calc(50vw - 260px), 12px); }
+}
+/* Телефон положили набок: высоты мало, подписи встают рядом со значками. */
+@media (max-height: 500px) and (pointer: coarse) {
+  :root { --foot: 45px; }
+  .topbar, .topbar-back { min-height: 44px; }
+  .nav { top: calc(44px + env(safe-area-inset-top)); }
+  .tabbar > * { grid-auto-flow: column; align-items: center; justify-content: center; gap: 8px; height: 44px; }
+  .tabbar small { font-size: 13px; }
+}
+@media (max-width: 860px), (max-height: 500px) and (pointer: coarse) {
+  /* «Назад» уже стоит в верхней строке. */
+  .shell :is(.inbox-back, .kb-back, .kb-back-edit, .st-back) { display: none; }
+}
+/* Планшет поперёк: раскладка как на компьютере, а нажимают пальцем. */
+@media (pointer: coarse) and (min-width: 701px) {
+  .shell .sb h2 a { min-height: 44px; margin-block: -12px; }
+  .shell :is(.ps-details, .ps-form) summary { min-height: 44px; line-height: 44px; }
+}
+@media (pointer: coarse) and (min-width: 861px) {
+  .shell :is(.nav-fold, .nav-search, .nav-item, .brand-link) { min-height: 44px; }
+  .shell :is(.nav-start, .nav-add) { width: 44px; height: 44px; }
+  .shell .nav-start { top: 0; right: 0; }
+  .shell:not([data-compact]) .nav-pair > .nav-item { padding-right: 48px; }
+  .shell :is(.st-nav a, .talk-follow, .co-person, .kb-item, .kb-section > button:first-child) { min-height: 44px; }
+  .shell :is(.talk-acts, .kb-section) .icon-btn, .shell :is(.calc-pick, .paper-pick) { width: 44px; height: 44px; }
+  .shell .sb h2 a { min-height: 44px; margin-block: -12px; }
+  .shell .me-sheet .me-d button { height: 44px; }
+}
+@media (max-width: 380px) {
+  .tabbar > * { padding: 0; }
+  .tabbar small { font-size: 10.5px; letter-spacing: -0.02em; }
+}

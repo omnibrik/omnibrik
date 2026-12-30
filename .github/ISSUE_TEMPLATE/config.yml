@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Уязвимость / Vulnerability
+    url: https://github.com/omnibrik/omnibrik/security/advisories/new
+    about: Закрытое сообщение, его увидят только ведущие проекта / A private report, only maintainers see it
+  - name: Документация / Documentation
+    url: https://github.com/omnibrik/omnibrik/tree/main/docs
+    about: Как поставить, настроить и доработать / How to install, set up and extend

@@ -1,0 +1,37 @@
+# Раз в неделю предлагает обновить библиотеки, действия и образы. Принимает человек, когда проверки прошли.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Свежую версию не берём неделю: за это время обычно находят подменённые выпуски.
+    cooldown:
+      default-days: 7
+    groups:
+      small:
+        update-types: [minor, patch]
+    # Главную версию базы меняют вместе с переносом данных у тех, кто уже работает, а не сами по себе.
+    ignore:
+      - dependency-name: embedded-postgres
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: postgres
+        update-types: ['version-update:semver-major']
