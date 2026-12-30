@@ -72,7 +72,7 @@ The same pages open inside the system.
 
 ## State of the project
 
-The current version is 1.2.1. The project is covered by automated tests that run against a real PostgreSQL, and before a release the installation, updates and restoring are run on a clean Ubuntu and in Docker. But few companies have used it so far: see [what has been tested and what has not](docs/en/server.md). Make backups, and check payroll and tax calculations with an accountant. The interface is in Russian and English; the comments in the code are in Russian.
+The current version is 1.3.0. The project is covered by automated tests that run against a real PostgreSQL, and before a release the installation, updates and restoring are run on a clean Ubuntu and in Docker. But few companies have used it so far: see [what has been tested and what has not](docs/en/server.md). Make backups, and check payroll and tax calculations with an accountant. The interface is in Russian and English; the comments in the code are in Russian.
 
 There are no ready connections to banks, telephony or WhatsApp in the box: they need your own contracts and are added with modules or through the API.
 

@@ -2,9 +2,9 @@
 
 **Settings**, **System**: what is the same for the whole company.
 
-## Name and look
+## Name and logo
 
-In the **Name and logo** part you change the name of the system, the logo, the color and the language. Until you set a name or a logo of your own, the menu and the sign-in screen show the Omnibrik mark. The **Company language** is for those who have not chosen their own.
+In the **Name and logo** part you change the name of the system, the logo and the language. The color and the theme are on the [**Appearance**](look.md) page. Until you set a name or a logo of your own, the menu and the sign-in screen show the Omnibrik mark. The **Company language** is for those who have not chosen their own.
 
 The system makes the **Icon on the phone screen** from the logo. Is the logo wide? Upload a separate square picture, the phone rounds its corners itself.
 

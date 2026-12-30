@@ -6,6 +6,16 @@ Click your name at the bottom of the menu and choose **My account**. The company
 
 Photo, contacts and other details. Some fields change only after HR confirms: you send a change, and it takes effect once they agree.
 
+## Appearance
+
+Click your name at the bottom of the menu and choose **Appearance**. On a phone it is in the **Menu**.
+
+- **Your theme**: click a sample and the look changes at once, but only for you. **Same as the company** brings back the shared theme.
+- **Light or dark**: remembered on this device, so your phone and your computer can differ. **Same as the device** changes it together with the phone or the computer.
+- **Accent color**: links, marks and whatever is selected use it.
+
+No such item, or fewer themes than your colleagues have? The company decided so.
+
 ## Time off and a substitute
 
 On the **Time off and substitute** tab set the days and the person who covers for you. While you are away, they get your new tasks and conversations with clients. Without a substitute the tasks go to your manager, and the conversations become shared. Changed your mind or chose someone else? The system tells the substitute itself.

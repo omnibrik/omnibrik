@@ -4,11 +4,18 @@ This is written for the people who work with CRM, not for programmers. The same 
 
 A version number has three parts. The third one grows: fixes, install them without a second thought. The second one grows: there are new features. The first one grows: the version needs attention, read the “To do” section.
 
-## 1.2.1, 2026-12-31
+## 1.3.0, 2026-12-31
 
-The project is open: anyone can install the CRM, and its terms are written down in plain words.
+The project is open: anyone can install the CRM. And inside there are themes now, so everyone chooses their own look.
+
+### New
+- Five new themes: Cards, Pastel, Neon, Indigo and Ruby. Each has a light and a dark version. The present look is called Classic, and everyone keeps it until you choose another one.
+- An administrator chooses the company theme: Settings, Appearance. The accent color and the list of themes employees can choose for themselves are there too.
+- Every employee can choose their own theme and color: the menu under their name, Appearance. Nothing changes for the others. You can turn this off in Settings, My account.
+- Pages for clients are shown in the company theme. Don’t want that? Turn it off at the bottom of the Appearance page.
 
 ### Changed
+- The accent color has moved from System to the Appearance page.
 - The license is Elastic License 2.0. Anyone may install the CRM for their own company for free, with any number of people, and change it. Only the owner of the project and its partners may offer it to others as an online service. More on the page “The license in plain words” in the help.
 - The project’s repository on GitHub is public. The CRM learns about new versions without an access key. Did you enter one before? It will not get in the way of updates, even after it expires. You can remove it here: Settings, Updates and backups, at the bottom of the page.
 - To install the CRM on your own server you no longer have to carry the release file there by hand: the help has a command that downloads it right on the server.

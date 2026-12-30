@@ -15,6 +15,7 @@ How to work in the system, set it up for your company and extend it. The same pa
 
 - [The first day](admin/first-day.md): from an empty system to a working team
 - [Name, hours and the habits of your country](admin/general.md): working time, first day of the week, dates, paper, local phone numbers
+- [Appearance](admin/look.md): the company theme, the color, what employees can choose for themselves
 - [Company rules](admin/rules.md): questions only you can answer
 - [Employees, teams and roles](admin/people.md): who sees and does what, what happens after someone leaves
 - [Tables and fields](admin/tables.md): your own tables, import from Excel, duplicates

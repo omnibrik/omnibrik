@@ -9,24 +9,24 @@ Everything that puts the CRM on a server and changes its version lives here. For
 You need a clean Ubuntu 24.04 with an x86_64 processor, at least 2 GB of memory and a domain that points to this server.
 
 ```sh
-curl -fLO https://github.com/omnibrik/omnibrik/releases/download/v1.2.1/crm-1.2.1.tar
-tar -xf crm-1.2.1.tar install.sh
-sudo bash install.sh crm-1.2.1.tar
+curl -fLO https://github.com/omnibrik/omnibrik/releases/download/v1.3.0/crm-1.3.0.tar
+tar -xf crm-1.3.0.tar install.sh
+sudo bash install.sh crm-1.3.0.tar
 sudo crm new main crm.example.com
 sudo crm check
 ```
 
 The first command downloads the release file, the second one takes the installer out of it. The installer checks the signature of the release, installs PostgreSQL 18, Caddy and a firewall, and puts the program in place. `crm new` creates the company and prints the login and a temporary password. `crm check` makes sure everything works: the address opens, the inner port is closed from outside, client addresses are detected correctly, backups are being made.
 
-The installer and the `crm` command speak the language of the server: Russian if `LANG` or `LC_ALL` starts with `ru`, otherwise English. To choose another one, name it during installation: `sudo CRM_LANG=en bash install.sh crm-1.2.1.tar`. A new system is created in the same language; if you need a different one, add `--lang ru` to `crm new`.
+The installer and the `crm` command speak the language of the server: Russian if `LANG` or `LC_ALL` starts with `ru`, otherwise English. To choose another one, name it during installation: `sudo CRM_LANG=en bash install.sh crm-1.3.0.tar`. A new system is created in the same language; if you need a different one, add `--lang ru` to `crm new`.
 
-Nothing protects `install.sh` itself until you run it. Take the release file from the place where its author published it, and compare the checksum: `sha256sum crm-1.2.1.tar`.
+Nothing protects `install.sh` itself until you run it. Take the release file from the place where its author published it, and compare the checksum: `sha256sum crm-1.3.0.tar`.
 
 **Choose the address once.** Passkeys (Face ID, fingerprint) and AI agent connections are tied to it. You can change it (`crm set main --url …`), but the passkeys will have to be added again and the agents connected once more.
 
 ## Update
 
-In the CRM: **Settings**, **Updates and backups**. It finds a new version on GitHub by itself. On the server, from a file: `sudo crm update main --file crm-1.3.0.tar`.
+In the CRM: **Settings**, **Updates and backups**. It finds a new version on GitHub by itself. On the server, from a file: `sudo crm update main --file crm-1.4.0.tar`.
 
 The order is the same either way:
 
@@ -82,7 +82,7 @@ All the commands: `sudo crm`.
 
 | Path | What is there |
 |---|---|
-| `/opt/crm/releases/1.2.1` | The program. It belongs to root and cannot change itself |
+| `/opt/crm/releases/1.3.0` | The program. It belongs to root and cannot change itself |
 | `/opt/crm/sites/main` | A link to the version the company works with |
 | `/etc/crm/main.json` | The settings of this instance. `crm set` changes them |
 | `/var/lib/crm/main/data` | The company’s files and the encryption key |
