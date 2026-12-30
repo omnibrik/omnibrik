@@ -11,7 +11,7 @@ import { codesOf, deltaOf, one, percent, plot, show, unitOf, type MeasureInfo } 
 
 const Charts = lazy(() => import('./Charts'));
 /** Порядок проверен на различимость при нарушениях цветного зрения. Седьмого цвета нет: лишнее сервер складывает в «Остальные». */
-const COLORS = ['var(--c-blue)', 'var(--c-gold)', 'var(--c-indigo)', 'var(--c-orange)', 'var(--c-violet)', 'var(--c-green)'];
+const COLORS = ['var(--viz)', 'var(--c-gold)', 'var(--c-indigo)', 'var(--c-orange)', 'var(--c-violet)', 'var(--c-green)'];
 const OTHER = 'var(--c-slate)';
 const PAST = 'var(--line-2)';
 export const REST = '*rest';

@@ -89,7 +89,7 @@ function Chart({ list, onPick }: { list: Bucket[]; onPick: (key: string) => void
   return (
     <div className="panel me-chart">
       <Suspense fallback={<div className="me-chart-wait" />}>
-        <Charts kind="bars" height={210} stacked={false} goal={null} series={[{ id: 'h', name: tr('отработано'), color: 'var(--c-blue)' }]} onPick={(key) => key && onPick(key)}
+        <Charts kind="bars" height={210} stacked={false} goal={null} series={[{ id: 'h', name: tr('отработано'), color: 'var(--viz)' }]} onPick={(key) => key && onPick(key)}
           points={list.map((b) => ({ key: b.key, label: b.label, full: b.full, values: { h: Math.round((b.minutes / 60) * 100) / 100 }, texts: { h: minutesText(b.minutes) } }))} />
       </Suspense>
       <p className="hint">{tr('Часы. Нажмите на столбец, чтобы увидеть подробности.')}</p>

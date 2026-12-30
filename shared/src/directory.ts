@@ -6,6 +6,7 @@ import type { MenuEntry } from './menu.ts';
 import type { Currency, RateSet } from './money.ts';
 import type { FormField } from './process.ts';
 import type { Access, BaseGrant, ProcessGrant } from './rights.ts';
+import type { CompanyLook, OwnLook, SkinId } from './skins.ts';
 
 /** GET /api/me */
 export interface Me {
@@ -21,6 +22,8 @@ export interface Me {
   unread: number;
   /** Файл с фотографией. */
   photo?: string | null;
+  /** Своя тема и свой цвет выделения. Пусто: как у компании. Администратор запретил выбирать: пусто всегда. */
+  look: OwnLook;
   /** Через сколько минут без действий система попросит войти снова. */
   idleMinutes?: number;
   /** С какой даты человеку понадобится второй шаг входа, а он его ещё не настроил. null: ничего не нужно. */
@@ -98,6 +101,10 @@ export interface Brand {
   lang: Lang;
   /** С какого дня неделя, вид дат на английском, размер бумаги. */
   habits: Habits;
+  /** Тема компании и какие темы сотрудники могут выбрать себе. */
+  look: CompanyLook;
+  /** В какой теме страницы для клиентов: кабинет, запись, ссылки из писем. */
+  clientSkin: SkinId;
 }
 
 export interface ApiError {

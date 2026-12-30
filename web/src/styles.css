@@ -9,6 +9,8 @@
   --mark: var(--accent); --mark-ink: var(--surface);
   /* Меню и рамка карточки. */
   --nav-bg: var(--surface); --nav-line: var(--line);
+  /* Первый цвет графиков и полосок. */
+  --viz: var(--c-blue);
   --card-line: var(--line);
   color-scheme: light;
   --bg: #f1f2ef;

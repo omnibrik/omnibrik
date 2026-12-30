@@ -1,6 +1,6 @@
 /* Доходы и расходы на графиках. В тёмной теме цвета приглушены, чтобы не слепили на тёмном фоне. */
-.fin { --chart-in: var(--c-blue); --chart-out: var(--c-orange); }
-[data-theme='dark'] .fin { --chart-in: color-mix(in srgb, var(--c-blue) 86%, var(--surface)); --chart-out: color-mix(in srgb, var(--c-orange) 86%, var(--surface)); }
+.fin { --chart-in: var(--viz); --chart-out: var(--c-orange); }
+[data-theme='dark'] .fin { --chart-in: color-mix(in srgb, var(--viz) 86%, var(--surface)); --chart-out: color-mix(in srgb, var(--c-orange) 86%, var(--surface)); }
 .fin h2 { font-size: 17px; font-weight: 600; }
 .fin a:not([class]) { color: inherit; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 .fin a:not([class]):hover { text-decoration-color: currentColor; }
@@ -286,7 +286,7 @@ button.pair-body:hover { background: var(--sunken); }
 .pair-body small[data-stale] { color: var(--warn); }
 .pair-body small svg { vertical-align: -1px; }
 .spark { display: block; width: 100%; height: 28px; margin: 4px 0; }
-.spark path { fill: none; stroke: var(--chart-in, var(--c-blue)); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.spark path { fill: none; stroke: var(--chart-in, var(--viz)); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
 .pair-add { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 60px; padding: 12px; border: 1px dashed var(--line-2); border-radius: calc(14px * var(--round)); background: none; color: var(--ink-2); }
 .pair-add:hover { border-color: var(--ink-3); color: var(--ink); }
 .pair-add:only-child { grid-column: 1 / -1; }

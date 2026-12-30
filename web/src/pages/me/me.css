@@ -102,8 +102,8 @@
 .me-strip { display: block; min-width: 0; }
 .me-strip > span:first-child { position: relative; display: block; height: 8px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .me-strip i { position: absolute; top: 0; bottom: 0; }
-.me-strip .work { background: color-mix(in srgb, var(--c-blue) 17%, transparent); }
-.me-strip .on { border-radius: 2px; background: var(--c-blue); }
+.me-strip .work { background: color-mix(in srgb, var(--viz) 17%, transparent); }
+.me-strip .on { border-radius: 2px; background: var(--viz); }
 .me-strip[data-big] > span:first-child { height: 22px; border-radius: calc(6px * var(--round)); }
 .me-strip-hours { display: flex; justify-content: space-between; margin-top: 4px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
