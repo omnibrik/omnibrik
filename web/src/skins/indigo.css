@@ -42,12 +42,16 @@
   margin: calc(-1 * var(--y)) calc(-1 * var(--x)) -7px; padding: 12px var(--x) 11px;
   border-radius: calc(14px * var(--round)) calc(14px * var(--round)) 0 0; background: var(--top); color: var(--top-ink);
 }
-:root[data-skin='indigo'] :is(.sb:has(.rp-numbers) > h2, .hm-numbers h3) a { color: inherit; }
+:root[data-skin='indigo'] :is(.sb:has(.rp-numbers) > h2, .hm-numbers h3) a { color: inherit; outline-color: currentColor; }
 :root[data-skin='indigo'] .hm-numbers > .panel { border: 0; box-shadow: 0 0 0 1px var(--card-line); padding: 15px 19px 12px; }
 :root[data-skin='indigo'] .hm-numbers h3 { margin: -15px -19px 9px; padding: 8px 19px 7px; background: var(--top, var(--top-1)); color: var(--top-ink); }
+:root[data-skin='indigo'] .stats { background-clip: padding-box; }
 :root[data-skin='indigo'] .stat { padding-bottom: calc(var(--y) - 5px); }
 :root[data-skin='indigo'] .stat > span { margin: calc(1px - var(--y)) calc(1px - var(--x)) 4px; padding: 9px calc(var(--x) - 1px) 7px; background: var(--top); color: var(--top-ink); }
 @media (max-width: 760px) { :root[data-skin='indigo'] .sb { --x: 15px; --y: 15px; } }
+/* Название-ссылка под палец (44 px): поля вокруг текста те же, что у названия без ссылки */
+@media (pointer: coarse), (max-width: 860px) { :root[data-skin='indigo'] .hm-numbers h3 a { margin-block: -8px -16px; padding-block: 8px 16px; } }
+@media (max-width: 700px) { :root[data-skin='indigo'] .sb:has(.rp-numbers) > h2 a { padding-block: 12px; } }
 @media (max-width: 420px) {
   :root[data-skin='indigo'] .hm-numbers > .panel { padding-inline: 13px; }
   :root[data-skin='indigo'] .hm-numbers h3 { margin-inline: -13px; padding-inline: 13px; }
@@ -61,12 +65,15 @@
 :root[data-skin='indigo'] :is(.rp-big, .rp-big .rp-num, .big-sum) { letter-spacing: -0.045em; }
 :root[data-skin='indigo'] .rp-numbers .rp-delta:is([data-tone='good'], [data-tone='bad']) { padding: 0 9px; border-radius: 99px; background: var(--ok-soft); }
 :root[data-skin='indigo'] .rp-numbers .rp-delta[data-tone='bad'] { background: var(--danger-soft); }
-/* Первый показатель страницы раздела. Внутри свои цвета, поэтому читается всё, что в него попадёт. */
-:root[data-skin='indigo'] .sb-page .sb-grid > .sb:nth-child(1 of :has(.rp-numbers)) {
-  --surface: var(--fill); --card-line: transparent; --pri: #ffffff; --pri-ink: #14151d; --ink: #ffffff; --ink-2: #f1f0ff; --ink-3: #f1f0ff; --line: #6d62f8; --line-2: #9790ff; --accent: #ffffff; --viz: #ffffff; --top: var(--fill); --top-ink: #ffffff; --ray: rgb(255 255 255 / 0.12);
-  color: var(--ink);
+/* Первый показатель страницы раздела. Внутри свои цвета, поэтому читается всё, что в него попадёт. На бумаге заливки нет,
+   белый текст пропал бы, поэтому только на экране. Пока грузится блок выше, заливки ни у кого нет: иначе она прыгала бы. */
+@media screen {
+  :root[data-skin='indigo'] .sb-page .sb-grid > .sb:nth-child(1 of :has(.rp-numbers)):not(.sb:has(.loading) ~ .sb) {
+    --surface: var(--fill); --card-line: transparent; --pri: #ffffff; --pri-ink: #14151d; --ink: #ffffff; --ink-2: #f1f0ff; --ink-3: #f1f0ff; --line: #6d62f8; --line-2: #9790ff; --accent: #ffffff; --viz: #ffffff; --top: var(--fill); --top-ink: #ffffff; --ray: rgb(255 255 255 / 0.12);
+    color: var(--ink);
+  }
+  :root[data-skin='indigo'] .sb-page .sb-grid > .sb:nth-child(1 of :has(.rp-numbers)):not(.sb:has(.loading) ~ .sb) .rp-track i { background: #ffffff; }
 }
-:root[data-skin='indigo'] .sb-page .sb-grid > .sb:nth-child(1 of :has(.rp-numbers)) .rp-track i { background: #ffffff; }
 
 /* Стрелка в кружке, как в образце */
 :root[data-skin='indigo'] .sb h2 a svg { margin-left: 7px; border-radius: 50%; background: var(--pri); color: var(--pri-ink); box-shadow: 0 0 0 5px var(--pri); }
@@ -76,7 +83,7 @@
 
 /* Поля и кнопки на голубоватом фоне без тёмной рамки, поиск в меню заливкой */
 :root[data-skin='indigo'] .nav-search { border-color: transparent; background: var(--bg); }
-:root[data-skin='indigo'] :is(.page-head, .base-head, .toolbar) :is(.btn, .search):not(.primary, [data-on]) { border-color: var(--line); }
+:root[data-skin='indigo'] :is(.page-head, .base-head, .toolbar) :is(.btn, .search):not(.primary, [data-on], :hover:not(:disabled)) { border-color: var(--line); }
 
 /* Таблицы: шапка плотнее, столбцы без линеек */
 :root[data-skin='indigo'] :is(.grid-head, .cell.head, .week-day, .flow-head > *, .flow-table .flow-head > :first-child) { background: var(--head); }
@@ -85,7 +92,7 @@
 :root[data-skin='indigo'] :is(.st-nav, .portal-nav) a[aria-current] { background: var(--accent-soft); color: var(--accent); }
 
 /* Подложки голубоватые, а не серые */
-:root[data-skin='indigo'] :is(.segmented, .me-sub .subnav, .base-icon, .list-icon:not([data-color]), .rp-place:not([data-top]), .status:not([data-on], [data-bad]), .file) { background-color: var(--head); }
+:root[data-skin='indigo'] :is(.segmented, .me-sub .subnav, .base-icon, .list-icon:not([data-color]), .rp-place:not([data-top]), .status:not([data-on], [data-bad]), .file, .rp-measure) { background-color: var(--head); }
 :root[data-skin='indigo'] .day-item:not(:hover) { background: var(--accent-soft); }
 :root[data-skin='indigo'] :is(.menu-item[data-highlighted], .menu-item:hover, .find-item[aria-selected='true']) { background: var(--head); }
 :root[data-skin='indigo'] .sb-base .lane { background: var(--bg); }
@@ -100,4 +107,4 @@
   background-color: var(--bg);
   background-image: radial-gradient(58vmax 34vmax at 4% -6%, var(--wave-1), transparent 72%), radial-gradient(46vmax 54vmax at 104% 104%, var(--wave-2), transparent 72%), radial-gradient(40vmax 26vmax at 62% 112%, var(--wave-1), transparent 70%), radial-gradient(34vmax 30vmax at 100% 0%, var(--wave-3), transparent 70%);
 }
-:root[data-skin='indigo'] .gate > :is(form, .gate-card) { box-shadow: var(--pop); }
+:root[data-skin='indigo'] .gate > :is(form, .gate-card) { border-color: transparent; box-shadow: var(--pop); }

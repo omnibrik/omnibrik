@@ -39,8 +39,8 @@
 :root[data-skin='neon'] :is(.stats, .hm-numbers > .panel, .sb:has(.rp-numbers), .tk-state, .gate > form) { background-image: var(--glass); }
 /* На телефоне у окна сплошные шапка и низ, перелив под ними дал бы полосы */
 @media (min-width: 701px) { :root[data-skin='neon'][data-theme='dark'] :is(.dialog, .drawer) { background-image: var(--glass); } }
-/* Под таблицей перелива нет: её закреплённый столбец сплошной */
-:root[data-skin='neon'][data-theme] :is(.panel, .sb, .rp-stage-area, .dialog, .drawer):has(table) { background-image: none; }
+/* Под таблицей перелива нет: её закреплённый столбец сплошной. Второй data-skin нужен для веса: иначе победит правило стекла */
+:root[data-skin='neon'][data-skin][data-theme] :is(.panel, .sb, .rp-stage-area, .dialog, .drawer):has(table) { background-image: none; }
 :root[data-skin='neon']:not([data-theme='dark']) :is(.panel, .sb, .tk-block, .tk-form, .tk-outer-form:not([data-plain]), .rp-stage-area, .settings-link, .list-page section ul, .gate > form, .portal-box) { box-shadow: var(--lift); }
 /* Рамок у светлых карточек нет, а строки настроек на телефоне разделяет именно она */
 :root[data-skin='neon'] .st-nav a { border-color: var(--line); }
@@ -51,8 +51,12 @@
 /* Таблетки */
 :root[data-skin='neon'] :is(.btn, .nav-search, .search, .segmented, .segmented button, .add, .icon-btn, .nav-start, .input:not(textarea)) { border-radius: 99px; }
 :root[data-skin='neon'] .nav-item { border-radius: 99px; }
-/* Главное светится */
-:root[data-skin='neon'] :is(.btn.primary:not(:disabled), .nav-item[aria-current]) { box-shadow: 0 6px 18px -10px var(--lime); }
+/* Главное светится. В меню только вниз: бока свечения срезал бы край списка */
+:root[data-skin='neon'] .btn.primary:not(:disabled) { box-shadow: 0 6px 18px -10px var(--lime); }
+:root[data-skin='neon'] .nav-item[aria-current] { box-shadow: 0 10px 14px -14px var(--lime); }
+/* Цветная кнопка под курсором остаётся цветной и без серой рамки */
+:root[data-skin='neon'] .btn:is(.primary, .danger):hover:not(:disabled) { border-color: transparent; }
+:root[data-skin='neon'] .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 86%, var(--ink)); }
 /* Остальные кнопки в тёмной белые, мелкие стеклянные */
 :root[data-skin='neon'][data-theme='dark'] .btn:not(.small, .primary, .danger, .sb-add) { border-color: #fff; background: #fff; color: #12162a; }
 :root[data-skin='neon'][data-theme='dark'] .btn:not(.small, .primary, .danger, .sb-add):hover:not(:disabled) { border-color: #dde2ee; background: #dde2ee; }
@@ -63,8 +67,10 @@
 :root[data-skin='neon'] .me-sub .subnav { border-radius: 99px; }
 :root[data-skin='neon'] :is(.segmented button[data-state='on'], .me-sub .subnav a[aria-current]) { background: var(--ink); color: var(--surface); box-shadow: none; }
 :root[data-skin='neon'] :is(.view-tabs, .subnav) { border-color: transparent; }
-:root[data-skin='neon'] :is(.view-tab, .subnav a, .portal-nav a) { border-radius: 99px; }
-:root[data-skin='neon'] :is(.view-tab, .subnav a, .portal-nav a)[aria-current] { border-color: transparent; background: var(--cur) padding-box; color: var(--cur-ink); }
+:root[data-skin='neon'] :is(.view-tab, .subnav a) { border-radius: 99px; }
+:root[data-skin='neon'] :is(.view-tab, .subnav a)[aria-current] { border-color: transparent; background: var(--cur) padding-box; color: var(--cur-ink); }
+/* На телефоне меню клиента это полоса у нижнего края: таблетка прилипла бы к углу экрана */
+@media (min-width: 701px) { :root[data-skin='neon'] .portal-nav a { border-radius: 99px; } :root[data-skin='neon'] .portal-nav a[aria-current] { background: var(--cur); color: var(--cur-ink); } }
 :root[data-skin='neon'] .view-tab[aria-current] small { color: inherit; }
 /* Схема процесса: без своего серого фона под точками */
 :root[data-skin='neon'] .canvas .react-flow { --xy-background-color: transparent; }

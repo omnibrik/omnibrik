@@ -41,9 +41,15 @@
 :root[data-skin='pastel'] .nav > .profile { border-radius: 0 0 18px 18px; }
 :root[data-skin='pastel'] .nav > .nav-item[aria-current] { z-index: 1; border-radius: 18px; background-color: var(--cur); }
 :root[data-skin='pastel'] .nav > .nav-item[aria-current] + .nav-item { box-shadow: 0 0 0 4px var(--nav-bg), 0 -16px 0 4px var(--nav-bg); }
+/* Под курсором и с клавиатуры: та же таблетка, что у пунктов в списке, поверх цвета плашки. Отступ в 2 точки: там край закрывает сосед. */
+:root[data-skin='pastel'] .nav > .nav-item:not([aria-current]) { position: relative; isolation: isolate; }
+:root[data-skin='pastel'] .nav > .nav-item:not([aria-current]):is(:hover, :focus-visible)::before { content: ''; position: absolute; z-index: -1; inset: 2px 0; border-radius: 18px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+:root[data-skin='pastel'] .nav > .nav-item:not([aria-current]):focus-visible { outline: 0; }
+:root[data-skin='pastel'] .nav > .nav-item:not([aria-current]):focus-visible::before { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* Клавиатурная рамка рисуется внутри плашки: светлая на светлой странице потерялась бы. */
-:root[data-skin='pastel'] :is(.nav > .nav-item, .tabbar > *, .hm-free):focus-visible { z-index: 1; outline-offset: -4px; }
-:root[data-skin='pastel'] :is(.mn-preview, .tabbar) { border-color: transparent; background: var(--nav-bg); }
+:root[data-skin='pastel'] :is(.tabbar > *, .hm-free):focus-visible { z-index: 1; outline-offset: -4px; }
+:root[data-skin='pastel'] :is(.mn-preview, .tabbar) { background: var(--nav-bg); }
+:root[data-skin='pastel'] .mn-preview { border-color: transparent; }
 :root[data-skin='pastel'] .hm-free { color: var(--ink); }
 :root[data-skin='pastel'] .hm-free:not(:hover) { background: var(--nav-bg); }
 :root[data-skin='pastel'] .hm-free > svg { border-radius: 99px; background: var(--cur); box-shadow: 0 0 0 6px var(--cur); color: var(--cur-ink); }
@@ -59,11 +65,13 @@
   .rp-stage-area, .calc-list, .calc-panel, .paper-list, .paper-panel, .portal-box, .portal-chat, .role-words, .field-list li, .mn-item, .settings-link, .row-item button, .list-page section ul,
   .gate form, .gate .gate-card, .card:not(.dragging *), .board-card, .zoom, .ps-card, .tg-card, .mail-box, .look-card, .consent-card, .ai-switch, .copy-live, .welcome-next button, .welcome-made li
 ) { box-shadow: 0 0 0 1px var(--card-line); }
+/* Под курсором рамка темнеет вся: иначе внутри белой обводки проступала бы вторая, серая. */
+:root[data-skin='pastel'] :is(.board-card, .card:not([data-selected], [data-bad], .dragging *)):hover { box-shadow: 0 0 0 1px var(--line-2); }
 /* Блоки, у которых общие стили сняли рамку и поля */
 :root[data-skin='pastel'] :is(.gate-card form, .tk-outer-form[data-plain], .sb .calc-panel) { box-shadow: none; }
 @media (max-width: 700px) { :root[data-skin='pastel'] .tk-scroll { box-shadow: none; } }
 :root[data-skin='pastel'] .avatar:not(img) { background: color-mix(in srgb, var(--viz) 30%, var(--surface)); }
-:root[data-skin='pastel'] .calendar-grid { border-color: var(--card-line); }
+:root[data-skin='pastel'] :is(.calendar-grid, .sh-publish) { border-color: var(--card-line); }
 :root[data-skin='pastel'] :is(.shade, .find-shade) { background: rgb(30 30 34 / 0.42); }
 
 /* Голубая карточка с кругами: первое число на странице и начало процесса. */
@@ -78,8 +86,11 @@
 /* Кнопки, вкладки, поля */
 :root[data-skin='pastel'] :is(.btn, .btn.small, .segmented, .segmented button, .search, .add) { border-radius: 99px; }
 :root[data-skin='pastel'] :where(.btn:not(.primary, .danger, .tool[data-on]), .input, .search, .chip:not([aria-pressed='true']), .radios, .rp-views button:not([aria-checked='true'])) { background-color: var(--field); }
+/* Без этого красная кнопка под курсором становилась светлой, со светлой же подписью. */
+:root[data-skin='pastel'] .btn.danger:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--danger) 86%, var(--ink)) border-box; }
 :root[data-skin='pastel'] .segmented button[data-state='on'] { background: var(--on); }
-:root[data-skin='pastel'] :is(.st-nav, .portal-nav) a[aria-current] { background: var(--on); }
+:root[data-skin='pastel'] :is(.st-nav, .me-sub .subnav) a[aria-current] { background: var(--on); }
+@media (min-width: 701px) { :root[data-skin='pastel'] .portal-nav a[aria-current] { background: var(--on); } }
 :root[data-skin='pastel'] :is(.view-tab, .subnav a)[aria-current] { border-color: var(--accent); }
 
 /* Крупные числа и графики */

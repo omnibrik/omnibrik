@@ -44,9 +44,11 @@
 
 :root[data-skin='ruby'] :is(.st-nav a, .help-side a, .kb-item)[aria-current] { background: var(--cur); color: var(--cur-ink); }
 @media (min-width: 701px) { :root[data-skin='ruby'] .portal-nav a[aria-current] { background: var(--cur); color: var(--cur-ink); } }
+/* Настройки на телефоне: строки одной карточки разделяет рамка, а у карточек она прозрачная */
+:root[data-skin='ruby'] .st-nav a + a { border-top-color: var(--line); }
 
 /* Карточки */
-:root[data-skin='ruby'] :is(.panel, .sb, .stats, .table-wrap, .tk-block, .tk-form, .tk-scroll, .tk-outer-form, .rp-stage-area, .sb-side, .access-wrap, .portal-box):not([data-picked], [data-plain]) { box-shadow: var(--lift); }
+:root[data-skin='ruby'] :is(.panel, .sb, .stats, .table-wrap, .tk-block, .tk-form, .tk-scroll, .tk-outer-form, .rp-stage-area, .sb-side, .access-wrap, .portal-box, .portal-chat, .quick):not([data-picked], [data-plain]) { box-shadow: var(--lift); }
 
 /* Первый показатель и начало процесса: чёрное с красным свечением. На бумаге фона нет, поэтому только на экране.
    Пока грузится блок выше, ни один не чёрный: иначе чёрный прыгал бы с карточки на карточку. */
@@ -87,6 +89,9 @@
 
 /* «Точками» не запрет: красный здесь путал бы с ошибкой */
 :root[data-skin='ruby'] .sight-cell[data-show='dots'] { background: color-mix(in srgb, var(--c-indigo) 13%, var(--surface)); color: var(--c-indigo); }
+/* И здесь: «в работе», «всё в порядке», «подтвердить» */
+:root[data-skin='ruby'] .portal-state[data-tone='work'] { background: color-mix(in srgb, var(--c-blue) 11%, var(--surface)); color: var(--c-blue); }
+:root[data-skin='ruby'] :is(.server-problems li:not([data-bad]) svg, .sh-yes) { border-color: var(--ok); color: var(--ok); }
 
 /* Вход и страница по ссылке: бледное красное зарево из угла. Цвета сплошные: прозрачные на большом пятне дают кольца */
 :root[data-skin='ruby'] :is(.gate, .tk-outer) {

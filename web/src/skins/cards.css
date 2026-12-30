@@ -20,19 +20,21 @@
   --tile: #2a2a2d; --tile-2: #37373b; --tile-line: #45454a;
 }
 
-/* Чёрные: первая цифра страницы, рейтинг, идущая смена, шаг ведомости, начало процесса, полоса действий */
-:root[data-skin='cards'] :is(.sb-grid > :nth-child(1 of .sb:has(.rp-big)), .sb:has(.rp-rating), .hm-numbers > .panel:first-child, .stats > .stat:first-child, .panel.me-shift[data-on], .panel.next, .node-start, .bulk, .tk-bar, .wt-bar, .sh-publish) {
-  color-scheme: dark;
-  --surface: var(--tile); --sunken: var(--tile-2); --line: var(--tile-line); --line-2: #5c5c60; --card-line: transparent;
-  --ink: #f5f5f4; --ink-2: #c2c2c2; --ink-3: #b0b0b0;
-  --accent: oklch(from var(--own) 0.78 c h); --accent-soft: #4a2c22; --viz: var(--lime);
-  --pri: #f5f5f4; --pri-ink: #1b1b1b; --cur: #f5f5f4; --cur-ink: #1b1b1b; --shine: 94%;
-  --danger: #ff9d97; --danger-soft: #4a2524; --warn: #ecc27a; --warn-soft: #43371a; --ok: #86dfa0; --ok-soft: #1f4030;
-  background-color: var(--tile); background-origin: border-box; color: var(--ink);
+/* Чёрные: первая цифра страницы, рейтинг, идущая смена, шаг ведомости, начало процесса, полоса действий. На бумаге фона нет, поэтому только на экране; пока грузится блок выше, чёрной карточки нет, иначе она прыгала бы. */
+@media screen {
+  :root[data-skin='cards'] :is(.sb-grid > :nth-child(1 of .sb:has(.rp-big)):not(.sb:has(.loading) ~ .sb), .sb:has(.rp-rating), .hm-numbers > .panel:first-child, .stats > .stat:first-child, .panel.me-shift[data-on], .panel.next, .node-start, .bulk, .tk-bar, .wt-bar, .sh-publish) {
+    color-scheme: dark;
+    --surface: var(--tile); --sunken: var(--tile-2); --line: var(--tile-line); --line-2: #5c5c60; --card-line: transparent;
+    --ink: #f5f5f4; --ink-2: #c2c2c2; --ink-3: #b0b0b0;
+    --accent: oklch(from var(--own) 0.78 c h); --accent-soft: #4a2c22; --viz: var(--lime);
+    --pri: #f5f5f4; --pri-ink: #1b1b1b; --cur: #f5f5f4; --cur-ink: #1b1b1b; --shine: 94%;
+    --danger: #ff9d97; --danger-soft: #4a2524; --warn: #ecc27a; --warn-soft: #43371a; --ok: #86dfa0; --ok-soft: #1f4030;
+    background-color: var(--tile); background-origin: border-box; color: var(--ink);
+  }
+  /* Свечение в углу: оранжевое важному, салатовое идущему, зелёное выросшей цифре */
+  :root[data-skin='cards'] :is(.sb-grid > :nth-child(1 of .sb:has(.rp-big)):not(.sb:has(.loading) ~ .sb), .hm-numbers > .panel:first-child, .stats > .stat:first-child, .panel.next) { background-image: radial-gradient(70% 110% at 100% 100%, color-mix(in srgb, var(--glow) var(--heat), transparent), transparent 90%); }
+  :root[data-skin='cards'] :is(.sb:has(.rp-rating), .panel.me-shift[data-on], .node-start) { background-image: radial-gradient(60% 80% at 100% 0%, color-mix(in srgb, var(--lime) 13%, transparent), transparent 90%); }
 }
-/* Свечение в углу: оранжевое важному, салатовое идущему, зелёное выросшей цифре */
-:root[data-skin='cards'] :is(.sb-grid > :nth-child(1 of .sb:has(.rp-big)), .hm-numbers > .panel:first-child, .stats > .stat:first-child, .panel.next) { background-image: radial-gradient(70% 110% at 100% 100%, color-mix(in srgb, var(--glow) var(--heat), transparent), transparent 90%); }
-:root[data-skin='cards'] :is(.sb:has(.rp-rating), .panel.me-shift[data-on], .node-start) { background-image: radial-gradient(60% 80% at 100% 0%, color-mix(in srgb, var(--lime) 13%, transparent), transparent 90%); }
 :root[data-skin='cards'] :is(.sb-grid > :nth-child(n + 2 of .sb:has(.rp-big)), .hm-numbers > .panel:not(:first-child)):has(.rp-delta[data-tone='good']) { background-origin: border-box; background-image: radial-gradient(60% 90% at 100% 100%, color-mix(in srgb, var(--glad) 20%, transparent), transparent); }
 :root[data-skin='cards'] :is(.hm-group, .tk-group):has(> h2[data-late]) .panel { background-origin: border-box; background-image: radial-gradient(45% 130% at 100% 100%, color-mix(in srgb, var(--glow) 14%, transparent), transparent); }
 :root[data-skin='cards'] :is(.gate .gate-card, .gate > form, .tk-outer-form:not([data-plain])) { background-origin: border-box; background-image: radial-gradient(70% 45% at 100% 0%, color-mix(in srgb, var(--glow) 16%, transparent), transparent), radial-gradient(60% 40% at 0% 100%, color-mix(in srgb, var(--lime) var(--mist), transparent), transparent); box-shadow: var(--pop); }
@@ -47,18 +49,23 @@
 :root[data-skin='cards'] body input:is([type='checkbox'], [type='radio']) { accent-color: var(--cur); }
 
 /* Открытое и выбранное: чёрная таблетка */
-:root[data-skin='cards'] :is(.nav-item, .segmented, .segmented button, .view-tab, .subnav, .subnav a, .st-nav a, .portal-nav a, .help-side a, .kb-item) { border-radius: 24px; }
+:root[data-skin='cards'] :is(.nav-item, .segmented, .segmented button, .view-tab, .subnav, .subnav a, .portal-nav a, .help-side a, .kb-item) { border-radius: 24px; }
 :root[data-skin='cards'] :is(.nav-item[aria-current], .segmented button[data-state='on'], .view-tab[aria-current], :not(.me-sub) > .subnav a[aria-current], .st-nav a[aria-current], .portal-nav a[aria-current], .help-side a[aria-current], .kb-item[aria-current], .chip[aria-pressed='true'], .btn.tool[data-on], .legend button[aria-pressed='true']) {
-  border-color: transparent; background-color: var(--cur); background-image: linear-gradient(color-mix(in srgb, var(--cur) var(--shine), var(--cur-ink)), var(--cur) 80%); color: var(--cur-ink); box-shadow: none;
+  border-color: transparent; background-color: var(--cur); background-image: linear-gradient(color-mix(in srgb, var(--cur) var(--shine), var(--cur-ink)), var(--cur) 80%); background-origin: border-box; color: var(--cur-ink); box-shadow: none;
 }
 :root[data-skin='cards'] :is(.chip[aria-pressed='true'], .kb-item[aria-current], .view-tab[aria-current]) * { color: inherit; }
 :root[data-skin='cards'] .segmented { background: var(--surface); }
-:root[data-skin='cards'] :is(.panel, .sb, .sb-side, .dialog, .drawer, .side, .quick, .tk-block, .tk-form, .rp-stage-area, .gate, .inbox, .co-full) .segmented { background: var(--sunken); }
+:root[data-skin='cards'] :is(.panel, .sb, .sb-side, .dialog, .drawer, .side, .quick, .tk-block, .tk-form, .paper-panel, .calc-panel, .mn-item, .rp-stage-area, .gate, .inbox, .co-full) .segmented { background: var(--sunken); }
 :root[data-skin='cards'] :is(.view-tabs, .subnav) { border-color: transparent; }
-:root[data-skin='cards'] .inbox-item[aria-current] { background: var(--sunken); }
+:root[data-skin='cards'] :is(.inbox-item[aria-current], .inbox-none) { background: var(--sunken); }
+/* Белое на белом: карточку внутри карточки и строки настроек на телефоне разделяет линия */
+:root[data-skin='cards'] :is(.dialog, .drawer, .mn-inner) { --card-line: var(--line); }
+:root[data-skin='cards'] .st-nav a + a { border-top-color: var(--line); }
+@media (min-width: 861px) { :root[data-skin='cards'] .st-nav a { border-radius: 24px; } }
 :root[data-skin='cards'] :not(.me-sub) > .subnav { width: fit-content; max-width: 100%; background: var(--surface); box-shadow: 0 0 0 3px var(--surface); }
 /* Рамка клавиатуры внутри пункта: снаружи её обрезает прокрутка. */
-:root[data-skin='cards'] :is(.nav-item, .view-tab, .subnav a):focus-visible { outline: 2px solid; outline-offset: -4px; }
+:root[data-skin='cards'] :is(.nav-item, .nav-fold, .view-tab, .subnav a):focus-visible { outline: 2px solid; outline-offset: -4px; }
+:root[data-skin='cards'][data-theme='dark'] .me-sub .subnav a[aria-current] { background: var(--tile-2); }
 :root[data-skin='cards'] .status[data-on] { background: var(--lime); color: #1b1b1b; }
 
 /* Меню и панели плашками. Поля это прозрачная рамка из отступов: ширина и места пунктов прежние. */
@@ -117,3 +124,7 @@
 :root[data-skin='cards'] .tabbar :is([aria-current], [aria-expanded='true']) { color: var(--ink); }
 :root[data-skin='cards'] .tabbar :is([aria-current], [aria-expanded='true']) .tab-icon { margin: -3px -14px -2px; border: solid var(--cur); border-width: 3px 14px 2px; border-radius: 99px; background: var(--cur); color: var(--cur-ink); }
 :root[data-skin='cards'] .shell[data-open] { --nav-bg: var(--bg); }
+@media (max-width: 700px) {
+  :root[data-skin='cards'] .portal .portal-nav a[aria-current] { background: none; color: var(--ink); }
+  :root[data-skin='cards'] .portal-nav a[aria-current] svg { box-sizing: content-box; margin: -2px -14px; border: solid var(--cur); border-width: 2px 14px; border-radius: 99px; background: var(--cur); color: var(--cur-ink); }
+}
