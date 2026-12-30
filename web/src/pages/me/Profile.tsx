@@ -1,16 +1,21 @@
 // Профиль: фото, имя и поля карточки. Что видно и что можно менять, решил администратор, а проверяет сервер.
 import { Camera, Pencil } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'wouter';
 import type { Cabinet, ChangeView, Mode } from '@crm/shared/cabinet';
+import type { Me } from '@crm/shared/directory';
 import type { FieldDef, Json, RowData } from '@crm/shared/fields';
 import { tr, type Lang } from '@crm/shared/i18n';
-import { api, useSend } from '../../app/api';
+import { SKIN_IDS, SKINS, skinFor, type OwnLook, type SkinId } from '@crm/shared/skins';
+import { api, ApiFail, queryClient, useSend } from '../../app/api';
+import { useBrand } from '../../app/brand';
 import { langOptions } from '../../app/lang';
 import { useDirectory, useMe } from '../../app/session';
+import { pickLight, useTheme } from '../../app/theme';
 import { FieldsForm, FieldValue } from '../../ui/fields';
 import { PickFrom } from '../../ui/picks';
-import { Avatar, Dialog, Pill, Select } from '../../ui/kit';
+import { Avatar, Dialog, Pill, Segmented, Select } from '../../ui/kit';
+import { AccentPicker, SkinTiles } from '../../ui/skins';
 import { say } from '../../ui/toast';
 import { CABINET, dayShort } from './data';
 
@@ -113,7 +118,44 @@ function Language() {
   );
 }
 
-export function Profile({ c, lang }: { c: Cabinet; lang: boolean }) {
+/** Своя тема, светлая или тёмная, свой цвет. Меняется сразу, без кнопки. */
+function Look() {
+  const me = useMe();
+  const brand = useBrand();
+  const { light } = useTheme();
+  const box = useRef<HTMLElement>(null);
+  // Сюда ведёт пункт «Оформление» из меню под именем.
+  useEffect(() => { if (location.hash === '#look') box.current?.scrollIntoView(); }, []);
+  const save = useSend(async (patch: Partial<OwnLook>) => {
+    // Полей здесь нет, одни плитки: без списка полей отказ покажет всплывающее сообщение, его видно с любого места.
+    await api.put('/me/look', patch).catch((e: ApiFail) => { throw new ApiFail(e.status, e.code, e.message); });
+    // Ответ пустой, поэтому своё кладём на место сами: тема встаёт сразу, а не после повторного чтения.
+    queryClient.setQueryData<Me>(['/me'], (m) => m && { ...m, look: { ...m.look, ...patch } });
+  }, { refresh: ['/me'] });
+  const own: OwnLook = { ...me.look, ...(save.isPending ? save.variables : {}) };
+  const skins = SKIN_IDS.filter((id) => skinFor(brand.look, id) === id);
+  return (
+    <section className="me-part me-look" id="look" ref={box}>
+      <h2>{tr('Оформление')}</h2>
+      {skins.length > 1 && (
+        <SkinTiles<SkinId | 'company'> label={tr('Своя тема')} value={own.skin ?? 'company'} onChange={(id) => save.mutate({ skin: id === 'company' ? null : id })}
+          options={[{ value: 'company', skin: brand.look.skin, name: tr('Как у компании'), about: tr(SKINS[brand.look.skin].name) }, ...skins.map((id) => ({ value: id, skin: id }))]} />
+      )}
+      <div className="input-field">
+        <span>{tr('Светлая или тёмная')}</span>
+        <div><Segmented label={tr('Светлая или тёмная')} value={light ?? 'auto'} onChange={(v) => pickLight(v === 'auto' ? null : v)}
+          options={[{ value: 'light', label: tr('Светлая⟨тема⟩') }, { value: 'dark', label: tr('Тёмная⟨тема⟩') }, { value: 'auto', label: tr('Как на устройстве') }]} /></div>
+        <small className="hint">{tr('Запоминается только на этом устройстве')}</small>
+      </div>
+      <div className="input-field">
+        <span>{tr('Цвет выделения')}</span>
+        <AccentPicker value={own.color} none={brand.color ? tr('Как у компании') : tr('Как у темы')} onChange={(color) => save.mutate({ color })} />
+      </div>
+    </section>
+  );
+}
+
+export function Profile({ c, lang, look }: { c: Cabinet; lang: boolean; look: boolean }) {
   const [editing, setEditing] = useState(false);
   const rows = c.fields.filter((x) => x.field.id !== '@photo');
   const may = rows.some((x) => x.mode === 'edit' || x.mode === 'ask');
@@ -128,6 +170,7 @@ export function Profile({ c, lang }: { c: Cabinet; lang: boolean }) {
       {!c.card && <p className="hint me-under">{tr('Карточки сотрудника у вас пока нет, поэтому часть полей пуста. Её заводит отдел кадров.')}</p>}
       <Changes list={c.changes} />
       {lang && <Language />}
+      {look && <Look />}
       {editing && <EditDialog c={c} onClose={() => setEditing(false)} />}
     </>
   );

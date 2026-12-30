@@ -1,12 +1,95 @@
-/* «Рубин»: белый, чёрный и красный */
+/* «Рубин»: холодный белый, чёрный и красный */
 [data-skin='ruby'] {
   --bg: #eff2f8; --surface: #ffffff; --sunken: #f5f7fb; --line: #e4e8f0; --line-2: #c8cedb;
   --ink: #14151a; --ink-2: #4f5462; --ink-3: #626878;
-  --accent: #cc0f2b; --accent-soft: #fde9ec; --card-line: transparent; --nav-bg: var(--bg); --nav-line: transparent; --round: 1.35;
-  --pri: #d9112d; --pri-ink: #ffffff;
+  --accent: #cc0f2b; --accent-soft: #fde9ec; --card-line: transparent; --nav-bg: var(--bg); --nav-line: transparent; --round: 1.45;
+  --pri: #e0122e; --pri-ink: #ffffff; --viz: var(--pri);
+  --cur: #e2e6ef; --cur-ink: color-mix(in srgb, var(--accent) 88%, var(--ink)); --mark: var(--pri); --mark-ink: var(--pri-ink);
+  --lift: 0 1px 2px rgb(28 36 66 / 0.05), 0 8px 20px -6px rgb(28 36 66 / 0.08);
+  --pop: 0 18px 48px -8px rgb(28 36 66 / 0.24), 0 2px 8px rgb(28 36 66 / 0.07);
+  /* Переливы: кнопка, полоски, свечение на чёрном */
+  --deep: color-mix(in srgb, var(--pri) 80%, #4a0038); --glow: color-mix(in srgb, var(--pri) 76%, #000000);
 }
 [data-skin='ruby'][data-theme='dark'] {
   --bg: #0b0b0d; --surface: #17171a; --sunken: #111114; --line: #29292e; --line-2: #47474f;
   --ink: #f5f5f7; --ink-2: #b7b7bf; --ink-3: #9a9aa3;
-  --accent: #ff7383; --accent-soft: #3d161c; --card-line: #232328; --nav-bg: var(--bg); --pri: #d9112d; --pri-ink: #ffffff;
+  --accent: #ff7383; --accent-soft: #3d161c; --card-line: #232328; --nav-bg: var(--bg);
+  --cur: #1f1f24; --cur-ink: var(--accent);
+  --lift: 0 1px 2px rgb(0 0 0 / 0.5); --pop: 0 18px 48px rgb(0 0 0 / 0.7), 0 0 0 1px var(--line);
 }
+/* Компания или человек выбрали свой цвет: перелив, полоски и свечение идут за ним */
+:root[data-skin='ruby'][style*='--accent:'] { --pri: var(--accent); --deep: color-mix(in srgb, var(--pri) 82%, #000000); }
+:root[data-skin='ruby'][data-theme='dark'][style*='--accent:'] { --pri-ink: #17171a; --deep: color-mix(in srgb, var(--pri) 86%, #ffffff); --glow: color-mix(in srgb, var(--pri) 42%, #000000); }
+
+/* Кнопки */
+:root[data-skin='ruby'] .btn.primary {
+  border-color: transparent; background-color: var(--pri); background-image: linear-gradient(170deg, var(--pri) 20%, var(--deep)); background-origin: border-box;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 8px 18px -6px color-mix(in srgb, var(--pri) 55%, transparent);
+}
+:root[data-skin='ruby'] .btn.primary:hover:not(:disabled) { background-color: var(--pri); background-image: linear-gradient(170deg, var(--deep), var(--deep)); }
+:root[data-skin='ruby'] .btn.primary:disabled { box-shadow: none; }
+:root[data-skin='ruby'] .btn.danger { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+:root[data-skin='ruby'] .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 5%, var(--surface)); }
+
+/* Меню: бледная плашка, красный текст, значок в красном квадрате */
+:root[data-skin='ruby'] .nav-item:not(.nav-update) { color: var(--ink); }
+:root[data-skin='ruby'] .nav-item:not(.nav-update) > svg { color: var(--ink-3); }
+:root[data-skin='ruby'] .nav-item[aria-current]:not(.nav-update) { background: var(--cur); color: var(--cur-ink); }
+:root[data-skin='ruby'] .nav-item[aria-current]:not(.nav-update) > svg:first-child {
+  box-sizing: content-box; margin: -5px; padding: 5px; border-radius: 9px; color: var(--pri-ink);
+  background-color: var(--pri); background-image: linear-gradient(170deg, var(--pri) 20%, var(--deep)); box-shadow: 0 5px 12px -3px color-mix(in srgb, var(--pri) 60%, transparent);
+}
+:root[data-skin='ruby'] .nav-search { border-color: transparent; background: var(--surface); box-shadow: var(--lift); }
+
+:root[data-skin='ruby'] :is(.st-nav a, .help-side a, .kb-item)[aria-current] { background: var(--cur); color: var(--cur-ink); }
+@media (min-width: 701px) { :root[data-skin='ruby'] .portal-nav a[aria-current] { background: var(--cur); color: var(--cur-ink); } }
+
+/* Карточки */
+:root[data-skin='ruby'] :is(.panel, .sb, .stats, .table-wrap, .tk-block, .tk-form, .tk-scroll, .tk-outer-form, .rp-stage-area, .sb-side, .access-wrap, .portal-box):not([data-picked]) { box-shadow: var(--lift); }
+
+/* Первый показатель и начало процесса: чёрное с красным свечением. На бумаге фона нет, поэтому только на экране.
+   Пока грузится блок выше, ни один не чёрный: иначе чёрный прыгал бы с карточки на карточку. */
+@media screen {
+  :root[data-skin='ruby'] :is(.sb-grid > .sb:nth-child(1 of :has(.rp-numbers)):not(.sb:has(.loading) ~ .sb), .hm-numbers > .panel:first-child, .stats > .stat:first-child, .node-start) {
+    --surface: #0c0b0d; --sunken: #1b1a1d; --ink: #ffffff; --ink-2: #d3d2d8; --ink-3: #cccbd2; --line: #38343a; --line-2: #6b666d; --accent: #ffc2c8; --ok: #8ce5b6; --danger: #ffc2c8;
+    border-color: transparent; color: var(--ink); background-color: #0c0b0d; background-origin: border-box;
+    background-image: radial-gradient(60% 40% at 72% 116%, var(--glow), transparent), radial-gradient(20em 13em at calc(100% - 17em) -5em, #0c0b0d 62%, transparent 82%),
+      radial-gradient(20em 13em at calc(100% - 12em) -5em, transparent 60%, color-mix(in srgb, var(--glow) 18%, #0c0b0d) 78%, transparent 79%), radial-gradient(18em 11em at 100% -1em, var(--glow) 45%, color-mix(in srgb, var(--glow) 42%, #0c0b0d) 72%, transparent 88%);
+    box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--pri) 60%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--pri) 24%, transparent), var(--fall, 0 14px 30px -12px color-mix(in srgb, var(--pri) 50%, transparent));
+  }
+  :root[data-skin='ruby'] .stats > .stat:first-child { --fall: 0 0 transparent; }
+  :root[data-skin='ruby'] .node-start .node-kicker { opacity: 0.88; }
+  /* Рамка выбора стоит снаружи, на фоне страницы */
+  :root[data-skin='ruby'] .node-start { outline-color: var(--pri); }
+  :root[data-skin='ruby'] .sb-canvas .sb[data-picked] { outline: 2px solid var(--pri); outline-offset: 2px; }
+}
+:root[data-skin='ruby'] .rp-big { font-weight: 500; letter-spacing: -0.045em; }
+:root[data-skin='ruby'] .rp-big > * { font-variant-numeric: proportional-nums; }
+
+/* Графики: деньги чёрным и красным, полоски плана чёрные, чтобы перерасход был виден */
+:root[data-skin='ruby'] .fin { --chart-in: var(--ink); --chart-out: var(--pri); }
+:root[data-skin='ruby'] .fin .meter:not([data-over], [data-done]) { background: color-mix(in srgb, var(--ink) 11%, transparent); }
+:root[data-skin='ruby'] .fin .meter:not([data-over], [data-done]) i { background: var(--ink); }
+:root[data-skin='ruby'] .rp-track i:not([data-done]) { background-image: linear-gradient(90deg, var(--deep), var(--pri)); }
+
+/* Доска и окна */
+:root[data-skin='ruby'] .lane { background: color-mix(in srgb, var(--line-2) 26%, transparent); }
+:root[data-skin='ruby'] :is(.shade, .find-shade) { background: rgb(14 15 24 / 0.5); }
+@media (min-width: 701px) { :root[data-skin='ruby'] .drawer { border-radius: 26px 0 0 26px; } }
+
+/* Вкладки, поля, переключатель в тёмной */
+:root[data-skin='ruby'] :is(.view-tab, .subnav a)[aria-current] { border-color: var(--pri); color: var(--cur-ink); }
+:root[data-skin='ruby'] :is(.input:focus, .search:focus-within) { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+:root[data-skin='ruby'] .me-sub .subnav a[aria-current] { color: var(--ink); }
+:root[data-skin='ruby'][data-theme='dark'] :is(.segmented button[data-state='on'], .me-sub .subnav a[aria-current]) { background: #3a3a42; }
+
+/* «Точками» не запрет: красный здесь путал бы с ошибкой */
+:root[data-skin='ruby'] .sight-cell[data-show='dots'] { background: color-mix(in srgb, var(--c-indigo) 13%, var(--surface)); color: var(--c-indigo); }
+
+/* Вход и страница по ссылке: бледное красное зарево из угла. Цвета сплошные: прозрачные на большом пятне дают кольца */
+:root[data-skin='ruby'] :is(.gate, .tk-outer) {
+  --haze: 18%;
+  background-image: radial-gradient(130vmax 100vmax at 100% 0, color-mix(in srgb, var(--pri) var(--haze), var(--bg)), color-mix(in srgb, var(--pri) 8%, var(--bg)) 24%, color-mix(in srgb, var(--pri) 2.5%, var(--bg)) 44%, var(--bg) 62%, var(--bg) 78%, color-mix(in srgb, var(--pri) 10%, var(--bg)) 112%);
+}
+:root[data-skin='ruby'][data-theme='dark'] :is(.gate, .tk-outer) { --haze: 32%; }
+:root[data-skin='ruby'] .gate :is(.gate-card, form):not(.gate-card form) { box-shadow: 0 40px 80px -36px color-mix(in srgb, var(--pri) 42%, transparent), var(--pop); }

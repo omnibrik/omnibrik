@@ -1,8 +1,10 @@
-// Готовый блок для «Настроек»: название, логотип и цвет системы.
+// Готовый блок для «Настроек» и первой настройки: название, логотип и язык. Тема и цвет живут на странице «Оформление».
 import { useEffect, useState } from 'react';
-import { COLORS, type Brand } from '@crm/shared/directory';
+import { Link } from 'wouter';
+import type { Brand } from '@crm/shared/directory';
 import { tr, type Lang } from '@crm/shared/i18n';
-import { ColorPicker, Select } from '../ui/kit';
+import { CompanyColor, CompanySkin } from '../pages/settings/Look';
+import { Select } from '../ui/kit';
 import { say } from '../ui/toast';
 import { api, useSend } from './api';
 import { BrandMark, useBrand } from './brand';
@@ -30,12 +32,13 @@ async function asIcon(file: File): Promise<File> {
   return new File([png!], 'icon.png', { type: 'image/png' });
 }
 
-export function BrandSettings() {
+/** first: первая настройка. Уводить из неё на другую страницу нельзя, поэтому тему и цвет выбирают тут же. */
+export function BrandSettings({ first }: { first?: boolean }) {
   const brand = useBrand();
   const [name, setName] = useState(brand.name);
   const [busy, setBusy] = useState(false);
   useEffect(() => setName(brand.name), [brand.name]);
-  const save = useSend((patch: { name?: string; color?: string | null; logoId?: string | null; logoDarkId?: string | null; iconId?: string | null; lang?: Lang }) => api.put<Brand>('/brand', patch), { refresh: ['/brand'], done: tr('Сохранено') });
+  const save = useSend((patch: { name?: string; logoId?: string | null; logoDarkId?: string | null; iconId?: string | null; lang?: Lang }) => api.put<Brand>('/brand', patch), { refresh: ['/brand'], done: tr('Сохранено') });
 
   const upload = async (key: 'logoId' | 'logoDarkId' | 'iconId', file: File | undefined) => {
     if (!file) return;
@@ -90,11 +93,12 @@ export function BrandSettings() {
         </div>
         <small className="hint">{brand.logo && !brand.ownIcon ? tr('Сделан из логотипа. Если логотип широкий, лучше поставить квадратную картинку: её края телефон скруглит') : tr('Квадратная картинка без надписей по краям: телефон их скруглит')}</small>
       </div>
-      <div className="input-field">
-        <span>{tr('Цвет выделения')}</span>
-        <ColorPicker value={brand.color ?? ''} onChange={(color) => save.mutate({ color: COLORS.includes(color as never) ? color : null })} />
-        {brand.color && <button type="button" className="link" onClick={() => save.mutate({ color: null })}>{tr('Вернуть обычный синий')}</button>}
-      </div>
+      {first ? (
+        <>
+          <div className="input-field"><span>{tr('Тема компании')}</span><CompanySkin /></div>
+          <div className="input-field"><span>{tr('Цвет выделения')}</span><CompanyColor /></div>
+        </>
+      ) : <p><Link href="/settings/look" className="link">{tr('Тема и цвет: Оформление')}</Link></p>}
     </section>
   );
 }

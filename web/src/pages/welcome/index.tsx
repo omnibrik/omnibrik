@@ -175,7 +175,7 @@ export default function Welcome() {
     go(to);
   };
   const body: Record<SetupStep, ReactNode> = {
-    brand: <div className="form"><BrandSettings /><button type="button" className="btn primary" onClick={() => pass('brand', 'done')}>{tr('Дальше')}</button></div>,
+    brand: <div className="form"><BrandSettings first /><button type="button" className="btn primary" onClick={() => pass('brand', 'done')}>{tr('Дальше')}</button></div>,
     currency: <Currency first={!setup.done.includes('currency')} next={() => pass('currency', 'done')} />,
     template: <Template next={() => pass('template', 'done')} />,
     people: <People next={() => pass('people', 'done')} />,

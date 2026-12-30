@@ -34,7 +34,7 @@ test('настройка кабинета и учёта времени пере�
 
   const from = await read(a);
   assert.ok(![hobby, junior].some((id) => JSON.stringify(from).includes(id)));
-  assert.deepEqual([Object.keys(from.cabinet.fields)[0], from.cabinet.roles['roles.junior'], Object.keys(from.cabinet.blocks)[0]], ['gorod', { blocks: { away: 'view' }, fields: { gorod: 'ask', '@photo': 'view' } }, 'lang']);
+  assert.deepEqual([Object.keys(from.cabinet.fields)[0], from.cabinet.roles['roles.junior'], Object.keys(from.cabinet.blocks)[0]], ['gorod', { blocks: { away: 'view' }, fields: { gorod: 'ask', '@photo': 'view' } }, 'look']);
   assert.deepEqual(from.worktime, { activity: true, shifts: true, off: ['roles.junior'], maxShift: 10 });
 
   const doc = ok<any>(await c.post('/config/export'));

@@ -1,4 +1,4 @@
-import { Bell, CircleHelp, CircleUser, LogOut, MessageSquarePlus, Moon, Smartphone, Sun, type LucideIcon } from 'lucide-react';
+import { Bell, CircleHelp, CircleUser, LogOut, MessageSquarePlus, Moon, Palette, Smartphone, Sun, type LucideIcon } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
@@ -14,15 +14,16 @@ import { Avatar, Dialog, Loading } from '../ui/kit';
 import { usePhone } from '../ui/media';
 import { part } from '../ui/part';
 import { api, refresh, useGet, useSend } from './api';
-import { BrandMark } from './brand';
+import { BrandMark, useBrand, useOwnLook } from './brand';
 import { canInstall, InstallDialog, InstallHint } from './Install';
+import { lookFor } from './look';
 import { Nav } from './Nav';
 import { OfflineBar } from './Offline';
 import { SearchButton } from './Search';
 import { inCopy, leaveCopy } from './place';
 import { useDirectory, useMe } from './session';
 import { TabBar, TopBar } from './TabBar';
-import { useTheme } from './theme';
+import { paintBar, pickLight, setLook, useTheme } from './theme';
 import { UpdateItem } from './Update';
 import { UpdatedBar } from './Updated';
 import './phone.css';
@@ -104,13 +105,21 @@ function WishItem({ onOpen }: { onOpen: () => void }) {
   return <DropdownMenu.Item className="menu-item" onSelect={onOpen}><MessageSquarePlus size={16} /> {tr('Предложить или сообщить об ошибке')}</DropdownMenu.Item>;
 }
 
+/** Своя тема и цвет. Администратор спрятал этот блок кабинета: нет и пункта. */
+function LookItem() {
+  const [, go] = useLocation();
+  if (!useOwnLook()) return null;
+  return <DropdownMenu.Item className="menu-item" onSelect={() => go('/me/look')}><Palette size={16} /> {tr('Оформление')}</DropdownMenu.Item>;
+}
+
 function Profile() {
   const [wish, setWish] = useState<string | null>(null);
   const [path, go] = useLocation();
   const me = useMe();
   const d = useDirectory();
-  // Страница открывается заново: в памяти не остаётся ничего от вышедшего человека.
-  const leave = useSend(() => api.post('/logout'), { onDone: () => { dropAllKept(); location.replace('/'); } });
+  const brand = useBrand();
+  // Страница открывается заново: в памяти не остаётся ничего от вышедшего человека. Его темы тоже: экран входа сразу в теме компании.
+  const leave = useSend(() => api.post('/logout'), { onDone: () => { dropAllKept(); setLook('inside', lookFor('inside', brand)); location.replace('/'); } });
   const roles = me.access.roles.map((r) => d.role(r.roleId)?.name).filter(Boolean).join(', ');
   return (
     <>
@@ -129,6 +138,7 @@ function Profile() {
             <DropdownMenu.Item className="menu-item" onSelect={() => go('/me')}>
               <CircleUser size={16} /> {tr('Личный кабинет')}
             </DropdownMenu.Item>
+            <LookItem />
             <DropdownMenu.Item className="menu-item" onSelect={() => go(path.startsWith('/help') ? '/help' : `/help?from=${encodeURIComponent(path)}`)}>
               <CircleHelp size={16} /> {tr('Справка')}
             </DropdownMenu.Item>
@@ -187,10 +197,12 @@ export function Shell({ children, compact: tight }: { children: ReactNode; compa
   const compact = tight && !phone;
   const [open, setOpen] = useState<'menu' | 'notices' | null>(null);
   const [installing, setInstalling] = useState(false);
-  const [dark, setDark] = useTheme();
+  const { dark } = useTheme();
   const main = useScroll(path);
   const menu = open === 'menu' && phone;
   useEffect(() => setOpen(null), [path]);
+  // Верхняя строка появляется вместе с каркасом: полоса браузера берёт цвет у неё.
+  useEffect(paintBar, [phone]);
   useBackCloses(menu, () => setOpen(null));
   const pinned = me.menu.length > 1 && me.menu.at(-1)!.path === '/settings' ? me.menu.at(-1) : undefined;
   return (
@@ -215,7 +227,7 @@ export function Shell({ children, compact: tight }: { children: ReactNode; compa
             <Bell size={18} /><span>{tr('Уведомления')}</span>{me.unread > 0 && <b className="nav-count">{me.unread > 99 ? '99+' : me.unread}</b>}
           </button>
         ) : <Notifications unread={me.unread} />}
-        <button type="button" className="nav-item" onClick={() => setDark(!dark)}>
+        <button type="button" className="nav-item" onClick={() => pickLight(dark ? 'light' : 'dark')}>
           {dark ? <Sun size={18} /> : <Moon size={18} />}
           <span>{dark ? tr('Светлая тема') : tr('Тёмная тема')}</span>
         </button>

@@ -85,7 +85,7 @@ const likely = (route: string) => sampleFor(w, route, 'body') ?? {};
 const OWN = new Set([
   ...`logout signin/devices/others notifications/read calendar/link processes/:id/start-many tasks/decide chats/direct chats chats/:id/members time/marks time/known shifts/publish shifts/discard shifts/wishes watch/remind wishes`.split(' ').map((x) => `POST /api/${x}`),
   ...`signin/mine signin/devices me directory rates notifications actions choices away bases calendar guard/fields kinds processes drafts tasks requests calculators finance/pairs finance/mine motivation/me motivation/people/:id talk/chats/:id inbox/channels inbox/replies inbox/settings learning/me chats/deleted chats chats/search chats/:id news news/scope news/home company/people company/me company/unread knowledge knowledge/waiting knowledge/mine knowledge/search knowledge/folder mail/senders mail/mine telegram/mine portal-clients reports home search cabinet cabinet/learning time/now time/people/:id/stats shifts/now watch/processes watch/requests oauth/ask system/version wishes/mine modules/spots`.split(' ').map((x) => `GET /api/${x}`),
-  ...`me/lang finance/pairs learning/me cabinet/fields cabinet/notices mail/mine`.split(' ').map((x) => `PUT /api/${x}`),
+  ...`me/lang me/look finance/pairs learning/me cabinet/fields cabinet/notices mail/mine`.split(' ').map((x) => `PUT /api/${x}`),
   ...`calendar/link cabinet/photo`.split(' ').map((x) => `DELETE /api/${x}`),
 ]);
 /** Свой чат заводит каждый и в нём хозяин. Что в чужой никто не пишет, проверяет запрос к базе после обхода. */

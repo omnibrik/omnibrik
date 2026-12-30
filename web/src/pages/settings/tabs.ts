@@ -26,7 +26,8 @@ export interface SettingsTab extends Tab {
 export function settingsTabs(access: Access): SettingsTab[] {
   const settings = can(access, 'settings');
   return [
-    { group: 'company', path: '/settings', name: mark('Система'), show: settings, words: mark('название логотип цвет язык рабочие дни часовой пояс праздники') },
+    { group: 'company', path: '/settings', name: mark('Система'), show: settings, words: mark('название логотип язык рабочие дни часовой пояс праздники') },
+    { group: 'company', path: '/settings/look', name: mark('Оформление'), show: settings, words: mark('тема цвет вид дизайн тёмная светлая') },
     { group: 'company', path: '/settings/choices', name: mark('Правила'), show: CHOICE_IDS.some((id) => mayChoose(access, id)), words: mark('кто может сам себе утвердить одобрить разрешить запретить порог предел ночь необычная активность вернуть ведомость премия штраф комиссия курс отпуск исполнитель причина удаления корзина чужое сообщение') },
     { group: 'company', path: '/settings/company', name: mark('Жизнь компании'), show: settings, words: mark('коллеги справочник новости чаты дни рождения объявления удалить сообщение') },
     { group: 'company', path: '/settings/chats', name: mark('Чаты сотрудников'), show: isAdmin(access), words: mark('переписка читать личные сообщения администратор') },

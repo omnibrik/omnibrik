@@ -238,7 +238,7 @@ test('история: операция агента видна от его им�
   await good(t.admin.post('/config/apply', { undo: Number(gone.id), stamp: plan.stamp }));
   assert.equal(await logo(), first.logo);
   // В файл настройки картинка этой системы не попадает, а чужой id логотипом не становится.
-  assert.deepEqual(Object.keys((await good(t.admin.post('/config/export', { pick: ['brand'] }))).parts.brand).sort(), ['color', 'lang', 'name']);
+  assert.deepEqual(Object.keys((await good(t.admin.post('/config/export', { pick: ['brand'] }))).parts.brand).sort(), ['color', 'lang', 'name', 'skin', 'skins']);
   const private_ = await write('files.add', { name: 'договор.png', mime: 'image/png', content: PNG });
   await a.ok('apply_config', { doc: { parts: { brand: { logo: private_.id } } } });
   assert.equal(await logo(), first.logo);

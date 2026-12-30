@@ -14,11 +14,14 @@ type Page = Tab & { words?: string };
 const MINE: Partial<Record<BlockId, string>> = {
   profile: mark('фото имя телефон язык'), work: mark('часы смена табель начислено зарплата рост'), away: mark('отпуск заместитель замена'),
   notices: mark('телеграм почта звук тихие часы'), security: mark('пароль сменить код второй шаг ключ устройства выйти везде'), learning: mark('инструкции подсказки'),
+  look: mark('тема цвет вид дизайн тёмная светлая'),
 };
 const mine = (c: Cabinet | undefined): Page[] => (c?.blocks ?? []).flatMap((b) => (b.id in MINE ? [{ path: `/me/${b.id}`, name: BLOCKS[b.id].name, show: true, words: MINE[b.id] }] : []));
 
 const plain = (s: string) => s.toLowerCase().replaceAll('ё', 'е');
-/** До трёх подходящих мест: сначала те, где набранное стоит в самом названии. */
+/** Слово начинается с набранного: «тема» это «тема», а не «система». */
+const opens = (text: string, w: string) => ` ${text}`.includes(` ${w}`);
+/** До трёх подходящих мест: сначала те, где с набранного начинается слово в самом названии. */
 export function findPages(access: Access, cabinet: Cabinet | undefined, words: string[]): SearchHit[] {
   const asked = words.map(plain).filter(Boolean);
   if (!asked.length) return [];
@@ -34,6 +37,6 @@ export function findPages(access: Access, cabinet: Cabinet | undefined, words: s
     const every = (read: (x: Page) => string) => plain(inEvery(() => read(s.tabs()[i])).join(' '));
     const [title, more, section] = [every((x) => tr(x.name)), every((x) => tr(x.words ?? '')), plain(inEvery(() => tr(s.name)).join(' '))];
     const fits = t.show && asked.every((w) => title.includes(w) || more.includes(w) || section.includes(w)) && asked.some((w) => title.includes(w) || more.includes(w));
-    return { hit: { id: `tab:${t.path}`, title: tr(t.name), about: tr(s.name), link: t.path, icon: s.icon }, fits, rank: title.startsWith(asked[0]) ? 0 : asked.some((w) => title.includes(w)) ? 1 : 2 };
+    return { hit: { id: `tab:${t.path}`, title: tr(t.name), about: tr(s.name), link: t.path, icon: s.icon }, fits, rank: title.startsWith(asked[0]) ? 0 : asked.some((w) => opens(title, w)) ? 1 : asked.some((w) => opens(more, w)) ? 2 : 3 };
   })).filter((x) => x.fits).sort((a, b) => a.rank - b.rank).slice(0, 3).map((x) => x.hit);
 }

@@ -32,7 +32,7 @@ export default function Page() {
   const shown = (id: BlockId) => c.blocks.some((b) => b.id === id);
   const order = [...new Set(c.blocks.map((b): BlockId => (INSIDE.includes(b.id) ? 'work' : b.id)))].filter((id) => TABS.includes(id));
   const tabs = [...order.map((id) => ({ path: `/me/${id}`, name: tr(BLOCKS[id].name), show: true })), { path: '/me/team', name: tr('Команда'), show: sees }];
-  const page = { profile: <Profile c={c} lang={shown('lang')} />, work: <Work shown={shown} />, away: <Vacation mode={c.blocks.find((b) => b.id === 'away')?.mode ?? 'view'} />, notices: <Notices c={c} />, security: <Security />, learning: <Learning /> };
+  const page = { profile: <Profile c={c} lang={shown('lang')} look={shown('look')} />, work: <Work shown={shown} />, away: <Vacation mode={c.blocks.find((b) => b.id === 'away')?.mode ?? 'view'} />, notices: <Notices c={c} />, security: <Security />, learning: <Learning /> };
   const photo = c.fields.find((f) => f.field.id === '@photo')?.mode;
   // На странице подчинённого своя шапка: два имени подряд путают, чьи это часы.
   const other = /^\/me\/team\/(?!stats$|away$)/.test(path);
@@ -48,6 +48,8 @@ export default function Page() {
       <SubNav label={tr('Личный кабинет')} tabs={tabs} />
       <Switch>
         <Route path="/me"><Redirect to={`/me/${order[0]}`} replace /></Route>
+        {/* «Оформление» живёт в «Профиле»: туда и ведём, а раздел сам выедет под взгляд. */}
+        {shown('look') && <Route path="/me/look"><Redirect to="/me/profile#look" replace /></Route>}
         {order.map((id) => <Route key={id} path={`/me/${id}`}>{page[id as keyof typeof page]}</Route>)}
         {sees && <Route path="/me/team/*?"><Team /></Route>}
         <Route><Empty title={tr('Такой страницы нет')} text={tr('Возможно, ссылка неполная или этот блок кабинета закрыл администратор.')} /></Route>

@@ -33,6 +33,7 @@ const TOPICS: [RegExp, string][] = [
   [/^\/settings\/(company|chats)/, 'admin/company'],
   [/^\/settings\/profile/, 'admin/people'],
   [/^\/settings(\/general)?\/?$/, 'admin/general'],
+  [/^\/settings\/look\/?$/, 'admin/look'],
 ];
 
 /** null: об этом экране справки нет, и вопрос рядом с заголовком не показываем. */

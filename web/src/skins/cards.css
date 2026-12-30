@@ -1,13 +1,119 @@
-/* «Карточки»: крупные скругления, чёрные кнопки-таблетки, оранжевый и салатовый */
+/* «Карточки»: белые и чёрные карточки, чёрные таблетки, оранжевый для важного, салатовый для «идёт» */
 [data-skin='cards'] {
-  --bg: #f0f0ef; --surface: #ffffff; --sunken: #f6f6f5; --line: #e6e6e4; --line-2: #cdcdca;
-  --ink: #1b1b1b; --ink-2: #565656; --ink-3: #676767;
-  --accent: #c23a1a; --accent-soft: #fdece6; --mark: #cf4220; --mark-ink: #ffffff;
+  --bg: #ebebea; --surface: #ffffff; --sunken: #f5f5f4; --line: #e7e7e5; --line-2: #cfcfcc;
+  --ink: #1b1b1b; --ink-2: #555555; --ink-3: #666666;
+  --accent: #bd3c10; --accent-soft: #fdece5; --mark: #d2451e; --mark-ink: #ffffff;
+  --c-blue: #2563d9; --c-green: #217a38; --c-cyan: #0a6f8f;
   --card-line: transparent; --nav-line: transparent; --round: 1.5;
-  --lime: #cdfb4b; --hot: #e8502e;
+  --lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px -10px rgb(0 0 0 / 0.14);
+  --pop: 0 20px 50px -14px rgb(0 0 0 / 0.3), 0 1px 5px rgb(0 0 0 / 0.07);
+  /* Яркие цвета, чёрная карточка, сила свечений. --own: цвет выделения снаружи чёрной карточки, внутри он светлее. */
+  --lime: #cdfb4b; --hot: #e8502e; --glad: #4fc95b; --glow: #ff6426; --viz: var(--hot); --own: var(--accent); --shine: 82%; --heat: 32%; --mist: 26%;
+  --tile: #1e1e1e; --tile-2: #2c2c2c; --tile-line: #3b3b3b;
 }
 [data-skin='cards'][data-theme='dark'] {
-  --bg: #0f0f10; --surface: #1b1b1d; --sunken: #151517; --line: #2c2c2f; --line-2: #4a4a4e;
-  --ink: #f4f4f3; --ink-2: #b5b5b7; --ink-3: #98989b;
-  --accent: #ff8361; --accent-soft: #3a2119; --mark: #ff8361; --mark-ink: #1b1b1b; --card-line: #29292c;
+  --bg: #0f0f10; --surface: #1b1b1d; --sunken: #242427; --line: #2e2e31; --line-2: #4a4a4e;
+  --ink: #f4f4f3; --ink-2: #b8b8ba; --ink-3: #9c9c9f;
+  --accent: #ff8a66; --accent-soft: #3a2119; --mark: #ff7a52; --mark-ink: #1b1b1b;
+  --card-line: #29292c; --hot: #ff6a42; --shine: 94%; --heat: 22%; --mist: 11%;
+  --lift: 0 1px 2px rgb(0 0 0 / 0.4); --pop: 0 24px 60px -8px rgb(0 0 0 / 0.7), 0 0 0 1px #343438;
+  --tile: #2a2a2d; --tile-2: #37373b; --tile-line: #45454a;
 }
+
+/* Чёрные: первая цифра страницы, рейтинг, идущая смена, шаг ведомости, начало процесса, полоса действий */
+:root[data-skin='cards'] :is(.sb-grid > :nth-child(1 of .sb:has(.rp-big)), .sb:has(.rp-rating), .hm-numbers > .panel:first-child, .stats > .stat:first-child, .panel.me-shift[data-on], .panel.next, .node-start, .bulk, .tk-bar, .wt-bar, .sh-publish) {
+  color-scheme: dark;
+  --surface: var(--tile); --sunken: var(--tile-2); --line: var(--tile-line); --line-2: #5c5c60; --card-line: transparent;
+  --ink: #f5f5f4; --ink-2: #c2c2c2; --ink-3: #b0b0b0;
+  --accent: oklch(from var(--own) 0.78 c h); --accent-soft: #4a2c22; --viz: var(--lime);
+  --pri: #f5f5f4; --pri-ink: #1b1b1b; --cur: #f5f5f4; --cur-ink: #1b1b1b; --shine: 94%;
+  --danger: #ff9d97; --danger-soft: #4a2524; --warn: #ecc27a; --warn-soft: #43371a; --ok: #86dfa0; --ok-soft: #1f4030;
+  background-color: var(--tile); background-origin: border-box; color: var(--ink);
+}
+/* Свечение в углу: оранжевое важному, салатовое идущему, зелёное выросшей цифре */
+:root[data-skin='cards'] :is(.sb-grid > :nth-child(1 of .sb:has(.rp-big)), .hm-numbers > .panel:first-child, .stats > .stat:first-child, .panel.next) { background-image: radial-gradient(70% 110% at 100% 100%, color-mix(in srgb, var(--glow) var(--heat), transparent), transparent 90%); }
+:root[data-skin='cards'] :is(.sb:has(.rp-rating), .panel.me-shift[data-on], .node-start) { background-image: radial-gradient(60% 80% at 100% 0%, color-mix(in srgb, var(--lime) 13%, transparent), transparent 90%); }
+:root[data-skin='cards'] :is(.sb-grid > :nth-child(n + 2 of .sb:has(.rp-big)), .hm-numbers > .panel:not(:first-child)):has(.rp-delta[data-tone='good']) { background-origin: border-box; background-image: radial-gradient(60% 90% at 100% 100%, color-mix(in srgb, var(--glad) 20%, transparent), transparent); }
+:root[data-skin='cards'] :is(.hm-group, .tk-group):has(> h2[data-late]) .panel { background-origin: border-box; background-image: radial-gradient(45% 130% at 100% 100%, color-mix(in srgb, var(--glow) 14%, transparent), transparent); }
+:root[data-skin='cards'] :is(.gate .gate-card, .gate > form, .tk-outer-form:not([data-plain])) { background-origin: border-box; background-image: radial-gradient(70% 45% at 100% 0%, color-mix(in srgb, var(--glow) 16%, transparent), transparent), radial-gradient(60% 40% at 0% 100%, color-mix(in srgb, var(--lime) var(--mist), transparent), transparent); box-shadow: var(--pop); }
+
+/* Таблетки. 22px, а не 99: надпись в две строки не режется. */
+:root[data-skin='cards'] :is(.btn, .input, .search, .nav-search, .icon-pick, .zoom) { border-radius: 22px; }
+:root[data-skin='cards'] textarea.input { border-radius: 16px; }
+:root[data-skin='cards'] .btn { --line-2: var(--line); }
+:root[data-skin='cards'] .btn.primary { background-image: linear-gradient(color-mix(in srgb, var(--pri) var(--shine), var(--pri-ink)), var(--pri) 80%); }
+:root[data-skin='cards'] .btn.primary:hover:not(:disabled) { background-image: none; }
+:root[data-skin='cards'] .icon-btn { border-radius: 50%; }
+:root[data-skin='cards'] body input:is([type='checkbox'], [type='radio']) { accent-color: var(--cur); }
+
+/* Открытое и выбранное: чёрная таблетка */
+:root[data-skin='cards'] :is(.nav-item, .segmented, .segmented button, .view-tab, .subnav, .subnav a, .st-nav a, .portal-nav a, .help-side a, .kb-item) { border-radius: 24px; }
+:root[data-skin='cards'] :is(.nav-item[aria-current], .segmented button[data-state='on'], .view-tab[aria-current], :not(.me-sub) > .subnav a[aria-current], .st-nav a[aria-current], .portal-nav a[aria-current], .help-side a[aria-current], .kb-item[aria-current], .chip[aria-pressed='true'], .btn.tool[data-on], .legend button[aria-pressed='true']) {
+  border-color: transparent; background-color: var(--cur); background-image: linear-gradient(color-mix(in srgb, var(--cur) var(--shine), var(--cur-ink)), var(--cur) 80%); color: var(--cur-ink); box-shadow: none;
+}
+:root[data-skin='cards'] :is(.chip[aria-pressed='true'], .kb-item[aria-current], .view-tab[aria-current]) * { color: inherit; }
+:root[data-skin='cards'] .segmented { background: var(--surface); }
+:root[data-skin='cards'] :is(.panel, .sb, .sb-side, .dialog, .drawer, .side, .quick, .tk-block, .tk-form, .rp-stage-area, .gate, .inbox, .co-full) .segmented { background: var(--sunken); }
+:root[data-skin='cards'] :is(.view-tabs, .subnav) { border-color: transparent; }
+:root[data-skin='cards'] .inbox-item[aria-current] { background: var(--sunken); }
+:root[data-skin='cards'] :not(.me-sub) > .subnav { width: fit-content; max-width: 100%; background: var(--surface); box-shadow: 0 0 0 3px var(--surface); }
+/* Рамка клавиатуры внутри пункта: снаружи её обрезает прокрутка. */
+:root[data-skin='cards'] :is(.nav-item, .view-tab, .subnav a):focus-visible { outline: 2px solid; outline-offset: -4px; }
+:root[data-skin='cards'] .status[data-on] { background: var(--lime); color: #1b1b1b; }
+
+/* Меню и панели плашками. Поля это прозрачная рамка из отступов: ширина и места пунктов прежние. */
+@media (min-width: 861px) and (min-height: 501px), (min-width: 861px) and (pointer: fine) {
+  :root[data-skin='cards'] :is(.nav, .work > .palette, .work > .side, .main > .help, .main > .kb, .main > .inbox, .main > .co-full) { border: 5px solid transparent; border-radius: 30px; background-clip: padding-box; }
+  :root[data-skin='cards'] .nav { padding: 7px 5px; }
+  :root[data-skin='cards'] .shell .nav-search { border-color: transparent; background: var(--sunken); }
+  :root[data-skin='cards'] .work > .palette { padding: 0 5px 9px; border-top-width: 2px; }
+  :root[data-skin='cards'] .work > .side { border-width: 2px 5px 5px 6px; }
+  :root[data-skin='cards'] .side > .side-body { padding: 12px 13px 35px; }
+  :root[data-skin='cards'] .main > :is(.help, .kb, .inbox, .co-full) { overflow: hidden; border-left: 0; }
+}
+
+/* Крупные цифры и заголовки: тоньше и плотнее */
+:root[data-skin='cards'] :is(.rp-big, .rp-big .rp-num, .big-sum, .stat > b, .stat .sum, .me-big, .me-shift-time, .mot-result dd, .builder .totals b) { font-weight: 500; font-variant-numeric: normal; letter-spacing: -0.035em; }
+:root[data-skin='cards'] :is(.shell, .gate, .portal) h1 { font-weight: 500; letter-spacing: -0.03em; }
+:root[data-skin='cards'] h1 :is(.pill, .status) { letter-spacing: 0; }
+:root[data-skin='cards'] .stats > .stat:first-child { border-radius: 20px; }
+:root[data-skin='cards'] .meter:not([data-over], [data-done]) { --accent: var(--viz); }
+
+/* Таблица базы: белая карточка без отвесных линий */
+@media (min-width: 701px) {
+  :root[data-skin='cards'] .base-page > .grid { border: solid transparent; border-width: 0 10px 8px; border-radius: 31px; background-clip: padding-box; }
+  :root[data-skin='cards'] .base-page > .totals { border-color: transparent; background: none; }
+}
+:root[data-skin='cards'] .grid .cell { border-right-color: transparent; }
+:root[data-skin='cards'] .grid-row[data-picked] .cell { background: color-mix(in srgb, var(--ink) 7%, var(--surface)); }
+:root[data-skin='cards'] .bulk > b { padding: 3px 12px; border-radius: 99px; background: var(--lime); color: #1b1b1b; font-weight: 600; }
+
+/* Конструктор */
+:root[data-skin='cards'] .builder .top { border-color: transparent; background: none; }
+:root[data-skin='cards'] .canvas :is(.node-condition:not([data-bad]), .branch-label:not([data-passed]), .plus:not(:hover, [data-state='open'])) { border-color: transparent; box-shadow: var(--lift); }
+:root[data-skin='cards'] .canvas .card-icon { border-radius: 50%; background: var(--role, var(--ink)); color: var(--surface); }
+:root[data-skin='cards'] .canvas .node-end { background: var(--tile); color: #f5f5f4; }
+:root[data-skin='cards'] .react-flow__node [data-selected] { box-shadow: 0 14px 36px -6px color-mix(in srgb, var(--accent) 42%, transparent); }
+
+/* Доска. Календарь: каждый день карточка, сегодня в оранжевом кружке */
+:root[data-skin='cards'] :is(.base-page > .board > .lane, .form-preview, .day[data-out]) { background: color-mix(in srgb, var(--surface) 50%, var(--bg)); }
+:root[data-skin='cards'] .calendar .calendar-grid { border-color: transparent; border-radius: 0; background: none; }
+:root[data-skin='cards'] .calendar .day { border-radius: 14px; }
+:root[data-skin='cards'] .calendar .week-day { background: none; }
+:root[data-skin='cards'] :is(.day[data-today] .day-head > span, .nav-count) { background: var(--mark); color: var(--mark-ink); box-shadow: 0 3px 12px color-mix(in srgb, var(--hot) 45%, transparent); }
+
+/* Кружки, полосы, графики */
+:root[data-skin='cards'] :is(.base-icon, .list-icon, .brand-letter) { border-radius: 50%; }
+:root[data-skin='cards'] .profile .avatar:not(img) { background: linear-gradient(135deg, #d2451e, #a92f0c) #c23a14; color: #fff; }
+:root[data-skin='cards'] .rp-rating .rp-place[data-top] { background: var(--lime); color: #1b1b1b; }
+:root[data-skin='cards'] .steps [data-state='now']::before, :root[data-skin='cards'] .me-live { border-color: var(--lime); background: var(--lime); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lime) 24%, transparent); }
+:root[data-skin='cards'] .sh-chip::before { inset: 5px auto 5px 3px; width: 3px; border-radius: 9px; }
+:root[data-skin='cards'] .recharts-line-curve { filter: drop-shadow(0 7px 7px color-mix(in srgb, var(--viz) 38%, transparent)); }
+:root[data-skin='cards'] .fin { --chart-in: var(--ink); --chart-out: var(--hot); }
+
+/* Телефон: у открытого раздела значок в чёрной таблетке */
+:root[data-skin='cards'] .topbar { border-color: transparent; border-radius: 0 0 22px 22px; }
+:root[data-skin='cards'] .tabbar { border-color: transparent; border-radius: 22px 22px 0 0; }
+:root[data-skin='cards'] .tabbar :is([aria-current], [aria-expanded='true']) { color: var(--ink); }
+:root[data-skin='cards'] .tabbar :is([aria-current], [aria-expanded='true']) .tab-icon { margin: -3px -14px -2px; border: solid var(--cur); border-width: 3px 14px 2px; border-radius: 99px; background: var(--cur); color: var(--cur-ink); }
+:root[data-skin='cards'] .shell[data-open] { --nav-bg: var(--bg); }

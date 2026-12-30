@@ -1,5 +1,5 @@
 // Страница по ссылке «Отписаться» из письма. Открывается без входа, поэтому useMe и useDirectory вызывать нельзя.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useLocation, useSearch } from 'wouter';
 import { tr } from '@crm/shared/i18n';
 import { api, useGet, useSend } from '../../../app/api';
@@ -16,13 +16,6 @@ export default function Unsubscribe() {
   const [off, setOff] = useState<'box' | 'all' | false | null>(null);
   const leave = useSend((what: 'box' | 'all') => api.post(what === 'box' ? url + from : url), { onDone: (_, what) => setOff(what) });
   const back = useSend(() => api.post(`${url}/back`), { onDone: () => setOff(false) });
-  useEffect(() => {
-    const dark = matchMedia('(prefers-color-scheme: dark)');
-    const set = () => { document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light'; };
-    set();
-    dark.addEventListener('change', set);
-    return () => dark.removeEventListener('change', set);
-  }, []);
   const done = off ?? data?.off;
   const partly = !!data?.box && (off === 'box' || off === null);
   const fail = leave.error ?? back.error;

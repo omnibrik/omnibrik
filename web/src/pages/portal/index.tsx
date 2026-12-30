@@ -10,7 +10,7 @@ import type { PortalLook, PortalMe } from '@crm/shared/portal';
 import { api, queryClient, useGet, useSend } from '../../app/api';
 import { BrandMark, useBrand } from '../../app/brand';
 import { Loading } from '../../ui/kit';
-import { Message, useSystemTheme } from '../tasks/External';
+import { Message } from '../tasks/External';
 import { DocumentsPage } from './Documents';
 import { Home, NewRequest } from './Home';
 import { Profile } from './Profile';
@@ -19,7 +19,6 @@ import { SignIn } from './SignIn';
 import { Chat } from './Talk';
 
 export default function Portal() {
-  useSystemTheme();
   const look = useGet<PortalLook>('/portal/look', { staleTime: 60_000 });
   const me = useGet<PortalMe>(look.data ? '/portal/me' : null, { refetchInterval: 30_000 });
   const title = look.data?.title;

@@ -8,10 +8,11 @@ import { habitsOf } from '@crm/shared/choices';
 import { COLORS, type Brand } from '@crm/shared/directory';
 import { isLang, LANGS, type Lang, trIn } from '@crm/shared/i18n';
 import { PROJECT_SHORT } from '@crm/shared/project';
+import { isSkin, SKIN_IDS, USUAL_LOOK, type CompanyLook } from '@crm/shared/skins';
 import { read } from '../core/read.ts';
 import { config } from '../config.ts';
 import { need } from '../core/access.ts';
-import { loadChoices } from '../core/choices.ts';
+import { loadChoices, onChoice } from '../core/choices.ts';
 import { bad, missing } from '../core/errors.ts';
 import { audit, emit } from '../core/events.ts';
 import { refreshLang } from '../core/lang.ts';
@@ -28,13 +29,20 @@ interface Stored {
   /** Своя картинка для значка на экране телефона. Без неё значок получается из логотипа. */
   iconId: string | null;
   lang: Lang;
+  /** Тема компании. Незнакомую мог записать более новый выпуск, поэтому читают её через lookOf. */
+  skin: string;
+  /** Какие темы сотрудник может поставить себе. null: любую, и ту, что появится в следующих версиях. */
+  skins: string[] | null;
 }
-const EMPTY: Stored = { name: PROJECT_SHORT, color: null, logoId: null, logoDarkId: null, iconId: null, lang: 'ru' };
+const EMPTY: Stored = { name: PROJECT_SHORT, color: null, logoId: null, logoDarkId: null, iconId: null, lang: 'ru', skin: USUAL_LOOK.skin, skins: null };
 
 export const loadStored = async (db: Db): Promise<Stored> => {
   const [s] = await db<{ value: Partial<Stored> }[]>`select value from settings where key = 'brand'`;
   return { ...EMPTY, ...s?.value };
 };
+/** Незнакомая тема компании читается как «Классика», из списка незнакомые выпадают. */
+export const lookOf = ({ skin, skins }: Pick<Stored, 'skin' | 'skins'>): CompanyLook =>
+  ({ skin: isSkin(skin) ? skin : USUAL_LOOK.skin, skins: SKIN_IDS.filter((x) => !Array.isArray(skins) || skins.includes(x)) });
 /** Был ли файл логотипом: такую картинку уже видели все, и вернуть её может любой, кто ведёт настройку. */
 export const wasLogo = async (db: Db, id: string): Promise<boolean> =>
   (await db`select 1 from config_history h, unnest(array[h.before, h.after]) d where ${id} in (d -> 'brand' ->> 'logo', d -> 'brand' ->> 'logoDark', d -> 'brand' ->> 'icon') limit 1`).length > 0;
@@ -43,8 +51,15 @@ const url = (id: string | null, dark: boolean) => (id ? `/api/brand/logo?${dark 
 const iconUrl = (b: Stored, size: number, safe = false) => `/api/brand/icon/${size}?${safe ? 'safe=1&' : ''}v=${(b.iconId ?? b.logoId)?.slice(-8) ?? b.color ?? 'crm'}`;
 export const loadBrand = async (db: Db): Promise<Brand> => {
   const b = await loadStored(db);
-  return { name: b.name, color: b.color, logo: url(b.logoId, false), logoDark: url(b.logoDarkId ?? b.logoId, !!b.logoDarkId), icon: iconUrl(b, 180), ownIcon: !!b.iconId, lang: isLang(b.lang) ? b.lang : 'ru', habits: habitsOf(await loadChoices(db)) };
+  const choices = await loadChoices(db);
+  const look = lookOf(b);
+  return {
+    name: b.name, color: b.color, logo: url(b.logoId, false), logoDark: url(b.logoDarkId ?? b.logoId, !!b.logoDarkId), icon: iconUrl(b, 180), ownIcon: !!b.iconId, lang: isLang(b.lang) ? b.lang : 'ru', habits: habitsOf(choices),
+    look, clientSkin: choices.clientSkin ? look.skin : USUAL_LOOK.skin,
+  };
 };
+// Ответ на это правило приходит на экран вместе с темой компании.
+onChoice('clientSkin', (tx) => emit(tx, 'push', { userIds: 'all', topic: 'brand' }));
 /** Готовые значки. Рисовать их каждому телефону заново незачем: размеров всего несколько. */
 const icons = new Map<string, Promise<Buffer>>();
 
@@ -113,7 +128,10 @@ export default async function brand(app: FastifyInstance) {
   app.put('/brand', async (req) => {
     const u = need(req, 'settings');
     const logo = z.string().uuid().nullable().optional();
-    const b = read(z.object({ name: z.string().trim().min(1, 'Напишите название').max(40, 'Не длиннее 40 символов').optional(), color: z.enum(COLORS).nullable().optional(), logoId: logo, logoDarkId: logo, iconId: logo, lang: z.enum(Object.keys(LANGS) as [Lang, ...Lang[]]).optional() }), req.body);
+    const b = read(z.object({
+      name: z.string().trim().min(1, 'Напишите название').max(40, 'Не длиннее 40 символов').optional(), color: z.enum(COLORS).nullable().optional(), logoId: logo, logoDarkId: logo, iconId: logo, lang: z.enum(Object.keys(LANGS) as [Lang, ...Lang[]]).optional(),
+      skin: z.enum(SKIN_IDS).optional(), skins: z.array(z.enum(SKIN_IDS)).max(100).optional(),
+    }), req.body);
     await sql.begin(async (tx) => {
       await tx`select pg_advisory_xact_lock(715003)`;
       const before = await loadStored(tx);
@@ -129,6 +147,8 @@ export default async function brand(app: FastifyInstance) {
         if (!type) throw bad('Подойдёт картинка PNG, JPG или WebP', { [key]: 'Неподходящий файл' });
       }
       const after = { ...before, ...Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) };
+      // Разрешили все: храним это, а не список, чтобы тема из следующей версии тоже открылась.
+      if (b.skins) after.skins = SKIN_IDS.every((x) => b.skins!.includes(x)) ? null : SKIN_IDS.filter((x) => b.skins!.includes(x));
       await tx`insert into settings (key, value) values ('brand', ${tx.json(after as never)}) on conflict (key) do update set value = excluded.value`;
       // В мастере первого запуска язык выбирают уже после того, как система назвала первую роль и компанию.
       const [first] = await tx`select 1 from settings where key = 'setup' and value ->> 'fresh' = 'true'`;

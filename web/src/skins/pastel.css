@@ -1,11 +1,96 @@
-/* «Пастель»: карточки того же тона, что и страница, белая обводка, серо-голубой */
+/* «Пастель»: карточки почти того же тона, что и страница, с белой обводкой вместо тени, тёмная плашка меню, серо-голубой, песочный и розоватый */
 [data-skin='pastel'] {
-  --bg: #efeeec; --surface: #f4f3f1; --sunken: #eae9e6; --line: #dad9d6; --line-2: #c2c1bd;
-  --ink: #2d2d2f; --ink-2: #55555a; --ink-3: #626267;
-  --accent: #44588f; --accent-soft: #dfe4f1; --card-line: #fbfbfa; --nav-line: transparent; --round: 1.45;
+  --bg: #ebeae8; --surface: #efeeec; --sunken: #e6e5e2; --line: #dbdad6; --line-2: #c3c2be;
+  --ink: #2d2d2f; --ink-2: #535358; --ink-3: #5f5f64;
+  --accent: #4a5f9c; --accent-soft: #dbe0ee; --card-line: #fcfcfb; --nav-bg: #2f2f31; --nav-line: transparent; --round: 1.6;
+  --cur: #f4f3f1; --cur-ink: #2d2d2f; --viz: #7488c0;
+  --danger: #a83a43; --danger-soft: #f0dddc; --warn: #7a5714; --warn-soft: #ebe2c6; --ok: #2f6b48; --ok-soft: #dce6d9;
+  --c-slate: #565b66; --c-blue: #4a5f9c; --c-teal: #336a70; --c-green: #466a41; --c-gold: #735c1c; --c-orange: #8f5230;
+  --c-red: #a5434b; --c-pink: #9a4676; --c-violet: #6b569f; --c-indigo: #5359a3; --c-brown: #7b5a48; --c-cyan: #38678a;
+  --lift: 0 2px 8px rgb(45 45 47 / 0.05);
+  --pop: 0 20px 48px rgb(45 45 47 / 0.2), 0 0 0 1.5px var(--card-line);
+  /* Своё у темы: поля и открытая вкладка, цвет выделения на тёмной плашке, голубая карточка с кругами, песок, роза и графит графиков. */
+  --field: #f8f7f5; --on: #fcfcfb; --tint: color-mix(in srgb, var(--accent) 42%, white);
+  --hero: #a7b7e1; --hero-2: #b2c0e6; --hero-3: #bdc9ea; --hero-ink: #26272d; --hero-ink-2: #383a45;
+  --sand: #d5c07a; --rose: #d8908c; --coal: #4b4b50; --lilac: #a598cd; --sage: #8aab86;
 }
 [data-skin='pastel'][data-theme='dark'] {
-  --bg: #1c1c1f; --surface: #232327; --sunken: #1f1f23; --line: #34343a; --line-2: #4f4f57;
-  --ink: #ecebe9; --ink-2: #b9b8bd; --ink-3: #a09fa6;
-  --accent: #a9b8e0; --accent-soft: #2b3248; --card-line: #3a3a41;
+  --bg: #1b1b1d; --surface: #212124; --sunken: #1d1d20; --line: #313136; --line-2: #4c4c53;
+  --ink: #ecebe9; --ink-2: #bab9be; --ink-3: #a19fa7;
+  --accent: #a3b4e3; --accent-soft: #2e3547; --card-line: #3d3d43; --nav-bg: #2f2f32; --viz: #8a9dd2;
+  --danger: #eb9fa0; --danger-soft: #3f292b; --warn: #ddc588; --warn-soft: #38311f; --ok: #9ac9a6; --ok-soft: #26362c;
+  --c-slate: #b0b2bb; --c-blue: #a3b4e3; --c-teal: #8fc4c8; --c-green: #a5c79b; --c-gold: #ddcf93; --c-orange: #e2ac8b;
+  --c-red: #e79c9d; --c-pink: #dfa3c4; --c-violet: #bfaee6; --c-indigo: #aeb3ea; --c-brown: #cfae9b; --c-cyan: #98c2dd;
+  --lift: 0 2px 8px rgb(0 0 0 / 0.18);
+  --pop: 0 20px 52px rgb(0 0 0 / 0.55), 0 0 0 1.5px var(--card-line);
+  --field: #28282c; --on: #45454c;
+  --hero: #46568a; --hero-2: #4c5d93; --hero-3: #52639a; --hero-ink: #ffffff; --hero-ink-2: #e1e5f2;
+  --sand: #ddcf93; --rose: #e0a09c; --coal: #dcdbd8; --lilac: #b9abdf; --sage: #a5c79b;
+}
+
+/* Тёмная плашка: список меню, отдельно то, что под ним, полоса внизу телефона и ссылки-карточки на главной. Внутри свои светлые цвета. */
+:root[data-skin='pastel'] :is(.nav-list, .nav > .nav-item, .tabbar, .mn-preview, .hm-free) {
+  --ink: #f4f3f1; --ink-2: #cdccc9; --ink-3: #b0afad; --line: #48484b; --line-2: #67676b; --surface: #2f2f31; --sunken: #3a3a3d; --card-line: var(--nav-bg); --danger: #eb9fa0;
+  --accent: var(--tint); --accent-soft: #45454a; --mark: var(--tint); --mark-ink: #232325;
+}
+:root[data-skin='pastel'] .nav { background: var(--bg); }
+:root[data-skin='pastel'] .nav-list { margin: -4px -4px 10px; padding: 4px; scroll-padding-block: 4px; border-radius: 22px; background-color: var(--nav-bg); }
+:root[data-skin='pastel'] .nav-item { border-radius: 18px; }
+:root[data-skin='pastel'] .nav > .nav-item { border-radius: 0; background-color: var(--nav-bg); box-shadow: 0 0 0 4px var(--nav-bg); }
+:root[data-skin='pastel'] .nav > .nav-list + .nav-item { border-radius: 18px 18px 0 0; }
+:root[data-skin='pastel'] .nav > .profile { border-radius: 0 0 18px 18px; }
+:root[data-skin='pastel'] .nav > .nav-item[aria-current] { z-index: 1; border-radius: 18px; background-color: var(--cur); }
+:root[data-skin='pastel'] .nav > .nav-item[aria-current] + .nav-item { box-shadow: 0 0 0 4px var(--nav-bg), 0 -16px 0 4px var(--nav-bg); }
+/* Клавиатурная рамка рисуется внутри плашки: светлая на светлой странице потерялась бы. */
+:root[data-skin='pastel'] :is(.nav > .nav-item, .tabbar > *, .hm-free):focus-visible { z-index: 1; outline-offset: -4px; }
+:root[data-skin='pastel'] :is(.mn-preview, .tabbar) { border-color: transparent; background: var(--nav-bg); }
+:root[data-skin='pastel'] .hm-free { color: var(--ink); }
+:root[data-skin='pastel'] .hm-free:not(:hover) { background: var(--nav-bg); }
+:root[data-skin='pastel'] .hm-free > svg { border-radius: 99px; background: var(--cur); box-shadow: 0 0 0 6px var(--cur); color: var(--cur-ink); }
+:root[data-skin='pastel'] .tabbar { border-radius: 22px 22px 0 0; }
+:root[data-skin='pastel'] .tabbar :is([aria-current], [aria-expanded='true']) { color: var(--ink); }
+:root[data-skin='pastel'] .tabbar :is([aria-current], [aria-expanded='true']) .tab-icon { isolation: isolate; color: var(--cur-ink); }
+:root[data-skin='pastel'] .tabbar :is([aria-current], [aria-expanded='true']) .tab-icon::before { content: ''; position: absolute; z-index: -1; inset: -3px -12px -1px; border-radius: 99px; background: var(--cur); }
+:root[data-skin='pastel'] .nav-search { border-radius: 18px; background: var(--field); }
+
+/* Белая обводка карточек: линия из общих стилей и ещё одна снаружи, размеры внутри прежние. */
+:root[data-skin='pastel'] :is(
+  .panel, .sb:not([data-picked]), .sb-side, .stats, .quick, .table-wrap, .access-wrap, .rights-wrap, .sight-scroll, .calendar-grid, .tk-block, .tk-form, .tk-scroll, .tk-outer-form,
+  .rp-stage-area, .calc-list, .calc-panel, .paper-list, .paper-panel, .portal-box, .portal-chat, .role-words, .field-list li, .mn-item, .settings-link, .row-item button, .list-page section ul,
+  .gate form, .gate .gate-card, .card:not(.dragging *), .board-card, .zoom, .ps-card, .tg-card, .mail-box, .look-card, .consent-card, .ai-switch, .copy-live, .welcome-next button, .welcome-made li
+) { box-shadow: 0 0 0 1px var(--card-line); }
+:root[data-skin='pastel'] .avatar:not(img) { background: color-mix(in srgb, var(--viz) 30%, var(--surface)); }
+:root[data-skin='pastel'] .calendar-grid { border-color: var(--card-line); }
+:root[data-skin='pastel'] :is(.shade, .find-shade) { background: rgb(30 30 34 / 0.42); }
+
+/* Голубая карточка с кругами: первое число на странице и начало процесса. */
+:root[data-skin='pastel'] :is(.sb-page .sb:first-child:has(.rp-numbers), .hm-numbers > .panel:first-child, .stats > .stat:first-child, .node-start) {
+  --surface: var(--hero); --sunken: var(--hero-2); --ink: var(--hero-ink); --ink-2: var(--hero-ink-2); --ink-3: var(--hero-ink-2);
+  --line: var(--hero-3); --line-2: var(--hero-ink-2); --accent: var(--hero-ink); --ok: var(--hero-ink); --danger: var(--hero-ink); --viz: var(--hero-ink); --card-line: var(--hero);
+  background-color: var(--hero); color: var(--ink);
+  background-image: radial-gradient(circle at 100% 100%, var(--hero-3) 0 38%, transparent 38.4%), radial-gradient(circle at 92% 108%, var(--hero-2) 0 66%, transparent 66.4%);
+}
+:root[data-skin='pastel'] .node-kicker { opacity: 1; }
+
+/* Кнопки, вкладки, поля */
+:root[data-skin='pastel'] :is(.btn, .btn.small, .segmented, .segmented button, .search, .add) { border-radius: 99px; }
+:root[data-skin='pastel'] :where(.btn:not(.primary, .danger, .tool[data-on]), .input, .search, .chip:not([aria-pressed='true']), .radios, .rp-views button:not([aria-checked='true'])) { background-color: var(--field); }
+:root[data-skin='pastel'] .segmented button[data-state='on'] { background: var(--on); }
+:root[data-skin='pastel'] :is(.st-nav, .portal-nav) a[aria-current] { background: var(--on); }
+:root[data-skin='pastel'] :is(.view-tab, .subnav a)[aria-current] { border-color: var(--accent); }
+
+/* Крупные числа и графики */
+:root[data-skin='pastel'] :is(.rp-big, .stat > b) { font-weight: 700; letter-spacing: -0.03em; }
+:root[data-skin='pastel'] .rp-result :is(i, path, rect, circle) { --c-gold: var(--sand); --c-orange: var(--rose); --c-indigo: var(--coal); --c-violet: var(--lilac); --c-green: var(--sage); }
+:root[data-skin='pastel'] .meter:not([data-over]) { background: color-mix(in srgb, var(--viz) 18%, var(--surface)); }
+:root[data-skin='pastel'] .meter:not([data-over]) i { background: var(--viz); }
+:root[data-skin='pastel'] .sh-month i { border-radius: 5px; }
+:root[data-skin='pastel'] .day-item { background: color-mix(in srgb, var(--viz) 20%, transparent); }
+:root[data-skin='pastel'] .day-item:hover { background: color-mix(in srgb, var(--viz) 32%, transparent); }
+:root[data-skin='pastel'] .fin { --chart-in: var(--viz); --chart-out: var(--sand); }
+
+/* Вход: те же круги, бледные */
+:root[data-skin='pastel'] .gate {
+  --ring: color-mix(in srgb, var(--viz) 11%, var(--bg)); --ring-2: color-mix(in srgb, var(--viz) 20%, var(--bg)); --ring-3: color-mix(in srgb, var(--viz) 29%, var(--bg));
+  background-image: radial-gradient(circle at 96% 104%, var(--ring-3) 0 24%, transparent 24.2%), radial-gradient(circle at 92% 108%, var(--ring-2) 0 42%, transparent 42.2%), radial-gradient(circle at 88% 112%, var(--ring) 0 60%, transparent 60.2%);
 }

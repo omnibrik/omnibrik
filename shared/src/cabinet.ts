@@ -9,7 +9,7 @@ export const MODE_IDS = Object.keys(MODES) as Mode[];
 /** Несколько ролей: действует самое широкое, как и у остальных прав. */
 export const widestMode = (list: Mode[]): Mode => MODE_IDS[Math.max(...list.map((m) => MODE_IDS.indexOf(m)))];
 
-export type BlockId = 'profile' | 'work' | 'growth' | 'pay' | 'away' | 'notices' | 'security' | 'learning' | 'lang';
+export type BlockId = 'profile' | 'work' | 'growth' | 'pay' | 'away' | 'notices' | 'security' | 'learning' | 'lang' | 'look';
 /** modes: что вообще можно выбрать. Один вариант: блок есть у всех, и спрятать его нельзя. */
 export const BLOCKS: Record<BlockId, { name: string; about: string; modes: Mode[] }> = {
   profile: { name: mark('Профиль'), about: mark('Фото, имя, роли, команда и поля из карточки сотрудника'), modes: ['view'] },
@@ -21,6 +21,7 @@ export const BLOCKS: Record<BlockId, { name: string; about: string; modes: Mode[
   security: { name: mark('Вход и безопасность'), about: mark('Пароль, второй шаг входа и свои устройства. Без этого блока человек не защитит свой вход'), modes: ['edit'] },
   learning: { name: mark('Обучение'), about: mark('Показывать ли инструкции и что уже пройдено'), modes: ['hidden', 'edit'] },
   lang: { name: mark('Язык'), about: mark('Язык системы, внутри «Профиля». Виден, когда готово больше одного языка'), modes: ['hidden', 'edit'] },
+  look: { name: mark('Оформление'), about: mark('Своя тема и свой цвет выделения. Если скрыть, у человека будет тема компании, а выбранное им вернётся, когда блок снова откроют'), modes: ['hidden', 'edit'] },
 };
 export const BLOCK_IDS = Object.keys(BLOCKS) as BlockId[];
 

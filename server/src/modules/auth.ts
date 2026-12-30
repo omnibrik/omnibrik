@@ -1,30 +1,32 @@
 // Вход, текущий сотрудник, справочники, уведомления и живые обновления. Способы входа и сеансы лежат в папке auth, файлы миграций: 12x.
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { Directory, Me } from '@crm/shared/directory';
+import { COLORS, type Directory, type Me } from '@crm/shared/directory';
 import type { ProcessDef } from '@crm/shared/process';
 import { packCurrencies } from '@crm/shared/money';
 import { baseGrant, can, companyNames, processGrant } from '@crm/shared/rights';
 import { type Lang, LANGS, type Phrase, told, tr } from '@crm/shared/i18n';
+import { isSkin, SKIN_IDS, skinFor, type OwnLook } from '@crm/shared/skins';
 import { startBaseId } from '@crm/shared/tree';
 import { read } from '../core/read.ts';
-import { me } from '../core/access.ts';
+import { me, type SessionUser } from '../core/access.ts';
 import { codesIdle } from '../core/codes.ts';
 import { companyFields } from '../core/companies.ts';
 import { bad } from '../core/errors.ts';
-import { audit, everySecond, openTab } from '../core/events.ts';
+import { audit, emit, everySecond, openTab } from '../core/events.ts';
 import { byAlphabet, companyLang, companyZone } from '../core/lang.ts';
 import { rateBook } from '../core/rates.ts';
 import { toField } from '../core/rows.ts';
 import { checkPassword, hashPassword, passwordProblem } from '../core/security.ts';
-import type { Sql } from '../db.ts';
+import type { Db, Sql } from '../db.ts';
 import { attempt } from './auth/attempts.ts';
 import './auth/config-part.ts';
 import flow from './auth/flow.ts';
 import { aliveSessions, dropSessions, giveSession, needFresh, raiseSession } from './auth/session.ts';
 import settings, { loadSettings, secondSince } from './auth/settings.ts';
 import ways, { usableWays } from './auth/ways.ts';
-import { needBlock } from './cabinet/rules.ts';
+import { loadStored, lookOf } from './brand.ts';
+import { blockMode, needBlock } from './cabinet/rules.ts';
 import { veiled } from '@crm/shared/choose';
 import { forReader } from './engine/sight.ts';
 import { resolveMenu } from './views/menu.ts';
@@ -43,6 +45,13 @@ async function signinTick(sql: Sql): Promise<void> {
   await sql`delete from login_attempts where not ok and at < now() - interval '1 day'`;
 }
 
+/** Что из выбранного человеком действует сейчас. Остальное лежит в базе и вернётся, когда администратор снова разрешит. */
+async function ownLook(db: Db, u: SessionUser, saved: Partial<Record<keyof OwnLook, unknown>> | null): Promise<OwnLook> {
+  if (!saved || (await blockMode(db, u, 'look')) === 'hidden') return { skin: null, color: null };
+  const { skin, color } = saved;
+  return { skin: isSkin(skin) && skinFor(lookOf(await loadStored(db)), skin) === skin ? skin : null, color: COLORS.find((x) => x === color) ?? null };
+}
+
 export default async function auth(app: FastifyInstance) {
   const { sql } = app;
   everySecond(signinTick);
@@ -53,9 +62,9 @@ export default async function auth(app: FastifyInstance) {
     const u = me(req);
     const signin = await loadSettings(sql);
     const since = secondSince(signin, u.roleIds);
-    const [{ unread, photo_id }] = await sql<{ unread: number; photo_id: string | null }[]>`select (select count(*) from notifications where user_id = u.id and read_at is null) as unread, u.photo_id from users u where u.id = ${u.id}`;
+    const [{ unread, photo_id, look }] = await sql<{ unread: number; photo_id: string | null; look: OwnLook | null }[]>`select (select count(*) from notifications where user_id = u.id and read_at is null) as unread, u.photo_id, u.look from users u where u.id = ${u.id}`;
     return {
-      id: u.id, login: u.login, name: u.name, teamId: u.teamId, mustChangePassword: u.mustChangePassword, lang: u.lang ?? companyLang(), access: u.access, unread, photo: photo_id,
+      id: u.id, login: u.login, name: u.name, teamId: u.teamId, mustChangePassword: u.mustChangePassword, lang: u.lang ?? companyLang(), access: u.access, unread, photo: photo_id, look: await ownLook(sql, u, look),
       idleMinutes: signin.idleMinutes, secondSince: since && !(await usableWays(sql, u.id, signin)).length ? since : null,
       ...(await resolveMenu(sql, u)),
     };
@@ -67,6 +76,20 @@ export default async function auth(app: FastifyInstance) {
     const u = me(req);
     await needBlock(sql, u, 'lang');
     await sql`update users set lang = ${lang}, updated_at = now() where id = ${u.id}`;
+    return { ok: true };
+  });
+
+  /** Меняется только присланное. null: как у компании. */
+  app.put('/me/look', async (req) => {
+    const b = read(z.object({ skin: z.enum(SKIN_IDS).nullable().optional(), color: z.enum(COLORS).nullable().optional() }), req.body);
+    const u = me(req);
+    await needBlock(sql, u, 'look');
+    if (b.skin && skinFor(lookOf(await loadStored(sql)), b.skin) !== b.skin) throw bad('Эту тему администратор не разрешил', { skin: 'Выберите другую тему' });
+    await sql.begin(async (tx) => {
+      await tx`update users set look = nullif(jsonb_strip_nulls(coalesce(look, '{}') || ${tx.json(b)}), '{}'), updated_at = now() where id = ${u.id}`;
+      // Другие вкладки и устройства этого человека перечитают /me.
+      await emit(tx, 'push', { userIds: [u.id], topic: 'notifications' });
+    });
     return { ok: true };
   });
 

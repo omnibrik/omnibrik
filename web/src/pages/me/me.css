@@ -38,6 +38,8 @@
 .me-foot { padding: 12px 18px; border-top: 1px solid var(--line); }
 .me-change { margin-top: 14px; }
 .me-lang { max-width: 260px; }
+.me-look { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; max-width: 880px; scroll-margin-top: 16px; }
+.me-look > h2 { margin-bottom: -10px; }
 .me-learn .people-section { margin-top: 0; }
 .me-learn h2 { display: none; }
 .me-learn .hint { margin-top: 6px; }

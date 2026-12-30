@@ -1,12 +1,80 @@
-/* «Неон»: тёмно-синий и салатовый */
+/* «Неон»: ночной синий, тёмное стекло, салатовый для главного */
 [data-skin='neon'] {
-  --bg: #eceff5; --surface: #ffffff; --sunken: #f4f6fa; --line: #dfe3ec; --line-2: #c0c7d6;
+  --bg: #eceff5; --surface: #ffffff; --sunken: #f4f6fa; --line: #e0e4ed; --line-2: #c0c7d6;
   --ink: #12162a; --ink-2: #4b5268; --ink-3: #5f667c;
-  --accent: #3f6b00; --accent-soft: #edf8d6; --card-line: transparent; --nav-line: transparent; --round: 1.35;
-  --lime: #a8f23c;
+  --accent: #3f6b00; --accent-soft: #edf8d6; --round: 1.55;
+  --lime: #b2f552; --lime-ink: #12162a; --pri: var(--lime); --pri-ink: var(--lime-ink); --cur: var(--lime); --cur-ink: var(--lime-ink);
+  --card-line: transparent; --nav-bg: #111527; --nav-line: transparent; --viz: #5b9600;
+  --track: #191e33; --glass: linear-gradient(165deg, rgb(158 178 235 / 0.11), rgb(158 178 235 / 0.02) 75%);
+  --lift: 0 1px 2px rgb(18 22 42 / 0.06), 0 8px 24px -18px rgb(18 22 42 / 0.28);
+  --pop: 0 18px 48px -8px rgb(18 22 42 / 0.28), 0 2px 8px rgb(18 22 42 / 0.08);
 }
-[data-skin='neon'][data-theme='dark'] {
-  --bg: #0a0d18; --surface: #171b2b; --sunken: #111524; --line: #262c40; --line-2: #434b66;
-  --ink: #f3f5fb; --ink-2: #b2b9cd; --ink-3: #949cb3;
-  --accent: #b2f552; --accent-soft: #24331a; --card-line: #232a40; --pri: #b2f552; --pri-ink: #12162a; --cur: #b2f552; --cur-ink: #12162a;
+/* Тёмная тема. Те же цвета у тёмных частей светлой: меню и главных цифр. */
+[data-skin='neon'][data-theme='dark'],
+:root[data-skin='neon']:not([data-theme='dark']) :is(.nav, .topbar, .tabbar, .stats, .hm-numbers > .panel, .sb:has(.rp-numbers), .tk-state, .gate form) {
+  color-scheme: dark; color: var(--ink);
+  --bg: #090c17; --surface: #171b2b; --sunken: #111524; --line: #2b3249; --line-2: #434b66;
+  --ink: #f3f5fb; --ink-2: #b2b9cd; --ink-3: #969eb5;
+  --accent: #b2f552; --accent-soft: #243422; --mark: var(--accent); --mark-ink: var(--surface);
+  --card-line: #2a3047; --nav-bg: #0e1220; --nav-line: #1d2338; --viz: #b2f552; --track: #2b3149;
+  --danger: #ff8f93; --danger-soft: #3b1f29; --warn: #ecbb66; --warn-soft: #352b17; --ok: #74d9a2; --ok-soft: #15342b;
+  --c-slate: #a7b0bb; --c-blue: #7dabf8; --c-teal: #4fc3cc; --c-green: #74c787; --c-gold: #d9b54e; --c-orange: #f09a5b;
+  --c-red: #f28b8f; --c-pink: #ef8ac0; --c-violet: #ac92f2; --c-indigo: #97a3f7; --c-brown: #d0a084; --c-cyan: #5cc3e0;
+  --lift: 0 1px 2px rgb(0 0 0 / 0.35);
+  --pop: 0 20px 50px rgb(0 0 0 / 0.6), 0 0 0 1px #333a54;
 }
+:root[data-skin='neon'] :is(.topbar, .tabbar) { border-color: var(--nav-line); background: var(--nav-bg); }
+/* Логотип на тёмных частях светлой темы: для тёмного фона, если он есть, иначе обычный на белой плашке */
+:root[data-skin='neon']:not([data-theme='dark']) :is(.nav, .topbar, .gate form) .brand:has([src*='dark=1']) .only-light { display: none; }
+:root[data-skin='neon']:not([data-theme='dark']) :is(.nav, .topbar, .gate form) .only-dark[src*='dark=1'] { display: inline; }
+:root[data-skin='neon']:not([data-theme='dark']) :is(.nav, .topbar, .gate form) .only-light { border-radius: 6px; background: #fff; box-shadow: 0 0 0 4px #fff; }
+
+/* Полотно с едва заметным переливом */
+:root[data-skin='neon'] body { background-image: radial-gradient(80% 60% at 62% 0, #f6f8fc, transparent); background-repeat: no-repeat; }
+:root[data-skin='neon'][data-theme='dark'] body { background-image: radial-gradient(85% 65% at 62% 0, #1b2338, transparent); }
+
+/* Стекло: сверху чуть светлее */
+:root[data-skin='neon'][data-theme='dark'] :is(.panel, .sb, .stats, .card, .board-card, .tk-block, .tk-form, .tk-outer-form, .rp-stage-area, .sb-side, .quick, .look-card, .settings-link, .list-page section ul, .gate form, .gate-card, .portal-box, .menu, .find),
+:root[data-skin='neon'] :is(.stats, .hm-numbers > .panel, .sb:has(.rp-numbers), .tk-state, .gate form) { background-image: var(--glass); }
+/* На телефоне у окна сплошные шапка и низ, перелив под ними дал бы полосы */
+@media (min-width: 701px) { :root[data-skin='neon'][data-theme='dark'] :is(.dialog, .drawer) { background-image: var(--glass); } }
+/* Под таблицей перелива нет: её закреплённый столбец сплошной */
+:root[data-skin='neon'][data-theme] :is(.panel, .sb, .rp-stage-area, .dialog, .drawer):has(table) { background-image: none; }
+:root[data-skin='neon']:not([data-theme='dark']) :is(.panel, .sb, .tk-block, .tk-form, .tk-outer-form, .rp-stage-area, .settings-link, .list-page section ul, .gate form, .portal-box) { box-shadow: var(--lift); }
+/* Рамок у светлых карточек нет, а строки настроек на телефоне разделяет именно она */
+:root[data-skin='neon'] .st-nav a { border-color: var(--line); }
+
+/* Пустое место со штрихом */
+:root[data-skin='neon'] :is(.hm-calm, .drop, .pair-add) { background-image: repeating-linear-gradient(-55deg, transparent 0 7px, color-mix(in srgb, var(--ink) 4%, transparent) 7px 9px); }
+
+/* Таблетки */
+:root[data-skin='neon'] :is(.btn, .nav-search, .search, .segmented, .segmented button, .add, .icon-btn, .nav-start, .input:not(textarea)) { border-radius: 99px; }
+:root[data-skin='neon'] .nav-item { border-radius: 99px; }
+/* Главное светится */
+:root[data-skin='neon'] :is(.btn.primary:not(:disabled), .nav-item[aria-current]) { box-shadow: 0 6px 18px -10px var(--lime); }
+/* Остальные кнопки в тёмной белые, мелкие стеклянные */
+:root[data-skin='neon'][data-theme='dark'] .btn:not(.small, .primary, .danger, .sb-add) { border-color: #fff; background: #fff; color: #12162a; }
+:root[data-skin='neon'][data-theme='dark'] .btn:not(.small, .primary, .danger, .sb-add):hover:not(:disabled) { border-color: #dde2ee; background: #dde2ee; }
+:root[data-skin='neon'][data-theme='dark'] .btn:is(.small, .sb-add):not(.primary, .danger) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+/* Стрелка списка в кружке */
+:root[data-skin='neon'] .select-arrow { border-radius: 50%; background: color-mix(in srgb, var(--ink) 8%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 8%, transparent); }
+/* Выбранная вкладка: белая на тёмном, тёмная на светлом */
+:root[data-skin='neon'] .me-sub .subnav { border-radius: 99px; }
+:root[data-skin='neon'] :is(.segmented button[data-state='on'], .me-sub .subnav a[aria-current]) { background: var(--ink); color: var(--surface); box-shadow: none; }
+:root[data-skin='neon'] :is(.view-tabs, .subnav) { border-color: transparent; }
+:root[data-skin='neon'] :is(.view-tab, .subnav a, .portal-nav a) { border-radius: 99px; }
+:root[data-skin='neon'] :is(.view-tab, .subnav a, .portal-nav a)[aria-current] { border-color: transparent; background: var(--cur) padding-box; color: var(--cur-ink); }
+/* Схема процесса: без своего серого фона под точками */
+:root[data-skin='neon'] .canvas .react-flow { --xy-background-color: transparent; }
+
+/* Салатовым отмечены начало процесса, сегодня и первые места */
+:root[data-skin='neon'] :is(.node-start, .rp-place[data-top], .day[data-today] .day-head > span) { background: var(--lime); color: var(--lime-ink); }
+
+/* Полоски: салатовые со штрихом на тёмной дорожке */
+:root[data-skin='neon'] :is(.rp-track, .meter:not([data-over])) { background: var(--track); }
+:root[data-skin='neon'] :is(.rp-track i:not([data-done]), .meter:not([data-over]) i) { background: var(--lime) repeating-linear-gradient(-55deg, transparent 0 4px, rgb(18 22 42 / 0.2) 4px 6px); }
+
+/* Крупные числа лёгкие и плотные */
+:root[data-skin='neon'] :is(.rp-big, .big-sum, .me-big, .me-shift-time, .stat > b, .builder .totals b) { font-weight: 500; letter-spacing: -0.035em; }
+:root[data-skin='neon'] .rp-big .rp-num { font-variant-numeric: normal; }
+:root[data-skin='neon'] .sh-month i { border-radius: 6px; }

@@ -70,13 +70,6 @@ export default function Agree() {
   const url = `/agree/${path.split('/')[2] ?? ''}`;
   const { data: page, error, refetch } = useGet<ConsentPage>(url, { retry: false, refetchOnWindowFocus: false });
   const again = useCallback(() => void refetch(), [refetch]);
-  useEffect(() => {
-    const dark = matchMedia('(prefers-color-scheme: dark)');
-    const set = () => { document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light'; };
-    set();
-    dark.addEventListener('change', set);
-    return () => dark.removeEventListener('change', set);
-  }, []);
   // Клиент читает на языке документа.
   useEffect(() => { if (page) followCompanyLang(page.lang); }, [page]);
   if (error && !page) return <Out title={tr('Страница не открылась')} text={error.message} />;

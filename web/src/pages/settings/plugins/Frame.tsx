@@ -39,10 +39,12 @@ export function Frame({ module, panel, name, height, subject }: { module: string
       return w && info.origin === null ? (w[0] as Window | undefined) : w;
     };
     const send = (m: object) => page()?.postMessage({ crm: 1, ...m }, info.origin ?? '*');
-    const hello = () => {
+    const colors = () => {
       const css = getComputedStyle(document.documentElement);
-      const colors = Object.fromEntries(COLORS.map((c) => [c, css.getPropertyValue(c === '--muted' ? '--ink-2' : c).trim()]));
-      const m: Omit<FrameHello, 'crm'> = { hello: { module, user: { id: me.id, name: me.name }, lang: lang(), theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light', colors, subject } };
+      return Object.fromEntries(COLORS.map((c) => [c, css.getPropertyValue(c === '--muted' ? '--ink-2' : c).trim()]));
+    };
+    const hello = () => {
+      const m: Omit<FrameHello, 'crm'> = { hello: { module, user: { id: me.id, name: me.name }, lang: lang(), theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light', colors: colors(), subject } };
       send(m);
     };
     const ask = async (body: { call: string; input: Json } | { run: string; input: Json }): Promise<Json> => {
@@ -70,8 +72,16 @@ export function Frame({ module, panel, name, height, subject }: { module: string
       }
     };
     window.addEventListener('message', hear);
-    const look = new MutationObserver(hello);
-    look.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'lang'] });
+    // В style лежит и цвет выделения, и высота клавиатуры: говорим модулю, только когда вид и правда другой.
+    const seen = () => JSON.stringify([lang(), document.documentElement.dataset.theme, colors()]);
+    let told = seen();
+    const look = new MutationObserver(() => {
+      const now = seen();
+      if (now === told) return;
+      told = now;
+      hello();
+    });
+    look.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-skin', 'style', 'lang'] });
     return () => {
       window.removeEventListener('message', hear);
       look.disconnect();

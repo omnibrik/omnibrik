@@ -20,16 +20,6 @@ const widget = query.has('widget') && window.parent !== window;
 /** Сообщение получит только названный сайт: метка посетителя другому окну не достанется. */
 const tell = (message: { type: string; [key: string]: unknown }) => { if (widget) window.parent.postMessage({ crm: 1, ...message }, site); };
 
-function useSiteTheme() {
-  useEffect(() => {
-    const dark = matchMedia('(prefers-color-scheme: dark)');
-    const theme = query.get('theme');
-    const set = () => { document.documentElement.dataset.theme = theme === 'dark' || (theme === 'auto' && dark.matches) ? 'dark' : 'light'; };
-    set();
-    dark.addEventListener('change', set);
-    return () => dark.removeEventListener('change', set);
-  }, []);
-}
 /** Поле, которого человек не видит. Заполняет его только робот. */
 const Trap = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => <input className="embed-trap" type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={value} onChange={(e) => onChange(e.target.value)} />;
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -183,7 +173,6 @@ function FormPage({ token }: { token: string }) {
 }
 
 export default function Embed() {
-  useSiteTheme();
   const [path] = useLocation();
   const [, , kind, token = ''] = path.split('/');
   ownHeaders['x-site'] = site;

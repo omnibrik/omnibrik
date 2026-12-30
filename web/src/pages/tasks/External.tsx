@@ -16,16 +16,6 @@ import { CoveredValue } from '../../ui/secret';
 import { SlotsFrom, SlotTime } from '../../ui/slot';
 import { Loading } from '../../ui/kit';
 
-export function useSystemTheme() {
-  useEffect(() => {
-    const dark = matchMedia('(prefers-color-scheme: dark)');
-    const set = () => { document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light'; };
-    set();
-    dark.addEventListener('change', set);
-    return () => dark.removeEventListener('change', set);
-  }, []);
-}
-
 export const Message = ({ icon, title, text, children }: { icon?: ReactNode; title: string; text: string; children?: ReactNode }) => (
   <div className="tk-message" role="status">
     {icon}
@@ -115,7 +105,6 @@ export function OuterForm({ page, url, starts, post = (body) => api.post(url, bo
 }
 
 export default function External() {
-  useSystemTheme();
   const [path] = useLocation();
   const [, kind, token = ''] = path.split('/');
   const url = `/${kind}/${encodeURIComponent(token)}`;

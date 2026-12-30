@@ -182,7 +182,8 @@ function onLive(topic: string) {
   if (name === 'connections') void refresh('/connections', '/ai');
   if (name === 'reports') void refresh('/reports', '/data/reports');
   if (name === 'sections') void refresh('/me', '/sections', '/menu');
-  if (name === 'brand') void refresh('/brand');
+  // Тему, которую выбрал человек, могли убрать из разрешённых или вернуть: об этом скажет /me.
+  if (name === 'brand') void refresh('/brand', '/me');
   if (name === 'copy') void refresh('/copy');
   if (name === 'rates') void refresh('/rates', '/finance');
   if (name === 'finance') void refresh('/finance');

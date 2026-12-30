@@ -17,7 +17,7 @@ import { useCodes, useProof } from '../pages/settings/signin/ask';
 import { first, part } from '../ui/part';
 import { forget, unsaved } from '../ui/unsaved';
 import { api, listen, queryClient, useGet } from './api';
-import { useBrand, useBrandOnPage } from './brand';
+import { useBrand, useBrandOnPage, useLookOnPage } from './brand';
 import { followCompanyLang, followHabits, followLang, takePicked } from './lang';
 import { LeaveDialog, useGuardedLocation } from './leave';
 import { OfflinePage, reloadOnce } from './Offline';
@@ -209,6 +209,7 @@ function Inside() {
 }
 
 function Branded({ redraw }: { redraw: () => void }) {
+  useLookOnPage();
   useBrandOnPage();
   const { lang, habits } = useBrand();
   useEffect(() => followCompanyLang(lang), [lang]);

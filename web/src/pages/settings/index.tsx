@@ -20,6 +20,7 @@ const Config = part(() => import('./config'), 'default');
 const Connections = part(() => import('./connections'), 'default');
 const Ai = part(() => import('./connections/Ai'), 'Ai');
 const Guard = part(() => import('./guard'), 'Guard');
+const Look = part(() => import('./Look'), 'Look');
 const Mail = part(() => import('./mail'), 'default');
 const Modules = part(() => import('./plugins'), 'default');
 const Portal = part(() => import('./portal'), 'default');
@@ -48,6 +49,7 @@ export default function Page() {
     <Switch>
       <Route path="/settings">{settings ? system : <Redirect to={first.path} replace />}</Route>
       {settings && <Route path="/settings/general">{system}</Route>}
+      {settings && <Route path="/settings/look">{page(tr('Оформление'), tr('Тема и цвет, в которых систему видят сотрудники и клиенты'), <Look />)}</Route>}
       {settings && <Route path="/settings/system/*?">{page(tr('Обновления и копии'), tr('Какая версия стоит, что нового в следующей, как обновиться и как вернуться назад'), <Updates />)}</Route>}
       <Route path="/settings/choices">{page(tr('Правила'), tr('Кто что может сам и когда система вмешивается. Обычные ответы подходят большинству, меняйте то, что у вас иначе'), <Choices />)}</Route>
       {settings && <Route path="/settings/signin">{page(tr('Вход'), tr('Чем подтверждать вход, кому это обязательно, откуда и когда можно войти'), <Signin />)}</Route>}

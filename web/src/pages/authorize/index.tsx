@@ -1,5 +1,5 @@
 // «Агент просит доступ»: программа с ИИ открывает эту страницу, человек решает, что ей можно.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { AgentConsent } from '@crm/shared/agent';
 import { tr } from '@crm/shared/i18n';
 import type { KeyRights } from '@crm/shared/operations';
@@ -59,10 +59,6 @@ function Form({ ask, query }: { ask: Extract<AgentConsent, { ok: true }>; query:
 }
 
 export default function Authorize() {
-  // Меню здесь нет, а тему ставит оно.
-  useEffect(() => {
-    document.documentElement.dataset.theme = localStorage.getItem('crm-theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  }, []);
   const [query] = useState(() => Object.fromEntries(new URLSearchParams(location.search)));
   const { data, error } = useGet<AgentConsent>(`/oauth/ask?${new URLSearchParams(query)}`, { staleTime: Infinity, refetchOnWindowFocus: false });
   if (error) return <main className="consent"><Empty title={tr('Просьба не открылась')} text={error.message} /></main>;
