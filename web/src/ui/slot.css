@@ -10,7 +10,7 @@
 @media (max-width: 700px) {
   .slot .chip, .slot .btn, .slot .link { min-height: 44px; }
 }
-.slot-editor { display: grid; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--sunken); }
+.slot-editor { display: grid; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: calc(12px * var(--round)); background: var(--sunken); }
 .slot-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
 .slot-hours { display: grid; gap: 12px; }
 .slot-hour { display: grid; gap: 6px; }

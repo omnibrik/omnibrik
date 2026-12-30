@@ -18,12 +18,12 @@ label.btn:has(.sys-file:focus-visible) { outline: 2px solid var(--accent); outli
 .sys-about { display: grid; gap: 10px; color: var(--ink-2); }
 .sys-about ul { margin: 4px 0 0; padding-left: 18px; list-style: disc; }
 .sys-about ~ .dialog-actions .btn { min-height: 44px; }
-.sys-todo { padding: 12px 14px; border-radius: 10px; background: var(--warn-soft); color: var(--ink); }
+.sys-todo { padding: 12px 14px; border-radius: calc(10px * var(--round)); background: var(--warn-soft); color: var(--ink); }
 .sys-todo ul { margin: 4px 0 0; padding: 0; list-style: none; }
-.sys code { padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 8%, transparent); font: 0.92em ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.sys code { padding: 1px 5px; border-radius: calc(5px * var(--round)); background: color-mix(in srgb, var(--ink) 8%, transparent); font: 0.92em ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 
 .sys-warn { display: grid; gap: 8px; }
-.sys-warn li { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.sys-warn li { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid var(--card-line); border-radius: calc(12px * var(--round)); background: var(--surface); }
 .sys-warn svg { flex: none; margin-top: 2px; color: var(--warn); }
 .sys-warn [data-bad] { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 7%, transparent); }
 .sys-warn [data-bad] svg { color: var(--danger); }
@@ -40,7 +40,7 @@ label.btn:has(.sys-file:focus-visible) { outline: 2px solid var(--accent); outli
 .sys-news h4 { margin-bottom: 4px; font-size: 14px; font-weight: 600; }
 .sys-news li, .sys-todo li { position: relative; padding: 2px 0 2px 16px; }
 .sys-news li::before, .sys-todo li::before { content: ''; position: absolute; left: 3px; top: .8em; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
-.sys-news [data-kind='todo'] { padding: 12px 14px; border-radius: 10px; background: var(--warn-soft); }
+.sys-news [data-kind='todo'] { padding: 12px 14px; border-radius: calc(10px * var(--round)); background: var(--warn-soft); }
 .sys-actions { margin-top: 20px; }
 .sys-hand { margin-top: 18px; }
 .sys-hand .sys-actions { margin-top: 12px; }
@@ -86,10 +86,10 @@ label.btn:has(.sys-file:focus-visible) { outline: 2px solid var(--accent); outli
 .sys-update .radio > label > input { margin: 0; }
 /* Кнопки видны всегда: на невысоком экране окно прокручивается под ними. */
 .sys-update .dialog-actions { position: sticky; bottom: -24px; margin: 0 -24px -24px; padding: 12px 24px 24px; background: linear-gradient(transparent, var(--surface) 12px); }
-.sys-what { padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; }
+.sys-what { padding: 0 14px; border: 1px solid var(--line); border-radius: calc(12px * var(--round)); }
 .sys-what .sys-news { margin: 4px 0 14px; }
 .sys-what[open] { max-height: min(46vh, 420px); overflow: auto; }
-.sys-ok { display: flex; gap: 10px; padding: 11px 14px; border-radius: 12px; background: var(--ok-soft); }
+.sys-ok { display: flex; gap: 10px; padding: 11px 14px; border-radius: calc(12px * var(--round)); background: var(--ok-soft); }
 .sys-ok svg { flex: none; margin-top: 2px; color: var(--ok); }
 .sys-steps { display: grid; gap: 8px; margin: 0; padding: 2px 0 0; list-style: none; counter-reset: step; }
 .sys-steps li { display: flex; gap: 10px; counter-increment: step; }
@@ -120,8 +120,8 @@ label.btn:has(.sys-file:focus-visible) { outline: 2px solid var(--accent); outli
 .wish-form > .input-field, .wish-form > .dialog-actions { width: 100%; margin: 0; }
 .wish-form textarea { min-height: 120px; }
 .wish-shot { position: relative; margin: 0; }
-.wish-shot img { display: block; max-width: 100%; max-height: 180px; border: 1px solid var(--line); border-radius: 10px; }
-.wish-shot .icon-btn { position: absolute; top: 6px; right: 6px; background: var(--surface); border: 1px solid var(--line); }
+.wish-shot img { display: block; max-width: 100%; max-height: 180px; border: 1px solid var(--line); border-radius: calc(10px * var(--round)); }
+.wish-shot .icon-btn { position: absolute; top: 6px; right: 6px; background: var(--surface); border: 1px solid var(--card-line); }
 .wish-mine summary { min-height: 44px; padding: 11px 0; color: var(--ink-2); cursor: pointer; }
 .wish-mine ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .wish-mine b { font-weight: 500; }

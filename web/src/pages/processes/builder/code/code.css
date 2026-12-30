@@ -1,5 +1,5 @@
 /* Редактор кода */
-.code-editor { min-width: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface); }
+.code-editor { min-width: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: calc(9px * var(--round)); background: var(--surface); }
 .code-editor:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .code-editor .cm-editor { max-height: 380px; min-height: 168px; font-size: 13px; outline: none; }
 .code-editor .cm-scroller { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-variant-ligatures: none; line-height: 1.5; }
@@ -11,7 +11,7 @@
 .code-editor .cm-editor .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 26%, transparent) !important; }
 .code-editor .cm-editor .cm-matchingBracket { background: color-mix(in srgb, var(--accent) 20%, transparent); outline: 0; }
 .code-editor .cm-panels, .code-editor .cm-tooltip { border-color: var(--line-2); background: var(--surface); color: var(--ink); }
-.code-editor .cm-tooltip { border-radius: 9px; overflow: hidden; }
+.code-editor .cm-tooltip { border-radius: calc(9px * var(--round)); overflow: hidden; }
 .code-editor .cm-tooltip-autocomplete ul li[aria-selected] { background: var(--accent-soft); color: var(--ink); }
 .code-editor[data-readonly] { background: var(--sunken); }
 .code-editor[data-tall] .cm-editor { height: min(62vh, 640px); max-height: none; }
@@ -20,7 +20,7 @@
 
 /* Настройки шага «Код» */
 .code-samples { display: grid; gap: 6px; }
-.code-samples button { display: grid; gap: 1px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 10px; background: none; text-align: left; }
+.code-samples button { display: grid; gap: 1px; padding: 8px 11px; border: 1px solid var(--line); border-radius: calc(10px * var(--round)); background: none; text-align: left; }
 .code-samples button:hover { border-color: var(--line-2); background: var(--sunken); }
 .code-samples b { font-weight: 500; }
 .code-samples small { color: var(--ink-2); }
@@ -30,8 +30,8 @@
 .code-wires { display: grid; gap: 5px; font-size: 13.5px; }
 .code-wires li { display: flex; flex-wrap: wrap; gap: 2px 8px; }
 .code-wires code { font: 13px ui-monospace, Consolas, monospace; color: var(--ink-2); }
-.code-out { max-height: 180px; margin: 0; padding: 8px 10px; overflow: auto; border-radius: 9px; background: color-mix(in srgb, var(--ink) 6%, transparent); font: 12.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.code-reply { display: grid; gap: 8px; padding: 11px 12px; border-radius: 11px; background: var(--sunken); }
+.code-out { max-height: 180px; margin: 0; padding: 8px 10px; overflow: auto; border-radius: calc(9px * var(--round)); background: color-mix(in srgb, var(--ink) 6%, transparent); font: 12.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-reply { display: grid; gap: 8px; padding: 11px 12px; border-radius: calc(11px * var(--round)); background: var(--sunken); }
 .code-reply [role='alert'] { color: var(--danger); font-weight: 500; overflow-wrap: anywhere; }
 .code-reply dl { display: grid; gap: 6px; margin: 0; }
 .code-reply dt { color: var(--ink-2); font-size: 13px; }

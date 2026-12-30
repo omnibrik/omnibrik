@@ -66,9 +66,9 @@ button.sh-person:hover b { color: var(--accent); }
   .sh-grid .sh-long { display: none; }
   .sh-grid .sh-tight { display: inline; }
 }
-.sh-gap { display: inline-block; max-width: 100%; white-space: nowrap; padding: 2px 7px; border-radius: 7px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: help; }
+.sh-gap { display: inline-block; max-width: 100%; white-space: nowrap; padding: 2px 7px; border-radius: calc(7px * var(--round)); background: var(--warn-soft); color: var(--warn); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: help; }
 
-.sh-chip { position: relative; display: block; width: 100%; min-width: 0; padding: 4px 7px 4px 10px; overflow: hidden; border: 1px solid transparent; border-radius: 7px; background: color-mix(in srgb, var(--role, var(--c-slate)) 15%, var(--surface)); text-align: left; line-height: 1.25; }
+.sh-chip { position: relative; display: block; width: 100%; min-width: 0; padding: 4px 7px 4px 10px; overflow: hidden; border: 1px solid transparent; border-radius: calc(7px * var(--round)); background: color-mix(in srgb, var(--role, var(--c-slate)) 15%, var(--surface)); text-align: left; line-height: 1.25; }
 .sh-chip::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--role, var(--c-slate)); }
 button.sh-chip:hover { border-color: var(--role); }
 .sh-chip[draggable='true'] { cursor: grab; }
@@ -92,9 +92,9 @@ button.sh-chip:hover { border-color: var(--role); }
 .sh-grid[data-month] .sh-chip b { justify-content: center; font-size: 11.5px; letter-spacing: -0.02em; }
 .sh-grid[data-month] .sh-chip[data-warn]::after { bottom: auto; top: -1px; right: -1px; width: 12px; height: 12px; font-size: 9px; line-height: 12px; }
 .sh-state { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-2); font-size: 12px; pointer-events: none; }
-.sh-plus { display: grid; place-items: center; width: 100%; height: 100%; min-height: 30px; border: 0; border-radius: 7px; background: none; color: transparent; }
+.sh-plus { display: grid; place-items: center; width: 100%; height: 100%; min-height: 30px; border: 0; border-radius: calc(7px * var(--round)); background: none; color: transparent; }
 /* Вторая смена в тот же день нужна редко: полоска под первой */
-.sh-plus[data-more] { position: absolute; inset: auto 4px 0; width: auto; height: 12px; min-height: 0; border-radius: 4px; }
+.sh-plus[data-more] { position: absolute; inset: auto 4px 0; width: auto; height: 12px; min-height: 0; border-radius: calc(4px * var(--round)); }
 .sh-plus[data-more] svg { height: 11px; }
 .sh-plus:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .sh-grid[data-brush] .sh-plus { cursor: copy; }
@@ -103,7 +103,7 @@ button.sh-chip:hover { border-color: var(--role); }
 .sh-legend [data-mark='absent'] { background: var(--c-red); }
 .sh-legend [data-mark='over'] { background: var(--c-violet); }
 
-.sh-publish { position: sticky; z-index: 5; bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: max-content; max-width: 100%; margin: 14px auto 0; padding: 10px 10px 10px 18px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--surface); box-shadow: var(--pop); }
+.sh-publish { position: sticky; z-index: 5; bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: max-content; max-width: 100%; margin: 14px auto 0; padding: 10px 10px 10px 18px; border: 1px solid var(--line-2); border-radius: calc(14px * var(--round)); background: var(--surface); box-shadow: var(--pop); }
 /* Сообщение внизу экрана не должно закрывать «Опубликовать» */
 :root:has(.toast) .sh-publish { bottom: 78px; }
 .sh-publish > span { display: grid; margin-right: 14px; }
@@ -129,7 +129,7 @@ button.sh-chip:hover { border-color: var(--role); }
 
 /* Телефон: день и люди */
 .sh-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-bottom: 16px; }
-.sh-strip button { display: grid; justify-items: center; gap: 2px; min-height: 58px; padding: 6px 0; border: 1px solid transparent; border-radius: 11px; background: var(--surface); }
+.sh-strip button { display: grid; justify-items: center; gap: 2px; min-height: 58px; padding: 6px 0; border: 1px solid transparent; border-radius: calc(11px * var(--round)); background: var(--surface); }
 .sh-strip small { color: var(--ink-2); font-size: 12px; }
 .sh-strip b { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sh-strip [data-off] { background: var(--sunken); }
@@ -175,7 +175,7 @@ button.sh-chip:hover { border-color: var(--role); }
 .sh-asks { margin-bottom: 20px; }
 .sh-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 10px; }
 .sh-month > small { padding: 2px 0 4px; color: var(--ink-2); text-align: center; }
-.sh-month button { display: grid; align-content: start; gap: 3px; min-width: 0; min-height: 66px; padding: 5px; border: 1px solid var(--line); border-radius: 9px; background: none; text-align: left; }
+.sh-month button { display: grid; align-content: start; gap: 3px; min-width: 0; min-height: 66px; padding: 5px; border: 1px solid var(--line); border-radius: calc(9px * var(--round)); background: none; text-align: left; }
 .sh-month button:hover { border-color: var(--ink-3); }
 .sh-month button > span { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .sh-month [data-today] { border-color: var(--accent); }
@@ -183,7 +183,7 @@ button.sh-chip:hover { border-color: var(--role); }
 .sh-month [data-past] { background: var(--sunken); }
 .sh-month [data-past] > span { color: var(--ink-3); }
 .sh-month [data-cant] { box-shadow: inset 0 2px 0 var(--warn); }
-.sh-month i { overflow: hidden; padding: 2px 4px; border-radius: 5px; background: color-mix(in srgb, var(--role) 17%, var(--surface)); box-shadow: inset 3px 0 0 var(--role); font-size: 12px; font-style: normal; font-weight: 600; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sh-month i { overflow: hidden; padding: 2px 4px; border-radius: calc(5px * var(--round)); background: color-mix(in srgb, var(--role) 17%, var(--surface)); box-shadow: inset 3px 0 0 var(--role); font-size: 12px; font-style: normal; font-weight: 600; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sh-month em { overflow: hidden; color: var(--ink-2); font-size: 11.5px; font-style: normal; text-overflow: ellipsis; }
 
 /* Настройка */
@@ -207,7 +207,7 @@ button.sh-chip:hover { border-color: var(--role); }
 .sh-rules details > summary { padding: 13px 18px; color: var(--accent); font-weight: 500; cursor: pointer; }
 .sh-rules details[open] > summary { border-bottom: 1px solid var(--line); }
 .sh-rules details .sh-rule:last-child { border-bottom: 0; }
-.sh-rules > .dialog-actions { position: sticky; bottom: 0; padding: 12px 18px; border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; background: var(--surface); }
+.sh-rules > .dialog-actions { position: sticky; bottom: 0; padding: 12px 18px; border-top: 1px solid var(--line); border-radius: 0 0 calc(14px * var(--round)) calc(14px * var(--round)); background: var(--surface); }
 .sh-duty a { justify-content: flex-start; }
 .sh-duty a > .avatar { flex: none; }
 .sh-duty a > span:not(.avatar) { flex: 1 1 auto; min-width: 0; }

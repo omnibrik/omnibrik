@@ -1,5 +1,6 @@
 import '@fontsource-variable/onest/wght.css';
 import './styles.css';
+import './skins';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { startLang } from './app/lang';

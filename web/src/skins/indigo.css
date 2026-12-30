@@ -1,0 +1,11 @@
+/* «Индиго»: светлая голубизна и насыщенный сине-фиолетовый */
+[data-skin='indigo'] {
+  --bg: #eef1f9; --surface: #ffffff; --sunken: #f5f7fc; --line: #e3e7f2; --line-2: #c5ccdf;
+  --ink: #14151f; --ink-2: #4e5265; --ink-3: #62677c;
+  --accent: #4336e6; --accent-soft: #ebeaff; --card-line: transparent; --nav-line: transparent; --round: 1.2;
+}
+[data-skin='indigo'][data-theme='dark'] {
+  --bg: #0e0f1c; --surface: #191b2c; --sunken: #131525; --line: #292c43; --line-2: #454a6b;
+  --ink: #f1f2fb; --ink-2: #b4b8d2; --ink-3: #979cbb;
+  --accent: #a39cff; --accent-soft: #2a2857; --card-line: #242741;
+}

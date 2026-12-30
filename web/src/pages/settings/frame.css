@@ -4,7 +4,7 @@
 .st-title { padding: 0 10px; font-size: 17px; font-weight: 600; line-height: 1.9; }
 .st-nav h2 { padding: 0 10px 4px; color: var(--ink-3); font-size: 13px; font-weight: 500; }
 .st-nav section { margin-top: 16px; }
-.st-nav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 5px 10px; border-radius: 9px; color: var(--ink-2); font-weight: 500; text-decoration: none; }
+.st-nav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 5px 10px; border-radius: calc(9px * var(--round)); color: var(--ink-2); font-weight: 500; text-decoration: none; }
 .st-nav a:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
 .st-nav a[aria-current] { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
 .st-nav a > svg { display: none; flex: none; color: var(--ink-3); }
@@ -21,10 +21,10 @@
   .st-title { padding: 0; font-size: 25px; letter-spacing: -0.015em; line-height: 1.25; }
   .st-nav h2 { padding: 0 2px 6px; }
   .st-nav section { margin-top: 20px; }
-  .st-nav a { min-height: 50px; padding: 8px 14px; border: 1px solid var(--line); border-bottom-width: 0; border-radius: 0; background: var(--surface); color: var(--ink); }
-  .st-nav h2 + a { border-radius: 14px 14px 0 0; }
-  .st-nav a:last-child { border-bottom-width: 1px; border-radius: 0 0 14px 14px; }
-  .st-nav h2 + a:last-child { border-radius: 14px; }
+  .st-nav a { min-height: 50px; padding: 8px 14px; border: 1px solid var(--card-line); border-bottom-width: 0; border-radius: 0; background: var(--surface); color: var(--ink); }
+  .st-nav h2 + a { border-radius: calc(14px * var(--round)) calc(14px * var(--round)) 0 0; }
+  .st-nav a:last-child { border-bottom-width: 1px; border-radius: 0 0 calc(14px * var(--round)) calc(14px * var(--round)); }
+  .st-nav h2 + a:last-child { border-radius: calc(14px * var(--round)); }
   .st-nav a > svg { display: block; }
   .st-search { margin-top: 14px; }
   .st-search > svg { top: 15px; }

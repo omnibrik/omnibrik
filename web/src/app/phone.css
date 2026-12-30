@@ -14,7 +14,7 @@
 
 .install { display: grid; gap: 16px; }
 .install-look { display: flex; align-items: center; gap: 14px; font-size: 16px; }
-.install-look img { border-radius: 14px; box-shadow: 0 0 0 1px var(--line); }
+.install-look img { border-radius: calc(14px * var(--round)); box-shadow: 0 0 0 1px var(--line); }
 .install ol { display: grid; gap: 14px; counter-reset: step; }
 .install li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 15px; line-height: 1.45; }
 .install li::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--sunken); font-weight: 600; font-size: 14px; }

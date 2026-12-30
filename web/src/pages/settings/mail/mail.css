@@ -7,7 +7,7 @@ form.mail, .letter { gap: 16px; }
 .settings-parts.mail .input-field, .mail-outs, .mail-boxes, .mail-list { width: 100%; }
 .mail-count { margin-left: 8px; color: var(--ink-2); font-weight: 400; }
 .mail-boxes { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.mail-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.mail-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border: 1px solid var(--card-line); border-radius: calc(12px * var(--round)); background: var(--surface); }
 .mail-box-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .mail-box-top > div { min-width: 0; }
 .mail-box-top small, .mail-list small { display: block; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -27,7 +27,7 @@ form.mail, .letter { gap: 16px; }
 .mail-list li > span { min-width: 0; overflow-wrap: anywhere; }
 .mail-list b { font-weight: 500; }
 
-.mail-note, .mail-warn { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--sunken); font-size: 14px; }
+.mail-note, .mail-warn { margin: 0; padding: 10px 14px; border-radius: calc(10px * var(--round)); background: var(--sunken); font-size: 14px; }
 .mail-note a { color: var(--accent); }
 .letter .mail-note, .mail-warn { display: flex; gap: 8px; }
 .mail-warn { background: var(--warn-soft); color: var(--warn); }
@@ -38,8 +38,8 @@ form.mail, .letter { gap: 16px; }
 .mail-notices { display: grid; gap: 12px; margin-bottom: 14px; padding: 16px; }
 .mail-notices a { color: var(--accent); }
 
-.letter-body { width: 100%; height: min(56dvh, 520px); border: 1px solid var(--line); border-radius: 10px; background: #fff; }
-.mail-preview { width: 100%; height: 220px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.letter-body { width: 100%; height: min(56dvh, 520px); border: 1px solid var(--line); border-radius: calc(10px * var(--round)); background: #fff; }
+.mail-preview { width: 100%; height: 220px; border: 1px solid var(--line); border-radius: calc(10px * var(--round)); background: #fff; }
 .letter-text { max-height: 56dvh; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .letter summary { min-height: 32px; cursor: pointer; }
 .letter-links { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 14px; }
@@ -49,7 +49,7 @@ form.mail, .letter { gap: 16px; }
 .chat-item .mail-warn { margin-bottom: 6px; padding: 6px 10px; font-size: 13px; }
 .chat-item .letter-open { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; font-size: 13px; }
 
-.mail-gate { display: grid; justify-items: start; gap: 16px; width: min(440px, 100%); padding: 28px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+.mail-gate { display: grid; justify-items: start; gap: 16px; width: min(440px, 100%); padding: 28px; border: 1px solid var(--card-line); border-radius: calc(18px * var(--round)); background: var(--surface); }
 .mail-gate p { margin: 0; overflow-wrap: anywhere; }
 
 .mail-invite { gap: 10px; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }

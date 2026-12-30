@@ -1,0 +1,12 @@
+/* «Рубин»: белый, чёрный и красный */
+[data-skin='ruby'] {
+  --bg: #eff2f8; --surface: #ffffff; --sunken: #f5f7fb; --line: #e4e8f0; --line-2: #c8cedb;
+  --ink: #14151a; --ink-2: #4f5462; --ink-3: #626878;
+  --accent: #cc0f2b; --accent-soft: #fde9ec; --card-line: transparent; --nav-bg: var(--bg); --nav-line: transparent; --round: 1.35;
+  --pri: #d9112d; --pri-ink: #ffffff;
+}
+[data-skin='ruby'][data-theme='dark'] {
+  --bg: #0b0b0d; --surface: #17171a; --sunken: #111114; --line: #29292e; --line-2: #47474f;
+  --ink: #f5f5f7; --ink-2: #b7b7bf; --ink-3: #9a9aa3;
+  --accent: #ff7383; --accent-soft: #3d161c; --card-line: #232328; --nav-bg: var(--bg); --pri: #d9112d; --pri-ink: #ffffff;
+}

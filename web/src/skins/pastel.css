@@ -1,0 +1,11 @@
+/* «Пастель»: карточки того же тона, что и страница, белая обводка, серо-голубой */
+[data-skin='pastel'] {
+  --bg: #efeeec; --surface: #f4f3f1; --sunken: #eae9e6; --line: #dad9d6; --line-2: #c2c1bd;
+  --ink: #2d2d2f; --ink-2: #55555a; --ink-3: #626267;
+  --accent: #44588f; --accent-soft: #dfe4f1; --card-line: #fbfbfa; --nav-line: transparent; --round: 1.45;
+}
+[data-skin='pastel'][data-theme='dark'] {
+  --bg: #1c1c1f; --surface: #232327; --sunken: #1f1f23; --line: #34343a; --line-2: #4f4f57;
+  --ink: #ecebe9; --ink-2: #b9b8bd; --ink-3: #a09fa6;
+  --accent: #a9b8e0; --accent-soft: #2b3248; --card-line: #3a3a41;
+}

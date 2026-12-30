@@ -1,0 +1,13 @@
+/* «Карточки»: крупные скругления, чёрные кнопки-таблетки, оранжевый и салатовый */
+[data-skin='cards'] {
+  --bg: #f0f0ef; --surface: #ffffff; --sunken: #f6f6f5; --line: #e6e6e4; --line-2: #cdcdca;
+  --ink: #1b1b1b; --ink-2: #565656; --ink-3: #676767;
+  --accent: #c23a1a; --accent-soft: #fdece6; --mark: #cf4220; --mark-ink: #ffffff;
+  --card-line: transparent; --nav-line: transparent; --round: 1.5;
+  --lime: #cdfb4b; --hot: #e8502e;
+}
+[data-skin='cards'][data-theme='dark'] {
+  --bg: #0f0f10; --surface: #1b1b1d; --sunken: #151517; --line: #2c2c2f; --line-2: #4a4a4e;
+  --ink: #f4f4f3; --ink-2: #b5b5b7; --ink-3: #98989b;
+  --accent: #ff8361; --accent-soft: #3a2119; --mark: #ff8361; --mark-ink: #1b1b1b; --card-line: #29292c;
+}

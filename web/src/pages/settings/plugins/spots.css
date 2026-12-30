@@ -9,13 +9,13 @@
 .mp-blocks > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .mp-blocks h3 { font-size: 14px; font-weight: 600; }
 .mp-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 0; }
-.mp-numbers > div { min-width: 0; padding: 11px 14px; border-radius: 11px; background: var(--sunken); }
+.mp-numbers > div { min-width: 0; padding: 11px 14px; border-radius: calc(11px * var(--round)); background: var(--sunken); }
 .mp-numbers dt, .mp-numbers small { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .mp-numbers dd { margin: 2px 0 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mp-numbers [data-tone='good'] dd { color: var(--ok); }
 .mp-numbers [data-tone='bad'] dd { color: var(--danger); }
 .mp-numbers [data-tone='warn'] dd { color: var(--warn); }
-.mp-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 11px; }
+.mp-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: calc(11px * var(--round)); }
 .mp-table { width: 100%; border-collapse: collapse; background: var(--surface); }
 .mp-table th, .mp-table td { padding: 8px 12px; text-align: left; vertical-align: top; }
 .mp-table th { color: var(--ink-2); font-size: 13px; font-weight: 500; white-space: nowrap; }

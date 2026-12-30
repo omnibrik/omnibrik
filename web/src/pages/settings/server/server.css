@@ -7,7 +7,7 @@
 .server-problems { display: grid; gap: 8px; }
 .server-problems li { display: flex; gap: 10px; color: var(--ink-2); }
 .server-problems svg { flex: none; margin-top: 2px; color: var(--accent); }
-.server-problems [data-bad] { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--danger) 7%, transparent); color: var(--ink); }
+.server-problems [data-bad] { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: calc(12px * var(--round)); background: color-mix(in srgb, var(--danger) 7%, transparent); color: var(--ink); }
 .server-problems [data-bad] svg { color: var(--danger); }
 
 .server-facts { margin: 0; }

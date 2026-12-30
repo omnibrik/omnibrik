@@ -70,7 +70,7 @@
 .mot-side { position: sticky; top: 0; display: grid; gap: 14px; }
 .mot-side > .panel { margin: 0; padding: 16px 18px; }
 .mot-phrase p { font-size: 16px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
-.mot-phrase-line { padding: 11px 14px; border-radius: 11px; background: var(--sunken); }
+.mot-phrase-line { padding: 11px 14px; border-radius: calc(11px * var(--round)); background: var(--sunken); }
 .mot-check { display: grid; gap: 10px; }
 .mot-check-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .mot-check .month-nav { margin-left: -8px; }

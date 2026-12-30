@@ -42,15 +42,15 @@
 .copy-limit > span { white-space: normal; }
 .copy-open > summary { min-height: 32px; color: var(--accent); font-weight: 500; line-height: 32px; cursor: pointer; }
 .copy-open > .input-field { margin-top: 10px; }
-.copy-warn { margin-bottom: 16px; padding: 11px 14px; border-radius: 11px; background: var(--warn-soft); }
-.copy-making { display: flex; gap: 14px; max-width: 560px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.copy-warn { margin-bottom: 16px; padding: 11px 14px; border-radius: calc(11px * var(--round)); background: var(--warn-soft); }
+.copy-making { display: flex; gap: 14px; max-width: 560px; padding: 18px 20px; border: 1px solid var(--card-line); border-radius: calc(14px * var(--round)); background: var(--surface); }
 .copy-making > .spinner { flex: none; margin-top: 3px; }
 .copy-facts { display: grid; gap: 7px; margin: 0; }
 .copy-facts > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
 .copy-facts dt { color: var(--ink-2); }
 .copy-facts dd { margin: 0; }
 .copy-ready a { color: var(--accent); }
-.copy-none { padding: 18px 20px; border: 1px dashed var(--line-2); border-radius: 14px; color: var(--ink-2); }
+.copy-none { padding: 18px 20px; border: 1px dashed var(--line-2); border-radius: calc(14px * var(--round)); color: var(--ink-2); }
 .copy-done { justify-content: center; }
 
 .copy-check { display: grid; gap: 30px; }
@@ -68,7 +68,7 @@
 .copy-exit-head small { display: block; color: var(--ink-2); }
 .copy-exit a { color: var(--accent); }
 .copy-exit details > summary { color: var(--ink-2); font-size: 13px; cursor: pointer; }
-.copy-exit pre { max-height: 260px; margin: 6px 0 0; padding: 10px 12px; overflow: auto; border-radius: 9px; background: var(--sunken); font: 12.5px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
+.copy-exit pre { max-height: 260px; margin: 6px 0 0; padding: 10px 12px; overflow: auto; border-radius: calc(9px * var(--round)); background: var(--sunken); font: 12.5px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
 .copy-state { color: var(--ink-2); font-size: 13px; }
 .copy-exit[data-state='waiting'] .copy-state { color: var(--warn); font-weight: 500; }
 .copy-state .link { display: inline; }
@@ -86,10 +86,10 @@ label.copy-change-head { cursor: pointer; }
 .copy-kind[data-kind='remove'] { color: var(--danger); }
 .cfg-lines.copy-lines { margin: 0; }
 label.copy-change-head ~ .cfg-lines.copy-lines, label.copy-change-head ~ .hint, label.copy-change-head ~ .toggle { margin-left: 26px; }
-.copy-clash { display: grid; gap: 10px; padding: 12px 14px; border-radius: 11px; background: var(--warn-soft); }
+.copy-clash { display: grid; gap: 10px; padding: 12px 14px; border-radius: calc(11px * var(--round)); background: var(--warn-soft); }
 .copy-clash > p > svg { margin-right: 4px; color: var(--warn); vertical-align: -3px; }
 .copy-clash > p > b { font-weight: 600; }
-.copy-live { padding: 0 16px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.copy-live { padding: 0 16px 12px; border: 1px solid var(--card-line); border-radius: calc(14px * var(--round)); background: var(--surface); }
 .copy-live:not([open]) { padding-bottom: 0; }
 .copy-live > summary { display: flex; align-items: center; gap: 10px; min-height: 46px; cursor: pointer; }
 .copy-live > summary b { font-weight: 500; }

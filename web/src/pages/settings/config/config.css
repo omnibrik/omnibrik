@@ -12,14 +12,14 @@
 .cfg-plan { display: grid; gap: 16px; }
 .cfg-total { font-weight: 500; }
 .cfg-buttons { min-height: 36px; }
-.cfg-problems { padding: 13px 16px; border-radius: 12px; background: var(--danger-soft); overflow-wrap: anywhere; }
+.cfg-problems { padding: 13px 16px; border-radius: calc(12px * var(--round)); background: var(--danger-soft); overflow-wrap: anywhere; }
 .cfg-problems > b { display: flex; align-items: center; gap: 8px; color: var(--danger); }
 .cfg-problems li, .cfg-warning li, .cfg-lines li { position: relative; padding-left: 14px; }
 .cfg-problems li::before, .cfg-warning li::before, .cfg-lines li::before { content: '–'; position: absolute; left: 0; color: var(--ink-3); }
 .cfg-problems ul { display: grid; gap: 4px; margin-top: 6px; }
 .cfg-warnings { display: grid; gap: 8px; }
 .cfg-warnings:empty { display: none; }
-.cfg-warning { border-radius: 12px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.cfg-warning { border-radius: calc(12px * var(--round)); background: color-mix(in srgb, var(--ink) 5%, transparent); }
 .cfg-warning[data-kind='loss'] { background: var(--danger-soft); }
 .cfg-warning[data-kind='rights'], .cfg-warning[data-kind='code'] { background: var(--warn-soft); }
 .cfg-warning > summary { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 14px; cursor: pointer; }
@@ -43,7 +43,7 @@ details[open] > summary > .cfg-arrow { transform: rotate(90deg); }
 [data-kind='remove'] > .cfg-change-head > .cfg-sign { color: var(--danger); }
 .cfg-lines { display: grid; gap: 2px; margin: 4px 0 0 102px; color: var(--ink-2); font-size: 13.5px; }
 
-.cfg-pick { border-radius: 11px; }
+.cfg-pick { border-radius: calc(11px * var(--round)); }
 .cfg-pick-row, .cfg-pick-part { display: flex; gap: 10px; padding: 0 12px; }
 .cfg-pick-row { align-items: center; min-height: 40px; cursor: pointer; }
 .cfg-pick-part > input { flex: none; margin: 12px 0 0; }

@@ -48,7 +48,7 @@
 .wt-acts .btn { margin-inline: 6px; white-space: nowrap; }
 .wt .icon-btn:disabled { opacity: 0.4; }
 .wt-more { margin-top: 16px; }
-.wt-bar { position: sticky; bottom: 18px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: max-content; max-width: 100%; margin: 20px auto 0; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--surface); box-shadow: var(--pop); }
+.wt-bar { position: sticky; bottom: 18px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: max-content; max-width: 100%; margin: 20px auto 0; padding: 8px 8px 8px 16px; border-radius: calc(14px * var(--round)); background: var(--surface); box-shadow: var(--pop); }
 .wt-bar > span { margin-right: 10px; font-variant-numeric: tabular-nums; }
 
 .wt-show { margin-bottom: 22px; }
@@ -85,7 +85,7 @@
 .wt-more-rules > summary { cursor: pointer; }
 .wt-more-rules > * + * { margin-top: 18px; }
 .wt-settings input[type='time'] { width: 110px; }
-.wt-pick { display: grid; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+.wt-pick { display: grid; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: calc(12px * var(--round)); }
 .wt-pick li + li { border-top: 1px solid var(--line); }
 .wt-pick label { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 7px 12px; cursor: pointer; }
 .wt-pick small { display: block; color: var(--ink-2); }
