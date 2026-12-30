@@ -134,6 +134,16 @@ export function needNews(texts: Record<Lang, string>, version: string, before: P
   return all;
 }
 
+/** По этим страницам CRM ставят на сервер. Номер в командах должен быть тем, что выходит, иначе новичок поставит прежнюю. */
+const INSTALL_PAGES = ['docs/ru/server.md', 'docs/en/server.md', 'deploy/README.ru.md', 'deploy/README.md'];
+export function needPages(version: string): void {
+  const old = INSTALL_PAGES.filter((p) => {
+    const said = [...readFileSync(resolve(root, p), 'utf8').matchAll(/(?:\/download\/v|(?:tar -xf|install\.sh|sha256sum) crm-|проверено к версии |tested by version )(\d+\.\d+\.\d+)/g)].map((m) => m[1]);
+    return !said.length || said.some((v) => v !== version);
+  });
+  if (old.length) stop(`Команды установки называют не ${version}: ${old.join(', ')}. Поправьте номер и соберите справку в PDF заново`);
+}
+
 // ——— Сборка ———
 
 /** Программа Node для сервера той же версии, на которой прошли тесты. Сумма сверяется со списком на nodejs.org. */
@@ -179,6 +189,7 @@ async function make(version: string, trial: boolean, OUT = resolve(root, 'releas
   const { date } = news.en![0];
   const migrations = readdirSync(resolve(root, 'server/migrations')).filter((f) => f.endsWith('.sql')).sort((a, b) => number(a) - number(b) || (a < b ? -1 : 1));
   needNumbers(migrations, before);
+  if (!trial) needPages(version);
   const key = trial ? trialKey() : await loadKey();
   const open = publicOf(key);
   const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8', windowsHide: true }).stdout?.trim();

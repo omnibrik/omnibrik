@@ -9,13 +9,14 @@ Everything that puts the CRM on a server and changes its version lives here. For
 You need a clean Ubuntu 24.04 with an x86_64 processor, at least 2 GB of memory and a domain that points to this server.
 
 ```sh
+curl -fLO https://github.com/omnibrik/omnibrik/releases/download/v1.2.1/crm-1.2.1.tar
 tar -xf crm-1.2.1.tar install.sh
 sudo bash install.sh crm-1.2.1.tar
 sudo crm new main crm.example.com
 sudo crm check
 ```
 
-The first command takes the installer out of the release file. The installer checks the signature of the release, installs PostgreSQL 18, Caddy and a firewall, and puts the program in place. `crm new` creates the company and prints the login and a temporary password. `crm check` makes sure everything works: the address opens, the inner port is closed from outside, client addresses are detected correctly, backups are being made.
+The first command downloads the release file, the second one takes the installer out of it. The installer checks the signature of the release, installs PostgreSQL 18, Caddy and a firewall, and puts the program in place. `crm new` creates the company and prints the login and a temporary password. `crm check` makes sure everything works: the address opens, the inner port is closed from outside, client addresses are detected correctly, backups are being made.
 
 The installer and the `crm` command speak the language of the server: Russian if `LANG` or `LC_ALL` starts with `ru`, otherwise English. To choose another one, name it during installation: `sudo CRM_LANG=en bash install.sh crm-1.2.1.tar`. A new system is created in the same language; if you need a different one, add `--lang ru` to `crm new`.
 

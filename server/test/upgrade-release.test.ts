@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import { compareVersions, isFix, NEWS_FILES, newsFor, parseNews, sameNews } from '@crm/shared/upgrade/system';
 import { put } from '../../deploy/lib/hands.ts';
 import { needPath, needWhole, openRelease, readFeed, unpack, writeFeed } from '../src/modules/system/release.ts';
+import { needPages } from '../scripts/release/make.ts';
 import { packRelease, type Pack } from '../scripts/release/pack.ts';
 import { newKey } from './upgrade-kit.ts';
 
@@ -97,6 +98,12 @@ test('CHANGELOG разбирается, а ошибки в нём названы
   assert.deepEqual(wrong, []);
   assert.deepEqual(news[0], { version: '1.1.0', date: '2027-02-01', about: 'Коротко.', parts: [{ kind: 'new', items: ['Первое и продолжение', 'Второе'] }, { kind: 'todo', items: ['Ничего'] }] });
   assert.match(parseNews('## 1.0.0\n### Разное\n- x').wrong.join('\n'), /строка 1.*\n.*строка 2: раздел «Разное»/);
+});
+
+test('команды установки на всех страницах называют одну версию, и команда выпуска это проверяет', () => {
+  const [, version] = /releases\/download\/v(\d+\.\d+\.\d+)\/crm-\1\.tar/.exec(readFileSync(resolve(import.meta.dirname, '../../docs/ru/server.md'), 'utf8'))!;
+  needPages(version);
+  assert.throws(() => needPages('99.0.0'), /называют не 99\.0\.0: docs\/ru\/server\.md, docs\/en\/server\.md, deploy\/README\.ru\.md, deploy\/README\.md/);
 });
 
 test('список изменений на двух языках: одни и те же версии, разделы и число пунктов', () => {

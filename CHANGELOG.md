@@ -10,7 +10,8 @@ The project is open: anyone can install the CRM, and its terms are written down 
 
 ### Changed
 - The license is Elastic License 2.0. Anyone may install the CRM for their own company for free, with any number of people, and change it. Only the owner of the project and its partners may offer it to others as an online service. More on the page “The license in plain words” in the help.
-- The project’s repository on GitHub is public. The CRM learns about new versions without an access key. Did you enter one before? You can remove it: Settings, Updates and backups, at the bottom of the page.
+- The project’s repository on GitHub is public. The CRM learns about new versions without an access key. Did you enter one before? It will not get in the way of updates, even after it expires. You can remove it here: Settings, Updates and backups, at the bottom of the page.
+- To install the CRM on your own server you no longer have to carry the release file there by hand: the help has a command that downloads it right on the server.
 
 ### Fixed
 - The help for Docker named commands that did not bring fresh PostgreSQL and a fresh system inside the image. Now it names the right ones.

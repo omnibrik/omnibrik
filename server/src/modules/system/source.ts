@@ -79,17 +79,24 @@ async function fromHub(p: Place, token: string, where: string, name: string, max
   if (new URL(found.url).origin !== new URL(hub.api).origin) throw bad(tr('В выпуске на GitHub нет файла {name}', { name }));
   return follow(found.url, { token, max, headers: { accept: 'application/octet-stream' } });
 }
-async function need(res: Response, p: Place, token: string | null): Promise<Response> {
-  if (!res.ok) throw refused(res.status, p, token);
-  return res;
+/** С ключом, если он вписан. Ключ не приняли? Хранилище могли уже открыть, поэтому спрашиваем и без него: просроченный ключ обновлениям не мешает. */
+async function either(p: Place, token: string | null, withKey: (token: string) => Promise<Response>, plain: () => Promise<Response>): Promise<Response> {
+  const need = (res: Response, key: string | null) => {
+    if (!res.ok) throw refused(res.status, p, key);
+    return res;
+  };
+  if (!p.repo || !token) return need(await plain(), null);
+  try {
+    return need(await withKey(token), token);
+  } catch (e) {
+    const open = e instanceof AppError && e.code === 'denied' ? await plain().catch(() => null) : null;
+    if (open?.ok) return open;
+    throw e;
+  }
 }
 /** Список выпусков. */
-export async function askFeed(p: Place, token: string | null): Promise<string> {
-  const res = p.repo && token ? await fromHub(p, token, 'latest', FEED) : await follow(p.feed);
-  return (await need(res, p, token)).text();
-}
+export const askFeed = async (p: Place, token: string | null): Promise<string> =>
+  (await either(p, token, (key) => fromHub(p, key, 'latest', FEED), () => follow(p.feed))).text();
 /** Сам файл выпуска. */
-export async function askFile(p: Place, token: string | null, r: { version: string; file: string }, max: number): Promise<Response> {
-  const res = p.repo && token ? await fromHub(p, token, `tags/v${r.version}`, r.file.split('/').at(-1)!, max) : await follow(fileUrl(p, r), { max });
-  return need(res, p, token);
-}
+export const askFile = (p: Place, token: string | null, r: { version: string; file: string }, max: number): Promise<Response> =>
+  either(p, token, (key) => fromHub(p, key, `tags/v${r.version}`, r.file.split('/').at(-1)!, max), () => follow(fileUrl(p, r), { max }));

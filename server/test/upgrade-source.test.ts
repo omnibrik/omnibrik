@@ -171,8 +171,19 @@ test('у ключа вышел срок: администратор узнаёт
   assert.equal(said.length, 1, JSON.stringify(said));
   assert.match(said[0].text, /вышел срок/);
   assert.equal(said[0].link, '/settings/system');
+  // Хранилище открыли, а просроченный ключ так и остался вписан.
+  github.open = true;
+  asked.length = 0;
+  await nextDay();
+  const now = await state();
+  assert.deepEqual([now.checkError, now.release?.version, now.token], [null, NEXT, true]);
+  rmSync(resolve(dir, 'data/releases'), { recursive: true, force: true });
+  await needRelease(t.sql, NEXT);
+  assert.equal((await state()).release?.ready, true, 'файл тоже скачался');
+  assert.ok(asked.filter((x) => !x.startsWith('api')).every((x) => x.includes('без ключа')), asked.join('\n'));
+  rmSync(resolve(dir, 'data/releases'), { recursive: true });
   ok(await t.admin.put('/settings/system', { token: null }));
-  Object.assign(github, { open: true, expired: false });
+  github.expired = false;
 });
 
 test('файл кусками: повтор куска не портит файл, сбой заметен, последний кусок проверяет подпись', async () => {

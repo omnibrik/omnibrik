@@ -33,7 +33,7 @@ The command creates a key in `~/.crm-release`, outside the project, and writes i
 
 1. Write what is new in `CHANGELOG.md` and `CHANGELOG.ru.md`, in plain words, for people. The versions, the sections and the number of items must be the same in both. The sections are “New”, “Changed”, “To do”, “Fixed”. If the first number grows, “To do” is required.
 2. Send this to `main` and wait for the checks to turn green.
-3. Build the file on your own computer, in a folder without uncommitted changes:
+3. Put the new number into the installation commands: `docs/en/server.md`, `docs/ru/server.md`, `deploy/README.md`, `deploy/README.ru.md`. Not earlier: the help would send people for a version that does not exist yet. Then build the file on your own computer, in a folder without uncommitted changes:
 
    ```sh
    npm run release -- 1.4.2
