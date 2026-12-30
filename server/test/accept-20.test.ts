@@ -115,7 +115,7 @@ test('чтение: каждая роль на каждом адресе нах�
 const LOOSE = new Set(['sessions', 'login_attempts', 'audit_log', 'events', 'hits', 'notifications', 'activity', 'drafts', 'view_log', 'view_alerts', 'timers', 'locks', 'menu_visits', 'visits', 'learning_reads', 'user_prefs']);
 /** На что роли вправе получить «сделано». Звёздочка: любой роли. «Решить» и «Напомнить» отвечают списком, в котором на чужое отказ. */
 const MAY = [
-  '* DELETE /cabinet/photo', '* DELETE /calendar/link', '* POST /calendar/link', '* POST /notifications/read', '* POST /time/known', '* POST /shifts/edit', '* POST /tasks/decide', '* POST /watch/remind',
+  '* DELETE /cabinet/photo', '* DELETE /calendar/link', '* POST /calendar/link', '* POST /notifications/read', '* POST /time/known', '* PUT /me/look', '* POST /shifts/edit', '* POST /tasks/decide', '* POST /watch/remind',
   'junior POST /bases/:id/ids', 'junior POST /bases/:id/query', 'junior POST /rows/:id/comments', 'junior POST /talk/rows/:id', 'junior POST /talk/rows/:id/seen',
   'sales POST /bases/:id/ids', 'sales POST /bases/:id/query', 'sales POST /data/bases/:id/similar', 'sales POST /processes/:id/start',
 ];
