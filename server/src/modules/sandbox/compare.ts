@@ -9,7 +9,7 @@ import { choiceOf, ruleSays } from '../../core/choices.ts';
 import { bad, conflict } from '../../core/errors.ts';
 import type { Db, Sql } from '../../db.ts';
 import { keepPeople, PERSON } from '../config/def-map.ts';
-import { allowed, applyConfig, openNames, pathOf, planConfig, readDocs, type Docs } from '../config/engine.ts';
+import { allowed, applyConfig, complete, openNames, pathOf, planConfig, readDocs, type Docs } from '../config/engine.ts';
 import { configParts, type ConfigPart } from '../config/registry.ts';
 import { sayPeople } from './pack.ts';
 import { ask } from './runner.ts';
@@ -117,7 +117,9 @@ export interface Compared {
   madeAt: Date;
 }
 export async function compared(sql: Sql, db: string): Promise<Compared> {
-  const origins = await loadOrigins(sql);
+  const kept = await loadOrigins(sql);
+  // Снимки могла сделать прежняя версия. Без новых настроек в них казалось бы, что эти настройки поменяли в копии.
+  const origins = { live: complete(kept.live), copy: complete(kept.copy), madeAt: kept.madeAt };
   const copy = await ask<Docs>(sql, db, 'GET', '/doc');
   const live = (await sql.begin((tx) => keepPeople(async () => readDocs(tx, await openNames(tx))))) as Docs;
   const target: Docs = {};

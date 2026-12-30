@@ -94,14 +94,16 @@ export function Choices() {
   useEffect(searchWords, []);
   if (error) return <Empty title={tr('Правила не загрузились')} text={error.message} />;
   if (!data) return <Loading />;
-  const changed = data.may.filter((id) => isOwn(data, id));
+  // Сервер могли обновить, а страница ещё прежняя: незнакомые ей правила она пропускает.
+  const may = CHOICE_IDS.filter((id) => data.may.includes(id));
+  const changed = may.filter((id) => isOwn(data, id));
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (id: ChoiceId) => {
     const d = choiceDef(id);
     const all = [d.ask, d.about, ...(d.kind === 'one' ? Object.values(d.options) : []), CHOICE_GROUPS[d.group]].flatMap((x) => inEvery(() => tr(x ?? ''))).join(' ').toLowerCase();
     return (!own || changed.includes(id)) && words.every((w) => all.includes(w));
   };
-  const groups = (Object.keys(CHOICE_GROUPS) as ChoiceGroup[]).filter((g) => data.may.some((id) => choiceDef(id).group === g && fits(id)));
+  const groups = (Object.keys(CHOICE_GROUPS) as ChoiceGroup[]).filter((g) => may.some((id) => choiceDef(id).group === g && fits(id)));
   return (
     <>
       <div className="choice-tools">

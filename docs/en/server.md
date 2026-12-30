@@ -65,8 +65,8 @@ Keep the second place closed: whoever can read a backup can read everything. To 
 The easiest way is from the CRM: it finds a new version on GitHub by itself and installs it at the press of a [button](admin/updates.md). The same on the server, from a file:
 
 ```sh
-sudo crm rehearse main --file crm-1.3.0.tar   # only a rehearsal, the live system does not change
-sudo crm update main --file crm-1.3.0.tar
+sudo crm rehearse main --file crm-1.4.0.tar   # only a rehearsal, the live system does not change
+sudo crm update main --file crm-1.4.0.tar
 ```
 
 1. The system checks the signature, the free space and whether your version can be updated to this one.

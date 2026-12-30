@@ -78,8 +78,10 @@ registerConfigPart<Doc>({
   async apply(ctx: ApplyContext<Doc>) {
     const { settings: now, fields: known, staff } = await loadRules(ctx.tx);
     const names = await fieldNames(ctx, staff?.id ?? null);
+    // Полный список прежней версии о новых блоках не знает, но порядок остальных в нём настоящий. Недостающее встанет в конец.
+    const LATER = ['look'];
     // Документ назвал одно поле там, где раньше всё было по умолчанию: порядок остальных от этого не меняется.
-    const fill = <T extends string>(was: object, list: Line<T>[], all: Line<T>[]): Line<T>[] => (!list.length || Object.keys(was).length ? list : all.every((x) => list.some((y) => y.id === x.id)) ? list : all.map((x) => list.find((y) => y.id === x.id) ?? x));
+    const fill = <T extends string>(was: object, list: Line<T>[], all: Line<T>[]): Line<T>[] => (!list.length || Object.keys(was).length ? list : all.every((x) => LATER.includes(x.id) || list.some((y) => y.id === x.id)) ? list : all.map((x) => list.find((y) => y.id === x.id) ?? x));
     // Поля, которые кабинет не показывает отдельно, например «Команда» из карточки, в документ не входят.
     const ids = (r: Record<string, Mode | undefined>) => Object.entries(r).map(([key, m]) => ({ id: names.id(key), mode: m! })).filter((x) => known.some((f) => f.field.id === x.id));
     const body: CabinetSettings = {

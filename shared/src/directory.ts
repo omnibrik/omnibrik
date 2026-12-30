@@ -89,7 +89,7 @@ export interface Directory {
 /** GET /api/brand, доступно без входа. */
 export interface Brand {
   name: string;
-  /** Имя цвета из COLORS для выделений; null: обычный синий. */
+  /** Имя цвета из COLORS для выделений; null: свой цвет темы. */
   color: string | null;
   logo: string | null;
   logoDark: string | null;

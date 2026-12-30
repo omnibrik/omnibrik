@@ -156,7 +156,8 @@ export function Cabinet({ world, s, set, errors }: PartProps) {
           <label className="input-field"><span>{tr('Название кабинета')}</span><input className="input" maxLength={80} placeholder={tr('Название компании')} value={s.title} onChange={(e) => set({ title: e.target.value })} /></label>
           <label className="input-field"><span>{tr('Приветствие')}</span><textarea className="input" rows={3} maxLength={2000} placeholder={tr('Здесь видны ваши заявки, документы и переписка с нами.')} value={s.hello} onChange={(e) => set({ hello: e.target.value })} /></label>
         </div>
-        <p className="hint">{tr('Логотип и цвет общие для всей системы.')} <Link href="/settings">{tr('Изменить их')}</Link></p>
+        <p className="hint">{tr('Логотип общий для всей системы.')} <Link href="/settings/general">{tr('Изменить логотип')}</Link></p>
+        <p className="hint"><Link href="/settings/look">{tr('Тема и цвет: Оформление')}</Link></p>
       </section>
 
       <details className="ps-details">

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import type { CabinetSetup } from '@crm/shared/cabinet';
+import { BLOCKS, type BlockId, type CabinetSetup } from '@crm/shared/cabinet';
 import { all, makeKey } from './api-kit.ts';
 import { testApp, type TestApp } from './helpers.ts';
 import { ok } from './motivation-kit.ts';
@@ -87,6 +87,23 @@ test('пока настройку не трогали, в документе е�
   } finally {
     await t.close();
   }
+});
+
+test('порядок вкладок из файла прежней версии сохраняется, хотя о новых блоках она не знала', async () => {
+  const c = b.admin;
+  const order = async () => ok(await c.get<CabinetSetup>('/settings/cabinet')).settings.blocks.map((x) => x.id);
+  const load = async (cabinet: object) => {
+    await b.sql`delete from settings where key = 'cabinet'`;
+    const doc = { version: 1, parts: { cabinet } };
+    ok(await c.post('/config/apply', { doc, stamp: (await plan(b, { doc })).stamp }));
+    return order();
+  };
+  await b.sql`delete from settings where key = 'cabinet'`;
+  const usual = await order();
+  const old: BlockId[] = ['work', 'notices', 'profile', 'security', 'away', 'growth', 'pay', 'learning', 'lang'];
+  assert.deepEqual(await load({ blocks: Object.fromEntries(old.map((x) => [x, BLOCKS[x].modes[0]])) }), [...old, 'look']);
+  assert.deepEqual(await load({ blocks: Object.fromEntries((['away', 'work'] as const).map((x) => [x, BLOCKS[x].modes[0]])) }), usual, 'названы только два блока: порядок прежний');
+  await b.sql`delete from settings where key = 'cabinet'`;
 });
 
 test('включить слежение за временем может только человек, а табель по ключу открывает своё разрешение', async () => {

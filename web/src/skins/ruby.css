@@ -3,7 +3,8 @@
   --bg: #eff2f8; --surface: #ffffff; --sunken: #f5f7fb; --line: #e4e8f0; --line-2: #c8cedb;
   --ink: #14151a; --ink-2: #4f5462; --ink-3: #626878;
   --accent: #cc0f2b; --accent-soft: #fde9ec; --card-line: transparent; --nav-bg: var(--bg); --nav-line: transparent; --round: 1.45;
-  --pri: #e0122e; --pri-ink: #ffffff; --viz: var(--pri);
+  --pri: #e0122e; --pri-ink: #ffffff; --viz: #e0122e;
+  --v2: var(--c-blue); --v3: var(--c-gold); --v4: var(--c-indigo); --v5: var(--c-orange); --v6: var(--c-violet);
   --cur: #e2e6ef; --cur-ink: color-mix(in srgb, var(--accent) 88%, var(--ink)); --mark: var(--pri); --mark-ink: var(--pri-ink);
   --lift: 0 1px 2px rgb(28 36 66 / 0.05), 0 8px 20px -6px rgb(28 36 66 / 0.08);
   --pop: 0 18px 48px -8px rgb(28 36 66 / 0.24), 0 2px 8px rgb(28 36 66 / 0.07);
@@ -45,7 +46,7 @@
 @media (min-width: 701px) { :root[data-skin='ruby'] .portal-nav a[aria-current] { background: var(--cur); color: var(--cur-ink); } }
 
 /* Карточки */
-:root[data-skin='ruby'] :is(.panel, .sb, .stats, .table-wrap, .tk-block, .tk-form, .tk-scroll, .tk-outer-form, .rp-stage-area, .sb-side, .access-wrap, .portal-box):not([data-picked]) { box-shadow: var(--lift); }
+:root[data-skin='ruby'] :is(.panel, .sb, .stats, .table-wrap, .tk-block, .tk-form, .tk-scroll, .tk-outer-form, .rp-stage-area, .sb-side, .access-wrap, .portal-box):not([data-picked], [data-plain]) { box-shadow: var(--lift); }
 
 /* Первый показатель и начало процесса: чёрное с красным свечением. На бумаге фона нет, поэтому только на экране.
    Пока грузится блок выше, ни один не чёрный: иначе чёрный прыгал бы с карточки на карточку. */
@@ -70,6 +71,7 @@
 :root[data-skin='ruby'] .fin { --chart-in: var(--ink); --chart-out: var(--pri); }
 :root[data-skin='ruby'] .fin .meter:not([data-over], [data-done]) { background: color-mix(in srgb, var(--ink) 11%, transparent); }
 :root[data-skin='ruby'] .fin .meter:not([data-over], [data-done]) i { background: var(--ink); }
+:root[data-skin='ruby'] .rp-track { background: color-mix(in srgb, var(--pri) 14%, var(--surface)); }
 :root[data-skin='ruby'] .rp-track i:not([data-done]) { background-image: linear-gradient(90deg, var(--deep), var(--pri)); }
 
 /* Доска и окна */
@@ -79,7 +81,7 @@
 
 /* Вкладки, поля, переключатель в тёмной */
 :root[data-skin='ruby'] :is(.view-tab, .subnav a)[aria-current] { border-color: var(--pri); color: var(--cur-ink); }
-:root[data-skin='ruby'] :is(.input:focus, .search:focus-within) { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
+:root[data-skin='ruby'] :is(.input:focus:not(.step-find), .search:focus-within) { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent); }
 :root[data-skin='ruby'] .me-sub .subnav a[aria-current] { color: var(--ink); }
 :root[data-skin='ruby'][data-theme='dark'] :is(.segmented button[data-state='on'], .me-sub .subnav a[aria-current]) { background: #3a3a42; }
 

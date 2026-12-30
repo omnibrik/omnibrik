@@ -48,6 +48,10 @@
 :root[data-skin='indigo'] .stat { padding-bottom: calc(var(--y) - 5px); }
 :root[data-skin='indigo'] .stat > span { margin: calc(1px - var(--y)) calc(1px - var(--x)) 4px; padding: 9px calc(var(--x) - 1px) 7px; background: var(--top); color: var(--top-ink); }
 @media (max-width: 760px) { :root[data-skin='indigo'] .sb { --x: 15px; --y: 15px; } }
+@media (max-width: 420px) {
+  :root[data-skin='indigo'] .hm-numbers > .panel { padding-inline: 13px; }
+  :root[data-skin='indigo'] .hm-numbers h3 { margin-inline: -13px; padding-inline: 13px; }
+}
 @media (max-width: 620px) { :root[data-skin='indigo'] .stat { --x: 15px; --y: 14px; } }
 /* Тонкие волны в углу карточки-показателя */
 :root[data-skin='indigo'] :is(.sb-page .sb:has(.rp-numbers), .hm-numbers > .panel) {

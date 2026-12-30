@@ -48,6 +48,11 @@ export const readContext = (db: Db, names: Names): ReadContext => ({
 });
 
 /** Состояние системы целиком, без учёта прав. Наружу отдаётся только через exportDoc. */
+/** Документ прежней версии с обычными значениями там, где появились новые настройки. Что проверку не прошло, остаётся как было. */
+export const complete = (docs: Docs): Docs => Object.fromEntries(Object.entries(docs).map(([key, doc]) => {
+  const r = getPart(key)?.schema.safeParse(doc);
+  return [key, r?.success ? r.data : doc];
+})) as Docs;
 export async function readDocs(db: Db, names: Names, only?: (key: string) => boolean): Promise<Docs> {
   const ctx = readContext(db, names);
   const docs: Docs = {};

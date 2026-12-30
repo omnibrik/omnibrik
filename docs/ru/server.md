@@ -65,8 +65,8 @@ sudo ssh backup@203.0.113.5   # вошло без вопросов: готово
 Проще всего из CRM: она сама находит новую версию на GitHub и ставит её [кнопкой](admin/updates.md). То же на сервере, из файла:
 
 ```sh
-sudo crm rehearse main --file crm-1.3.0.tar   # только репетиция, рабочая система не меняется
-sudo crm update main --file crm-1.3.0.tar
+sudo crm rehearse main --file crm-1.4.0.tar   # только репетиция, рабочая система не меняется
+sudo crm update main --file crm-1.4.0.tar
 ```
 
 1. Система проверяет подпись, место на диске и можно ли перейти с вашей версии.

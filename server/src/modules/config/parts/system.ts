@@ -16,7 +16,7 @@ const LOGO = mark('Id файла в этой системе. Новую карт
 const plain = z.object({
   name: z.string().trim().min(1).max(40).describe('Название системы. Видно на экране входа, в меню и во вкладке браузера'),
   lang: z.enum(Object.keys(LANGS) as [Lang, ...Lang[]]).default('ru').describe('Язык компании. На нём видят систему те, кто не выбрал свой'),
-  color: z.enum(COLORS).nullable().default(null).describe('Цвет выделения. null: обычный синий'),
+  color: z.enum(COLORS).nullable().default(null).describe('Цвет выделения. null: свой цвет темы, в «Классике» синий'),
   skin: z.enum(SKIN_IDS).default(USUAL_LOOK.skin).describe(later(() => tr('Тема компании. В ней видят систему все, кто не выбрал себе другую. Меняет только вид: цвета, скругления и тени. {list}', { list: SKIN_IDS.map((id) => `${id}: ${tr(SKINS[id].name)} (${tr(SKINS[id].about)})`).join('; ') }))),
   skins: z.array(z.enum(SKIN_IDS)).max(100).overwrite((list) => SKIN_IDS.filter((x) => list.includes(x))).default([...USUAL_LOOK.skins]).describe('Темы на выбор. Какие темы сотрудник может поставить себе. Тема компании разрешена всегда, даже если её здесь нет. Пустой список: у всех тема компании'),
 });

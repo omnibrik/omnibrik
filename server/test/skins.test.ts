@@ -7,6 +7,9 @@ import { fullAccess } from '@crm/shared/operations';
 import { SKIN_IDS } from '@crm/shared/skins';
 import { agent, testApp, type TestApp } from './agent-kit.ts';
 import { ok, type Client } from './bricks-kit.ts';
+import { complete, openNames, readDocs, type Docs } from '../src/modules/config/engine.ts';
+import { configParts } from '../src/modules/config/registry.ts';
+import { carry, findItems } from '../src/modules/sandbox/compare.ts';
 
 let t: TestApp;
 let anna: Client;
@@ -206,4 +209,23 @@ test('ИИ-агент меняет тему компании, список и п
   await a.ok('undo_config', { history: h.id });
   assert.deepEqual([(await brand()).look, (await brand()).clientSkin], [{ skin: 'classic', skins: [...SKIN_IDS] }, 'classic']);
   assert.equal((await t.sql`select 1 from settings where key = 'choices' and value ? 'clientSkin'`).length, 0);
+});
+
+test('пробная копия, созданная до обновления, не предлагает вернуть прежнюю тему', async () => {
+  await fresh();
+  const docs = () => t.sql.begin(async (tx) => readDocs(tx, await openNames(tx))) as Promise<Docs>;
+  const copy = await docs();
+  // Снимок прежней версии: о темах она ещё не знала.
+  const old = structuredClone(copy) as Record<string, Record<string, unknown>>;
+  for (const [part, key] of [['brand', 'skin'], ['brand', 'skins'], ['choices', 'clientSkin']]) delete old[part][key];
+  await company({ skin: 'ruby', skins: ['neon'] });
+  await choose(false);
+  const live = await docs();
+  const changes = (was: Docs, now: Docs) => findItems(was, Object.fromEntries(configParts().map((p) => [p.key, carry(was[p.key], now[p.key], was[p.key], p.whole ?? [])])) as Docs, live);
+  const before = complete(old as Docs);
+  assert.deepEqual(changes(before, copy).map((x) => x.path), [], 'в копии ничего не меняли');
+  const renamed = structuredClone(copy) as Docs;
+  (renamed.brand as Record<string, unknown>).name = 'Имя из копии';
+  assert.deepEqual(changes(before, renamed).map((x) => [x.path, x.all.patch, x.clash]), [['brand', { name: 'Имя из копии' }, null]], 'переносится только название');
+  await fresh();
 });

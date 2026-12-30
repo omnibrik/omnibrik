@@ -45,7 +45,7 @@ The administrator gives you a username and a temporary password.
 
 Only the administrator sees this, and only once. You can skip any step and come back later.
 
-1. Give the system a name, a logo and a colour.
+1. Give the system a name and a logo, choose a theme and a colour.
 2. Choose the currency and the time zone. The main currency can’t be changed once there is money in the system.
 3. Say what you do: roles, tables and processes come ready-made. Leave “Turn on processes right away” ticked, or employees won’t see them.
 4. Create accounts for the first people and copy the passwords at once: they are not shown again.
@@ -57,7 +57,7 @@ Only the administrator sees this, and only once. You can skip any step and come 
 3. Your tasks: the closest deadlines come first.
 4. Unassigned tasks: anyone with your role can take them.
 5. Company announcements. Important ones ask you to confirm that you have read them.
-6. Notifications, the dark theme and your account.
+6. Notifications, the dark theme and your name: your account and your own look are under it.
 
 ### Find anything {#search}
 
@@ -432,6 +432,16 @@ Claude, ChatGPT and others connect to the system over MCP and do what you have a
 3. Then ask in words: “Add a ‘Photo after repair’ step to the repair”.
 
 > The agent previews changes to settings, asks you about anything risky, and every action is in the log.
+
+### Appearance {#theme}
+
+Where: **Settings**, **Appearance**
+
+1. The company theme. Everyone who has not chosen another one gets it at once.
+2. The accent colour: links, marks and whatever is selected use it.
+3. Themes employees can choose for themselves. They do it in the menu under their name.
+
+> A theme changes only the look. Buttons, permissions, tables and processes stay where they are.
 
 ### Company rules {#rules}
 

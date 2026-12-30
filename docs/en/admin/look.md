@@ -15,7 +15,7 @@
 
 Click a sample, and everyone who has not chosen their own gets the theme at once. Each theme has a light and a dark version, and people pick it on their own device.
 
-Want to look first? Press **Set a theme just for yourself**: your screen changes, and for the others everything stays as it was.
+Want to look first? Press **Set a theme just for yourself** and click a sample: only your screen changes. **Same as the company** brings back the shared theme.
 
 ## Accent color
 

@@ -8,6 +8,7 @@ import { useMe } from '../../app/session';
 import { Loading } from '../../ui/kit';
 import { GROUPS, settingsTabs } from './tabs';
 import './frame.css';
+import { opens, plain } from '../../app/find-pages';
 
 const PHONE = '(max-width: 860px)';
 function usePhone(): boolean {
@@ -20,7 +21,6 @@ function usePhone(): boolean {
   }, []);
   return phone;
 }
-const plain = (s: string) => s.toLowerCase().replaceAll('ё', 'е');
 
 export default function Frame({ children }: { children: ReactNode }) {
   const [path, go] = useLocation();
@@ -29,9 +29,13 @@ export default function Frame({ children }: { children: ReactNode }) {
   useEffect(searchWords, []);
   const tabs = settingsTabs(useMe().access).filter((t) => t.show);
   const words = plain(text).split(/\s+/).filter(Boolean);
+  const saysOf = (t: (typeof tabs)[number]) => plain(inEvery(() => `${tr(t.name)} ${tr(GROUPS[t.group])} ${tr(t.words ?? '')}`).join(' '));
   const groups = (Object.keys(GROUPS) as (keyof typeof GROUPS)[])
-    .map((id) => ({ id, name: tr(GROUPS[id]), list: tabs.filter((t) => t.group === id && words.every((w) => plain(inEvery(() => `${tr(t.name)} ${tr(GROUPS[id])} ${tr(t.words ?? '')}`).join(' ')).includes(w))) }))
+    .map((id) => ({ id, name: tr(GROUPS[id]), list: tabs.filter((t) => t.group === id && words.every((w) => saysOf(t).includes(w))) }))
     .filter((g) => g.list.length);
+  // «Тема» это «Оформление», а не «Система»: Enter открывает ту страницу, где с набранного начинается слово.
+  const found = groups.flatMap((g) => g.list);
+  const first = found.find((t) => words.every((w) => opens(saysOf(t), w))) ?? found[0];
   const best = tabs.filter((t) => path === t.path || path.startsWith(`${t.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
   // На телефоне по адресу /settings открывается список, поэтому у самой «Системы» там второй адрес.
   const link = (p: string) => (phone && p === '/settings' ? '/settings/general' : p);
@@ -47,7 +51,7 @@ export default function Frame({ children }: { children: ReactNode }) {
           <label className="st-search">
             <Search size={15} aria-hidden="true" />
             <input type="search" className="input" value={text} placeholder={tr('Найти настройку')} aria-label={tr('Найти настройку')} onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && words.length && groups[0]) go(link(groups[0].list[0].path)); else if (e.key === 'Escape') setText(''); }} />
+              onKeyDown={(e) => { if (e.key === 'Enter' && words.length && first) go(link(first.path)); else if (e.key === 'Escape') setText(''); }} />
           </label>
           {groups.map((g) => (
             <section key={g.id} aria-label={g.name}>

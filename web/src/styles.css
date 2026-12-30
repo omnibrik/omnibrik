@@ -10,7 +10,7 @@
   /* Меню и рамка карточки. */
   --nav-bg: var(--surface); --nav-line: var(--line);
   /* Первый цвет графиков и полосок. */
-  --viz: var(--c-blue);
+  --viz: var(--c-blue); --v2: var(--c-gold); --v3: var(--c-indigo); --v4: var(--c-orange); --v5: var(--c-violet); --v6: var(--c-green);
   --card-line: var(--line);
   color-scheme: light;
   --bg: #f1f2ef;

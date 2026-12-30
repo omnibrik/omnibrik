@@ -8,7 +8,7 @@
   --lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px -10px rgb(0 0 0 / 0.14);
   --pop: 0 20px 50px -14px rgb(0 0 0 / 0.3), 0 1px 5px rgb(0 0 0 / 0.07);
   /* Яркие цвета, чёрная карточка, сила свечений. --own: цвет выделения снаружи чёрной карточки, внутри он светлее. */
-  --lime: #cdfb4b; --hot: #e8502e; --glad: #4fc95b; --glow: #ff6426; --viz: var(--hot); --own: var(--accent); --shine: 82%; --heat: 32%; --mist: 26%;
+  --lime: #cdfb4b; --hot: #e8502e; --glad: #4fc95b; --glow: #ff6426; --viz: var(--hot); --v2: var(--c-blue); --v3: var(--c-gold); --v4: var(--c-indigo); --v5: var(--c-orange); --v6: var(--c-violet); --own: var(--accent); --shine: 82%; --heat: 32%; --mist: 26%;
   --tile: #1e1e1e; --tile-2: #2c2c2c; --tile-line: #3b3b3b;
 }
 [data-skin='cards'][data-theme='dark'] {
@@ -62,7 +62,7 @@
 :root[data-skin='cards'] .status[data-on] { background: var(--lime); color: #1b1b1b; }
 
 /* Меню и панели плашками. Поля это прозрачная рамка из отступов: ширина и места пунктов прежние. */
-@media (min-width: 861px) and (min-height: 501px), (min-width: 861px) and (pointer: fine) {
+@media (min-width: 861px) and (min-height: 501px) and (forced-colors: none), (min-width: 861px) and (pointer: fine) and (forced-colors: none) {
   :root[data-skin='cards'] :is(.nav, .work > .palette, .work > .side, .main > .help, .main > .kb, .main > .inbox, .main > .co-full) { border: 5px solid transparent; border-radius: 30px; background-clip: padding-box; }
   :root[data-skin='cards'] .nav { padding: 7px 5px; }
   :root[data-skin='cards'] .shell .nav-search { border-color: transparent; background: var(--sunken); }
@@ -80,7 +80,7 @@
 :root[data-skin='cards'] .meter:not([data-over], [data-done]) { --accent: var(--viz); }
 
 /* Таблица базы: белая карточка без отвесных линий */
-@media (min-width: 701px) {
+@media (min-width: 701px) and (forced-colors: none) {
   :root[data-skin='cards'] .base-page > .grid { border: solid transparent; border-width: 0 10px 8px; border-radius: 31px; background-clip: padding-box; }
   :root[data-skin='cards'] .base-page > .totals { border-color: transparent; background: none; }
 }

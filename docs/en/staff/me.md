@@ -8,13 +8,13 @@ Photo, contacts and other details. Some fields change only after HR confirms: yo
 
 ## Appearance
 
-Click your name at the bottom of the menu and choose **Appearance**. On a phone it is in the **Menu**.
+Click your name at the bottom of the menu and choose **Appearance**. On a phone open the **Menu** first, your name is at the bottom of it.
 
 - **Your theme**: click a sample and the look changes at once, but only for you. **Same as the company** brings back the shared theme.
 - **Light or dark**: remembered on this device, so your phone and your computer can differ. **Same as the device** changes it together with the phone or the computer.
 - **Accent color**: links, marks and whatever is selected use it.
 
-No such item, or fewer themes than your colleagues have? The company decided so.
+No such item, or some themes are missing? The company decided so.
 
 ## Time off and a substitute
 
