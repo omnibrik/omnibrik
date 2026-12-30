@@ -20,7 +20,7 @@ import { unpackBase } from './base.ts';
 import { packRelease } from './pack.ts';
 import { gitToken, send } from './send.ts';
 import { FEED, fileOf } from './signed.ts';
-import { filesIn, PROGRAM, SOURCE, sourceSum, windowsLines } from './stage.ts';
+import { filesIn, PROGRAM, SOURCE, sourceSum, strangers, windowsLines } from './stage.ts';
 import { allTests } from './tests.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
@@ -194,6 +194,8 @@ async function make(version: string, trial: boolean, OUT = resolve(root, 'releas
   const open = publicOf(key);
   const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8', windowsHide: true }).stdout?.trim();
   if (dirty && !trial) stop('В проекте есть незаписанные изменения. Выпуск собирают из того, что лежит в истории: сделайте коммит');
+  const odd = trial ? [] : strangers(root);
+  if (odd.length) stop(`Этих файлов нет в истории проекта, а в выпуск они попали бы: ${odd.slice(0, 5).join(', ')}. Уберите их из папки`);
   const lines = windowsLines(filesIn(root, PROGRAM));
   if (lines.length && !trial) stop(`Строки в этих файлах заканчиваются по-виндовому, в истории проекта они другие: ${lines.slice(0, 5).join(', ')}. Верните их из истории: git rm --cached -r . и git reset --hard`);
   if (!trial) {

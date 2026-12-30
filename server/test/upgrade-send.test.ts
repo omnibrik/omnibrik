@@ -12,7 +12,7 @@ import { putKey } from '../scripts/release/make.ts';
 import { packRelease } from '../scripts/release/pack.ts';
 import { hub, notesOf, send, titleOf } from '../scripts/release/send.ts';
 import { needReady } from '../scripts/release/signed.ts';
-import { filesIn, PROGRAM, SOURCE, sourceSum, windowsLines } from '../scripts/release/stage.ts';
+import { filesIn, PROGRAM, SOURCE, sourceSum, strangers, windowsLines } from '../scripts/release/stage.ts';
 import { newKey } from './upgrade-kit.ts';
 
 const [own, alien] = [newKey(), newKey()];
@@ -107,6 +107,19 @@ after(() => {
   server.close();
   server.closeAllConnections();
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+test('временная папка рядом с интерфейсом сумму не меняет, а файл, которого нет в истории, виден ещё до сборки', () => {
+  const sum = sourceSum(root);
+  put('web/.npm-cache/_logs/1.log', 'x\n');
+  assert.equal(sourceSum(root), sum);
+  assert.deepEqual(strangers(root), []);
+  rmSync(resolve(root, 'web/.npm-cache'), { recursive: true });
+  // Такие файлы пропускает .gitignore, поэтому «git status» о них молчит.
+  for (const path of ['web/src/notes.pdf', 'server/src/notes.pdf']) put(path, 'x\n');
+  assert.equal(git('status', '--porcelain'), '');
+  assert.deepEqual(strangers(root), ['server/src/notes.pdf', 'web/src/notes.pdf']);
+  for (const path of ['web/src/notes.pdf', 'server/src/notes.pdf']) rmSync(resolve(root, path));
 });
 
 test('отказы до того, как что-то ушло: нет хранилища, другой код, чужая подпись, лишние правки', async () => {
