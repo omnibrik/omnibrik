@@ -236,6 +236,8 @@ export interface PortalCard {
   about: string;
   /** Ближайшая запись на время. */
   booked: string | null;
+  /** Если ближайшая запись это бронь по дням: первый и последний день. */
+  days?: { from: string; until: string };
   /** Чья заявка, если это другой человек из той же фирмы. */
   owner: string | null;
   /** Новые ответы в переписке этой заявки. */
@@ -271,6 +273,8 @@ export interface PortalBooking {
   name: string;
   at: string;
   minutes: number;
+  /** Бронь по дням: первый и последний день, ГГГГ-ММ-ДД. */
+  days?: { from: string; until: string };
   /** К кому или куда. Пусто: клиенту это не показывают. */
   who: string;
   cancel: boolean;

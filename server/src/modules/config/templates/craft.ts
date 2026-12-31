@@ -9,6 +9,7 @@ import type { Block } from '@crm/shared/section';
 import { newSlot, type SlotRules } from '@crm/shared/slots';
 import { all, approval, branch, choice, CLEAR, condition, end, field, hours, issue, minutes, money, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
+import { client, clientBase, CLIENTS, clients, INBOX, nameOnly, ROLES } from './common.ts';
 import { base, CORE, keep, lead, look, own, process, role, run, views, work, type Builtin } from './kit.ts';
 
 const def = (d: Partial<ProcessDef>): ProcessDef => ({ ...emptyDef(), ...d });
@@ -30,21 +31,21 @@ const visitTime = (rules: Partial<SlotRules>): Partial<FieldDef> => ({ slot: { .
 const BIKES = 'bases.ws_bikes';
 const REPAIRS = 'bases.ws_repairs';
 const workshopBases: Record<string, FieldDef[]> = {
-  ws_clients: [field('wc_name', 'Имя', 'text', must), field('wc_phone', 'Телефон', 'phone'), field('wc_email', 'Почта', 'email'), field('wc_note', 'Заметка', 'long')],
+  clients: clients(client.from),
   ws_bikes: [
     field('wb_name', 'Название', 'text', must), field('wb_code', 'Инвентарный номер', 'text', { unique: true }), field('wb_price', 'Цена за день', 'money', must),
     field('wb_status', 'Статус', 'list', { ...must, initial: { value: 'free' }, options: [choice('free', 'Свободен', 'green'), choice('rent', 'В прокате', 'blue'), choice('repair', 'В ремонте', 'orange')] }),
-    field('wb_back', 'Вернуть до', 'date', { hint: 'Ставит процесс «Прокат»' }), field('wb_client', 'У кого сейчас', 'link', { linkBaseId: 'bases.ws_clients', hint: 'Ставит процесс «Прокат»' }),
+    field('wb_back', 'Вернуть до', 'date', { hint: 'Ставит процесс «Прокат»' }), field('wb_client', 'У кого сейчас', 'link', { linkBaseId: CLIENTS, hint: 'Ставит процесс «Прокат»' }),
   ],
   ws_repairs: [
-    field('wr_name', 'Ремонт', 'text', must), field('wr_client', 'Клиент', 'link', { linkBaseId: 'bases.ws_clients' }), field('wr_broken', 'Что сломалось', 'long'), field('wr_todo', 'Что нужно сделать', 'long'), field('wr_price', 'Цена', 'money'),
-    field('wr_master', 'Мастер', 'user', { people: { roles: ['roles.ws_master'] } }),
+    field('wr_name', 'Ремонт', 'text', must), field('wr_client', 'Клиент', 'link', { linkBaseId: CLIENTS }), field('wr_broken', 'Что сломалось', 'long'), field('wr_todo', 'Что нужно сделать', 'long'), field('wr_price', 'Цена', 'money'),
+    field('wr_master', 'Мастер', 'user', { people: { roles: ['roles.master'] } }),
     field('wr_status', 'Статус', 'list', { options: [choice('new', 'Принят', 'slate'), choice('ask', 'Ждёт согласия', 'gold'), choice('work', 'В работе', 'blue'), choice('ready', 'Готов', 'green'), choice('out', 'Выдан', 'teal'), choice('refused', 'Клиент отказался', 'red')] }),
   ],
   ws_visits: [field('wv_name', 'Имя', 'text', must), field('wv_phone', 'Телефон', 'phone'), field('wv_time', 'Время', 'datetime', visitTime({ minutes: 30 }))],
 };
 const invoice = (() => {
-  const names: Record<string, string> = { ws_clients: 'Клиенты', ws_bikes: 'Велосипеды', ws_repairs: 'Ремонты', ws_visits: 'Записи на осмотр' };
+  const names: Record<string, string> = { clients: 'Клиенты', ws_bikes: 'Велосипеды', ws_repairs: 'Ремонты', ws_visits: 'Записи на осмотр' };
   const world: PaperWorld = {
     base: (id) => workshopBases[id.slice(6)], baseName: (id) => names[id.slice(6)], titleField: (id) => workshopBases[id.slice(6)]?.[0].id, bases: () => Object.entries(names).map(([key, name]) => ({ id: `bases.${key}`, name })), process: () => undefined,
     our: [field('full_name', 'Полное название', 'text'), field('tax_id', 'Налоговый номер', 'text'), field('address', 'Адрес', 'long'), field('bank', 'Банковские реквизиты', 'long')],
@@ -56,8 +57,12 @@ const paperStep = (id: string, paperId: string, row: string, name: string): Pape
 export const workshop: Builtin = {
   id: 'workshop', icon: 'wrench', name: 'Мастерская и прокат',
   about: 'Ремонт с согласием клиента по ссылке и прокат по дням, на примере велосипедов. Выдать можно только свободный. Ремонт заканчивает тот мастер, который осматривал. Клиент отказался: статус меняется сам, и приёмщик узнаёт об этом. Запись на осмотр по ссылке, счёт, оплата и процент мастеру.',
+  group: 'craft', words: 'ремонт сервис починка аренда прокат велосипед велик самокат мото техника инструмент телефон ноутбук бытовая техника',
+  fits: ['Прокат и ремонт велосипедов', 'Аренда инструмента и техники', 'Ремонт телефонов и техники', 'Прокат лыж и снаряжения'],
+  lacks: 'Склада запчастей здесь нет, для него есть шаблон «Склад». Залог только записывают, банк его не держит. Названия «Велосипеды» и «Ремонты» поменяйте на свои.', later: ['mail', 'telegram', 'sms'],
+  was: ['bases.ws_clients', 'roles.ws_master'],
   parts() {
-    const master = role('ws_master');
+    const master = role('master');
     const desk = role('ws_desk');
     const bike = (id: string, set: Parameters<typeof record>[4]) => record(id, 'update', BIKES, 'ref:data.rn_bike', set);
     /** Велосипед вернули: он больше ни у кого, и ждать его не нужно. */
@@ -70,7 +75,7 @@ export const workshop: Builtin = {
         config: report('base', REPAIRS, { view: 'rating', period: period('month'), filter: only(is('wr_status', 'eq', 'out')), groups: [by('wr_master')], measures: [calc('sum', 'На сумму', 'sum', 'wr_price'), count('n', 'Ремонтов')] }),
       }],
       sections: [{
-        name: 'Мастерская', icon: 'wrench', roles: ['ws_master', 'ws_desk', 'ws_manager'],
+        name: 'Мастерская', icon: 'wrench', roles: ['master', 'ws_desk', 'ws_manager'],
         blocks: [
           buttons('Начать', 'processes.ws_repair', 'processes.ws_rent'), tasks,
           show('free', 'third', 'Свободно для проката', report('base', BIKES, { view: 'number', period: period('all'), filter: only(is('wb_status', 'eq', 'free')), measures: [count('n', 'Велосипедов')] })),
@@ -100,35 +105,37 @@ export const workshop: Builtin = {
       categories: { ...CORE.categories, ws_rent: { name: 'Прокат', kind: 'income' }, ws_repair: { name: 'Ремонт', kind: 'income' } },
       accounts: { ...CORE.accounts, ws_cash: { name: 'Касса мастерской', kind: 'cash' } },
       roles: {
-        ws_master: { name: 'Мастер', color: 'teal', about: 'Осматривает, называет цену и чинит', hireable: true }, ws_desk: { name: 'Приёмщик', color: 'blue', about: 'Принимает и выдаёт велосипеды, общается с клиентами', hireable: true },
+        master: { ...ROLES.master, about: 'Осматривает, называет цену и чинит' }, ws_desk: { name: 'Приёмщик', color: 'blue', about: 'Принимает и выдаёт велосипеды, общается с клиентами', hireable: true },
         ws_manager: { name: 'Управляющий мастерской', color: 'gold', about: 'Следит за работой и деньгами', hireable: true },
       },
       bases: {
-        ...CORE.bases, ws_clients: base('Клиенты', 'users', 'Кто чинит и берёт напрокат', workshopBases.ws_clients), ws_bikes: base('Велосипеды', 'tag', 'Что даём напрокат', workshopBases.ws_bikes),
+        ...CORE.bases, clients: clientBase(workshopBases.clients, 'Кто чинит и берёт напрокат'), ws_bikes: base('Велосипеды', 'tag', 'Что даём напрокат', workshopBases.ws_bikes),
         ws_repairs: { ...base('Ремонты', 'wrench', 'Каждый ремонт от приёма до выдачи', workshopBases.ws_repairs), views: board('wr_status') }, ws_visits: { ...base('Записи на осмотр', 'calendar', 'Клиент записывается сам по ссылке', workshopBases.ws_visits), views: calendar('wv_time') },
       },
+      inbox: INBOX,
       kinds: { workshop: { name: 'Мастерская', icon: 'wrench', color: 'teal', about: 'Ремонт, прокат и запись на осмотр' } },
       papers: { ws_invoice: { name: 'Счёт за ремонт', about: 'Создаёт процесс «Ремонт», когда мастер закончил', icon: 'receipt', ...invoice() } },
-      gradeLines: { ws_masters: { name: 'Мастера', about: 'Чем выше уровень, тем больше процент с ремонта', role: 'roles.ws_master' } },
+      gradeLines: { ws_masters: { name: 'Мастера', about: 'Чем выше уровень, тем больше процент с ремонта', role: 'roles.master' } },
       grades: { ws_master_1: { name: 'Мастер', line: 'gradeLines.ws_masters' }, ws_master_2: { name: 'Старший мастер', line: 'gradeLines.ws_masters', color: 'gold' } },
       commissionRules: {
         ws_percent: { name: 'Процент мастеру', active: true, processes: ['processes.ws_repair'], who: 'step', steps: ['rp_fix'], how: 'percent', of: ['data.rp_price'], rate: 30, line: 'gradeLines.ws_masters', rates: [{ grade: 'grades.ws_master_1', rate: 30 }, { grade: 'grades.ws_master_2', rate: 40 }] },
       },
       processes: {
         ws_repair: process({
+          group: 'sales', gain: 'Клиент заранее согласен с ценой, а мастер, приёмщик и касса видят, где сейчас вещь.',
           name: 'Ремонт', about: 'Мастер осматривает и называет цену, клиент соглашается по ссылке, тот же мастер чинит.', icon: 'wrench', kind: 'workshop',
           def: def({
-            title: 'Ремонт: {{data.rp_client.wc_name}}',
-            form: [field('rp_client', 'Клиент', 'link', { ...must, linkBaseId: 'bases.ws_clients' }), field('rp_broken', 'Что сломалось', 'long', must)],
+            title: 'Ремонт: {{data.rp_client.cl_name}}',
+            form: [field('rp_client', 'Клиент', 'link', { ...must, linkBaseId: CLIENTS }), field('rp_broken', 'Что сломалось', 'long', must)],
             steps: [
               record('rp_card', 'create', REPAIRS, 'source', { wr_name: { expr: 'текст("Ремонт № "; {req.no})' }, wr_client: ref('data.rp_client'), wr_broken: ref('data.rp_broken'), wr_status: val('new') }),
               task('rp_look', master, 'осматривает велосипед и называет цену', hours(8), [field('rp_price', 'Цена ремонта', 'money', must), field('rp_todo', 'Что нужно сделать', 'long', must)]),
               repair('rp_ask', { wr_status: val('ask'), wr_price: ref('data.rp_price'), wr_todo: ref('data.rp_todo'), wr_master: ref('step.rp_look.@by') }),
               decide(approval('rp_agree', outside('Клиент'), 'Ремонт стоит {{data.rp_price}}. Нужно сделать: {{data.rp_todo}}. Согласны?', hours(48)), [], [
-                repair('rp_refused', { wr_status: val('refused') }), notify('rp_tell', desk, 'Клиент {{data.rp_client.wc_name}} отказался от ремонта. Верните велосипед'),
+                repair('rp_refused', { wr_status: val('refused') }), notify('rp_tell', desk, 'Клиент {{data.rp_client.cl_name}} отказался от ремонта. Верните велосипед'),
               ]),
               repair('rp_work', { wr_status: val('work') }),
-              task('rp_fix', { kind: 'ref', ref: 'step.rp_look.@by', otherwise: { kind: 'role', roleId: 'roles.ws_master', team: 'any' } }, 'чинит: {{data.rp_todo}}', workdays(2)),
+              task('rp_fix', { kind: 'ref', ref: 'step.rp_look.@by', otherwise: { kind: 'role', roleId: 'roles.master', team: 'any' } }, 'чинит: {{data.rp_todo}}', workdays(2)),
               repair('rp_ready', { wr_status: val('ready') }), paperStep('rp_invoice', 'papers.ws_invoice', 'step.rp_card.rowId', 'Счёт'),
               task('rp_hand', desk, 'берёт {{data.rp_price}} и отдаёт велосипед', workdays(5)),
               money('rp_money', 'income', 'categories.ws_repair', 'accounts.ws_cash', ref('data.rp_price'), 'Ремонт № {{req.no}}'), repair('rp_out', { wr_status: val('out') }),
@@ -136,11 +143,12 @@ export const workshop: Builtin = {
           }),
         }, bases()),
         ws_rent: process({
+          group: 'sales', gain: 'Одну и ту же вещь двоим не выдадут, а о сроке возврата помнит система.',
           name: 'Прокат', about: 'Выбрать можно только свободный велосипед. Двое один и тот же не возьмут.', icon: 'key', kind: 'workshop',
           def: def({
-            title: '{{data.rn_bike.wb_name}}: {{data.rn_client.wc_name}}',
+            title: '{{data.rn_bike.wb_name}}: {{data.rn_client.cl_name}}',
             form: [
-              field('rn_client', 'Клиент', 'link', { ...must, linkBaseId: 'bases.ws_clients' }), field('rn_bike', 'Велосипед', 'link', { ...must, linkBaseId: BIKES, where: all(when('wb_status', 'eq', 'free')) }),
+              field('rn_client', 'Клиент', 'link', { ...must, linkBaseId: CLIENTS }), field('rn_bike', 'Велосипед', 'link', { ...must, linkBaseId: BIKES, where: all(when('wb_status', 'eq', 'free')) }),
               field('rn_days', 'На сколько дней', 'number', { ...must, default: val(1) }),
             ],
             steps: [
@@ -153,11 +161,11 @@ export const workshop: Builtin = {
           }),
         }, bases()),
         ws_remind: process({
-          name: 'Напомнить о возврате', about: 'Утром в день возврата приёмщик узнаёт, кто и что должен вернуть.', icon: 'bell', kind: 'workshop',
-          def: def({ start: { kind: 'date', baseId: BIKES, field: 'wb_back', shift: { n: 0, unit: 'day', dir: 'before' }, time: '10:00', filter: all(when('wb_status', 'eq', 'rent')) }, title: 'Возврат: {{row.wb_name}}', steps: [notify('rm_tell', desk, 'Сегодня вернут {{row.wb_name}}: {{row.wb_client.wc_name}}, {{row.wb_client.wc_phone}}')] }),
+          group: 'visits', name: 'Напомнить о возврате', about: 'Утром в день возврата приёмщик узнаёт, кто и что должен вернуть.', icon: 'bell', kind: 'workshop',
+          def: def({ start: { kind: 'date', baseId: BIKES, field: 'wb_back', shift: { n: 0, unit: 'day', dir: 'before' }, time: '10:00', filter: all(when('wb_status', 'eq', 'rent')) }, title: 'Возврат: {{row.wb_name}}', steps: [notify('rm_tell', desk, 'Сегодня вернут {{row.wb_name}}: {{row.wb_client.cl_name}}, {{row.wb_client.cl_phone}}')] }),
         }, bases()),
         ws_visit: process({
-          name: 'Запись на осмотр', about: 'Клиент открывает ссылку и выбирает свободное время.', icon: 'calendar', kind: 'workshop',
+          group: 'visits', name: 'Запись на осмотр', about: 'Клиент открывает ссылку и выбирает свободное время.', icon: 'calendar', kind: 'workshop',
           def: def({
             start: { kind: 'link' }, title: 'Осмотр: {{data.vs_name}}', form: [field('vs_name', 'Как вас зовут', 'text', must), field('vs_phone', 'Телефон', 'phone', must), field('vs_time', 'Когда удобно', 'datetime', sameTime('bases.ws_visits.wv_time'))],
             steps: [record('vs_card', 'create', 'bases.ws_visits', 'source', { wv_name: ref('data.vs_name'), wv_phone: ref('data.vs_phone'), wv_time: ref('data.vs_time') }), notify('vs_tell', desk, 'Новая запись: {{data.vs_name}}, {{data.vs_time}}'), end('vs_end', 'Вы записаны', 'ok')],
@@ -165,9 +173,9 @@ export const workshop: Builtin = {
         }, bases()),
       },
       rights: {
-        ws_master: { ...v.rights('ws_master'), bases: { ws_bikes: look, ws_repairs: look }, kinds: { workshop: { ...run('own'), start: false } } },
-        ws_desk: { ...v.rights('ws_desk'), bases: { ws_clients: work, ws_bikes: work, ws_repairs: look, ws_visits: work }, kinds: { workshop: run('all') } },
-        ws_manager: { ...v.rights('ws_manager'), caps: [...FINANCE, 'payroll_prepare', 'schedule', 'time', 'news', 'knowledge'], bases: { ws_clients: keep, ws_bikes: keep, ws_repairs: keep, ws_visits: keep, staff: look }, kinds: { workshop: lead } },
+        master: { ...v.rights('master'), bases: { clients: nameOnly, ws_bikes: look, ws_repairs: look }, kinds: { workshop: { ...run('own'), start: false } } },
+        ws_desk: { ...v.rights('ws_desk'), bases: { clients: work, ws_bikes: work, ws_repairs: look, ws_visits: work }, kinds: { workshop: run('all') } },
+        ws_manager: { ...v.rights('ws_manager'), caps: [...FINANCE, 'payroll_prepare', 'schedule', 'time', 'news', 'knowledge'], bases: { clients: keep, ws_bikes: keep, ws_repairs: keep, ws_visits: keep, staff: look }, kinds: { workshop: lead } },
       },
     };
   },
@@ -201,6 +209,8 @@ const exchangeBases: Record<string, FieldDef[]> = {
 export const exchange: Builtin = {
   id: 'exchange', icon: 'coins', name: 'Обмен валют',
   about: 'Продажа USDT за деньги: курс, согласие и оплата покупателя по ссылке, проверка поступления, споры. Счета для оплаты сначала проверяет отдельный человек, занятый счёт второй сделке не достаётся. Крупную сделку согласует старший, менеджер получает процент по уровню.',
+  group: 'service', words: 'обменник криптовалюта usdt биткоин валюта курс p2p',
+  fits: ['Обмен криптовалюты', 'Обмен наличной валюты'], lacks: 'Для обмена валют во многих странах нужно разрешение: узнайте про своё до начала работы. Курс вписывают руками, проверку покупателей по закону вашей страны добавляете сами.', later: ['mail', 'telegram', 'sms'],
   parts() {
     const senior = role('ex_senior');
     const checker = role('ex_checker');
@@ -240,7 +250,7 @@ export const exchange: Builtin = {
       },
       processes: {
         ex_deal: process({
-          name: 'Сделка', about: 'Курс, согласие покупателя, оплата на свободный счёт, проверка поступления и доход.', icon: 'arrow-left-right', kind: 'ex_deals',
+          group: 'sales', name: 'Сделка', about: 'Курс, согласие покупателя, оплата на свободный счёт, проверка поступления и доход.', icon: 'arrow-left-right', kind: 'ex_deals',
           def: def({
             title: '{{data.dl_buyer.eb_name}}: {{data.dl_amount}}',
             form: [
@@ -263,7 +273,7 @@ export const exchange: Builtin = {
           }),
         }, bases()),
         ex_check: process({
-          name: 'Проверка счёта', about: 'Новый счёт попадает в работу только после пробного платежа.', icon: 'credit-card', kind: 'ex_accounts',
+          group: 'quality', name: 'Проверка счёта', about: 'Новый счёт попадает в работу только после пробного платежа.', icon: 'credit-card', kind: 'ex_accounts',
           def: def({
             start: { kind: 'row', baseId: ACCOUNTS, on: 'create', filter: all() }, title: 'Проверить: {{row.ea_name}}',
             steps: [
@@ -274,7 +284,7 @@ export const exchange: Builtin = {
           }),
         }, bases()),
         ex_recheck: process({
-          name: 'Повторная проверка счёта', about: 'Раз в месяц счёт проверяют ещё раз.', icon: 'repeat', kind: 'ex_accounts',
+          group: 'quality', name: 'Повторная проверка счёта', about: 'Раз в месяц счёт проверяют ещё раз.', icon: 'repeat', kind: 'ex_accounts',
           def: def({
             start: { kind: 'date', baseId: ACCOUNTS, field: 'ea_again', shift: { n: 0, unit: 'day', dir: 'before' }, time: '10:00', filter: all(when('ea_status', 'eq', 'active')) }, title: 'Проверить снова: {{row.ea_name}}',
             steps: [
@@ -285,7 +295,7 @@ export const exchange: Builtin = {
           }),
         }, bases()),
         ex_meet: process({
-          name: 'Запись на встречу', about: 'Новый покупатель сам выбирает свободное время по ссылке.', icon: 'calendar', kind: 'ex_deals',
+          group: 'visits', name: 'Запись на встречу', about: 'Новый покупатель сам выбирает свободное время по ссылке.', icon: 'calendar', kind: 'ex_deals',
           def: def({
             start: { kind: 'link' }, title: 'Встреча: {{data.mt_name}}', form: [field('mt_name', 'Как вас зовут', 'text', must), field('mt_phone', 'Телефон', 'phone', must), field('mt_time', 'Когда удобно', 'datetime', sameTime('bases.ex_meets.em_time'))],
             steps: [record('mt_card', 'create', 'bases.ex_meets', 'source', { em_name: ref('data.mt_name'), em_phone: ref('data.mt_phone'), em_time: ref('data.mt_time') }), notify('mt_tell', senior, 'Новая встреча: {{data.mt_name}}, {{data.mt_time}}'), end('mt_end', 'Вы записаны', 'ok')],

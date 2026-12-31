@@ -11,9 +11,9 @@ coverRoutes(
   [{ part: 'portal' }, 'PUT /settings/portal'], [{ op: 'portal.invite' }, 'POST /portal-clients/:rowId/invite'], [{ op: 'portal.close' }, 'POST /portal-clients/:rowId/close'],
   [{ none: 'Открывает кабинет в браузере сотрудника, чтобы он увидел его глазами клиента. Агент видит то же в разделе настройки portal.' }, 'POST /settings/portal/preview'],
   [{ none: 'Кабинет клиента: по этим адресам ходит сам клиент со своим входом. Агент ведёт те же заявки и переписку операциями для сотрудников.' }, 'POST /portal/code', 'POST /portal/enter', 'POST /portal/choose', 'POST /portal/register', 'POST /portal/logout',
-    'PATCH /portal/profile', 'POST /portal/profile/files', 'POST /portal/requests/:id/cancel', 'POST /portal/processes/:id', 'POST /portal/processes/:id/files', 'POST /portal/tasks/:id', 'POST /portal/tasks/:id/files', 'POST /portal/tasks/:id/reveal',
+    'PATCH /portal/profile', 'POST /portal/profile/files', 'POST /portal/requests/:id/cancel', 'POST /portal/processes/:id', 'POST /portal/processes/:id/files', 'POST /portal/processes/:id/pick', 'POST /portal/tasks/:id/pick', 'POST /portal/tasks/:id', 'POST /portal/tasks/:id/files', 'POST /portal/tasks/:id/reveal',
     'POST /portal/bookings/:id/cancel', 'POST /portal/messages', 'POST /portal/messages/files'],
-  [{ none: 'Форма и чат на сайте: сюда пишет посетитель сайта. Агент отвечает ему во «Входящих».' }, 'POST /site/messages', 'POST /site/contact', 'POST /site/files', 'POST /site/forms/:token', 'POST /site/forms/:token/files'],
+  [{ none: 'Форма и чат на сайте: сюда пишет посетитель сайта. Агент отвечает ему во «Входящих».' }, 'POST /site/messages', 'POST /site/contact', 'POST /site/files', 'POST /site/forms/:token', 'POST /site/forms/:token/files', 'POST /site/forms/:token/pick'],
 );
 
 const ID = '0199f1c0-0000-7000-8000-000000000000';

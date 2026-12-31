@@ -2,15 +2,15 @@
 import { codeProblem, type CalculatorDef } from './calculator.ts';
 import { limitsPeople, MINE, refsIn } from './choose.ts';
 import { exprError, exprRefs } from './expr.ts';
-import { conditionReady, isComputed, isDyn, isEmpty, isGathered, isGroup, kindOf, needsValue, showLoop, type FieldDef, type Filter, type Json } from './fields.ts';
+import { conditionReady, isComputed, isDyn, isEmpty, isGathered, isGroup, kindOf, needsValue, ownerFieldOf, showLoop, type FieldDef, type Filter, type Json } from './fields.ts';
 import { explore, mayBeNobody } from './flow.ts';
 import { tr } from './i18n.ts';
-import { textRefs, type ActionInfo, type ApprovalStep, type DateStart, type EachStep, type FormField, type Operand, type ProcessDef, type Ref, type ScheduleStart, type Step, type WaitStep } from './process.ts';
+import { textRefs, type ActionInfo, type ApprovalStep, type DateStart, type EachStep, type Executor, type FormField, type MailStep, type MessageStep, type Operand, type ProcessDef, type RecordStep, type Ref, type ScheduleStart, type Step, type WaitStep } from './process.ts';
 import { AI_FIELDS, aiRefs, MAX_TALK, type MoveWorld } from './ai.ts';
 import { oneAddress } from './mail.ts';
 import type { PaperInfo } from './papers.ts';
 import { toolFields, type ServiceInfo } from './service.ts';
-import { sameSlot, slotProblem } from './slots.ts';
+import { sameSlot, serviceProblem, slotProblem, stayProblem } from './slots.ts';
 import { guideProblems } from './talk.ts';
 import { allSteps, branchesOf, closesAfter, endsHere, fieldsOfStep, locate, NOT_IN_LOOP, requestFields, startBaseId } from './tree.ts';
 import { DECISION, doerStep, DONE_BY, doneBy, isLoopResult, OUR_NAME } from './values.ts';
@@ -47,6 +47,8 @@ export interface World extends MoveWorld {
   mailbox?: (id: string) => { name: string; mine: boolean; reads: boolean } | undefined;
   /** Подключён ли хоть один ящик. */
   mailReady?: boolean;
+  /** Подключён ли хоть один канал, которым можно написать клиенту первым. */
+  talkReady?: boolean;
   /** Шаблон документа. problems: что мешает автору процесса им пользоваться. undefined: такого нет. Нет функции: знает только сервер. */
   paper?: (id: string) => PaperInfo | undefined;
   /** Включён ли ИИ внутри CRM. */
@@ -64,6 +66,9 @@ const countable = (f: FieldDef) => ['number', 'money'].includes(typeOf(f));
 /** Название шага для замечания: вместо значений заявки многоточие. */
 const plainText = (text: string) => text.replace(/\{\{[^{}]*\}\}/g, '…');
 const whole = (n: unknown, from: number, to: number) => Number.isInteger(n) && (n as number) >= from && (n as number) <= to;
+
+/** Пишет ли шаг тому, кто сам ещё не писал. Тому, кто начал переписку, отвечают в его же канал, а он подключён. */
+export const writesFirst = (def: Pick<ProcessDef, 'start'>, s: MessageStep): boolean => !!s.to || (def.start.kind !== 'client' && def.start.kind !== 'mail');
 
 export function validate(def: ProcessDef, world: World): Issue[] {
   const out: Issue[] = [];
@@ -180,20 +185,47 @@ export function validate(def: ProcessDef, world: World): Issue[] {
       if (f.type === 'link' && (!f.linkBaseId || !world.base(f.linkBaseId))) add(id, tr('У поля «{name}» не выбрана база', { name: f.name }));
       if (f.default) checkOperand(id, f.default, tr('начальное значение поля «{name}»', { name: f.name }));
       checkPlain(id, f.default, tr('Поле «{name}»', { name: f.name }));
-      const slot = slotProblem(f, form);
-      if (slot) add(id, slot);
-      if (f.slot && !f.slot.same && f.slot.roles?.some((r) => !world.role(r))) add(id, tr('Поле «{name}»: выбранной роли больше нет', { name: f.name }));
-      if (f.slot && !f.slot.same && f.slot.team && !world.team(f.slot.team)) add(id, tr('Поле «{name}»: выбранной команды больше нет', { name: f.name }));
-      if (f.slot?.same) {
-        const { baseId, fieldId } = sameSlot(f.slot.same);
-        const source = world.base(baseId)?.find((x) => x.id === fieldId);
-        if (source?.type !== 'datetime') add(id, tr('Поле «{name}» берёт свободное время из поля базы, а его больше нет', { name: f.name }));
-        else if (!source.slot) add(id, tr('Поле «{name}»: у поля базы «{source}» больше нет времени для записи', { name: f.name, source: source.name }), true);
-      }
-      if (f.slot?.where) checkFilter(id, f.slot.where, world.base(form.find((x) => x.id === f.slot!.by)?.linkBaseId ?? ''));
+      checkBooked(id, f, form);
       checkChoice(id, f);
     }
     checkWhen(id, form);
+  };
+  /** Время для записи и бронь по дням. */
+  const checkBooked = (id: string, f: FormField, form: FormField[]) => {
+    // Прошлые версии форму запуска так не проверяли. Процесс, который в них опубликован, работает как работал, поэтому о старых правилах только предупреждаем.
+    const before = id === 'start' && !!f.slot && !f.slot.service;
+    const slot = slotProblem(f, form) ?? serviceProblem(f, form, world.base) ?? stayProblem(f, form);
+    if (slot) add(id, slot, before);
+    if (f.slot && !f.slot.same && f.slot.roles?.some((r) => !world.role(r))) add(id, tr('Поле «{name}»: выбранной роли больше нет', { name: f.name }), before);
+    if (f.slot && !f.slot.same && f.slot.team && !world.team(f.slot.team)) add(id, tr('Поле «{name}»: выбранной команды больше нет', { name: f.name }), before);
+    if (f.slot?.same) {
+      const { baseId, fieldId } = sameSlot(f.slot.same);
+      const source = world.base(baseId)?.find((x) => x.id === fieldId);
+      if (source?.slot) sameTies(id, f, form, world.base(baseId)!, source);
+      if (source?.type !== 'datetime') add(id, tr('Поле «{name}» берёт свободное время из поля базы, а его больше нет', { name: f.name }), before);
+      else if (!source.slot) add(id, tr('Поле «{name}»: у поля базы «{source}» больше нет времени для записи', { name: f.name, source: source.name }), true);
+      else if (source.slot.service && !f.slot.service) add(id, tr('Поле «{name}»: длительность записи у поля базы «{source}» зависит от услуги, а здесь её не выбирают. Все записи будут обычной длины', { name: f.name, source: source.name }), true);
+    }
+    if (f.stay?.same) {
+      const { baseId, fieldId } = sameSlot(f.stay.same);
+      const source = world.base(baseId)?.find((x) => x.id === fieldId && x.type === 'date' && x.stay);
+      if (source) sameTies(id, f, form, world.base(baseId)!, source);
+      else add(id, tr('Поле «{name}» берёт свободные дни из поля базы, а его больше нет', { name: f.name }));
+    }
+    if (f.outside?.many && form.some((x) => [x.slot?.by, x.stay?.by].includes(f.id))) add(id, tr('Поле «{name}»: одна запись или бронь занимает только одно, поэтому выбрать здесь несколько нельзя. Снимите отметку «Можно выбрать несколько»', { name: f.name }));
+    if (f.stay?.where) checkFilter(id, f.stay.where, world.base(form.find((x) => x.id === f.stay!.by)?.linkBaseId ?? ''));
+    if (f.slot?.where && !before) checkFilter(id, f.slot.where, world.base(form.find((x) => x.id === f.slot!.by)?.linkBaseId ?? ''));
+  };
+  /** Правила и занятость взяты из поля базы. Услуга и место в форме должны быть из тех же баз: у чужих строк свои минуты и своя занятость. */
+  const sameTies = (id: string, f: FormField, form: FormField[], there: FieldDef[], source: FieldDef) => {
+    const pair = (own: string | undefined, theirs: string | undefined) => [form.find((x) => x.id === own), there.find((x) => x.id === theirs)] as const;
+    const differ = (a: FieldDef | undefined, b: FieldDef | undefined) => !!a && !!b && (a.type !== b.type || (a.type === 'link' && a.linkBaseId !== b.linkBaseId));
+    const [service, theirs] = pair(f.slot?.service, source.slot?.service);
+    if (differ(service, theirs)) add(id, tr('Поле «{name}»: услугу в поле «{field}» выбирают не из той базы, по которой считает «{source}». Свяжите его с той же базой', { name: f.name, field: service!.name, source: source.name }));
+    const [by, near] = pair(f.slot?.by ?? f.stay?.by, source.slot?.by ?? source.stay?.by);
+    // У времени для записи это бывает и в процессах прошлых версий: они работают как работали, поэтому здесь только предупреждение.
+    if (differ(by, near)) add(id, tr('Поле «{name}»: в поле «{field}» выбирают не из той базы, что у «{source}», и занятость у них не общая. Свяжите его с той же базой', { name: f.name, field: by!.name, source: source.name }), !!f.slot);
+    if (near && !by) add(id, tr('Поле «{name}»: у «{source}» занимают то, что выбрано в поле «{field}», а в этой форме его не выбирают, и занятость у них не общая. Добавьте такое же поле в форму и укажите его в настройках', { name: f.name, field: near.name, source: source.name }), !!f.slot);
   };
   /** Какие строки и кого можно выбрать, и согласие, на которое подходит только «Да». */
   const checkChoice = (id: string, f: FormField) => {
@@ -244,8 +276,60 @@ export function validate(def: ProcessDef, world: World): Issue[] {
     else if (fields) checkFilter(s.id, s.filter, fields);
   };
 
+  /** Новая строка занимает время или дни, а поле, от которого зависит сколько, осталось пустым. */
+  const untold = (s: RecordStep, f: FieldDef, fields: FieldDef[]) => {
+    const empty = (id: string | undefined) => fields.find((x) => x.id === id && !x.initial && !s.set.some((y) => y.fieldId === id && y.op !== 'clear'));
+    const service = f.slot?.serviceMinutes || f.slot?.serviceWho?.length ? empty(f.slot.service) : undefined;
+    if (service) add(s.id, tr('Сколько длится «{name}» и кто принимает, зависит от поля «{service}», а этот шаг его не заполняет. В строке не будет видно, на какую услугу запись. Добавьте это поле в шаг', { name: f.name, service: service.name }), true);
+    const until = empty(f.stay?.until);
+    if (until) add(s.id, tr('Бронь «{name}» записывается без последнего дня, и заявка здесь остановится. Добавьте в шаг поле «{until}»', { name: f.name, until: until.name }), true);
+  };
+  /** Кто станет отвечать за строку. Ждать смены или искать замену этот шаг не умеет: он не останавливается. */
+  const checkOwner = (s: RecordStep) => {
+    const w = s.owner;
+    if (!w) return;
+    if (s.op === 'find') return add(s.id, tr('Найденной строке ответственного не назначить. Выберите «Изменить строку»'));
+    const lead = ownerFieldOf(world.base(s.baseId ?? '') ?? []);
+    if (lead && s.set.some((x) => x.fieldId === lead.id)) add(s.id, tr('За строку отвечает тот, кто записан в поле «{name}», а его заполняет этот же шаг. Выбор «Кто отвечает за строку» не подействует', { name: lead.name }), true);
+    if (w.kind === 'external') return add(s.id, tr('Отвечать за строку может только сотрудник'));
+    checkPerson(s.id, w);
+    const turn = w.kind === 'ref' ? w.otherwise : w;
+    const rule = lead?.people;
+    if (turn?.kind === 'role' && limitsPeople(rule) && ((rule.roles?.length && !rule.roles.includes(turn.roleId)) || (rule.team && turn.team !== (rule.team === MINE ? 'request' : rule.team)))) add(s.id, tr('Поле «{name}», за которым следует ответственный, разрешает выбрать не всех. Из этой роли строки получат только те, кого оно разрешает', { name: lead!.name }), true);
+    if (w.kind === 'ref' && !w.ref) add(s.id, tr('Не выбрано поле, из которого взять ответственного'));
+    const from = w.kind === 'ref' ? steps.find((x) => x.id === doerStep(w.ref)) : undefined;
+    if (w.kind === 'ref' && from && !w.otherwise && !refProblem(w.ref, s.id) && mayBeNobody(def, from.id, s.id)) add(s.id, tr('Заявка может прийти сюда, минуя шаг, исполнитель которого должен отвечать за строку. Выберите, кому отдать строку тогда'), true);
+  };
+  /** Есть ли ещё те, кого выбрали. */
+  const checkPerson = (id: string, w: Executor) => {
+    const role = (x: { roleId: string; team: string }, gone: string) => {
+      if (!world.role(x.roleId)) add(id, gone);
+      if (x.team !== 'request' && x.team !== 'any' && !world.team(x.team)) add(id, tr('Выбранной команды больше нет'));
+    };
+    const user = (userId: string) => { if (!world.user(userId)) add(id, tr('Выбранный сотрудник больше не работает')); };
+    if (w.kind === 'role') role(w, tr('Выбранной роли больше нет'));
+    if (w.kind === 'user') user(w.userId);
+    if (w.kind === 'lead' && w.of !== undefined) {
+      if (w.of) checkRef(id, w.of);
+      else add(id, tr('Не выбрано поле, по которому найти руководителя команды'));
+    }
+    if (w.kind !== 'ref') return;
+    checkRef(id, w.ref);
+    if (w.otherwise?.kind === 'role') role(w.otherwise, tr('Роли, которой отдать шаг, если исполнителя нет, больше нет'));
+    if (w.otherwise?.kind === 'user') user(w.otherwise.userId);
+  };
+  /** Ветки «Отправлено» и «Не вышло». */
+  const checkSent = (s: MessageStep | MailStep) => {
+    if (s.branches && s.branches.length !== 2) add(s.id, tr('У отправки должно быть две ветки: «Отправлено» и «Не вышло»'));
+    else if (s.branches && !s.branches[1].steps.length) add(s.id, tr('Ветка «Не вышло» пустая: если отправить не получится, заявка просто пойдёт дальше. Укажите в ней, что сделать тогда'), true);
+  };
+  /** Автор решил, что делать, когда отправить не вышло. */
+  const ready = (s: MessageStep | MailStep): boolean => !!s.branches?.[1]?.steps.length;
+
   const checkStep = (s: Step, root: boolean) => {
     guideProblems(s.guide).forEach((p) => add(s.id, p));
+    const dues = ['due' in s && s.due, s.kind === 'wait' && s.within, s.kind === 'paper' && s.consent?.due];
+    if (dues.some((d) => d && !('ref' in d) && d.work && d.unit !== 'min' && d.unit !== 'hour')) add(s.id, tr('Отметка «Считать только рабочие часы» действует у минут и часов, а у дней нет. Выходные и праздники пропускает срок в рабочих днях'), true);
     if (loops.has(s.id)) {
       if (NOT_IN_LOOP.includes(s.kind)) add(s.id, tr('Этого шага внутри «Для каждой строки» быть не может: строки обрабатываются без остановок. Если со строкой должны поработать люди, вынесите это в отдельный процесс и запустите его шагом «Другой процесс»'));
       if (s.kind === 'issue' && s.short === 'wait') add(s.id, tr('Внутри «Для каждой строки» ждать недостающих строк нельзя: выдавайте сколько есть'));
@@ -258,6 +342,7 @@ export function validate(def: ProcessDef, world: World): Issue[] {
         if (s.due.ref) checkRef(s.id, s.due.ref);
         else add(s.id, tr('Не выбрано поле, из которого взять срок'));
       }
+      if (s.due && !('ref' in s.due) && s.due.shift && s.due.work) add(s.id, tr('Срок идёт либо по смене исполнителя, либо по рабочим часам компании. Оставьте одно'));
     }
     if ('who' in s) {
       const w = s.who;
@@ -266,23 +351,16 @@ export function validate(def: ProcessDef, world: World): Issue[] {
           add(s.id, s.kind === 'notify' ? tr('Не выбрано, кому сообщить') : s.kind === 'issue' ? tr('Не выбрано, кому выдавать') : s.kind === 'money' ? tr('Не выбрано, кому начислить') : s.kind === 'ai' ? tr('Не выбрано, кто проверит ответ ИИ') : tr('Не выбрано, кто это делает'));
         }
       } else if (w.kind === 'role') {
-        if (!world.role(w.roleId)) add(s.id, tr('Выбранной роли больше нет'));
-        if (w.team !== 'request' && w.team !== 'any' && !world.team(w.team)) add(s.id, tr('Выбранной команды больше нет'));
+        checkPerson(s.id, w);
         if (w.shift) {
           if (s.kind === 'notify' || s.kind === 'money') add(s.id, tr('Выбрать только тех, кто на смене, здесь нельзя: это умеют задача, подтверждение и выдача строк'));
           if (loops.has(s.id) && w.shift === 'wait') add(s.id, tr('Внутри «Для каждой строки» ждать смены нельзя. Выберите, кому отдать работу, когда на смене никого нет'));
           if (w.shift === 'wait' && 'due' in s && s.due && !('ref' in s.due) && !s.due.shift && (s.due.unit === 'min' || s.due.unit === 'hour')) add(s.id, tr('Пока шаг ждёт смены, срок уже идёт, и к началу смены задача может быть просрочена. Включите «Считать только часы смены»'), true);
         }
-      } else if (w.kind === 'user' && !world.user(w.userId)) add(s.id, tr('Выбранный сотрудник больше не работает'));
-      else if (w.kind === 'lead' && w.of !== undefined) {
-        if (w.of) checkRef(s.id, w.of);
-        else add(s.id, tr('Не выбрано поле, по которому найти руководителя команды'));
-      } else if (w.kind === 'ref') {
-        checkRef(s.id, w.ref);
+      } else if (w.kind === 'user' || w.kind === 'lead') checkPerson(s.id, w);
+      else if (w.kind === 'ref') {
+        checkPerson(s.id, w);
         const e = w.otherwise;
-        if (e?.kind === 'role' && !world.role(e.roleId)) add(s.id, tr('Роли, которой отдать шаг, если исполнителя нет, больше нет'));
-        if (e?.kind === 'role' && e.team !== 'request' && e.team !== 'any' && !world.team(e.team)) add(s.id, tr('Выбранной команды больше нет'));
-        if (e?.kind === 'user' && !world.user(e.userId)) add(s.id, tr('Выбранный сотрудник больше не работает'));
         const from = steps.find((x) => x.id === doerStep(w.ref));
         if (from && !e && !refProblem(w.ref, s.id) && mayBeNobody(def, from.id, s.id)) {
           const step = from.title?.trim() || ('action' in from && from.kind !== 'action' ? from.action.trim() : '') || tr('выбранный');
@@ -331,10 +409,13 @@ export function validate(def: ProcessDef, world: World): Issue[] {
               else checkOperand(s.id, x.value, f.name);
               checkPlain(s.id, x.value, tr('Поле «{name}»', { name: f.name }));
               if (isGathered(f)) add(s.id, tr('Поле «{name}» считается само, записать в него нельзя', { name: f.name }));
+              if (s.op === 'create') untold(s, f, fields);
               if (x.min) checkOperand(s.id, x.min, tr('меньше чего «{name}» стать не может', { name: f.name }));
               if (((x.op ?? 'set') !== 'set' || x.min) && !['number', 'money'].includes(f.type)) add(s.id, tr('Прибавлять, отнимать и ставить нижнюю границу можно только у числа и денег, а «{name}» другого типа', { name: f.name }));
             }
           }
+          // Не ошибка: старый процесс опубликуется как раньше. Но без этого поля живая заявка остановится.
+          if (s.op === 'create') for (const f of fields) if (f.required && !f.initial && !f.showWhen?.items.length && !isComputed(f) && !(f.owner && s.owner) && !s.set.some((x) => x.fieldId === f.id)) add(s.id, tr('Поле «{name}» в этой базе обязательное, а шаг его не заполняет: строка не сохранится. Запишите в него значение или сделайте поле необязательным', { name: f.name }), true);
           if (s.op !== 'update' && s.set.some((x) => x.op === 'add' || x.op === 'sub')) add(s.id, tr('Прибавить и отнять можно только у строки, которая уже есть. Выберите «Изменить строку»'));
           if (s.branches && (s.op !== 'update' || !s.set.some((x) => x.min))) add(s.id, tr('Ветка «Не хватило» никогда не сработает: укажите, меньше чего значение стать не может'));
           if (s.op === 'find' || s.target === 'filter') {
@@ -342,7 +423,8 @@ export function validate(def: ProcessDef, world: World): Issue[] {
             checkFilter(s.id, s.filter, fields);
           }
         }
-        if (s.op !== 'find' && !s.set.length) add(s.id, tr('Не указано, какие значения записать'));
+        checkOwner(s);
+        if (s.op !== 'find' && !s.set.length && !s.owner) add(s.id, tr('Не указано, какие значения записать'));
         if (s.op === 'update') {
           if (s.target === 'source' && !startBaseId(def)) add(s.id, tr('Процесс начинается не со строки базы. Выберите, какую строку изменить'));
           if (s.target === 'issued' && !steps.some((x) => x.kind === 'issue')) add(s.id, tr('В процессе не выдают строки'));
@@ -504,6 +586,10 @@ export function validate(def: ProcessDef, world: World): Issue[] {
         checkText(s.id, s.text);
         s.files.forEach((r) => checkRef(s.id, r));
         if (s.wait && !s.reply?.name.trim()) add(s.id, tr('Не указано, как назвать ответ клиента'));
+        if (s.to === '') add(s.id, tr('Не выбрано, кому написать'));
+        else checkRef(s.id, s.to);
+        checkSent(s);
+        if (world.talkReady === false && writesFirst(def, s) && ready(s)) add(s.id, tr('Написать клиенту первым пока нечем, поэтому заявки пойдут по ветке «Не вышло». Почту и другие каналы подключает администратор в «Настройках»'), true);
         break;
       case 'mail': {
         checkOperand(s.id, s.to, tr('кому отправить письмо'));
@@ -514,7 +600,9 @@ export function validate(def: ProcessDef, world: World): Issue[] {
         checkText(s.id, s.text);
         s.files.forEach((r) => checkRef(s.id, r));
         const box = s.mailboxId ? world.mailbox?.(s.mailboxId) : undefined;
-        if (world.mailReady === false) add(s.id, tr('Почта ещё не подключена. Ящик добавляет администратор в «Настройках», «Почта»'));
+        checkSent(s);
+        if (world.mailReady === false && ready(s)) add(s.id, tr('Почта ещё не подключена, поэтому письма не уйдут, а заявки пойдут по ветке «Не вышло». Ящик добавляет администратор в «Настройках», «Почта»'), true);
+        else if (world.mailReady === false) add(s.id, tr('Почта ещё не подключена. Ящик добавляет администратор в «Настройках», «Почта»'));
         else if (s.mailboxId && world.mailbox && !box) add(s.id, tr('Выбранного почтового ящика больше нет'));
         if (s.bulk || loops.has(s.id)) add(s.id, tr('Это рассылка. Отправлять её можно только тем, кто согласился получать от вас письма. В письме будет ссылка «Отписаться», а отписавшиеся его не получат'), true);
         break;
@@ -618,7 +706,10 @@ export function validate(def: ProcessDef, world: World): Issue[] {
   guideProblems(def.guide).forEach((p) => add('start', p));
   if (def.form.some((f) => !f.name.trim())) add('start', tr('У поля формы нет названия'));
   checkWhen('start', def.form);
-  def.form.forEach((f) => checkChoice('start', f));
+  def.form.forEach((f) => {
+    checkBooked('start', f, def.form);
+    checkChoice('start', f);
+  });
   checkText('start', def.title);
   if (def.teams && !def.teams.length) add('start', tr('Не выбрана ни одна команда'));
   if (!def.steps.length) add('start', tr('В процессе ещё нет ни одного шага'));

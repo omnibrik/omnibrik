@@ -4,16 +4,18 @@ import { coverValue, isCovered, isEmpty, isMasked, isSecretRef, kindOf, type Fie
 import { phrase, told, tr } from '@crm/shared/i18n';
 import { STATE_IDS, type PortalFile, type PortalProcess, type PortalSettings, type PortalValue, type Show, type StateTone } from '@crm/shared/portal';
 import type { ProcessDef, Step } from '@crm/shared/process';
-import { isSlot } from '@crm/shared/slots';
+import { isBooked, isSlot, isStay, sameSlot, type SlotRules, type StayRules } from '@crm/shared/slots';
 import { ruled, showOutside } from '@crm/shared/sight';
 import { allSteps, requestFields, trail } from '@crm/shared/tree';
+import { loadFields } from '../../core/base-fields.ts';
 import { missing } from '../../core/errors.ts';
+import { companyToday } from '../../core/lang.ts';
 import { loadBase, loadRow, rowTitle } from '../../core/rows.ts';
 import { openRef } from '../../core/vault.ts';
 import type { Db } from '../../db.ts';
 import { loadDef } from '../engine/defs.ts';
 import type { State } from '../engine/run.ts';
-import { loadWorkdays, type Workdays } from '../engine/time.ts';
+import { loadWorkdays, nextDate, type Workdays } from '../engine/time.ts';
 import { Values } from '../engine/values.ts';
 import { handOut } from '../guard/handout.ts';
 import type { Client } from './session.ts';
@@ -45,7 +47,7 @@ export interface RequestRow {
 export function mine(db: Db, c: Client): { where: Fragment } {
   const { processes } = c.settings;
   // Закрытую заявку администратор мог показывать не вечно. Пока по ней есть будущая запись на время, она остаётся на виду.
-  const past = processes.filter((p) => p.closedDays !== null).map((p) => db`and not (r.process_id = ${p.id} and r.finished_at is not null and r.finished_at <= now() - make_interval(days => ${p.closedDays!}) and not exists (select 1 from slot_bookings b where b.request_id = r.id and b.starts_at > now()))`);
+  const past = processes.filter((p) => p.closedDays !== null).map((p) => db`and not (r.process_id = ${p.id} and r.finished_at is not null and r.finished_at <= now() - make_interval(days => ${p.closedDays!}) and not exists (select 1 from slot_bookings b where b.request_id = r.id and (b.starts_at > now() or (b.from_day is not null and b.ends_at > now()))))`);
   const by = processes.filter((p) => p.by).map((p) => db`or (r.process_id = ${p.id} and r.data -> ${p.by!} ?| ${c.rowIds}::text[])`);
   return {
     where: db`(r.process_id = any(${processes.map((p) => p.id)}::uuid[]) and (r.row_id = any(${c.rowIds}::uuid[]) or exists (select 1 from dialogs d where d.id = r.dialog_id and d.row_id = any(${c.rowIds}::uuid[])) ${by.length ? by.reduce((a, b) => db`${a} ${b}`) : db``}) ${past.length ? past.reduce((a, b) => db`${a} ${b}`) : db``})`,
@@ -197,8 +199,22 @@ async function shown(db: Db, s: PortalSettings, values: Values, own: FieldDef, s
 }
 
 /** Записи закрытой заявки больше нет: её отменили, или сотрудник убрал строку. В самой заявке прежнее время остаётся, но верить ему нельзя. */
-const slotGone = (r: RequestRow, f: FieldDef, booked: { request_field: string }[]): boolean =>
-  isSlot(f) && !isOpen(r) && !isEmpty(r.data[f.id]) && new Date(String(r.data[f.id])).getTime() > Date.now() && (!f.slot!.by || !isEmpty(r.data[f.slot!.by])) && !booked.some((b) => b.request_field === f.id);
+const slotGone = (r: RequestRow, f: FieldDef, booked: { request_field: string }[]): boolean => {
+  const by = f.slot?.by ?? f.stay?.by;
+  return isBooked(f) && !isOpen(r) && !isEmpty(r.data[f.id]) && (isStay(f) ? String(r.data[f.stay!.until] ?? '') > companyToday() : new Date(String(r.data[f.id])).getTime() > Date.now())
+    && (!by || !isEmpty(r.data[by])) && !booked.some((b) => b.request_field === f.id);
+};
+/** Правила записи или брони, как бы поле ни взяло их из базы. */
+export async function rulesOf(db: Db, f: FieldDef | undefined): Promise<Pick<SlotRules & StayRules, 'choose' | 'cancel' | 'turn'> | null> {
+  if (!f || !isBooked(f)) return null;
+  const own = f.slot ?? f.stay!;
+  if (!own.same) return own as SlotRules & StayRules;
+  const { baseId, fieldId } = sameSlot(own.same);
+  const base = (await loadFields(db, baseId)).find((x) => x.id === fieldId);
+  return ((f.slot ? base?.slot : base?.stay) ?? null) as (SlotRules & StayRules) | null;
+}
+/** Дни, о которых говорят человеку: последний день, а не тот, с которого место свободно. */
+export const daysOf = (b: { from_day: string | null; free_day: string | null }, rules: { turn?: boolean } | null) => (b.from_day ? { from: b.from_day, until: rules?.turn === false ? nextDate(b.free_day!, -1) : b.free_day! } : undefined);
 export const bookingGone = (r: RequestRow, def: ProcessDef, booked: { request_field: string }[]): boolean => requestFields(def).some((f) => slotGone(r, f, booked));
 
 /** Секрет, который автор процесса решил показать клиенту. Первый показ остаётся в истории заявки. */
@@ -216,12 +232,19 @@ export async function requestValues(db: Db, c: Client, r: RequestRow, p: PortalP
   const values = subject(db, r, def, await loadWorkdays(db));
   const list = clientFields(p, def);
   // Запись могли перенести: настоящее время знает занятость, а не ответ в форме.
-  const moved = all.some(isSlot) ? await db<{ request_field: string; starts_at: Date }[]>`select request_field, starts_at from slot_bookings where request_id = ${r.id}` : [];
+  const moved = all.some(isBooked) ? await db<{ request_field: string; starts_at: Date; from_day: string | null; free_day: string | null }[]>`select request_field, starts_at, from_day, free_day from slot_bookings where request_id = ${r.id}` : [];
+  const gone = new Set(all.filter((f) => slotGone(r, f, moved)).flatMap((f) => [f.id, ...(f.stay ? [f.stay.until] : [])]));
+  const now = new Map<string, string>();
+  for (const m of moved) {
+    const f = all.find((x) => x.id === m.request_field);
+    if (f && isSlot(f)) now.set(f.id, m.starts_at.toISOString());
+    const days = f?.stay && daysOf(m, await rulesOf(db, f));
+    if (days) now.set(f!.id, days.from).set(f!.stay!.until, days.until);
+  }
   const out: PortalValue[] = [];
   for (const { f, name, show, filled } of list) {
-    if (slotGone(r, f, moved)) continue;
-    const at = isSlot(f) ? moved.find((m) => m.request_field === f.id)?.starts_at.toISOString() : undefined;
-    const value = at ?? r.data[f.id];
+    if (gone.has(f.id)) continue;
+    const value = now.get(f.id) ?? r.data[f.id];
     if (filled || f.type === 'secret') {
       if (!isEmpty(value)) out.push({ name, kind: 'text', text: filled ? tr('Заполнено') : show === 'full' && isSecretRef(value) ? await secretFor(db, r.id, name, value) : '•••' });
       continue;

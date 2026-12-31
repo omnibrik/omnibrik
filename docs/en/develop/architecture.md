@@ -62,6 +62,7 @@ A feature that is in neither is considered unfinished.
 | How a process is described | `shared/src/process.ts` |
 | Checks before publishing | `shared/src/validate.ts`, `publish.ts` |
 | Permissions | `shared/src/rights.ts`, `server/src/core/access.ts` |
+| Ready templates and the process catalog | `server/src/modules/config/templates`, `recipes`, the steps are in [Add a template](template.md) |
 | Company rules: a new question is one entry | `shared/src/choices.ts` |
 | Habits of a country: week, dates, paper, phones | `shared/src/habits.ts`, `phones.ts`, `zone.ts` |
 | Who sees what in a request | `shared/src/sight.ts`, `server/src/modules/engine/sight.ts` |

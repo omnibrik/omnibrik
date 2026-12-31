@@ -1,5 +1,5 @@
 // Работа с деревом шагов: одинаковая в конструкторе и в движке.
-import type { Branch, EachStep, FormField, ProcessDef, Step, StepKind } from './process.ts';
+import type { Branch, EachStep, Executor, FormField, ProcessDef, Step, StepKind } from './process.ts';
 
 export interface InsertPoint {
   branch: string | null;
@@ -14,6 +14,8 @@ export const startBaseId = (def: Pick<ProcessDef, 'start'>): string | null => ('
 export const filterBaseId = (def: Pick<ProcessDef, 'start'>, step: Step): string | null => (step.kind === 'wait' ? (step.baseId ?? startBaseId(def)) : 'baseId' in step ? (step.baseId ?? null) : startBaseId(def));
 
 export const branchesOf = (step: Step): Branch[] => ('branches' in step && step.branches) || [];
+/** Кого выбирает шаг: кто его делает и кто станет отвечать за строку. */
+export const peopleOf = (step: Step): Executor[] => [...('who' in step && step.who ? [step.who] : []), ...(step.kind === 'record' && step.owner ? [step.owner] : [])];
 
 /** Тот же шаг с изменёнными ветками. Шаг без веток возвращается как есть. */
 export const withBranches = <T extends Step>(step: T, fn: (b: Branch) => Branch): T =>
@@ -123,6 +125,8 @@ export function fieldsOfStep(step: Step): FormField[] {
   if (step.kind === 'paper') return step.field ? [step.field] : [];
   return [];
 }
+/** Поля форм, которые может заполнять человек без входа в CRM: форма запуска, она бывает и в кабинете клиента, и шаги внешних участников. */
+export const outsideFields = (def: Pick<ProcessDef, 'form' | 'steps'>): FormField[] => [...def.form, ...allSteps(def.steps).flatMap((s) => ('who' in s && s.who?.kind === 'external' ? formOf(s) : []))];
 /** Все поля заявки: форма запуска и поля шагов, без повторов по id. */
 export function requestFields(def: ProcessDef): FormField[] {
   const out = new Map(def.form.map((f) => [f.id, f]));

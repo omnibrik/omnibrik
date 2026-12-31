@@ -7,7 +7,7 @@ import { tr } from '@crm/shared/i18n';
 import { emptyDef, type ProcessDef, type Step } from '@crm/shared/process';
 import { checkDef } from '@crm/shared/publish';
 import { can, NO_PROCESS, processGrant, type ProcessGrant } from '@crm/shared/rights';
-import { allSteps, requestFields, withBranches } from '@crm/shared/tree';
+import { allSteps, peopleOf, requestFields, withBranches } from '@crm/shared/tree';
 import { byAlphabet } from '../../core/lang.ts';
 import { read } from '../../core/read.ts';
 import { config } from '../../config.ts';
@@ -76,7 +76,7 @@ function toItem(u: SessionUser, p: Row): ProcessItem {
   const def = grant.edit ? p.draft : (p.live ?? p.draft);
   const closed = p.live && !grant.edit ? neverSeen(u, { id: p.id, kindId: p.kind_id }, p.live) : null;
   const steps = allSteps(def.steps);
-  const roleIds = new Set(steps.flatMap((s) => ('who' in s && s.who?.kind === 'role' ? [s.who.roleId] : [])));
+  const roleIds = new Set(steps.flatMap(peopleOf).flatMap((w) => (w.kind === 'role' ? [w.roleId] : [])));
   return {
     id: p.id, kindId: p.kind_id, name: p.name, about: p.about, icon: p.icon, isBlock: p.is_block, published: p.published, changed: grant.edit && p.changed,
     archived: p.archived_at !== null, startKind: (p.live ?? def).start.kind, steps: steps.length, roleIds: [...roleIds], grant, outputs: p.live ? requestFields(p.live).filter((f) => !closed?.has(f.id)) : [],

@@ -33,6 +33,10 @@ export function ownZone(): string {
     return 'UTC';
   }
 }
+/** Пояс компании. Сервер и браузер узнают его при запуске, до этого действует пояс самого компьютера. */
+let ours: string | null = null;
+export const setZone = (tz: string | null | undefined): void => void (ours = tz ?? null);
+export const ourZone = (): string => ours ?? ownZone();
 /** Все пояса, из которых можно выбирать. */
 export const zoneNames = (): string[] => [...new Set(['UTC', ...Intl.supportedValuesOf('timeZone').map((z) => RENAMED[z] ?? z)])];
 

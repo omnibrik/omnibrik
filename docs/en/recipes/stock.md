@@ -19,7 +19,7 @@ Add a couple of records and enter how much there is now.
 
 ## 2. The process “Receive material”
 
-1. **Create process**, **Start from scratch**.
+1. **Create process**, **Build it myself**, **Start from scratch**.
 2. Click **Start** and under **What to fill in at the start?** add two fields: “Material” (type **Link to table**, table “Materials”) and “How much came in” (**Number**). Both **Must be filled in**.
 3. Add the step **Table record**:
    - **What to do with the record?** Edit.

@@ -8,7 +8,7 @@ import { fillText, textRefs, type Operand, type ProcessDef, type Ref } from '@cr
 import { commonField, commonShow, ruled, seenField, seeOf, showFor, type Viewer } from '@crm/shared/sight';
 import { allSteps, loopOf } from '@crm/shared/tree';
 import { MAIL_VALUES } from '@crm/shared/mail';
-import { ANSWERED, ANSWER_URL, BY_PERSON, CALLED, CAME, CLIENT_VALUES, DECISION, DONE_AT, DONE_BY, doneValues, isLoopResult, LOOP_CURRENCY, LOOP_VALUES, loopSum, MAILED, PAPER_AGREED, PAPER_NUMBER, REPLIED, REQUEST_VALUES, SUBPROCESS_STATUS } from '@crm/shared/values';
+import { ANSWERED, ANSWER_URL, BY_PERSON, CALLED, CAME, CLIENT_VALUES, DECISION, DONE_AT, DONE_BY, doneValues, isLoopResult, LOOP_CURRENCY, LOOP_VALUES, loopSum, MAILED, PAPER_AGREED, PAPER_NUMBER, REPLIED, REQUEST_VALUES, SENT, SUBPROCESS_STATUS } from '@crm/shared/values';
 import { getAction } from '../../core/actions.ts';
 import { rowTyped, rowValue } from '../../core/base-fields.ts';
 import { companyOfRequest, ourCompany, type OurCompany } from '../../core/companies.ts';
@@ -164,6 +164,7 @@ export class Values {
       if (step?.kind === 'answer') return b === 'url' ? { field: ANSWER_URL, value: this.urls?.get(a) } : { field: ANSWERED, value: result.answered ?? false };
       if (step?.kind === 'tool') return { field: CALLED, value: result.called ?? false };
       if (step?.kind === 'ai') return { field: BY_PERSON, value: result.person ?? false };
+      if (step?.kind === 'message' && b === SENT.id) return { field: SENT, value: result.sent ?? false };
       if (step?.kind === 'message' && b === 'replied') return { field: REPLIED, value: result.replied ?? false };
       if (step?.kind === 'mail') return { field: MAILED, value: result.sent ?? false };
       if (step?.kind === 'wait') return { field: CAME, value: result.came ?? false };

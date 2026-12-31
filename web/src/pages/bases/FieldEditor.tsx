@@ -9,13 +9,14 @@ import { formulaProblem, formulaSample, formulaToIds, formulaToNames, usesRate }
 import { COMPUTED, FIELD_TYPES, isComputed, isGathered, kindOf, MASK_TYPES, mayLead, type FieldDef, type FieldType, type ListOption } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { currencyList, currencyOf, mainCurrency, toMinor } from '@crm/shared/money';
-import { newSlot, SLOT_NAME } from '@crm/shared/slots';
-import { api, useSend, type ApiFail } from '../../app/api';
+import { newSlot, newStay, SLOT_NAME, STAY_NAME } from '@crm/shared/slots';
+import { api, useGet, useSend, type ApiFail } from '../../app/api';
 import { useDirectory } from '../../app/session';
 import { ChoiceEditorRows, choiceBody, PeopleChoice } from '../../ui/ChoiceEditor';
 import { currencyOptions, FieldInput, FieldValue, matchCurrencies } from '../../ui/fields';
 import { ColorPicker, Dialog, IconButton, Picker, Radios, Select, Toggle } from '../../ui/kit';
 import { SlotEditor } from '../../ui/SlotEditor';
+import { StayEditor } from '../../ui/StayEditor';
 import { say } from '../../ui/toast';
 import { WhenEditor } from '../../ui/WhenEditor';
 import { timeZone, useExprEnv, withUses, type Row } from './data';
@@ -25,9 +26,11 @@ import { rich } from '../../ui/rich';
 
 export type Draft = FieldDef & { fresh?: boolean };
 interface Preview { total: number; ok: number; lost: number; rounded: number; samples: { no: number; from: string; error: string }[]; newOptions: string[]; warnings: string[] }
-/** «Время для записи» хранится как обычные дата и время, но в списке видов стоит отдельно. */
+/** «Время для записи» и «Бронь по дням» хранятся как обычные даты, но в списке видов стоят отдельно. */
 const SLOT = 'slot';
-const TYPES = (Object.keys(FIELD_TYPES) as FieldType[]).flatMap((t) => [{ value: t as FieldType | typeof SLOT, label: FIELD_TYPES[t] }, ...(t === 'datetime' ? [{ value: SLOT as FieldType | typeof SLOT, label: tr(SLOT_NAME) }] : [])]);
+const STAY = 'stay';
+type Kind = FieldType | typeof SLOT | typeof STAY;
+const TYPES = (Object.keys(FIELD_TYPES) as FieldType[]).flatMap((t) => [{ value: t as Kind, label: FIELD_TYPES[t] }, ...(t === 'datetime' ? [{ value: SLOT as Kind, label: tr(SLOT_NAME) }] : t === 'date' ? [{ value: STAY as Kind, label: tr(STAY_NAME) }] : [])]);
 const NOT_UNIQUE: FieldType[] = ['long', 'multi', 'bool', 'file', 'link', ...COMPUTED];
 let temp = 0;
 
@@ -182,6 +185,15 @@ function InitialEditor({ field, error, onChange }: { field: Draft; error?: strin
   );
 }
 
+/** Правила брони вместе с кнопкой, которая заводит поле для последнего дня. */
+function StayRulesEditor({ baseId, field, fields, onChange, reload }: { baseId: string; field: Draft; fields: FieldDef[]; onChange: (patch: Partial<Draft>) => void; reload: () => Promise<unknown> }) {
+  const make = useSend(() => api.post<FieldDef>(`/bases/${baseId}/fields`, { name: freeName(fields, tr('До')), type: 'date' }), {
+    done: tr('Поле «До» добавлено'),
+    onDone: async (f) => { await reload(); onChange({ stay: { ...(field.stay ?? newStay()), until: f.id } }); },
+  });
+  return <StayEditor field={field} siblings={fields} onAdd={() => void (make.isPending || make.mutate())} onChange={(stay) => onChange({ stay })} />;
+}
+
 const money = (f: FieldDef) => [f.currency ?? null, f.currencyField ?? null].join();
 
 export function FieldEditor({ baseId, field, saved, fields, linked, sample, locked, onChange, onDone, reload }: {
@@ -206,12 +218,15 @@ export function FieldEditor({ baseId, field, saved, fields, linked, sample, lock
   const [firstText] = useState(() => exprIn(formulaToNames(field.expr ?? '', fields)));
   const [formulaText, setFormulaText] = useState(firstText);
   const patch = (p: Partial<Draft>) => onChange({ ...field, ...p });
+  /** Кого коснётся «Он и отвечает за строку»: сказать об этом нужно до сохранения. */
+  const { data: follow } = useGet<{ rows: number; gone: number; closed: string[] }>(field.owner && saved?.type === 'user' ? `/fields/${saved.id}/follow` : null, { staleTime: 0 });
+  const leads = !!field.owner && !saved?.owner;
 
   const converts = !!saved && (saved.type !== field.type || (field.type === 'money' && money(saved) !== money(field)));
   const body = () => {
     const { id: _, fresh: __, ...f } = field;
     if (isGathered(f)) return { type: f.type, name: f.name.trim(), personal: !!f.personal, showWhen: f.showWhen ?? null, total: f.total ?? null, urlField: f.urlField ?? null, ...gatherBody(field) };
-    return { ...f, urlField: mayLead(f) ? (f.urlField ?? null) : null, slot: f.type === 'datetime' ? (f.slot ?? null) : undefined, required: !!f.required, mask: MASK_TYPES.includes(f.type) && !f.pick ? (f.mask ?? null) : undefined, showWhen: f.showWhen ?? null, requiredWhen: f.requiredWhen ?? null, ...choiceBody(field), onlyYes: f.type === 'bool' && !!f.onlyYes, initial: mayInitial(field) ? (f.initial ?? null) : null, total: f.total ?? null, name: f.name.trim(), expr: f.type === 'formula' ? (formulaText === firstText && field.expr ? field.expr : formulaToIds(formulaText, fields)) : undefined, daily: f.type === 'formula' ? !!f.daily : undefined, options: f.options?.map((o) => ({ ...o, label: o.label.trim() })) };
+    return { ...f, urlField: mayLead(f) ? (f.urlField ?? null) : null, slot: f.type === 'datetime' ? (f.slot ?? null) : undefined, stay: f.type === 'date' ? (f.stay ?? null) : undefined, required: !!f.required, mask: MASK_TYPES.includes(f.type) && !f.pick ? (f.mask ?? null) : undefined, showWhen: f.showWhen ?? null, requiredWhen: f.requiredWhen ?? null, ...choiceBody(field), owner: f.type === 'user' && !!f.owner, onlyYes: f.type === 'bool' && !!f.onlyYes, initial: mayInitial(field) ? (f.initial ?? null) : null, total: f.total ?? null, name: f.name.trim(), expr: f.type === 'formula' ? (formulaText === firstText && field.expr ? field.expr : formulaToIds(formulaText, fields)) : undefined, daily: f.type === 'formula' ? !!f.daily : undefined, options: f.options?.map((o) => ({ ...o, label: o.label.trim() })) };
   };
   const save = useSend(async (apply: Preview | null) => {
     const { type, ...rest } = body();
@@ -225,8 +240,9 @@ export function FieldEditor({ baseId, field, saved, fields, linked, sample, lock
         // Пустое поле переносить не из чего, лишний вопрос не нужен.
         if (seen.total) return seen;
       }
-      await api.post(`/fields/${saved.id}/convert`, { ...ask, apply: true, lost: apply?.lost ?? 0 });
-      return name === saved.name ? null : api.patch(`/fields/${saved.id}`, { name });
+      const { tight } = await api.post<{ tight?: number }>(`/fields/${saved.id}/convert`, { ...ask, apply: true, lost: apply?.lost ?? 0 });
+      if (name !== saved.name) await api.patch(`/fields/${saved.id}`, { name });
+      return { tight };
     }
     return api.patch(`/fields/${saved.id}`, { ...rest, currency: undefined, currencyField: undefined, ...(type === 'formula' ? { currency: field.currency ?? null, currencyField: field.currencyField ?? null } : {}), ...(isGathered(field) ? {} : { replace }) });
   }, {
@@ -235,7 +251,9 @@ export function FieldEditor({ baseId, field, saved, fields, linked, sample, lock
       setPreview(null);
       await reload();
       const cut = saved?.options?.some((o) => !field.options?.some((x) => x.id === o.id));
-      say(!saved ? tr('Поле добавлено') : converts || cut ? await withUses(tr('Поле сохранено'), saved.id) : tr('Поле сохранено'));
+      const tight = (r as { tight?: number } | null)?.tight;
+      if (tight) say(tr('Поле сохранено. По новым правилам {n} {n|записи|записям|записям} не хватает времени, рядом уже кто-то записан. Проверьте их в календаре', { n: tight }));
+      else say(!saved ? tr('Поле добавлено') : converts || cut ? await withUses(tr('Поле сохранено'), saved.id) : tr('Поле сохранено'));
       onDone();
     },
   });
@@ -264,11 +282,11 @@ export function FieldEditor({ baseId, field, saved, fields, linked, sample, lock
         <div className="input-field">
           <span>{tr('Тип')}</span>
           {locked ? <span className="locked">{FIELD_TYPES[field.type]}</span> : (
-            <Select label={tr('Тип поля')} value={field.type === 'datetime' && field.slot ? SLOT : field.type} options={TYPES.filter((t) => t.value === SLOT || !saved || saved.type === t.value || !COMPUTED.includes(t.value))}
+            <Select label={tr('Тип поля')} value={field.type === 'datetime' && field.slot ? SLOT : field.type === 'date' && field.stay ? STAY : field.type} options={TYPES.filter((t) => t.value === SLOT || t.value === STAY || !saved || saved.type === t.value || !COMPUTED.includes(t.value))}
               onChange={(v) => {
-                const type = v === SLOT ? 'datetime' : v;
+                const type = v === SLOT ? 'datetime' : v === STAY ? 'date' : v;
                 const slot = v === SLOT ? newSlot() : undefined;
-                const own = { where: undefined, people: undefined, onlyYes: undefined, initial: undefined, total: undefined };
+                const own = { stay: v === STAY ? newStay(fields.find((f) => f.id !== field.id && f.type === 'date' && !f.stay)?.id) : undefined, where: undefined, people: undefined, owner: undefined, onlyYes: undefined, initial: undefined, total: undefined };
                 patch(isGathered({ type }) ? { ...own, ...startGather(type, field, fields, linked) } : isGathered(field) ? { ...own, type, slot, options: undefined, resultType: undefined, currency: undefined, currencyField: undefined } : { ...own, type, slot });
               }} />
           )}
@@ -295,6 +313,7 @@ export function FieldEditor({ baseId, field, saved, fields, linked, sample, lock
       {isGathered(field) && <GatherEditor field={field} fields={fields} linked={linked} errors={errors} onChange={patch} />}
       {field.type === 'secret' && <p className="hint">{tr('Для паролей, ключей, карт и цифровых товаров. Хранится зашифрованным: в списках, поиске, отчётах и выгрузке видно только «Заполнено». Открывают его кнопкой те, у кого есть право «Открывать скрытое», и каждое открытие попадает в журнал.')}</p>}
       {field.type === 'datetime' && field.slot && <SlotEditor field={field} siblings={fields} onChange={(slot) => patch({ slot })} />}
+      {field.type === 'date' && field.stay && <StayRulesEditor baseId={baseId} field={field} fields={fields} onChange={patch} reload={reload} />}
       <MaskEditor field={field} onChange={patch} />
       {isMoney && <CurrencyEditor baseId={baseId} field={field} fields={fields} onChange={patch} reload={reload} />}
       {mayLead(field) && (LEADERS.includes(kindOf(field)) || field.urlField) && <LeadEditor baseId={baseId} field={field} fields={fields} onChange={patch} reload={reload} />}
@@ -307,6 +326,15 @@ export function FieldEditor({ baseId, field, saved, fields, linked, sample, lock
       )}
       {mayInitial(field) && !field.unique && <InitialEditor field={field} error={errors.initial} onChange={patch} />}
       <div className="field-flags">
+        {field.type === 'user' && (
+          <div>
+            <Toggle on={!!field.owner} onChange={(owner) => patch({ owner })}>{tr('Он и отвечает за строку')}</Toggle>
+            {field.owner && <p className="hint">{tr('Кого выберут в этом поле, тот станет ответственным, и строка перейдёт в его команду. Так будет и в карточке, и при переносе из таблицы, и в процессах. Где поле пустое, ответственный остаётся прежним.')}</p>}
+            {leads && !!follow?.rows && <p className="hint">{tr('После сохранения ответственный сменится в {n} {n|строке|строках|строках}. Прежний ответственный с доступом «Свои» перестанет их видеть. Если потом снять отметку, он не вернётся: его имя останется только в истории строки.', { n: follow.rows })}</p>}
+            {leads && !!follow?.gone && <p className="hint">{tr('В {n} {n|строке|строках|строках} записан тот, кто уже не работает. Там ответственный останется прежним.', { n: follow.gone })}</p>}
+            {field.owner && !!follow?.closed.length && <p className="hint">{tr('Поле скрыто, но кого в нём записали, всё равно видно: он отвечает за строку. Это касается {list}.', { list: follow.closed.join(', ') })}</p>}
+          </div>
+        )}
         <WhenEditor field={field} others={fields.filter((f) => f.id !== field.id)} formula={isComputed(field)} onChange={patch} />
         {field.type === 'bool' && (field.required || field.requiredWhen || field.onlyYes) && <Toggle on={!!field.onlyYes} onChange={(onlyYes) => patch({ onlyYes })}>{tr('Подходит только «Да»: например, согласие с условиями')}</Toggle>}
         {['number', 'money'].includes(kindOf(field)) && <Toggle on={inTotals(field)} onChange={(total) => patch({ total })}>{tr('Складывать в итогах внизу таблицы')}</Toggle>}

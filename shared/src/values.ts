@@ -68,8 +68,10 @@ export const DECISION: FieldDef = live({
   ],
 });
 export const REPLIED: FieldDef = live({ id: 'replied', name: 'клиент ответил', type: 'bool' });
-/** Рассылка «Отправить письмо»: нет, если получатель отписался. */
+/** «Отправить письмо»: нет, если получатель отписался от рассылок или письмо не ушло. */
 export const MAILED: FieldDef = live({ id: 'sent', name: 'письмо отправлено', type: 'bool' });
+/** «Сообщение клиенту» с веткой «Не вышло». */
+export const SENT: FieldDef = live({ id: 'sent', name: 'сообщение отправлено', type: 'bool' });
 /** Шаг «Создать документ». */
 export const PAPER_NUMBER: FieldDef = live({ id: 'number', name: 'номер документа', type: 'text' });
 /** Нет, если клиент отказался или не ответил в срок. */
@@ -168,6 +170,7 @@ export function processValues(def: ProcessDef, world: ValueWorld): ValueInfo[] {
     if (s.kind === 'record' && s.baseId) {
       result({ id: 'rowId', name: tr('строка'), type: 'link', linkBaseId: s.baseId });
       for (const f of world.base(s.baseId) ?? []) result(f);
+      if (s.owner) result(SYSTEM_FIELDS.find((f) => f.id === '@owner')!);
     }
     if (s.kind === 'subprocess' && s.processId && s.wait) {
       result(SUBPROCESS_STATUS);
@@ -175,7 +178,8 @@ export function processValues(def: ProcessDef, world: ValueWorld): ValueInfo[] {
     }
     if (s.kind === 'action') for (const f of world.action(s.action)?.outputs ?? []) result(f);
     if (s.kind === 'message' && s.wait) result(REPLIED);
-    if (s.kind === 'mail' && (s.bulk || loops.has(s.id))) result(MAILED);
+    if (s.kind === 'message' && s.branches) result(SENT);
+    if (s.kind === 'mail' && (s.bulk || s.branches || loops.has(s.id))) result(MAILED);
     if (s.kind === 'wait' && s.mode === 'change' && s.within) result(CAME);
     if (s.kind === 'paper') result(PAPER_NUMBER);
     if (s.kind === 'paper' && s.consent) result(PAPER_AGREED);

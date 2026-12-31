@@ -1,5 +1,6 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Общее для готовых шаблонов. Шаги процессов пишутся той же короткой записью, что и в начальном наполнении.
+import type { BusinessGroup, Later, ProcessGroup } from '@crm/shared/config/catalog';
 import { CONFIG_VERSION, type ConfigDoc, type Obj } from '@crm/shared/config/doc';
 import type { FieldDef } from '@crm/shared/fields';
 import type { Executor, ProcessDef } from '@crm/shared/process';
@@ -10,16 +11,42 @@ import { mapDef } from '../def-map.ts';
 import { slug } from '../names.ts';
 import { trDeep } from '@crm/shared/translate';
 
-/** Роли решения называются так, чтобы не совпасть с ролями чужой компании: его ставят и на работающую систему (проверяет accept-30.test.ts). */
+/** Как добавить шаблон, рассказывает docs/ru/develop/template.md. Общие базы, поля и роли берут из common.ts, общие процессы из ../recipes. */
 export interface Builtin {
   id: string;
   icon: string;
   name: string;
   about: string;
+  /** Группа в каталоге. */
+  group: BusinessGroup;
+  /** Обычные слова через пробел, по которым ищут такое дело: ногти, маникюр. Те, что есть в названии и в fits, повторять не нужно. */
+  words: string;
+  /** Кому ещё подойдёт: по строке на дело, так, как люди называют его сами. */
+  fits?: string[];
+  /** Чего здесь нет. Честная строка: человек читает её до установки. */
+  lacks: string;
+  /** Что подключить потом. */
+  later?: Later[];
+  /** В каталоге не виден. Адрес базы или процесса, по которому узнаётся, что шаблон уже ставили: у таких компаний он остаётся в списке. */
+  hidden?: string;
+  /** Адреса, под которыми свои базы и роли называл этот шаблон раньше: ['bases.ws_clients']. По ним повторная установка узнаёт их первыми. */
+  was?: string[];
   parts: () => Record<string, unknown>;
 }
+/** Свойства процесса для каталога. В документ настройки они не входят. */
+export interface Shelf {
+  /** Группа в каталоге процессов. null: в каталог не попадает, потому что без своего шаблона не нужен или там уже есть такой же. */
+  group?: ProcessGroup | null;
+  /** Одна фраза, чем он полезен. Без неё в каталоге стоит описание процесса. */
+  gain?: string;
+}
+type Parts = Record<string, unknown>;
+/** Документ без пометок для каталога. */
+export const plain = (parts: Parts): Parts => ({
+  ...parts, ...(parts.processes ? { processes: Object.fromEntries(Object.entries(parts.processes as Record<string, Obj>).map(([k, { group: _g, gain: _u, ...p }]) => [k, p])) } : {}),
+});
 /** Шаблон на языке того, кто его смотрит или ставит. */
-export const toDoc = (b: Builtin): ConfigDoc & { name: string; about: string } => trDeep({ version: CONFIG_VERSION, name: b.name, about: b.about, parts: b.parts() });
+export const toDoc = (b: Pick<Builtin, 'name' | 'about' | 'parts'>): ConfigDoc & { name: string; about: string } => trDeep({ version: CONFIG_VERSION, name: b.name, about: b.about, parts: plain(b.parts()) });
 
 const tidy = (o: Obj): Obj => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 /** Поля в записи баз → поля документа. */
@@ -29,7 +56,7 @@ export const base = (name: string, icon: string, about: string, list: FieldDef[]
 
 export const role = (key: string, team: 'any' | 'request' = 'any'): Executor => ({ kind: 'role', roleId: `roles.${key}`, team });
 /** bases: поля баз шаблона по адресам, чтобы суммы в условиях перевести в основные единицы. */
-export function process(o: { name: string; about: string; icon: string; kind: string; def: ProcessDef }, bases: Record<string, FieldDef[]>) {
+export function process(o: { name: string; about: string; icon: string; kind: string; def: ProcessDef } & Shelf, bases: Record<string, FieldDef[]>) {
   const def = mapDef(o.def, {
     side: 'doc', object: (_, v) => v, field: (_, id) => id, action: () => undefined, accountCurrency: () => undefined,
     base: (ref) => bases[ref.slice('bases.'.length)],

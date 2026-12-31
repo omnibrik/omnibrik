@@ -5,15 +5,17 @@ import { CircleCheck, Link2Off } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import { isComputed, type RowData } from '@crm/shared/fields';
-import { isSlot } from '@crm/shared/slots';
+import { isSlot, isStay } from '@crm/shared/slots';
 import { tr } from '@crm/shared/i18n';
 import { setCurrencies } from '@crm/shared/money';
 import type { ExternalPage } from '@crm/shared/runtime';
 import { api, useGet, useSend } from '../../app/api';
 import { BrandMark } from '../../app/brand';
 import { FieldsForm } from '../../ui/fields';
+import { RowsFrom } from '../../ui/outer';
 import { CoveredValue } from '../../ui/secret';
 import { SlotsFrom, SlotTime } from '../../ui/slot';
+import { StayDays } from '../../ui/stay';
 import { Loading } from '../../ui/kit';
 
 export const Message = ({ icon, title, text, children }: { icon?: ReactNode; title: string; text: string; children?: ReactNode }) => (
@@ -52,7 +54,8 @@ export function OuterForm({ page, url, starts, post = (body) => api.post(url, bo
   const [comment, setComment] = useState('');
   const [commentError, setCommentError] = useState('');
   const decide = page.mode === 'decide';
-  const form = page.form.filter((f) => !HIDDEN.includes(f.type) && !f.pick);
+  const form = page.form.filter((f) => (!HIDDEN.includes(f.type) || (f.type === 'link' && !!f.outside)) && !f.pick);
+  const rows = useMemo(() => ({ url, picked: page.picked }), [url, page.picked]);
   const send = useSend((ok: boolean) => post({ data: Object.fromEntries(form.filter((f) => !isComputed(f)).map((f) => [f.id, values[f.id] ?? null])), ...(decide ? { ok, comment } : {}) }), { onDone: done });
   const errors = send.error?.fields ?? {};
   const [first] = form.filter((f) => errors[f.id]);
@@ -64,6 +67,7 @@ export function OuterForm({ page, url, starts, post = (body) => api.post(url, bo
     // Человек пришёл за временем: называем его ещё раз, чтобы он мог записать.
     const times = page.zone ? form.filter((f) => isSlot(f) && typeof values[f.id] === 'string') : [];
     return <Message icon={<CircleCheck size={26} />} title={starts ? tr('Заявка отправлена') : tr('Ответ отправлен')} text={tr('Спасибо! Больше ничего делать не нужно, страницу можно закрыть.')}>
+      {form.filter((f) => isStay(f) && typeof values[f.id] === 'string' && typeof values[f.stay!.until] === 'string').map((f) => <p key={f.id} className="tk-when">{f.name}: <b><StayDays from={String(values[f.id]).split('|')[0]} until={String(values[f.stay!.until])} /></b></p>)}
       {times.map((f) => <p key={f.id} className="tk-when">{f.name}: <b><SlotTime at={String(values[f.id]).split('|')[0]} zone={page.zone!} /></b></p>)}
     </Message>;
   }
@@ -87,7 +91,7 @@ export function OuterForm({ page, url, starts, post = (body) => api.post(url, bo
         </header>
       )}
       {!!page.hidden?.length && <Received list={page.hidden} open={(x) => api.post<{ value: string }>(`${url}/reveal`, x).then((r) => r.value)} hint={done ? undefined : tr('Сохраните это до ответа: после отправки формы ссылка закроется.')} />}
-      {form.length > 0 && <SlotsFrom value={`${url}/slots?`}><FieldsForm fields={form} values={values} onChange={setValues} errors={errors} uploadUrl={`${url}/files`} /></SlotsFrom>}
+      {form.length > 0 && <SlotsFrom value={`${url}/slots?`}><RowsFrom value={rows}><FieldsForm fields={form} values={values} onChange={setValues} errors={errors} uploadUrl={`${url}/files`} /></RowsFrom></SlotsFrom>}
       {decide && (
         <label className="input-field">
           <span>{tr('Комментарий')}</span>

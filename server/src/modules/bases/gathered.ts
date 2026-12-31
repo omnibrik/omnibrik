@@ -30,6 +30,7 @@ export function readWhere(there: FieldDef[], where: Filter, name: string, dyn = 
       const field = all.find((y) => y.id === x.field);
       if (!field) throw bad(tr('Поле «{name}»: в условии указано поле, которого нет в связанной базе', { name }), { where: 'Выберите другое поле' });
       if (isDyn(x.value) && !dyn) throw bad(tr('Поле «{name}»: здесь условие сравнивает только с постоянным значением', { name }), { where: 'Измените условие' });
+      if (x.op === 'soon' && !dyn) throw bad(tr('Поле «{name}»: ближайшие дни каждый день другие, а сводное поле пересчитывается, только когда меняются строки', { name }), { where: 'Сравните с постоянной датой' });
       if (!opsOpen(field, false).includes(x.op)) throw bad(isCovered(field) ? tr('Поле «{name}»: значение «{field}» скрыто, его можно сравнить только целиком', { name, field: field.name }) : tr('Поле «{name}»: «{field}» так сравнить нельзя', { name, field: field.name }), { where: 'Измените условие' });
     }
   };

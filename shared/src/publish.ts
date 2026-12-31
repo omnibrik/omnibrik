@@ -1,17 +1,19 @@
 // Полная проверка перед публикацией: значения нужного типа, настройки шагов и права автора.
 // Конструктор показывает эти замечания сразу, сервер без них не публикует.
 import { mayChoose } from './choices.ts';
+import { isOpenLink, leaksOutside, mayShowOutside, outerTitle } from './choose.ts';
 import { codeMark, codeSteps } from './code.ts';
 import { aiRefs, bringsAnswer, guarded, moves, NEEDS_PERSON, unconfirmed, unseenByPerson } from './ai.ts';
 import { live, tr } from './i18n.ts';
-import { conditionReady, isCovered, isDyn, isEmpty, isGroup, kindOf, parseValue, sumStored, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json, type RowData } from './fields.ts';
+import { conditionReady, isCovered, isDyn, isEmpty, isGroup, kindOf, MAX_SOON, ownerFieldOf, parseValue, soonDays, sumStored, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json, type RowData } from './fields.ts';
 import { textRefs, type FormField, type Operand, type ProcessDef, type Step } from './process.ts';
 import { baseGrant, can, seesSource, type Access, type Cap } from './rights.ts';
 import { clientShow, seeOf, settled } from './sight.ts';
 import { sightIssues, type SightWorld } from './sight-check.ts';
-import { allSteps, branchesOf, fieldsOfStep, filterBaseId, requestFields, startBaseId, withBranches } from './tree.ts';
+import { allSteps, branchesOf, fieldsOfStep, filterBaseId, outsideFields, peopleOf, requestFields, startBaseId, withBranches } from './tree.ts';
 import { validate, type Issue, type World } from './validate.ts';
 import { exprRefs } from './expr.ts';
+import { bookedWith } from './slots.ts';
 import { processValues, valueMap } from './values.ts';
 
 export interface PublishWorld extends World {
@@ -23,6 +25,8 @@ export interface PublishWorld extends World {
   mayStart: (processId: string) => boolean;
   processName: (processId: string) => string;
   baseName: (baseId: string) => string;
+  /** Каким полем называют строки базы. Нет: первым. */
+  titleField?: (baseId: string) => string | null | undefined;
   /** undefined: право знает только сервер, он и проверит. */
   actionCap: (action: string) => Cap | undefined;
   accountCurrency: (accountId: string) => string | undefined;
@@ -82,6 +86,11 @@ export function tidyDef(def: ProcessDef, world: Pick<PublishWorld, 'base' | 'act
     if (!field || !conditionReady(c) || c.value === undefined || isDyn(c.value)) return c;
     const type = typeOf(field);
     if (c.op === 'has' && type !== 'multi') return c;
+    if (c.op === 'soon') {
+      const days = soonDays(c.value);
+      if (days === null) add(id, tr('Поле «{name}»: напишите, сколько дней считать ближайшими, от 0 до {n}', { name: field.name, n: MAX_SOON }));
+      return { ...c, value: days ?? c.value };
+    }
     if (c.op === 'in' || type === 'multi') {
       (Array.isArray(c.value) ? c.value : [c.value]).forEach((x) => typed(id, { ...field, type: type === 'multi' ? 'list' : type }, x));
       return c;
@@ -234,6 +243,12 @@ export function authorIssues(def: ProcessDef, world: PublishWorld): Issue[] {
   /** Условие «какие строки можно выбрать»: человек видит по нему, какие строки подошли. */
   const choices = (stepId: string, form: FormField[]) => {
     for (const f of form) {
+      // По длительности и по свободному времени видно, что записано у услуги.
+      if (f.slot && !f.slot.same) mentions(stepId, { read: [f.slot.serviceMinutes, ...(f.slot.serviceWho ?? [])] });
+      if (isOpenLink(f)) {
+        needView(stepId, f.linkBaseId!);
+        mentions(stepId, { show: [...f.outside!.show, outerTitle(world.base(f.linkBaseId!) ?? [], world.titleField?.(f.linkBaseId!))?.id] });
+      }
       if (f.type !== 'link' || !f.where) continue;
       probes(stepId, f.where, f.linkBaseId);
       mentions(stepId, { where: f.where });
@@ -290,7 +305,10 @@ export function authorIssues(def: ProcessDef, world: PublishWorld): Issue[] {
           const g = baseGrant(access, s.baseId);
           if (s.op === 'create' && !g.create) add(s.id, tr('Нужно право добавлять строки в базу «{base}»', { base: world.baseName(s.baseId) }));
           if (s.op === 'update' && g.edit !== 'all') add(s.id, tr('Нужно право менять все строки базы «{base}»', { base: world.baseName(s.baseId) }));
-          readonly(s.id, s.baseId, s.set.map((x) => x.fieldId));
+          // Ответственного задаёт поле базы: назначить его значит записать это поле.
+          const lead = s.owner && ownerFieldOf(world.base(s.baseId) ?? []);
+          readonly(s.id, s.baseId, [...s.set.map((x) => x.fieldId), ...(lead ? [lead.id] : [])]);
+          if (lead && blind(s.baseId).some((f) => f.id === lead.id)) add(s.id, tr('Ответственного в базе «{base}» задаёт поле, которое вам не видно', { base: world.baseName(s.baseId) }));
         }
         break;
       case 'money':
@@ -302,6 +320,10 @@ export function authorIssues(def: ProcessDef, world: PublishWorld): Issue[] {
         break;
       case 'tool':
         needCap(s.id, 'settings', tr('обмен с подключёнными сервисами настраивает тот, кто управляет настройками системы'));
+        break;
+      case 'message':
+        // Адрес возьмётся из чужой строки: писать её клиентам может тот, кто видит эту базу.
+        if (s.to && links.has(s.to)) needView(s.id, links.get(s.to)!);
         break;
       case 'mail': {
         const box = s.mailboxId ? world.mailbox?.(s.mailboxId) : undefined;
@@ -359,7 +381,33 @@ function linkIssues(def: ProcessDef, world: PublishWorld): Issue[] {
   const dotted = (r: string) => { const f = values.get(r); return !!f && clientShow(f) !== 'full'; };
   /** Справочники компании открыты только сотрудникам. */
   const inside = (id: string, form: FormField[]) => {
-    for (const f of form) if ((f.pick || f.type === 'user' || f.type === 'team' || f.type === 'link') && /* Поле «к кому» у записи на время снаружи не показывают: его заполняет сама система. */ !form.some((x) => x.slot?.by === f.id)) out.push({ stepId: id, text: tr('Поле «{name}» нельзя дать человеку без входа в CRM: он увидел бы внутренний список', { name: f.name }) });
+    for (const f of form) {
+      if (isOpenLink(f)) {
+        openRows(id, f);
+        continue;
+      }
+      if (!(f.pick || f.type === 'user' || f.type === 'team' || f.type === 'link')) continue;
+      // Поле «к кому» у записи на время снаружи не показывают: его заполняет сама система.
+      const booked = form.find((x) => bookedWith(x).includes(f.id));
+      if (!booked) out.push({ stepId: id, text: f.type === 'link' ? tr('Поле «{name}» нельзя дать человеку без входа в CRM: он увидел бы внутренний список. Если это каталог, например услуги, разрешите показывать его строки в настройках поля', { name: f.name }) : tr('Поле «{name}» нельзя дать человеку без входа в CRM: он увидел бы внутренний список', { name: f.name }) });
+      else if (booked.slot?.service === f.id && !f.default) out.push({ stepId: id, warn: true, text: tr('Поля «{name}» человек без входа в CRM не увидит, и услуги в записи не будет. Разрешите показывать строки в настройках поля', { name: f.name }) });
+    }
+  };
+  /** Строки базы, которые автор показывает всем, у кого есть ссылка. */
+  const openRows = (id: string, f: FormField) => {
+    const there = world.base(f.linkBaseId!);
+    if (!there) return;
+    const base = world.baseName(f.linkBaseId!);
+    const shown = f.outside!.show.map((x) => there.find((y) => y.id === x));
+    if (shown.includes(undefined)) out.push({ stepId: id, text: tr('Поле «{name}»: поля базы «{base}», которое показывают рядом с названием, больше нет', { name: f.name, base }) });
+    for (const x of shown) if (x && !mayShowOutside(x)) out.push({ stepId: id, text: tr('Поле «{name}»: «{field}» нельзя показать человеку без входа в CRM. Личные и скрытые данные, файлы, сотрудники и связи наружу не уходят', { name: f.name, field: x.name }) });
+    const title = outerTitle(there, world.titleField?.(f.linkBaseId!));
+    if (!title && there.length) out.push({ stepId: id, text: tr('Поле «{name}»: строки базы «{base}» называются полем, которое нельзя показать снаружи. Выберите в настройках базы другое поле для названия', { name: f.name, base }) });
+    for (const x of new Set([title, ...shown])) if (x && ['phone', 'email'].includes(kindOf(x))) out.push({ stepId: id, warn: true, text: tr('Поле «{name}»: «{field}» из базы «{base}» увидит каждый, у кого есть ссылка', { name: f.name, field: x.name, base }) });
+    const leaks = leaksOutside(f, outsideFields(def), world.base);
+    for (const x of leaks.typed) out.push({ stepId: id, text: tr('Поле «{name}»: условие сравнивает «{field}» с ответом посетителя, а это личные или скрытые данные. Меняя ответ, он узнал бы их по списку. Уберите это условие', { name: f.name, field: x.name }) });
+    for (const x of leaks.set) out.push({ stepId: id, warn: true, text: tr('Поле «{name}»: строки отобраны по «{field}», а это личные или скрытые данные. Посетитель увидит, какие строки подошли', { name: f.name, field: x.name }) });
+    if (!f.where?.items.length) out.push({ stepId: id, warn: true, text: tr('Поле «{name}»: человек по ссылке увидит все строки базы «{base}». Если нужны не все, добавьте условие, какие показать', { name: f.name, base }) });
   };
   if (def.start.kind === 'link') inside('start', def.form);
   const shape = (id: string, form: FormField[]) => {
@@ -410,10 +458,12 @@ function linkIssues(def: ProcessDef, world: PublishWorld): Issue[] {
       const to = s.consent?.to && 'ref' in s.consent.to ? values.get(s.consent.to.ref) : undefined;
       if (to && !['email', 'phone', 'text', 'formula'].includes(to.type)) out.push({ stepId: s.id, text: tr('Поле «{name}» не похоже на почту или телефон', { name: to.name }) });
     }
-    if ('who' in s && s.who?.kind === 'lead' && s.who.of) {
-      const f = values.get(s.who.of);
+    for (const who of peopleOf(s)) {
+      const f = who.kind === 'lead' && who.of ? values.get(who.of) : undefined;
       if (f && !['team', 'user'].includes(typeOf(f))) out.push({ stepId: s.id, text: tr('Руководителя команды находят по команде или сотруднику, а поле «{name}» другого типа', { name: f.name }) });
     }
+    const given = s.kind === 'record' && s.owner?.kind === 'ref' ? values.get(s.owner.ref) : undefined;
+    if (given && typeOf(given) !== 'user') out.push({ stepId: s.id, text: tr('Отвечать за строку может сотрудник, а в поле «{name}» выбирают не его', { name: given.name }) });
     if ('who' in s && s.who?.kind === 'ref' && !s.who.ref) out.push({ stepId: s.id, text: tr('Не выбрано поле, из которого взять сотрудника') });
     if ('due' in s && s.due && 'ref' in s.due) {
       const f = values.get(s.due.ref);
@@ -458,6 +508,10 @@ function linkIssues(def: ProcessDef, world: PublishWorld): Issue[] {
     }
     if (s.kind === 'mail' || s.kind === 'message') for (const r of s.files) if (dotted(r)) out.push({ stepId: s.id, warn: true, text: tr('Файл «{name}» не приложится: в таблице «Кто что видит» он закрыт от клиента', { name: values.get(r)!.name }) });
     if (s.kind === 'message') {
+      const to = s.to ? values.get(s.to) : undefined;
+      const there = to && world.base(to.linkBaseId ?? '');
+      if (to && typeOf(to) !== 'link') out.push({ stepId: s.id, text: tr('Кому написать, берут из поля, в котором выбирают строку базы, а «{name}» другого вида', { name: to.name }) });
+      else if (there && !there.some((f) => ['phone', 'email'].includes(typeOf(f)))) out.push({ stepId: s.id, warn: true, text: tr('В базе «{base}» нет ни телефона, ни почты: написать её строке получится, только если клиент уже писал сам', { base: world.baseName(to!.linkBaseId!) }) });
       if (s.wait && s.reply && !['text', 'long', 'file'].includes(s.reply.type)) out.push({ stepId: s.id, text: tr('Ответ клиента можно записать только в текст или файл') });
       for (const r of s.files) if (values.has(r) && values.get(r)!.type !== 'file') out.push({ stepId: s.id, text: tr('Приложить к сообщению можно только поле с файлом') });
       for (const r of textRefs(s.text)) if (values.get(r)?.personal) out.push({ stepId: s.id, warn: true, text: tr('Клиент увидит личные данные: «{name}»', { name: values.get(r)!.name }) });
@@ -510,7 +564,7 @@ const mentionsRef = (text: string, ref: string): boolean => {
   return false;
 };
 
-const emptyUser = (def: ProcessDef, id: string) => allSteps(def.steps).some((s) => s.id === id && 'who' in s && s.who?.kind === 'user' && !s.who.userId);
+const emptyUser = (def: ProcessDef, id: string) => allSteps(def.steps).some((s) => s.id === id && peopleOf(s).some((w) => w.kind === 'user' && !w.userId));
 
 export function checkDef(raw: ProcessDef, world: PublishWorld): { def: ProcessDef; issues: Issue[] } {
   const { def, issues } = tidyDef(raw, world);

@@ -5,6 +5,8 @@ import { z } from 'zod';
 import type { AiAsk } from '@crm/shared/ai';
 import type { CalcResult, CalculatorItem } from '@crm/shared/calculator';
 import type { StartLink } from '@crm/shared/builder';
+import { BUSINESS_GROUPS, type BusinessGroup } from '@crm/shared/config/catalog';
+import type { TemplateInfo } from '@crm/shared/config/doc';
 import { later, mark, tr } from '@crm/shared/i18n';
 import type { DeliveryView } from '@crm/shared/operations';
 import { isCovered, type Json } from '@crm/shared/fields';
@@ -15,6 +17,7 @@ import { registerOperation, registerScope, type OperationContext } from '../../.
 import { loadFields } from '../../../core/rows.ts';
 import { seeTemplate } from '../../config/templates.ts';
 import { choose, findBase, findField, findProcess, humanValues, ref, refSchema, time, toStored, valuesInput, valuesOutput, whoIs, type Named } from '../names.ts';
+import { templatesFound } from './catalog.ts';
 import { fromStrangers } from './strangers.ts';
 import { addFile } from './talk.ts';
 
@@ -95,9 +98,13 @@ registerOperation({
 // ——— Шаблоны ———
 
 registerOperation({
-  id: 'templates.list', title: mark('Готовые шаблоны'), about: mark('Наборы устройства системы, готовые и сохранённые в компании: что внутри каждого. Применяет шаблон apply_config с template.'), scope: ['system', 'config'], kind: 'read', words: mark('шаблон отрасль заготовка типовой набор template'), input: z.object({}), example: {},
-  output: z.object({ items: z.array(z.object({ id: z.string().describe('id'), name: z.string().describe('Название'), about: z.string().describe('Описание'), ready: z.boolean().describe('true: поставляется с системой'), contents: z.array(z.string()).describe('Что внутри') })).describe('Шаблоны') }),
-  run: async (_q, ctx) => ({ items: (await ctx.whole<{ id: string; name: string; about: string; builtin: boolean; contents: { title: string; names: string[] }[] }[]>('GET', '/config/templates')).map((t) => ({ id: t.id, name: t.name, about: t.about, ready: t.builtin, contents: t.contents.map((c) => (c.names.length ? `${tr(c.title)}: ${c.names.join(', ')}` : tr(c.title))) })) }),
+  id: 'templates.list', title: mark('Готовые шаблоны'), about: mark('Наборы устройства системы: готовые, по группам дел, и сохранённые в компании. Видно, что внутри, кому подойдёт и чего в наборе нет: последнее скажите человеку до установки.'), scope: ['system', 'config'], kind: 'read', words: mark('шаблон отрасль заготовка типовой набор template'),
+  input: z.object({ search: z.string().max(200).optional().describe('Обычные слова: ногти, автосервис, магазин'), group: z.enum(Object.keys(BUSINESS_GROUPS) as [BusinessGroup, ...BusinessGroup[]]).optional().describe('Только эта группа') }), example: { search: 'магазин' },
+  output: z.object({ items: z.array(z.object({
+    id: z.string().describe('id'), name: z.string().describe('Название'), about: z.string().describe('Описание'), ready: z.boolean().describe('true: поставляется с системой'), group: z.string().nullable().describe('Группа дел. null: шаблон сохранили в компании'),
+    fits: z.array(z.string()).describe('Кому ещё подойдёт'), lacks: z.string().describe('Чего в нём нет'), later: z.array(z.string()).describe('Что подключить потом'), contents: z.array(z.string()).describe('Что внутри'),
+  })).describe('Шаблоны, самые подходящие первыми') }),
+  run: async (q, ctx) => ({ items: templatesFound(await ctx.whole<TemplateInfo[]>('GET', '/config/templates'), q.search, q.group) }),
 });
 registerOperation({
   id: 'templates.save', title: mark('Сохранить шаблон'), about: mark('Из устройства этой системы, целиком или только названные части. Данных и секретов в шаблоне нет.'), scope: 'system', kind: 'write', words: mark('сохранить настройку как шаблон save template'),

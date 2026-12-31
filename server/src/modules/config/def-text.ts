@@ -54,7 +54,10 @@ export function startText(s: Start, name: Name): string {
   switch (s.kind) {
     case 'button': return tr('по кнопке');
     case 'row': return tr('{value} в базе {baseId}', { value: s.on === 'create' ? tr('когда появилась строка') : tr('когда изменилась строка'), baseId: s.baseId ? name(s.baseId) : '' }).trim();
-    case 'date': return `${dateStartText(s)} ${s.baseId ? name(s.baseId) : ''}`.trim();
+    case 'date': {
+      const when = `${dateStartText(s)} ${s.baseId ? name(s.baseId) : ''}`.trim();
+      return !s.missed ? when : s.shift.dir === 'before' ? tr('{when}, а если осталось меньше, то сразу', { when }) : tr('{when}, а если этот день уже прошёл, то сразу', { when });
+    }
     case 'schedule': return scheduleText(s);
     case 'link': return tr('по ссылке для любого человека');
     case 'webhook': return tr('запросом из другого сервиса');
@@ -97,7 +100,7 @@ const places = (def: ProcessDef) => {
   return out;
 };
 const PROPS: [string, string][] = live([['mailboxId', 'почтовый ящик'], ['to', 'кому или во что'], ['subject', 'тема письма'], ['bulk', 'рассылка ли это'], ['connectionId', 'сервис'], ['tool', 'инструмент'], ['task', 'задание для ИИ'], ['give', 'что видит ИИ'], ['talk', 'сколько переписки видит ИИ'], ['fill', 'что заполняет ИИ'], ['check', 'когда ответ проверяет человек'], ['who', 'исполнитель'], ['action', 'что делает'], ['form', 'форма'], ['due', 'срок'], ['late', 'что при просрочке'], ['watchers', 'кто следит'], ['reject', 'куда вернуть при отказе'], ['afterReject', 'что после ветки «Отказ»'], ['mode', 'как решают'], ['filter', 'условие'],
-  ['branches', 'условия веток'], ['expr', 'формула'], ['amount', 'сумма'], ['rate', 'курс'], ['markup', 'наценка'], ['accountId', 'счёт'], ['categoryId', 'статья'], ['text', 'текст'], ['set', 'что записать'], ['url', 'адрес'], ['code', 'код'], ['title', 'подпись'],
+  ['branches', 'условия веток'], ['expr', 'формула'], ['amount', 'сумма'], ['rate', 'курс'], ['markup', 'наценка'], ['accountId', 'счёт'], ['categoryId', 'статья'], ['text', 'текст'], ['set', 'что записать'], ['owner', 'кто отвечает за строку'], ['url', 'адрес'], ['code', 'код'], ['title', 'подпись'],
   ['guide', 'инструкция'], ['wait', 'ждать ли ответа'], ['reply', 'куда записать ответ'], ['files', 'вложения'], ['perTake', 'сколько выдать'], ['perDay', 'дневной предел'], ['editable', 'какие поля заполняет'],
   ['order', 'порядок строк'], ['limit', 'сколько строк за раз'], ['sum', 'что сложить'], ['rates', 'набор курсов'], ['accept', 'какой ответ подходит'], ['save', 'что взять из ответа'], ['sign', 'проверка подписи'], ['of', 'по какому полю считать'], ['reveal', 'какое скрытое значение показать'], ['view', 'что показать исполнителю'], ['see', 'что видно в выданной строке'],
   ['target', 'какая строка'], ['rows', 'ждать всех строк или любой'], ['within', 'сколько ждать изменения строки']]);

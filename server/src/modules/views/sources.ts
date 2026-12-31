@@ -1,17 +1,19 @@
 // Откуда отчёт берёт данные. Источник описывает поля и то, какие записи видны этому человеку. Больше о нём ничего знать не нужно:
 // группировка, показатели, периоды, просмотр записей и выгрузка у всех общие (run.ts). Новый источник: ещё один registerSource.
-import { coinBeside, isCovered, isDyn, isEmpty, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json, type RowData } from '@crm/shared/fields';
+import { coinBeside, isCovered, isDyn, isEmpty, soonDays, soonRange, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json, type RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import type { ProcessDef } from '@crm/shared/process';
 import { currencyOf, digitsOf, mainCurrency, toMajor } from '@crm/shared/money';
-import { kindOf, type SourceField, type SourceInfo, type SourceItem } from '@crm/shared/report';
+import { addDays, kindOf, type SourceField, type SourceInfo, type SourceItem } from '@crm/shared/report';
 import { baseGrant, can, companiesOf, isAdmin, ledFor, processGrant, reachOf, type Cap } from '@crm/shared/rights';
 import { ruled, seeOf } from '@crm/shared/sight';
 import { allSteps, startBaseId } from '@crm/shared/tree';
+import { instant } from '@crm/shared/zone';
 import { companySql, scopeSql, type SessionUser } from '../../core/access.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { bad, forbidden, missing } from '../../core/errors.ts';
 import { inCurrency, valueSql, whereSql } from '../../core/filter-sql.ts';
+import { companyZone } from '../../core/lang.ts';
 import { accrualNote } from '../../core/ledger.ts';
 import type { Db, Fragment } from '../../db.ts';
 import { openBase, resolver, rowsWhere, titleOf, type Sight } from '../bases/common.ts';
@@ -92,6 +94,12 @@ function plainTest(db: Db, user: SessionUser, v: Fragment, field: SourceField, c
       return field.many ? f(db`${v} && ${list}::text[]`) : f(db`${v}::text = any(${list})`);
     }
     if (c.op === 'has') return f(db`${v}::text ilike ${like(String(e))}`);
+    if (c.op === 'soon') {
+      const days = soonDays(e);
+      if (days === null || (kind !== 'date' && kind !== 'datetime')) throw bad(tr('Поле «{name}»: ближайшие дни пишут целым числом, а само поле должно быть датой', { name: field.name }));
+      const { from, to } = soonRange(days, companyZone());
+      return kind === 'date' ? f(db`(${v} >= ${from}::date and ${v} <= ${to}::date)`) : f(db`(${v} >= ${instant(from, '00:00', companyZone())} and ${v} < ${instant(addDays(to, 1), '00:00', companyZone())})`);
+    }
     const cmp = { eq: db`=`, gt: db`>`, gte: db`>=`, lt: db`<`, lte: db`<=` }[c.op];
     if (kind === 'number' || kind === 'money') {
       const n = Number(e);

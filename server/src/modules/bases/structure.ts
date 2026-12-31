@@ -4,10 +4,10 @@ import { z } from 'zod';
 import { formulaDeps, formulaProblem, usesRate } from '@crm/shared/formula';
 import { initialRef, inTotals, limitsPeople, mayInitial, MINE, refsIn, renameRefs, rowRefs, siblingsIn, veiled } from '@crm/shared/choose';
 import {
-  cleanFilter, COMPUTED, FIELD_TYPES, filterFields, isComputed, isEmpty, isGathered, isMasked, kindOf, MASK_TYPES, MAX_MASK, mayLead, OPS, parseValue, renameFields, ROLLUPS, showLoop, type FieldDef, type FieldType, type Filter, type Json, type Op, type PeopleRule, type RollupOp, type RowData,
+  cleanFilter, COMPUTED, FIELD_TYPES, filterFields, isComputed, isEmpty, isGathered, isMasked, kindOf, MASK_TYPES, MAX_MASK, mayLead, OPS, ownerFieldOf, parseValue, renameFields, ROLLUPS, showLoop, type FieldDef, type FieldType, type Filter, type Json, type Op, type PeopleRule, type RollupOp, type RowData,
 } from '@crm/shared/fields';
 import { MATCH_TYPES } from '@crm/shared/match';
-import { byShift, isSlot, slotProblem, type SlotRules } from '@crm/shared/slots';
+import { bookedWith, byShift, isBooked, serviceProblem, slotProblem, stayProblem, type SlotRules, type StayRules } from '@crm/shared/slots';
 import { tr } from '@crm/shared/i18n';
 import { COLORS } from '@crm/shared/directory';
 import { baseGrant, can } from '@crm/shared/rights';
@@ -20,7 +20,7 @@ import { audit, emit } from '../../core/events.ts';
 import { inside } from '../../core/inside.ts';
 import { loadBase, loadFields, toField, withFormulas } from '../../core/rows.ts';
 import { secretPrint, shortId } from '../../core/security.ts';
-import { dropSlots, rebuildSlots } from '../../core/slots.ts';
+import { dropSlots, holding, rebuildSlots } from '../../core/slots.ts';
 import { keepSecrets, type Pending } from '../../core/vault.ts';
 import type { Db } from '../../db.ts';
 import { loadLabels } from '../../core/rows.ts';
@@ -28,10 +28,11 @@ import { lockBase, openBase, titleable, visibleFields } from './common.ts';
 import { sharesViews } from './views.ts';
 import { needFresh } from '../auth/session.ts';
 import { loadRules } from '../health/rules.ts';
-import { slotSchema } from '../portal/slot-schema.ts';
+import { slotSchema, staySchema } from '../portal/slot-schema.ts';
 import { peopleNames, recalc, rewriteRows, textParser, toText } from './convert.ts';
 import { saveCopy } from './copies.ts';
 import { buildGathered, fieldsChanged, holdSources, needNoGathered, needNoLoop, readWhere, refill } from './gathered.ts';
+import { followField, following, type Following } from './owner.ts';
 import { initialSchema, peopleSchema } from './pick-schema.ts';
 import { forgetFormulas, forgetGathered, forgetText, needNoSecretValue, needRevealAll, secretTexts } from './secrets.ts';
 
@@ -88,8 +89,12 @@ const fieldBody = z.object({
   into: z.string().max(10).nullish(),
   /** Для «Дата и время»: выбирать только свободное время. null: обычные дата и время. */
   slot: slotSchema(when).nullish(),
+  /** Для «Дата»: бронь по дням до соседней даты. null: обычная дата. */
+  stay: staySchema(when).nullish(),
   /** Для «Сотрудник»: кого можно выбрать. null: всех. */
   people: peopleSchema.nullish(),
+  /** Для «Сотрудник»: он и отвечает за строку. Такое поле в базе одно. */
+  owner: z.boolean().nullish(),
   /** Для обязательного «Да или нет»: подходит только «Да». */
   onlyYes: z.boolean().nullish(),
   /** Что стоит в новой строке, если поле не прислали. null: ничего. */
@@ -112,17 +117,39 @@ const needNoMoney = (fields: FieldDef[], f: FieldDef) => {
 };
 /** Поле, к которому записывают на время, держит чужую занятость. */
 const needNoSlot = (fields: FieldDef[], f: FieldDef) => {
-  const user = fields.find((x) => x.slot?.by === f.id);
-  if (user) throw bad(tr('К этому полю записывает на время поле «{name}». Сначала измените там, к кому запись', { name: user.name }));
+  const user = fields.find((x) => bookedWith(x).includes(f.id));
+  if (!user) return;
+  if (user.slot?.service === f.id) throw bad(tr('Из этого поля берёт услугу поле «{name}». Сначала измените там, сколько длится запись', { name: user.name }));
+  if (user.stay?.until === f.id) throw bad(tr('Этим полем заканчивается бронь, которую начинает поле «{name}». Сначала измените её там', { name: user.name }));
+  throw bad(tr('К этому полю записывает на время поле «{name}». Сначала измените там, к кому запись', { name: user.name }));
 };
+/** По этому полю услуги в другой базе считают длительность записи или тех, кто принимает. */
+async function needNoService(db: Db, f: FieldDef): Promise<void> {
+  const [user] = await db`select f.name, b.name as base from fields f join bases b on b.id = f.base_id and b.archived_at is null
+    where f.archived_at is null and f.type = 'datetime' and (f.config -> 'slot' ->> 'serviceMinutes' = ${f.id} or f.config -> 'slot' -> 'serviceWho' ? ${f.id}) limit 1`;
+  if (user) throw bad(tr('По этому полю считает длительность записи или тех, кто принимает, поле «{name}» базы «{base}». Сначала измените его там', { name: user.name, base: user.base }));
+  // У формы процесса бывают свои правила. Ссылка на неё уже у клиентов, и без поля она остановилась бы.
+  const [form] = await db`select p.name from processes p join process_versions v on v.process_id = p.id and v.version = p.published
+    where p.archived_at is null and jsonb_path_exists(v.def, '$.**.slot ? (!exists(@.same) && (@.serviceMinutes == $id || @.serviceWho[*] == $id))', jsonb_build_object('id', ${f.id}::text)) order by p.name limit 1`;
+  if (form) throw bad(tr('По этому полю считает длительность записи или тех, кто принимает, форма процесса «{name}». Сначала измените правила там и опубликуйте процесс', { name: form.name }));
+}
 /** Правила записи на время: соседнее поле, роли и строки должны существовать. */
 async function readSlot(db: Db, fields: FieldDef[], f: FieldDef, wanted: SlotRules): Promise<SlotRules> {
-  const { same: _, by, roles, where, team, crowd, ...rules } = wanted;
+  const { same: _, by, roles, where, team, crowd, service, serviceMinutes, serviceWho, ...rules } = wanted;
   const near = fields.find((x) => x.id === by);
   const shifts = byShift(rules);
-  const slot: SlotRules = { ...rules, ...(by ? { by } : {}), ...(shifts && team && near?.type !== 'user' ? { team } : {}), ...(shifts && crowd && near?.type === 'link' ? { crowd } : {}) };
+  const slot: SlotRules = { ...rules, ...(by ? { by } : {}), ...(service && (serviceMinutes || serviceWho?.length) ? { service, ...(serviceMinutes ? { serviceMinutes } : {}), ...(serviceWho?.length ? { serviceWho: [...new Set(serviceWho)] } : {}) } : {}), ...(shifts && team && near?.type !== 'user' ? { team } : {}), ...(shifts && crowd && near?.type === 'link' ? { crowd } : {}) };
   const problem = slotProblem({ ...f, slot: { ...slot, roles } }, fields.filter((x) => x.id !== f.id));
   if (problem) throw bad(problem, { slot: problem });
+  if (slot.service) {
+    const there = new Map<string, FieldDef[]>();
+    const load = async (id: string | undefined) => void (id && !there.has(id) && there.set(id, await loadFields(db, id)));
+    const from = fields.find((x) => x.id === slot.service)!.linkBaseId!;
+    await load(from);
+    for (const x of there.get(from)!) if (slot.serviceWho?.includes(x.id)) await load(x.linkBaseId);
+    const wrong = serviceProblem({ ...f, slot }, fields, (id) => there.get(id));
+    if (wrong) throw bad(wrong, { slot: wrong });
+  }
   if (slot.team && !(await db`select 1 from teams where id::text = ${slot.team}`).length) throw bad(tr('Поле «{name}»: выбранной команды больше нет', { name: f.name }), { slot: 'Выберите команду из списка' });
   if ((near?.type === 'user' || shifts) && roles?.length) {
     const known = await db<{ id: string }[]>`select id from roles where id::text = any(${roles})`;
@@ -137,6 +164,21 @@ async function readSlot(db: Db, fields: FieldDef[], f: FieldDef, wanted: SlotRul
     slot.where = ready;
   }
   return slot;
+}
+/** Правила брони по дням: соседние поля и условие на места. */
+async function readStay(db: Db, fields: FieldDef[], f: FieldDef, wanted: StayRules): Promise<StayRules> {
+  const { same: _, by, where, ...rules } = wanted;
+  const stay: StayRules = { ...rules, ...(by ? { by } : {}) };
+  const problem = stayProblem({ ...f, stay }, fields.filter((x) => x.id !== f.id));
+  if (problem) throw bad(problem, { stay: problem });
+  if (by && where?.items.length) {
+    const target = await loadFields(db, fields.find((x) => x.id === by)!.linkBaseId!);
+    const ready = cleanFilter(where, target);
+    if (filterFields(ready).length < filterFields(where).length) throw bad(tr('Поле «{name}»: условие на места заполнено не до конца', { name: f.name }), { stay: 'Заполните условие' });
+    needNoSecretValue(target, ready);
+    stay.where = ready;
+  }
+  return stay;
 }
 /** Какие строки можно выбрать: поля связанной базы на месте, а сравнить можно с соседним полем, полем связанной с ним строки и тем, кто заполняет. */
 async function readPick(db: Db, baseId: string, fields: FieldDef[], f: FieldDef, wanted: Filter): Promise<Filter> {
@@ -244,6 +286,11 @@ async function buildField(db: Db, baseId: string, fields: FieldDef[], b: FieldBo
     if (b.where?.items.length) f.where = await readPick(db, baseId, fields, f, b.where);
   }
   if (b.type === 'user' && limitsPeople(b.people)) f.people = await readPeople(db, f, b.people);
+  if (b.type === 'user' && b.owner) {
+    const other = fields.find((x) => x.id !== id && x.type === 'user' && x.owner);
+    if (other) throw bad(tr('За строку уже отвечает тот, кто выбран в поле «{name}». Сначала снимите отметку там', { name: other.name }), { owner: 'Такое поле в базе одно' });
+    f.owner = true;
+  }
   if (b.type === 'bool' && b.onlyYes && (b.required || b.requiredWhen?.items.length)) f.onlyYes = true;
   if (b.type === 'formula') {
     const others = [...fields.filter((x) => x.id !== id), { ...f, expr: b.expr ?? '' }];
@@ -259,6 +306,7 @@ async function buildField(db: Db, baseId: string, fields: FieldDef[], b: FieldBo
     await needNoLoop(db, f);
   }
   if (b.type === 'datetime' && b.slot) f.slot = await readSlot(db, fields, f, b.slot as SlotRules);
+  if (b.type === 'date' && b.stay) f.stay = await readStay(db, fields, f, b.stay as StayRules);
   if (b.type === 'money' || (b.type === 'formula' && f.resultType === 'money')) {
     if (b.currencyField) {
       if (fields.find((x) => x.id === b.currencyField)?.type !== 'currency') throw bad('Выберите поле с валютой', { currencyField: 'Нужно поле типа «Валюта»' });
@@ -404,6 +452,8 @@ interface Conversion {
   newOptions: string[];
   /** Что изменится для тех, кто видит это поле: показывается перед переносом. */
   warnings: string[];
+  /** Скольким будущим записям по правилам нового поля не хватило места. */
+  tight?: number;
 }
 /** Что переезд меняет в видимости значений. */
 function secrecy(from: FieldDef, to: FieldDef): string[] {
@@ -552,7 +602,8 @@ export default async function structure(app: FastifyInstance) {
             ...(known(showWhen) ? { showWhen: known(showWhen) as Filter } : {}), ...(known(requiredWhen) ? { requiredWhen: known(requiredWhen) as Filter } : {}),
             ...(f.linkBaseId === from.id ? { linkBaseId: baseId } : {}),
             ...(f.type === 'link' ? { where: which(f) } : {}),
-            ...(f.slot?.by ? { slot: { ...f.slot, by: ids.get(f.slot.by) } } : {}),
+            ...(f.slot && bookedWith(f).length ? { slot: { ...f.slot, ...(f.slot.by ? { by: ids.get(f.slot.by) } : {}), ...(f.slot.service ? { service: ids.get(f.slot.service) } : {}) } } : {}),
+            ...(f.stay ? { stay: { ...f.stay, until: ids.get(f.stay.until)!, ...(f.stay.by ? { by: ids.get(f.stay.by) } : {}) } } : {}),
             ...(f.via ? { via: ids.get(f.via) ?? f.via } : {}),
             // Связь базы с самой собой в копии ведёт на копию, и поля там уже с новыми id.
             ...(isGathered(f) && f.from === from.id ? { of: ids.get(f.of ?? '') ?? f.of, by: ids.get(f.by ?? '') ?? f.by, ...(f.where ? { where: renameFields(f.where, (x) => ids.get(x) ?? x) } : {}) } : {}),
@@ -620,7 +671,7 @@ export default async function structure(app: FastifyInstance) {
       if (!b) throw missing('Базы нет в корзине');
       // Пока база лежала в корзине, связанные строки могли измениться.
       await refill(tx, baseId, new Set((await loadFields(tx, baseId)).filter(isGathered).map((f) => f.id)));
-      for (const f of (await loadFields(tx, baseId)).filter(isSlot)) await rebuildSlots(tx, baseId, f.id);
+      for (const f of (await loadFields(tx, baseId)).filter(isBooked)) await rebuildSlots(tx, baseId, f.id);
       await audit(tx, { userId: u.id, action: 'restore', entity: 'base', entityId: baseId, title: b.name });
       await changed(tx, baseId);
     });
@@ -650,10 +701,10 @@ export default async function structure(app: FastifyInstance) {
   /** Тип здесь не меняется: для этого есть convert с предпросмотром. replace: на что заменить удалённые варианты списка. */
   app.patch('/fields/:id', async (req) => {
     const u = need(req, 'bases');
-    const b = read(fieldBody.omit({ type: true }).partial().extend({ replace: z.record(z.string(), z.string().nullable()).optional() }), req.body);
+    const b = read(fieldBody.omit({ type: true }).partial().extend({ replace: z.record(z.string(), z.string().nullable()).optional(), /** Только из документа настройки: правила записи снимают на минуту и вернут этим же документом. Стоящие записи пока держат своё время. */ soon: z.boolean().optional() }), req.body);
     return sql.begin(async (tx) => {
       const { base, field: old, fields } = await lockField(tx, read(fieldId, req.params).id);
-      const { replace = {}, ...patch } = b;
+      const { replace = {}, soon, ...patch } = b;
       const f = await buildField(tx, base.id, fields, { ...(old as FieldBody), ...patch, type: old.type }, old);
       if (base.title_field === f.id && !titleable(f, [...fields.filter((x) => x.id !== f.id), f])) throw bad(tr('Этим полем называются строки базы, а значение из другой базы в названии увидели бы все. Сначала выберите для названия другое поле'));
       const gone = isGathered(f) ? [] : (old.options ?? []).filter((o) => !f.options?.some((x) => x.id === o.id));
@@ -686,7 +737,8 @@ export default async function structure(app: FastifyInstance) {
       if (!f.personal) needPersonal(u, old);
       await saveField(tx, f);
       const next = fields.map((x) => (x.id === f.id ? f : x));
-      if (JSON.stringify(f.slot) !== JSON.stringify(old.slot)) await rebuildSlots(tx, base.id, f.id);
+      const tight = holding(f) === holding(old) || (soon && inside()) ? 0 : await rebuildSlots(tx, base.id, f.id);
+      if (f.owner && !old.owner) await followField(tx, u.id, base.id, f.id);
       if (f.personal) await spreadPersonal(tx, next);
       if (f.mask !== old.mask) await forgetFormulas(tx, base.id, next.filter((x) => x.type === 'formula' && formulaDeps(x.expr ?? '', next).has(f.id)).map((x) => x.id));
       if (isMasked(f) && f.mask !== old.mask) await forgetGathered(tx, f.id);
@@ -697,7 +749,8 @@ export default async function structure(app: FastifyInstance) {
       await fieldsChanged(tx, base.id, (x) => saveField(tx, x), recount || replaced);
       await audit(tx, { userId: u.id, action: 'change', entity: 'field', entityId: f.id, title: `${base.name}: ${f.name}`, data: { before: old, after: f } });
       await changed(tx, base.id);
-      return f;
+      // Скольким будущим записям по новым правилам не хватило места: их разберёт человек.
+      return tight ? { ...f, tight } : f;
     });
   });
 
@@ -707,6 +760,14 @@ export default async function structure(app: FastifyInstance) {
     if (!r) throw missing('Такого поля нет');
     // Считаются варианты списка. У остальных полей «варианты» это сами значения, и ответ выдал бы скрытое и личное.
     return ['list', 'multi'].includes(r.type) ? optionUsage(sql, r.base_id, toField(r)) : {};
+  });
+
+  /** Кого коснётся отметка «Он и отвечает за строку». */
+  app.get('/fields/:id/follow', async (req): Promise<Following> => {
+    need(req, 'bases');
+    const [r] = await sql`select * from fields where id = ${read(fieldId, req.params).id} and archived_at is null`;
+    if (!r) throw missing('Такого поля нет');
+    return following(sql, r.base_id, toField(r));
   });
 
   /** Где поле стоит, кроме своей базы. Его удаление, другой тип или вариант списка остановят там шаг или опустошат отчёт, и узнать об этом лучше сразу. */
@@ -733,6 +794,7 @@ export default async function structure(app: FastifyInstance) {
       needNoMoney(fields, old);
       if (b.type !== old.type) needNoWhen(fields, old);
       if (b.type !== old.type) await needNoPick(tx, old);
+      if (b.type !== old.type) await needNoService(tx, old);
       needNoSlot(fields, old);
       if (b.type === 'formula') throw bad('Формула считается сама. Создайте для неё новое поле');
       if (isGathered(b)) throw bad('Такое поле считается само. Создайте для него новое');
@@ -756,7 +818,8 @@ export default async function structure(app: FastifyInstance) {
       if (result.lost > (b.lost ?? 0)) throw conflict('Пока вы смотрели, данные изменились. Проверьте перенос ещё раз');
       if (f.unique) await needNoDoubles(tx, base.id, f);
       await saveField(tx, f);
-      if (old.slot || f.slot) await rebuildSlots(tx, base.id, f.id);
+      if (isBooked(old) || isBooked(f)) result.tight = await rebuildSlots(tx, base.id, f.id);
+      if (f.owner && !old.owner) await followField(tx, u.id, base.id, f.id);
       if (f.type === 'secret') await forgetText(tx, base.id, old);
       if (f.type === 'secret') await forgetGathered(tx, f.id);
       await fieldsChanged(tx, base.id, (x) => saveField(tx, x), true);
@@ -783,11 +846,12 @@ export default async function structure(app: FastifyInstance) {
       needNoMoney(fields, field);
       needNoWhen(fields, field);
       needNoSlot(fields, field);
+      await needNoService(tx, field);
       await needNoGathered(tx, field.id);
       await needNoPick(tx, field);
       if (fields.length === 1) throw bad('В базе должно остаться хотя бы одно поле');
       await tx`update fields set archived_at = now() where id = ${field.id}`;
-      if (field.slot) await rebuildSlots(tx, base.id, field.id);
+      if (isBooked(field)) await rebuildSlots(tx, base.id, field.id);
       if (base.title_field === field.id) await tx`update bases set title_field = ${fields.find((x) => x.id !== field.id && titleable(x, fields))?.id ?? null} where id = ${base.id}`;
       await audit(tx, { userId: u.id, action: 'archive', entity: 'field', entityId: field.id, title: `${base.name}: ${field.name}` });
       await changed(tx, base.id);
@@ -816,11 +880,14 @@ export default async function structure(app: FastifyInstance) {
       // Пока поле лежало в корзине, соседние могли удалить: условие на них больше ничего не значит.
       const known = (w?: Filter) => w && filterFields(w).every((x) => fields.some((f) => f.id === x));
       // Без поля «к кому» запись стала бы общей очередью, поэтому остаются обычные дата и время.
-      const { showWhen, requiredWhen, slot, ...rest } = field;
-      const lost = !!slot && !!slotProblem(field, fields);
-      if (lost || (showWhen && !known(showWhen)) || (requiredWhen && !known(requiredWhen))) await saveField(tx, { ...rest, ...(slot && !lost ? { slot } : {}), ...(known(showWhen) ? { showWhen } : {}), ...(known(requiredWhen) ? { requiredWhen } : {}) });
+      const { showWhen, requiredWhen, slot, stay, owner, ...rest } = field;
+      const lost = !!(slotProblem(field, fields) ?? stayProblem(field, fields));
+      // Пока поле лежало в корзине, отвечать за строки стало другое.
+      const leads = !!owner && !ownerFieldOf(fields);
+      if (lost || (owner && !leads) || (showWhen && !known(showWhen)) || (requiredWhen && !known(requiredWhen))) await saveField(tx, { ...rest, ...(leads ? { owner } : {}), ...(slot && !lost ? { slot } : {}), ...(stay && !lost ? { stay } : {}), ...(known(showWhen) ? { showWhen } : {}), ...(known(requiredWhen) ? { requiredWhen } : {}) });
       await tx`update fields set archived_at = null where id = ${field.id}`;
-      if (field.slot) await rebuildSlots(tx, base.id, field.id);
+      if (isBooked(field)) await rebuildSlots(tx, base.id, field.id);
+      if (leads) await followField(tx, u.id, base.id, field.id);
       await recalc(tx, base.id, await loadFields(tx, base.id), isGathered(field) ? new Set([field.id]) : undefined, field.id);
       await audit(tx, { userId: u.id, action: 'restore', entity: 'field', entityId: field.id, title: `${base.name}: ${field.name}` });
       await changed(tx, base.id);

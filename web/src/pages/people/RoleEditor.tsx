@@ -85,7 +85,7 @@ function BasesTable({ role, objects, put }: { role: RoleCard; objects: Objects; 
         <div className="rights-fields">
           {base && picked && base.fields.map((f) => (
             <div key={f.id}>
-              <span>{f.name}{f.personal && <small className="hint"> {can(access, 'personal') ? tr('личное') : tr('личное, роль его не видит')}</small>}</span>
+              <span>{f.name}{f.personal && <small className="hint"> {can(access, 'personal') ? tr('личное') : tr('личное, роль его не видит')}</small>}{f.owner && picked.hidden.includes(f.id) && <small className="hint"> {tr('его видно как ответственного за строку')}</small>}</span>
               <Segmented label={f.name} value={picked.hidden.includes(f.id) ? 'hide' : picked.readonly.includes(f.id) ? 'read' : 'edit'} onChange={(m) => setField(f.id, m)}
                 options={[{ value: 'edit', label: isComputed(f) ? tr('Видит') : tr('Видит и меняет') }, ...(isComputed(f) ? [] : [{ value: 'read' as const, label: tr('Только видит') }]), { value: 'hide', label: tr('Не видит') }]} />
             </div>

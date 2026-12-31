@@ -96,7 +96,7 @@ export function GatherEditor({ field, fields, linked, errors, onChange }: { fiel
           {rollup && (
             <div className="input-field">
               <span>{tr('Какие строки учитывать')}</span>
-              <FilterEditor filter={field.where ?? everything} fields={all.filter((f) => f.type !== 'secret')} open={false} empty={tr('Учитываются все')} onChange={(where) => onChange({ where: where.items.length ? where : undefined })} />
+              <FilterEditor filter={field.where ?? everything} fields={all.filter((f) => f.type !== 'secret')} open={false} still={rollup} empty={tr('Учитываются все')} onChange={(where) => onChange({ where: where.items.length ? where : undefined })} />
               {error('where')}
             </div>
           )}

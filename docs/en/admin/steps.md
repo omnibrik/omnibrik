@@ -13,6 +13,8 @@
 | From a link | Anyone opens a form without a CRM account |
 | From another service | A service sends data to the address of the process |
 
+A start on a date waits for its day. A contract was entered five days before it ends, and the reminder is set for two weeks before? Such a record is normally skipped. Turn on **Don’t skip late records**, and the request starts right away.
+
 ## People
 
 - **Task**: an employee does something and fills in a form.
@@ -32,7 +34,7 @@ After the steps of the “Rejected” branch the request closes as rejected: rep
 ## Data and money
 
 - **Assign records**: hand out table records by rules. For example, 10 clients per call session, no more than 50 a day, never the same one twice. Two people never get the same record at once. The same step decides what happens if the request returns to it: add new records (usually) or take back the previous ones and assign again.
-- **Table record**: create, find or edit. For every field you choose what to do with it: **Set a value** or **Clear**. For example, when a bike comes back, clear “Who has it now” and “Return by”. Fields that aren’t in the step stay as they are, and a required field can’t be cleared. A number can also be added or subtracted with a floor, **No less than**, so a balance never goes below zero.
+- **Table record**: create, find or edit. For every field you choose what to do with it: **Set a value** or **Clear**. For example, when a bike comes back, clear “Who has it now” and “Return by”. Fields that aren’t in the step stay as they are, and a required field can’t be cleared. A number can also be added or subtracted with a floor, **No less than**, so a balance never goes below zero. The question **Who owns the record?** is described [below](#who-owns-the-record).
 - **Calculation**: a formula over the values of the request.
 - **Calculate from table**: how many records, their sum, average, last value.
 - **Code**: your own calculation in JavaScript. It runs apart from the system: no network, files or database. It needs the permission **Add code to processes**.
@@ -40,6 +42,18 @@ After the steps of the “Rejected” branch the request closes as rejected: rep
 - **Conversion**: convert an amount to another currency and remember the rate.
 - **Transaction**: record income, an expense or an accrual.
 - **Create document**: an invoice, a certificate of completion, a contract or a label from a [template](documents.md).
+
+### Who owns the record
+
+**Table record** asks **Who owns the record?** Usually a new record belongs to the requester, and an existing one keeps its owner. You can choose something else:
+
+- **Whoever did a step…**: the deal goes to the person who took the call.
+- **Employee from a field**: someone named in the form or written in another record.
+- A role: its people get records in turn. The next one goes to whoever has waited longest since a process gave them a record of this table, even if they have already passed it on. Records that people created or took themselves don’t count. Anyone on time off is skipped. **People on shift first** gives records to those who are working right now.
+
+The record’s team changes together with the owner, and the owner gets a notification. Did they get many records at once? There is still one notification, with their number. Is there nobody to give the record to? The request goes on, and its history says why.
+
+To make the owner follow a field everywhere, not only in processes, turn on **This person owns the record** in an “Employee” field, see [Tables and fields](tables.md#who-owns-the-record). If that field doesn’t allow everyone, only the people it allows take turns.
 
 ## Logic
 
@@ -49,6 +63,15 @@ After the steps of the “Rejected” branch the request closes as rejected: rep
 - **Wait**: wait for a time, a date or until a table record changes. You can set a time limit and a separate branch in case it didn’t happen. Example: [A card that moves the request](../recipes/card.md).
 - **Go back**: return the request to an earlier step.
 - **Finish**: close the request on this branch with a clear outcome.
+
+## Time limits
+
+Tasks, approvals, waiting and the steps that wait for an answer have a time limit. In minutes and hours it usually runs without a break, at night too.
+
+- **Only count working hours**: time stops at night, on weekends and on holidays. A request comes on Friday half an hour before closing with a limit of one hour: it ends on Monday half an hour after opening. Working hours are set in [general settings](general.md#working-time).
+- **Only count shift hours**: for steps done by an employee. Time counts while they have a scheduled shift.
+
+A limit in working days already follows the working hours.
 
 ## A threshold for an amount
 
@@ -63,7 +86,7 @@ The exception: **Show when…** and **Required when…** of a form field compare
 ## Communication
 
 - **Notification**: tell an employee or a role.
-- **Message to client**: write where the client wrote from and wait for an answer if needed.
+- **Message to client**: write where the client wrote from and wait for an answer if needed. Who to write to and what to do if it fails is described [below](#who-to-write-to-and-what-if-it-fails).
 - **Send email**: a letter to any address, with a subject and attachments.
 - **Another process**: run a process inside a process.
 - **Service tool**: do something in a connected service through MCP.
@@ -72,6 +95,20 @@ The exception: **Show when…** and **Required when…** of a form field compare
 - **System action**: put together a payroll run, create or block an employee’s sign-in, assign a level.
 
 Modules add their own steps to this list.
+
+### Who to write to and what if it fails
+
+The question **To whom?** in **Message to client** has two answers.
+
+- **To this request’s client**: whoever wrote to you, or the person whose record started the request.
+- **To the client from a field**: whoever is selected in a “Link to table” field. For example, a deal started the request, and you need to write to the client selected in it. The address comes from the phone or email in that record. If they have written or called before, the message goes to the same conversation. The system doesn’t write to a deleted client.
+
+This step and **Send email** ask **If it can’t be sent?**
+
+- **Stop the request**: when there’s nowhere to write, the request stops with a clear reason, and the step can be repeated. This is the usual choice.
+- **Follow a separate branch**: the branches “Sent” and “Failed” appear on the diagram. The request takes the second one if the client has no address, the channel isn’t connected, the message wasn’t delivered or the recipient unsubscribed. Put a task there: call the client.
+
+With a filled “Failed” branch you can publish the process before email is connected: the system only warns you. Sometimes an email service reports a refusal later, after a few hours. By then the request has moved on, and the refusal stays in its history.
 
 ## Values and formulas
 

@@ -1,6 +1,6 @@
 // Ввод и показ значения любого типа. Используется в базах, задачах, формах запуска, финансах и условиях.
 import { Camera, ExternalLink, FileText, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { picks } from '@crm/shared/choose';
 import { searchCurrencies } from '@crm/shared/currencies';
 import { fieldStates, hrefOf, isComputed, isCovered, kindOf, parseValue, toHuman, type FieldDef, type FieldStates, type Json, type RowData } from '@crm/shared/fields';
@@ -12,9 +12,11 @@ import { LAST_DAY } from '@crm/shared/zone';
 import { useDirectory } from '../app/session';
 import { Avatar, Chips, Picker, Pill, Select, Toggle, type Option } from './kit';
 import { TOUCH, useMedia } from './media';
+import { OuterPick } from './outer';
 import { useFitting, usePickRows } from './picks';
 import { CoveredField, CoveredInput, CoverText } from './secret';
-import { SlotInput } from './slot';
+import { SlotInput, SlotsFrom } from './slot';
+import { StayInput } from './stay';
 import { say } from './toast';
 
 /** Ответы сервера со строками содержат labels: id связанной строки или файла → название. */
@@ -34,6 +36,9 @@ export interface InputProps {
   data?: RowData;
   /** Форма настоящая, и строку, которой ещё нет в базе, можно завести прямо из неё. */
   addRows?: boolean;
+  /** Для «Брони по дням»: поле с последним днём и правка обоих сразу. Нет: это просто дата. */
+  until?: FieldDef;
+  onData?: (patch: RowData) => void;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -191,8 +196,13 @@ export function FieldInput(props: InputProps) {
       return <MoneyInput {...props} />;
     case 'currency':
       return <CurrencyInput {...props} />;
-    case 'date':
-      return <input {...common} type="date" max={LAST_DAY} value={text} onChange={(e) => onChange(e.target.value || null)} />;
+    case 'date': {
+      const plain = <input {...common} type="date" max={LAST_DAY} value={text} onChange={(e) => onChange(e.target.value || null)} />;
+      const { until, onData } = props;
+      if (!field.stay || !until || !onData) return plain;
+      const pair = [field, until].map((f) => <label key={f.id} className="input-field"><span>{f.name}</span><input className="input" type="date" max={LAST_DAY} aria-invalid={invalid || undefined} value={String(props.data?.[f.id] ?? '')} onChange={(e) => onData({ [f.id]: e.target.value || null })} /></label>);
+      return <StayInput {...props} until={until} onData={onData} plain={<div className="slot-pair">{pair}</div>} />;
+    }
     case 'datetime': {
       const plain = <input {...common} type="datetime-local" max={`${LAST_DAY}T23:59`} value={text && localTime(text)} onChange={(e) => onChange(e.target.value ? new Date(e.target.value).toISOString() : null)} />;
       return field.slot ? <SlotInput {...props} plain={plain} /> : plain;
@@ -219,7 +229,8 @@ export function FieldInput(props: InputProps) {
     case 'team':
       return <TeamInput {...props} />;
     case 'link':
-      return <LinkInput {...props} />;
+      // Наружу база не названа: строки отдаёт сама страница.
+      return field.outside && !field.linkBaseId ? <OuterPick {...props} /> : <LinkInput {...props} />;
     case 'file':
       return <FileInput {...props} />;
     case 'formula':
@@ -362,27 +373,35 @@ export function FieldsForm({
     onChange(next);
   };
   const states = formStates(fields, values);
+  const from = useContext(SlotsFrom);
+  const shown = fields.filter((f) => !states.hidden.has(f.id));
+  const still = (f: FieldDef) => isComputed(f) || readonly.includes(f.id);
+  // Два поля брони заполняет один календарь: последний день отдельно не показываем.
+  const until = new Map(from ? shown.flatMap((f) => { const end = f.type === 'date' && f.stay && !still(f) ? shown.find((x) => x.id === f.stay!.until && !still(x)) : undefined; return end ? [[f.id, end] as const] : []; }) : []);
+  const ends = new Set([...until.values()].map((f) => f.id));
   return (
     <div className="form">
-      {fields.filter((f) => !states.hidden.has(f.id)).map((own) => {
+      {shown.filter((f) => !ends.has(f.id)).map((own) => {
         // Без имени поле бывает только в примере, пока его собирают.
         const f = own.name.trim() ? own : { ...own, name: tr('Без названия') };
         const locked = isComputed(f) || readonly.includes(f.id);
-        const must = states.required.has(f.id) && !locked;
+        const end = until.get(f.id);
+        const must = (states.required.has(f.id) || (!!end && states.required.has(end.id))) && !locked;
+        const wrong = errors[f.id] ?? (end && errors[end.id]);
         const href = hrefOf(f, values[f.id], values);
         return (
           <div key={f.id} className="input-field" data-field={f.id}>
             <span>
-              {f.name}
+              {f.name}{end && ` — ${end.name}`}
               {must && <i className="must" title={tr('Обязательное поле')}>*</i>}
               {!locked && href && <LeadButton href={href} />}
             </span>
             {locked ? (
               <div className="locked">{closed[f.id] ? '—' : <FieldValue field={f} value={values[f.id]} labels={labels} data={values} />}</div>
             ) : (
-              <FieldInput field={must && !f.required && f.type === 'bool' ? { ...f, required: true } : f} value={values[f.id]} labels={labels} uploadUrl={uploadUrl} invalid={!!errors[f.id]} data={values} addRows={addRows} onChange={(v) => change(f, v)} />
+              <FieldInput field={must && !f.required && f.type === 'bool' ? { ...f, required: true } : f} value={values[f.id]} labels={labels} uploadUrl={uploadUrl} invalid={!!wrong} data={values} addRows={addRows} until={end} onData={end && ((patch) => onChange({ ...values, ...patch }))} onChange={(v) => change(f, v)} />
             )}
-            {errors[f.id] ? <small className="form-error" role="alert">{errors[f.id]}</small> : closed[f.id] ? <small className="hint">{closed[f.id]}</small> : f.hint && (f.type !== 'bool' || must) ? <small className="hint">{f.hint}</small> : null}
+            {wrong ? <small className="form-error" role="alert">{wrong}</small> : closed[f.id] ? <small className="hint">{closed[f.id]}</small> : f.hint && (f.type !== 'bool' || must) ? <small className="hint">{f.hint}</small> : null}
           </div>
         );
       })}

@@ -63,6 +63,7 @@ Tables, processes and fields can be called by the names you see on the screen or
 - If the connection broke, repeat the request with the same `Idempotency-Key`: no second record will appear, you get the earlier answer. A key is remembered for a day.
 - One request can write up to 200 records. Either all of them are written or none.
 - To take a whole base while people work in it, read by number: `"sort": [{ "field": "@no" }]`, and for the next page `"filter": [{ "field": "@no", "op": "gt", "value": 200 }]`, where 200 is the last number you got. With `offset` records shift when others add and delete theirs: one comes twice, another never comes.
+- Dates a few days ahead: `"filter": [{ "field": "Pay by", "op": "soon", "value": 7 }]`. That’s today and the seven days after it by the company’s clock.
 - The usual limit is 100 requests a minute per key. After that comes a 429 and the header `Retry-After`: how many seconds to wait.
 - The view limit of the role applies to the key too, and a dry run uses it up as well. If a list is cut short, the `limit` field says when to continue. When there is nothing left to show, you get a 429 with the code `limit`.
 - To attach a file, first call `POST /api/v1/files`, then pass the file id in a record field.

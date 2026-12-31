@@ -1,7 +1,7 @@
 // «Время для записи»: дни и свободное время кнопками. Одинаково в базе, в задаче, по ссылке, в кабинете клиента и на сайте.
 import './slot.css';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Json } from '@crm/shared/fields';
 import { locale, tr } from '@crm/shared/i18n';
 import { formatInZone, slotPick, type FreeTimes } from '@crm/shared/slots';
@@ -29,18 +29,20 @@ export function SlotInput(props: SlotProps) {
   return from ? <Free key={from} {...props} from={from} /> : <>{props.plain}</>;
 }
 function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotProps & { from: string }) {
-  // Свои люди выбирают, к кому запись, в соседнем поле. Человек снаружи выбирает здесь же.
+  // Свои люди выбирают, к кому запись, в соседнем поле. Человек снаружи тоже, если автор ему это поле открыл, а иначе здесь же.
   const inside = from.startsWith('/slots?');
+  const beside = inside || !!field.slot?.by;
   const near = field.slot?.by ? data[field.slot.by] : null;
   const [picked, setPicked] = useState<string | null>(slotPick(value));
-  const who = inside ? (Array.isArray(near) ? near[0] : near) : picked;
+  const who = beside ? (Array.isArray(near) ? near[0] : near) : picked;
+  const service = [field.slot?.service ? (data[field.slot.service] ?? []) : []].flat().join();
   const [pages, setPages] = useState<string[]>([]);
   const at = typeof value === 'string' && value ? value.split('|')[0] : null;
   const [open, setOpen] = useState(!at);
   const [day, setDay] = useState<string | null>(null);
   const [typed, setTyped] = useState(false);
   const page = pages.at(-1);
-  const query = new URLSearchParams({ field: field.id, ...(who ? { who: String(who) } : {}), ...(page ? { from: page } : {}) });
+  const query = new URLSearchParams({ field: field.id, ...(who ? { who: String(who) } : {}), ...(service ? { service } : {}), ...(page ? { from: page } : {}) });
   const free = useGet<FreeTimes>(open && !typed ? `${from}${query}` : null, { staleTime: 0, placeholderData: (old) => old });
   const refetch = free.refetch;
   // Сервер не принял время: его только что заняли, список устарел.
@@ -49,6 +51,18 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
     setOpen(true);
     void refetch();
   }, [invalid, refetch]);
+  // Выбрали другую услугу или другого человека: прежнее время могло не подойти. Свои люди решают сами, а сервер проверит.
+  const depends = `${beside ? who : ''}|${service}`;
+  const was = useRef(depends);
+  useEffect(() => {
+    if (was.current === depends) return;
+    was.current = depends;
+    setPages([]);
+    setDay(null);
+    if (inside || !at) return;
+    onChange(null);
+    setOpen(true);
+  });
   if (typed) {
     return (
       <div className="slot">
@@ -64,7 +78,7 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
   const mine = ownZone();
   const other = !!zone && !!at && full(at, zone) !== full(at, mine);
   const choose = (time: string) => {
-    onChange((!inside && picked ? `${time}|${picked}` : time) as Json);
+    onChange((!beside && picked ? `${time}|${picked}` : time) as Json);
     setOpen(false);
   };
   if (!open && at) {
@@ -85,7 +99,7 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
           onChange={(v) => { setPicked(v === ANY ? null : v); setPages([]); setDay(null); if (at) onChange(null); }} />
       )}
       {free.error ? <p className="form-error" role="alert">{free.error.message}</p> : !reply ? <p className="hint" role="status">{tr('Ищем свободное время…')}</p> : !days.length ? (
-        <p className="hint">{reply.next ? tr('В ближайший месяц всё занято. Посмотрите позже.') : pages.length ? tr('Дальше свободного времени нет.') : tr('Свободного времени сейчас нет.')}</p>
+        <p className="hint">{reply.why ? reply.why : reply.next ? tr('В ближайший месяц всё занято. Посмотрите позже.') : pages.length ? tr('Дальше свободного времени нет.') : tr('Свободного времени сейчас нет.')}</p>
       ) : (
         <>
           <div className="slot-days" role="group" aria-label={tr('День')}>
@@ -96,6 +110,7 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
           </div>
         </>
       )}
+      {!!field.slot?.service && !!reply?.minutes && days.length > 0 && <small className="hint">{tr('Запись займёт {n} {n|минуту|минуты|минут}', { n: reply.minutes })}</small>}
       <div className="slot-more">
         {pages.length > 0 && <button type="button" className="btn small" onClick={() => { setPages(pages.slice(0, -1)); setDay(null); }}><ChevronLeft size={14} /> {tr('Раньше')}</button>}
         {reply?.next && <button type="button" className="btn small" onClick={() => { setPages([...pages, reply.next!]); setDay(null); }}>{tr('Позже')} <ChevronRight size={14} /></button>}

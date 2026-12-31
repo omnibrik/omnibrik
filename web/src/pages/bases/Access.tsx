@@ -75,7 +75,7 @@ export function Access({ baseId, fields }: { baseId: string; fields: FieldDef[] 
         <div className="field-access">
           {picked && fields.map((f) => (
             <div key={f.id} className="field-access-row">
-              <span>{f.name}{f.personal && <small className="hint"> {tr('личное')}</small>}</span>
+              <span>{f.name}{f.personal && <small className="hint"> {tr('личное')}</small>}{f.owner && picked.hidden.includes(f.id) && <small className="hint"> {tr('его видно как ответственного за строку')}</small>}</span>
               <Segmented label={f.name} value={picked.hidden.includes(f.id) ? 'hide' : picked.readonly.includes(f.id) ? 'read' : 'edit'} onChange={(m) => setField(f.id, m)}
                 options={[{ value: 'edit', label: isComputed(f) ? tr('Видит') : tr('Видит и меняет') }, ...(isComputed(f) ? [] : [{ value: 'read' as const, label: tr('Только видит') }]), { value: 'hide', label: tr('Не видит') }]} />
             </div>

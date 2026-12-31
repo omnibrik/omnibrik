@@ -1,5 +1,6 @@
 // Процессы: прочитать, создать, дополнить, прогнать вхолостую, опубликовать.
 import { z } from 'zod';
+import { PROCESS_GROUPS } from '@crm/shared/config/catalog';
 import { isObj, same, type Obj } from '@crm/shared/config/doc';
 import { mark, tr } from '@crm/shared/i18n';
 import type { ProcessDef, Step } from '@crm/shared/process';
@@ -11,6 +12,8 @@ import { loadChoices } from '../../../core/choices.ts';
 import { AppError, bad, conflict } from '../../../core/errors.ts';
 import { getOperation, narrow, scopesOf } from '../../../core/operations.ts';
 import type { Db } from '../../../db.ts';
+import { catalogAnswers, catalogFound, catalogNeed, catalogOne } from '../../api/ops/catalog.ts';
+import { readyFor } from '../../config/catalog.ts';
 import { applyConfig, openNames, planConfig, readContext } from '../../config/engine.ts';
 import { mapDef, restoreHidden } from '../../config/def-map.ts';
 import { stepText } from '../../config/def-text.ts';
@@ -222,6 +225,30 @@ export const processTools: Tool[] = [
           };
         }),
       });
+    },
+  }),
+  tool({
+    name: 'process_catalog', title: mark('Каталог процессов'), hints: { reads: true, again: true }, when: (a) => builds(a, 'read'),
+    about: mark('Готовые процессы: согласование платежа, заявка на отпуск, новая заявка с сайта и другие. Вызывайте первым, когда просят «сделай процесс для…»: готовый проще поправить, чем собрать новый. Без process: список с поиском. С process: шаги словами и что ему нужно из этой системы. Похожее уже подставлено, другое можно ответить в use и fields.'),
+    input: z.strictObject({ search: z.string().max(200).optional().describe('Обычные слова: отпуск, оплата, склад'), process: z.string().max(200).optional().describe('id или название из списка'), ...catalogAnswers }),
+    async run({ search, process, ...answers }, a) {
+      if (!process) return data({ items: catalogFound(search).map((x) => ({ id: x.id, name: x.name, group: PROCESS_GROUPS[x.group].name, about: x.about, start: x.start })) }, tr('Подробно о процессе: process_catalog с process'));
+      const item = catalogOne(process);
+      const x = await readyFor(a.sql, a.user, item.id, answers);
+      return data({ id: item.id, name: x.name, about: item.about, start: item.start, steps: item.steps.map((s) => `${'  '.repeat(s.level)}${s.text}`), needs: x.needs.map(catalogNeed), blanks: x.blanks, notes: x.notes }, tr('Создать черновик: create_from_catalog с тем же process, use и fields. Об одном и том же, но по-разному названном, спросите человека'));
+    },
+  }),
+  tool({
+    name: 'create_from_catalog', title: mark('Создать процесс из каталога'), hints: {}, when: (a) => builds(a, 'write'),
+    about: mark('Создаёт черновик готового процесса вместе с тем, чего не хватало: базой, полями, ролью, статьёй. Одной записью в истории, которую возвращает undo_config. Сначала посмотрите process_catalog с тем же process: там видно, что подставится. Дальше черновик меняют через update_process.'),
+    input: z.strictObject({ process: z.string().min(1).max(200).describe('id или название из process_catalog'), ...catalogAnswers, dry_run: dryRun }),
+    async run({ process, dry_run: dry, ...answers }, a) {
+      const x = await readyFor(a.sql, a.user, catalogOne(process).id, answers);
+      const r = await save(a, 'create_from_catalog', x.doc as unknown as Obj, { dry, key: x.key });
+      if (dry) return data({ dry_run: true, ...r, blanks: x.blanks, notes: x.notes });
+      const p = await open(a, x.key);
+      const { issues } = await review(a, p.def, p);
+      return data({ key: x.key, name: x.name, rev: p.rev, url: url(p.id), history: r.history, changes: r.changes, warnings: r.warnings, blanks: x.blanks, notes: x.notes, issues }, next(a, issues));
     },
   }),
   tool({

@@ -4,7 +4,7 @@ import { phrase, recall, told, tr } from '@crm/shared/i18n';
 import { emit, notify } from '../../core/events.ts';
 import type { Db, Sql } from '../../db.ts';
 import { consentLate } from '../papers/step.ts';
-import { noReply } from '../talk/step.ts';
+import { noReply, sentLate } from '../talk/step.ts';
 import { noAnswer } from './answer.ts';
 import { changeLate } from './change.ts';
 import { dateTick } from './dates.ts';
@@ -44,6 +44,7 @@ async function fire(tx: Db, t: { id: number; request_id: string | null; kind: st
     await run.leave(token);
   } else if (t.kind === 'reply') await noReply(run, token);
   else if (t.kind === 'answer') await noAnswer(run, token);
+  else if (t.kind === 'sent') await sentLate(run, token);
   else if (t.kind === 'consent') await consentLate(run, token);
   else if (t.kind === 'change') await changeLate(run, token);
   else delete token.wait;

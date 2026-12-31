@@ -94,7 +94,7 @@ export async function defWorld(db: Db, names: Names, side: Side, id: (ref: strin
     },
     field: (base, f) => (side === 'doc' ? key(base, f) : (names.byKey(`bases/${baseId(base)}/fields`, f)?.id ?? f)),
     action: getAction,
-    accountCurrency: (value) => accounts.get(side === 'doc' ? value : (id(value) ?? '')),
+    accountCurrency: (value) => accounts.get(side === 'doc' || value === HIDDEN ? value : (id(value) ?? '')),
   };
 }
 const id2ref = (names: Names, part: string, id: string): string | null => {

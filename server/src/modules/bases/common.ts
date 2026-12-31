@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { formulaDeps } from '@crm/shared/formula';
 import { picks } from '@crm/shared/choose';
-import { coverValue, isComputed, isCovered, isDyn, isEmpty, isGathered, isGroup, isMasked, kindOf, opsOpen, parseValue, SYSTEM_FIELDS, toHuman, type Condition, type FieldDef, type Filter, type Json, type RowData } from '@crm/shared/fields';
+import { coverValue, isComputed, isCovered, isDyn, isEmpty, isGathered, isGroup, isMasked, kindOf, MAX_SOON, opsOpen, parseValue, soonDays, SYSTEM_FIELDS, toHuman, type Condition, type FieldDef, type Filter, type Json, type RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { can, inScope, revealsAll, seesSource, type BaseGrant } from '@crm/shared/rights';
 import { needBase, scopeSql, type SessionUser } from '../../core/access.ts';
@@ -123,7 +123,7 @@ export async function labelsFor(db: Db, user: SessionUser, fields: FieldDef[], l
 // ——— Условия, поиск и порядок ———
 
 const operand = z.union([z.string().max(1000), z.number(), z.boolean(), z.null(), z.array(z.string().max(200)).max(200), z.object({ ref: z.enum(['me', 'my.team', 'today', 'now']) })]);
-const condition = z.object({ id: z.string().max(60).default(''), field: z.string().max(60), op: z.enum(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'has', 'in', 'empty', 'filled']), value: operand.optional() });
+const condition = z.object({ id: z.string().max(60).default(''), field: z.string().max(60), op: z.enum(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'has', 'in', 'soon', 'empty', 'filled']), value: operand.optional() });
 const group = <T extends z.ZodType>(item: T) => z.object({ match: z.enum(['all', 'any']), items: z.array(item).max(50) });
 /** Условие и группы в три уровня: глубже редактор не строит. */
 export const filterSchema = group(z.union([group(z.union([group(condition), condition])), condition]));
@@ -149,6 +149,10 @@ function checkFilter(fields: FieldDef[], filter: Filter, open: boolean): void {
     const f = anyField(fields, x.field);
     if (!opsOpen(f, open).includes(x.op)) throw bad(isCovered(f) ? tr('Значение поля «{name}» скрыто: искать по нему можно только целиком', { name: f.name }) : tr('Поле «{name}» так сравнить нельзя', { name: f.name }));
     if (f.type === 'secret' && x.op === 'eq' && typeof x.value !== 'string') throw bad(tr('Поле «{name}» сравнивается с текстом', { name: f.name }));
+    if (x.op === 'soon') {
+      if (soonDays(x.value) === null) throw bad(tr('Поле «{name}»: напишите, сколько дней считать ближайшими, от 0 до {n}', { name: f.name, n: MAX_SOON }));
+      continue;
+    }
     if (kindOf(f) === 'datetime' && !isDyn(x.value) && !isEmpty(x.value as Json) && Number.isNaN(Date.parse(String(x.value)))) throw bad(tr('Поле «{name}» сравнивается с датой', { name: f.name }));
   }
 }

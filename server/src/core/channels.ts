@@ -11,7 +11,7 @@ import { phoneFrom, phoneKey, type PhoneRule } from '@crm/shared/phones';
 import { emptyInbox, type AddressKind, type Call, type ChannelView, type InboxSettings } from '@crm/shared/talk';
 import { config } from '../config.ts';
 import type { Db, Sql } from '../db.ts';
-import { bad, missing } from './errors.ts';
+import { bad, missing, nowhere } from './errors.ts';
 import { emit } from './events.ts';
 import { outside } from './outside.ts';
 import { loadPhoneRule, phoneKeySql } from './phones.ts';
@@ -270,6 +270,7 @@ export async function mergeDialogs(tx: Db, from: string, into: string): Promise<
   await tx`update contacts set dialog_id = ${into} where dialog_id = ${from}`;
   await tx`update client_messages set dialog_id = ${into} where dialog_id = ${from}`;
   await tx`update requests set dialog_id = ${into} where dialog_id = ${from}`;
+  await tx`update timers set payload = payload || jsonb_build_object('dialogId', ${into}::text) where done_at is null and kind = 'reply' and payload ->> 'dialogId' = ${from}`;
   const last = a.last_at > b.last_at ? a : b;
   const waiting = [a.waiting_since, b.waiting_since].filter((x): x is Date => !!x).sort((x, y) => x.getTime() - y.getTime())[0] ?? null;
   await tx`update dialogs set row_id = ${b.row_id ?? a.row_id}, assignee_id = ${b.assignee_id ?? a.assignee_id}, assigned_at = ${b.assigned_at ?? a.assigned_at}, team_id = ${b.team_id ?? a.team_id},
@@ -288,11 +289,12 @@ export async function findRows(db: Db, s: InboxSettings, by: { phone?: string | 
   return (await db<{ id: string }[]>`select r.id from rows r where r.base_id = ${s.baseId} and r.deleted_at is null and (${phone} or ${email} or ${nick}) order by r.created_at limit 5`).map((r) => r.id);
 }
 
-/** О какой заявке сейчас идёт разговор: по последнему нашему сообщению, а если его не было, самая новая открытая. */
+/** О какой заявке сейчас идёт разговор: по последнему нашему сообщению, а если его не было, самая новая открытая. Заявка могла спросить и не своего клиента: пока она ждёт ответа, разговор о ней. */
 async function talkingRequest(db: Db, dialogId: string): Promise<string | null> {
   const [r] = await db<{ id: string }[]>`select r.id from requests r
       left join lateral (select max(m.at) as at from client_messages m where m.request_id = r.id and m.dialog_id = ${dialogId} and not m.incoming) x on true
-    where r.dialog_id = ${dialogId} and r.status in ('active', 'error') order by x.at desc nulls last, r.created_at desc limit 1`;
+    where r.id in (select id from requests where dialog_id = ${dialogId} union select request_id from timers where kind = 'reply' and done_at is null and payload ->> 'dialogId' = ${dialogId})
+      and r.status in ('active', 'error') order by x.at desc nulls last, r.created_at desc limit 1`;
   return r?.id ?? null;
 }
 
@@ -339,11 +341,11 @@ export async function queueMessage(tx: Db, m: NewMessage): Promise<{ id: string;
   const [dialog] = await tx`select id from dialogs where id = ${m.dialogId} for update`;
   if (!dialog) throw missing('Такого диалога нет');
   const contactId = m.contactId ?? (await replyContact(tx, m.dialogId, m.requestId ?? null));
-  if (!contactId) throw bad('Ответить некуда: ни один канал этого клиента не принимает сообщения');
+  if (!contactId) throw nowhere('Ответить некуда: ни один канал этого клиента не принимает сообщения');
   const [contact] = await tx`select * from contacts where id = ${contactId} and dialog_id = ${m.dialogId}`;
   if (!contact) throw bad('Этот адрес не из диалога с клиентом');
   const channel = channels.get(contact.channel);
-  if (!channel?.send) throw bad(tr('Через канал «{name}» отвечать нельзя', { name: channel ? tr(channel.name) : contact.channel }));
+  if (!channel?.send) throw nowhere(tr('Через канал «{name}» отвечать нельзя', { name: channel ? tr(channel.name) : contact.channel }));
   const text = clean(m.text, 100_000);
   const files = [...new Set(m.files ?? [])];
   if (!text && !files.length) throw bad('Напишите сообщение');
@@ -448,6 +450,7 @@ async function deliver(sql: Sql, id: string): Promise<void> {
     if (!failure) {
       await tx`update client_messages set status = ${sent.status ?? 'sent'}, external_id = ${sent.externalId ?? null}, error = null where id = ${id} and status = 'sending'`;
       await tx`delete from sealed_messages where message_id = ${id}`;
+      if (m.step_id && (await tx`select 1 from timers where request_id = ${m.request_id} and step_id = ${m.step_id} and kind = 'sent' and done_at is null limit 1`).length) await emit(tx, 'client_sent', { messageId: id });
     }
     // Паузу назначил сам сервис: попытка не считается.
     else if (failure.pause !== null) await tx`update client_messages set status = 'queued', error = ${failure.text}, attempts = attempts - ${failure.free ? 1 : 0}, next_at = now() + make_interval(secs => ${failure.pause}) where id = ${id} and status = 'sending'`;

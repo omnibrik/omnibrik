@@ -338,7 +338,7 @@ export async function build(L: Stand, seed: number): Promise<World> {
     rows('accounts', many(120, (i) => ({ acc_name: `Аккаунт ${i}`, acc_status: 'active', acc_country: LANDS[i % 4], acc_quality: 'high', acc_login: `user${i}@mail.example`, acc_password: w.mark('pass') }))),
     rows('goods', many(90, (i) => ({ good_name: `Ключ ${i}`, good_type: ['key', 'sub', 'card'][i % 3], good_status: 'stock', good_price: '20', good_currency: 'USD', good_content: `${w.mark('pass')}` }))),
     rows('bikes', many(5, (i) => ({ bk_name: `Велосипед ${i + 1}`, bk_status: 'free', bk_trips: 0 }))),
-    rows('stock_goods', many(8, (i) => ({ sk_name: `Товар ${i + 1}`, sk_code: `A-${i}`, sk_price: String(5 + i), sk_left: 40, sk_min: 10 }))),
+    rows('stock_goods', many(8, (i) => ({ gd_name: `Товар ${i + 1}`, gd_code: `A-${i}`, gd_price: String(5 + i), gd_left: 40, gd_min: 10 }))),
     rows('partners', many(5, (i) => ({ pt_name: `Партнёр ${i + 1}`, pt_status: 'active', pt_details: `Счёт ${i}` }))),
   ]);
   for (const b of ['services', 'accounts', 'goods', 'bikes', 'stock_goods', 'partners', 'staff', 'orders']) w.id[`n.${b}`] = String((await sql`select 1 from rows where base_id = ${w.id[`bases.${b}`]}`).length);

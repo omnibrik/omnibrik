@@ -81,6 +81,8 @@ interface Prepared {
   date: Column;
   range: Range | null;
   prev: Range | null;
+  /** Период смотрит вперёд: завтрашние дни на графике это не пустота, а ответ. */
+  ahead: boolean;
   /** Валюта пересчёта. null: каждая отдельно. */
   target: string | null;
 }
@@ -128,7 +130,7 @@ async function prepare(db: Db, user: SessionUser, raw: ReportConfig, override?: 
   const range = rangeOf(period, today);
   if (range && range.from > range.to) throw bad(tr('Начало периода позже конца'));
   return {
-    s, config, user, tz, today, groups, values, hidden: config.measures.length - measures.length, date, range, target,
+    s, config, user, tz, today, ahead: period.kind === 'next', groups, values, hidden: config.measures.length - measures.length, date, range, target,
     prev: range && config.compare !== 'none' ? previousRange(period, range, config.compare, today) : null,
     where: f(db`${s.where} and ${filterSql(db, s, config.filter)} ${config.view === 'rating' && s.apart ? db`and ${s.apart}` : db``}`),
   };
@@ -423,7 +425,7 @@ export async function runReport(db: Db, user: SessionUser, config: ReportConfig,
     out.limit = fits.limit;
     const rowOf = (k: string | null): ResultRow => {
       const was = before && (g.step ? (past.has(k) ? before.first.get(keyOf(past.get(k)!)) : undefined) : before.first.get(keyOf(k)));
-      return { key: k, ...names.get(k)!, cells: cellsOf(at(k), now.total), ...(before ? { prev: cellsOf(was, before.total) } : {}), ...(g.step && k && k > p.today ? { future: true } : {}) };
+      return { key: k, ...names.get(k)!, cells: cellsOf(at(k), now.total), ...(before ? { prev: cellsOf(was, before.total) } : {}), ...(g.step && k && k > p.today && !p.ahead ? { future: true } : {}) };
     };
     out.rows = shown.map(rowOf);
     const rest = tail.length ? join(tail.flatMap((k) => at(k) ?? []), values.length) : null;

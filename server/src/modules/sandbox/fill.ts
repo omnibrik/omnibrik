@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { isObj, type ConfigDoc, type Obj } from '@crm/shared/config/doc';
 import type { FieldDef, RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
+import { isBooked } from '@crm/shared/slots';
 import { loadUser } from '../../core/access.ts';
 import { AppError, bad } from '../../core/errors.ts';
 import { refreshLang } from '../../core/lang.ts';
@@ -10,10 +11,11 @@ import { refreshMoney } from '../../core/rates.ts';
 import { touchedBase } from '../../core/rollup.ts';
 import { createRow, loadFields, updateRow, withFormulas } from '../../core/rows.ts';
 import { sealSecret } from '../../core/security.ts';
+import { rebuildSlots } from '../../core/slots.ts';
 import type { Db, Sql } from '../../db.ts';
 import { keepPeople } from '../config/def-map.ts';
 import { applyConfig, openNames, planConfig, readDocs, type Docs } from '../config/engine.ts';
-import { loadWorkdays } from '../engine/time.ts';
+import { loadWorkdays, nextDate } from '../engine/time.ts';
 import { fillModules } from '../plugins/copy.ts';
 import { Faker, sampleOf } from './mask.ts';
 import type { Pack } from './pack.ts';
@@ -121,7 +123,11 @@ async function putRows(sql: Sql, rows: Pack['rows']): Promise<void> {
       await tx`update bases set next_no = greatest(next_no, (select max(no) + 1 from rows where base_id = ${b.id})) where id = ${b.id}`;
     });
   }
-  for (const { base } of rows) for (const b of await sql<{ id: string }[]>`select object_id::uuid as id from config_keys where scope = 'bases' and key = ${base}`) await touchedBase(sql, b.id);
+  for (const { base } of rows) for (const b of await sql<{ id: string }[]>`select object_id::uuid as id from config_keys where scope = 'bases' and key = ${base}`) {
+    await touchedBase(sql, b.id);
+    // Строки легли в базу мимо обычной записи, поэтому занятое время в копии считается отдельно.
+    for (const f of (await loadFields(sql, b.id)).filter(isBooked)) await sql.begin((tx) => rebuildSlots(tx, b.id, f.id));
+  }
 }
 
 /** Вымышленные строки. Идут обычным путём записи, поэтому в них всё, что положено: номера, формулы, проверка повторов. */
@@ -163,6 +169,8 @@ async function makeRows(sql: Sql, count: number, adminId: string): Promise<strin
         else if (f.onlyYes) data[f.id] = true;
         else data[f.id] = staff && f.type === 'text' && f.required ? (person?.name ?? null) : sampleOf(f, n, data, faker, timezone);
       }
+      // Бронь заканчивается после начала, а не когда попало.
+      for (const f of fields) if (f.stay && typeof data[f.id] === 'string') data[f.stay.until] = nextDate(data[f.id] as string, 1 + (n % 3));
       try {
         // moved: вымышленным строкам неоткуда знать, кого и какие строки можно выбрать, и начальные значения им не нужны.
         const row = await sql.begin((tx) => createRow(tx, b.id, data, { userId: adminId, silent: true, batch: true, moved: true }, { ownerId: person?.id ?? null, teamId: person?.team_id ?? null }));

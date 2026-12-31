@@ -8,6 +8,7 @@ import type { Db } from '../db.ts';
 import { bad, conflict, missing } from './errors.ts';
 import { emit } from './events.ts';
 import { ROLLUP_BATCH, touched, type Change, type RollupEvent } from './rollup.ts';
+import { joinSlots, splitSlots, type MovedSlots } from './slots.ts';
 import { causeOf, deleteRow, holdBase, loadFields, restoreRow, toRow, updateRow, type RowRecord, type Source } from './rows.ts';
 
 /** Откуда взять значение поля: из главной строки, из второй или из обеих сразу. */
@@ -35,6 +36,8 @@ interface Moved {
   dates: [string, string][];
   history: number[];
   places: Place[];
+  /** Занятость по записи на время. Нет значения: объединили прошлой версией. */
+  slots?: MovedSlots;
 }
 const same = (a: Json | undefined, b: Json | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const list = (v: Json | undefined): string[] => (Array.isArray(v) ? v.map(String) : []);
@@ -136,6 +139,8 @@ export async function mergeRows(db: Db, main: RowRecord, other: RowRecord, take:
   moved.dates = (await db<{ process_id: string; moment: string }[]>`insert into date_runs (process_id, row_id, moment) select process_id, ${to}, moment from date_runs where row_id = ${from} on conflict do nothing returning process_id, moment`).map((x) => [x.process_id, x.moment]);
   moved.history = await ids(db`update row_history set row_id = ${to}, from_row = coalesce(from_row, ${from}), from_no = coalesce(from_no, ${other.no}) where row_id = ${from} returning id`);
 
+  moved.slots = await joinSlots(db, other, main);
+
   // Сначала вторая строка уходит: её неповторимое значение должно освободиться для главной.
   await deleteRow(db, other.id, source);
   const row = await updateRow(db, main.id, patch, { ...source, secrets: true, moved: true }, { ...extra, note: { '@merged': [null, other.no] } });
@@ -233,6 +238,8 @@ export async function unmergeRows(db: Db, rowId: string, source: Source): Promis
     for (const path of p.paths) put(r.v, path, (old) => (old === to ? from : old));
     await db`update ${db(p.table)} set ${db(p.column)} = ${db.json(r.v as never)} where id::text = ${p.id}`;
   }
+
+  await splitSlots(db, from, to, moved.slots);
 
   const [other] = await db<{ no: number }[]>`select no from rows where id = ${rowId}`;
   const mine = Object.entries(m.changes).filter(([k]) => !k.startsWith('@')).filter(([k, [, after]]) => same(main.data[k], after));

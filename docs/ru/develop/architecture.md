@@ -60,6 +60,7 @@
 | Как описан процесс | `shared/src/process.ts` |
 | Проверка перед публикацией | `shared/src/validate.ts`, `publish.ts` |
 | Права | `shared/src/rights.ts`, `server/src/core/access.ts` |
+| Готовые шаблоны и каталог процессов | `server/src/modules/config/templates`, `recipes`, порядок в [«Добавить шаблон»](template.md) |
 | Правила компании: новый вопрос это одна запись | `shared/src/choices.ts` |
 | Привычки страны: неделя, даты, бумага, телефоны | `shared/src/habits.ts`, `phones.ts`, `zone.ts` |
 | Кому что видно в заявке | `shared/src/sight.ts`, `server/src/modules/engine/sight.ts` |

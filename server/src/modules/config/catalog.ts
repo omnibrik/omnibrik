@@ -1,0 +1,489 @@
+// Каталог процессов: процессы всех готовых шаблонов и общей библиотеки по одному. Человек отвечает, что из его системы имеется в виду,
+// и получает черновик в конструкторе. Создаёт всё то же сравнение и применение, что и у документа настройки: одной операцией и с правами человека.
+import type { FastifyInstance } from 'fastify';
+import { akin, FRESH, type CatalogAnswers, type CatalogField, type CatalogItem, type CatalogMade, type CatalogNeed, type CatalogOption, type CatalogPlan, type ProcessGroup } from '@crm/shared/config/catalog';
+import { CONFIG_VERSION, HIDDEN, isObj, same, type ConfigDoc, type ConfigSource, type Obj, type Plan, type PlanOptions } from '@crm/shared/config/doc';
+import { filterFields, isComputed, type FieldDef, type Filter, type Json } from '@crm/shared/fields';
+import { inEvery, lang, mark, tr } from '@crm/shared/i18n';
+import { mainCurrency } from '@crm/shared/money';
+import type { ProcessDef } from '@crm/shared/process';
+import { companyNames } from '@crm/shared/rights';
+import { trDeep } from '@crm/shared/translate';
+import { allSteps } from '@crm/shared/tree';
+import type { SessionUser } from '../../core/access.ts';
+import { bad, missing } from '../../core/errors.ts';
+import type { Db } from '../../db.ts';
+import { mapDef, type DefWorld } from './def-map.ts';
+import { allowed, applyConfig, openNames, planConfig, readContext, readDocs } from './engine.ts';
+import { freeKey, freeName, readdress } from './fit.ts';
+import { former, isOtherRole, isStranger, isTheirRole, items, low, matchOptions, pairFields, tongues, type Base, type Field, type Items, type Said } from './kin.ts';
+import type { Names } from './names.ts';
+import { RECIPES } from './recipes/index.ts';
+import { getPart } from './registry.ts';
+import { beginning, dutiesOf, story, type StoryWorld } from './story.ts';
+import { SHARED } from './templates/common.ts';
+import { BUILTIN } from './templates/index.ts';
+import { look, plain, run } from './templates/kit.ts';
+
+/** Откуда взят процесс: разделы шаблона или книги и чьё каждое поле. */
+interface Source {
+  parts: Obj;
+  bases: Record<string, Base>;
+  owner: Map<string, string>;
+  /** Как место названо на каждом языке. */
+  said: Said;
+}
+interface Entry {
+  item: CatalogItem;
+  source: Source;
+  proc: Obj & { name: string; about: string; icon: string; kind: string; def: ProcessDef };
+}
+
+// ——— Полка ———
+
+const split = (address: string): [string, string] => [address.slice(0, address.indexOf('.')), address.slice(address.indexOf('.') + 1)];
+const thing = (parts: Obj, address: string): Obj | undefined => { const [part, key] = split(address); return Object.hasOwn(parts, part) && Object.hasOwn(items(parts, part), key) ? items(parts, part)[key] : undefined; };
+/** Как объекты названы в рассказе о процессе: роль это тот, кто делает, поэтому она без кавычек. */
+const called = (parts: Obj) => (address: string): string => {
+  const name = String(thing(parts, address)?.name ?? '');
+  return !name || address.startsWith('roles.') ? name : tr('«{name}»', { name });
+};
+const asField = (id: string, { base, ...f }: Field) => ({ ...f, id, ...(base ? { linkBaseId: base } : {}) }) as unknown as FieldDef;
+const tale = (source: Source): StoryWorld => ({ name: called(source.parts), field: (key) => { const b = source.owner.get(key); return b ? asField(key, source.bases[b].fields[key]) : undefined; } });
+
+function sourceOf(make: () => Obj): Source {
+  const parts = trDeep(plain(make())) as Obj;
+  const bases = items(parts, 'bases') as Record<string, Base>;
+  return { parts, bases, said: tongues(() => trDeep(plain(make())) as Obj), owner: new Map(Object.entries(bases).flatMap(([key, b]) => Object.keys(b.fields).map((f) => [f, key] as const))) };
+}
+let kept: { of: string; list: Map<string, Entry> } | null = null;
+/** Сначала библиотека, потом шаблоны. Один и тот же процесс стоит на полке один раз и помнит, в каких шаблонах он есть. */
+export function shelf(): Map<string, Entry> {
+  const of = `${lang()} ${mainCurrency()}`;
+  if (kept?.of === of) return kept.list;
+  const list = new Map<string, Entry>();
+  const put = (make: () => Obj, from: { id: string; name: string } | null, words: (key: string) => string) => {
+    const source = sourceOf(make);
+    for (const [key, shelfed] of Object.entries(items(make(), 'processes'))) {
+      const { group, gain } = shelfed as { group?: ProcessGroup | null; gain?: string };
+      if (!group) continue;
+      const proc = items(source.parts, 'processes')[key] as Entry['proc'];
+      const known = list.get(key) ?? [...list.values()].find((e) => same(e.proc.def, proc.def));
+      if (known && same(known.proc.def, proc.def)) {
+        if (from) known.item.from.push(tr(from.name));
+        continue;
+      }
+      const id = known ? `${from?.id ?? 'book'}_${key}`.replaceAll('-', '_') : key;
+      const world = tale(source);
+      list.set(id, {
+        source, proc,
+        item: {
+          id, group, name: proc.name, about: gain ? tr(gain) : proc.about, icon: proc.icon, start: beginning(proc.def, world), steps: story(proc.def, world), from: from ? [tr(from.name)] : [],
+          words: inEvery(() => `${tr(String(shelfed.name))} ${words(key)}`).join(' '),
+        },
+      });
+    }
+  };
+  for (const b of RECIPES) put(b.parts, null, (key) => tr(b.words[key] ?? ''));
+  for (const b of BUILTIN) if (!b.hidden) put(b.parts, b, () => tr(b.words));
+  kept = { of, list };
+  return list;
+}
+export const listCatalog = (): CatalogItem[] => [...shelf().values()].map((e) => e.item);
+export function entryOf(id: string): Entry {
+  const e = shelf().get(id);
+  if (!e) throw missing('Такого процесса в каталоге нет');
+  return e;
+}
+
+// ——— Что нужно процессу и что из этого у компании уже есть ———
+
+/** Порядок вопросов и их названия. Остальное (наборы курсов, калькуляторы) спрашивается следом под именем раздела. */
+const ONE: Record<string, string> = {
+  bases: mark('База'), roles: mark('Роль'), categories: mark('Статья'), accounts: mark('Счёт'), papers: mark('Шаблон документа'), mailboxes: mark('Почтовый ящик'), processes: mark('Процесс'), kinds: mark('Вид процессов'),
+};
+const ORDER = Object.keys(ONE);
+
+interface Here {
+  names: Names;
+  docs: Record<string, Items>;
+  /** Право менять раздел у этого человека есть. */
+  may: (part: string) => boolean;
+  /** Что из раздела человек видит в конструкторе. */
+  open: (part: string) => string[];
+}
+async function survey(db: Db, user: SessionUser, parts: Obj): Promise<Here> {
+  const names = await openNames(db);
+  const docs = (await readDocs(db, names, (key) => key in parts || ['bases', 'roles', 'rights', 'processes', 'kinds'].includes(key))) as Record<string, Items>;
+  const only = companyNames(user.access);
+  const accounts = only ? new Set((await db<{ id: string }[]>`select id from accounts where company_id = any(${only}::uuid[])`).map((a) => names.key('accounts', a.id))) : null;
+  const flows = new Set(await getPart('processes')!.visible!(readContext(db, names), user));
+  return {
+    names, docs,
+    may: (part) => !!getPart(part) && allowed(user, getPart(part)!),
+    open: (part) => Object.keys(docs[part] ?? {}).filter((k) => (part === 'accounts' ? !accounts || accounts.has(k) : part === 'processes' ? flows.has(k) : true)),
+  };
+}
+
+interface Need extends CatalogNeed {
+  key: string;
+}
+interface Choice {
+  needs: Need[];
+  /** Адрес в шаблоне → ключ своего, FRESH или пусто. */
+  use: Map<string, string>;
+  /** Поле в шаблоне → ключ своего, FRESH или пусто. */
+  fields: Map<string, string>;
+  /** Поле в шаблоне → его варианты в своём списке. */
+  options: Map<string, Map<string, string>>;
+  /** Поле в шаблоне → варианты, которых в своём списке нет. */
+  added: Map<string, { id: string; label: string }[]>;
+  /** То же, когда менять базу человеку нельзя: в черновике останется вариант, которого нет, и проверка его назовёт. */
+  lacking: Map<string, { id: string; label: string }[]>;
+}
+
+const TOKEN = /[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-z][a-z0-9_]*)?/g;
+/** Адреса и поля, которые названы в куске документа. */
+function namedIn(source: Source, v: unknown): { refs: string[]; fields: string[] } {
+  const text = JSON.stringify(v ?? null);
+  const refs = [...text.matchAll(/(?<![\w.])([a-zA-Z]+)\.([a-z][a-z0-9_]*)/g)].map((m) => m[0]).filter((a) => thing(source.parts, a));
+  const fields = [...text.matchAll(TOKEN)].flatMap((m) => m[0].split('.')).filter((f) => source.owner.has(f));
+  return { refs: [...new Set(refs)], fields: [...new Set(fields)] };
+}
+/** Годится ли своё поле вместо поля шаблона. linked: своя база, куда должна вести связь. */
+function suits(f: Field, mine: Field, linked: string | null): boolean {
+  if (f.type === 'formula' || mine.type === 'formula') return f.type === mine.type && (f.resultType ?? 'number') === (mine.resultType ?? 'number');
+  if (f.type === 'link') return mine.type === 'link' && linked !== null && mine.base === linked;
+  if (f.type === 'text' || f.type === 'long') return mine.type === 'text' || mine.type === 'long';
+  if (f.type === 'phone' || f.type === 'email' || f.type === 'url') return mine.type === f.type || mine.type === 'text';
+  return mine.type === f.type;
+}
+
+/**
+ * Похожее своё. Пусто: такого нет, и лучше спросить. Узнаётся по следам шаблона или по названию; одних полей мало: имя, телефон и почта есть
+ * и у поставщиков, поэтому на такую базу каталог только показывает (maybe).
+ */
+function likely(here: Here, source: Source, part: string, key: string, wanted: Set<string>, busy: Set<string>): { value: string; maybe?: string } {
+  const x = items(source.parts, part)[key];
+  const mine = here.docs[part] ?? {};
+  const list = here.open(part).filter((k) => !busy.has(k));
+  const name = (k: string) => low(mine[k].name);
+  const names = source.said(part, key, 'name');
+  const old = former(`${part}.${key}`).map((a) => split(a)[1]);
+  const only = (found: string[]) => (found.length === 1 ? found[0] : undefined);
+  if (part === 'bases') {
+    const b = source.bases[key];
+    const own = (k: string) => mine[k] as unknown as Base;
+    const known = [key, ...old].find((k) => list.includes(k) && (key === 'staff' || Object.keys(b.fields).some((f) => [f, ...former(f)].some((w) => w in own(k).fields))));
+    // Ключ мог быть занят, когда базу создавали: тогда её выдают поля.
+    const mark = known ?? (key === 'staff' ? undefined : list.find((k) => k !== 'staff' && Object.keys(b.fields).some((f) => f in own(k).fields)));
+    if (mark || key === 'staff') return { value: mark ?? '' };
+    // База с полями другого шаблона это его база. Одинаковое название спорит с этим, но не у общих баз: «Клиенты» P2P не покупатели.
+    const same = (k: string) => names.includes(name(k));
+    const near = list.filter((k) => k !== 'staff');
+    const free = near.filter((k) => !isStranger(key, own(k)) || (same(k) && !SHARED.includes(key)));
+    // Одно нужное поле ни о чём не говорит: название есть у любой строки. Тогда базу сравнивают целиком.
+    const asked = [...wanted].filter((f) => f in b.fields);
+    const whole = asked.length < 2;
+    const looks = whole ? Object.keys(b.fields) : asked;
+    const met = (k: string) => {
+      const title = own(k).fields[own(k).title ?? '']?.type;
+      return looks.filter((f) => (f === b.title && title === 'text') || Object.values(own(k).fields).some((y) => y.type === b.fields[f].type && (y.type === 'phone' || y.type === 'email' || source.said('bases', key, 'fields', f, 'name').some((n) => akin(y.name, n))))).length;
+    };
+    const enough = (k: string) => met(k) * 2 >= looks.length || (whole && met(k) >= 3);
+    // «Наши клиенты» это «Клиенты», а «Оплаты» не «Счета для оплаты»: своё название может быть длиннее, но не короче. Похожих две: пусть выберет человек.
+    const value = free.find(same) ?? only(free.filter((k) => names.some((n) => akin(n, name(k)) && name(k).length > n.length) && enough(k)));
+    if (value) return { value };
+    const close = near.find(same) ?? free.filter((k) => looks.length > 1 && met(k) * 4 >= looks.length * 3).sort((p, q) => met(q) - met(p))[0];
+    return { value: '', ...(close ? { maybe: String(mine[close].name) } : {}) };
+  }
+  if (part === 'roles') {
+    const free = list.filter((k) => !mine[k].admin);
+    const real = [key, ...old, ...free.filter((k) => /_\d+$/.test(k) && k.startsWith(`${key}_`))].find((k) => free.includes(k) && isTheirRole(k, key, names, here.docs));
+    return { value: real ?? free.find((k) => names.includes(name(k))) ?? only(free.filter((k) => !isOtherRole(key, name(k)) && names.some((n) => akin(name(k), n)))) ?? '' };
+  }
+  const fit = list.filter((k) => part !== 'categories' || mine[k].kind === x.kind);
+  // «Прочие расходы» по одному слову не похожи ни на что: статьи и остальное узнаются только по целому названию. Счёт бывает один, тогда выбирать не из чего.
+  return { value: fit.find((k) => k === key) ?? fit.find((k) => names.includes(name(k))) ?? (part === 'accounts' ? only(fit) : undefined) ?? '' };
+}
+
+/** Вопросы, похожее своё и ответы человека вместе. Ответ открывает новые вопросы: новая база потянет за собой свои связи. */
+function choose(e: Entry, here: Here, a: CatalogAnswers): Choice {
+  const { source, proc } = e;
+  const begin = namedIn(source, { def: proc.def, kind: proc.kind });
+  const refs = new Set(begin.refs);
+  const wanted = new Set(begin.fields);
+  const uses = JSON.stringify(proc.def);
+  const used = (id: string) => uses.includes(`"${id}"`);
+  const use = new Map<string, string>();
+  const fields = new Map<string, string>();
+  const options: Choice['options'] = new Map();
+  const added: Choice['added'] = new Map();
+  const lacking: Choice['lacking'] = new Map();
+  const maybe = new Map<string, string>();
+  /** Ответ это ключ своего объекта, его название, «+» или пусто. */
+  const answer = (given: string, list: CatalogOption[], what: string): string => {
+    const v = given.trim();
+    const hit = v === '' || v === FRESH ? v : (list.find((o) => o.value === v || o.value === split(v)[1]) ?? list.find((o) => low(o.label) === low(v)))?.value;
+    if (hit === undefined) throw bad(tr('«{what}»: варианта «{given}» нет. Можно выбрать: {list}', { what, given: v, list: list.map((o) => o.label).join(', ') || tr('пока нечего') }));
+    return hit;
+  };
+  for (const ref of Object.keys(a.use ?? {})) if (!thing(source.parts, ref)) throw bad(tr('Процессу «{name}» не нужно «{ref}»', { name: proc.name, ref }));
+  for (const f of Object.keys(a.fields ?? {})) if (!source.owner.has(f)) throw bad(tr('Процессу «{name}» не нужно «{ref}»', { name: proc.name, ref: f }));
+  const listOf = (part: string, key: string): CatalogOption[] => {
+    const x = items(source.parts, part)[key];
+    return here.open(part).filter((k) => part !== 'categories' || here.docs[part][k].kind === x.kind).map((k) => ({ value: k, label: String(here.docs[part][k].name ?? k) }));
+  };
+  const rank = (ref: string) => { const i = ORDER.indexOf(split(ref)[0]); return i < 0 ? ORDER.length : i; };
+
+  // ——— Объекты ———
+  for (let grown = true; grown;) {
+    grown = false;
+    for (const f of [...wanted]) {
+      const base = source.owner.get(f)!;
+      const x = source.bases[base].fields[f];
+      for (const r of [`bases.${base}`, ...(x.type === 'link' && x.base ? [x.base] : [])]) if (!refs.has(r) && thing(source.parts, r)) { refs.add(r); grown = true; }
+    }
+    use.clear();
+    const busy = new Map<string, Set<string>>();
+    for (const [ref, v] of Object.entries(a.use ?? {})) if (v && v !== FRESH) { const [part] = split(ref); if (!busy.has(part)) busy.set(part, new Set()); busy.get(part)!.add(v); }
+    for (const ref of [...refs].sort((x, y) => rank(x) - rank(y))) {
+      const [part, key] = split(ref);
+      const given = a.use?.[ref];
+      if (!busy.has(part)) busy.set(part, new Set());
+      const found = given === undefined ? likely(here, source, part, key, wanted, busy.get(part)!) : null;
+      const v = found ? found.value || (here.may(part) ? FRESH : '') : answer(given!, listOf(part, key), String(thing(source.parts, ref)!.name));
+      if (found?.maybe) maybe.set(ref, found.maybe);
+      else maybe.delete(ref);
+      if (part === 'kinds' && !v) throw bad('Выберите вид процессов: без него процесс не создать');
+      use.set(ref, v);
+      if (v !== FRESH && v) busy.get(part)!.add(v);
+      // Новое приносит с собой то, на что само опирается. Поля новой базы лягут целиком, но их связи вопросов не добавляют.
+      if (v === FRESH && part !== 'bases' && part !== 'roles') {
+        const more = namedIn(source, thing(source.parts, ref));
+        for (const r of more.refs) if (!refs.has(r)) { refs.add(r); grown = true; }
+        for (const f of more.fields) if (!wanted.has(f)) { wanted.add(f); grown = true; }
+      }
+    }
+
+    // ——— Поля ———
+    fields.clear();
+    for (const [ref, v] of use) {
+      const [part, key] = split(ref);
+      if (part !== 'bases') continue;
+      const b = source.bases[key];
+      const asked = Object.keys(b.fields).filter((f) => wanted.has(f));
+      const own = v && v !== FRESH ? (here.docs.bases[v] as unknown as Base) : null;
+      const gone = new Set<string>();
+      for (const f of asked) {
+        const given = a.fields?.[f];
+        if (own && given !== undefined) { const hit = answer(given, Object.entries(own.fields).filter(([, y]) => suits(b.fields[f], y, mineOf(use, b.fields[f].base))).map(([k, y]) => ({ value: k, label: y.name })), b.fields[f].name); fields.set(f, hit); gone.add(hit); }
+      }
+      const rest = asked.filter((f) => !fields.has(f));
+      const pairs = own ? pairFields(rest.map((f) => ({ key: f, type: b.fields[f].type, names: source.said('bases', key, 'fields', f, 'name'), title: f === b.title })), own, (f, y) => suits(b.fields[f], y, mineOf(use, b.fields[f].base)), gone) : null;
+      for (const f of rest) fields.set(f, pairs ? (pairs.get(f) ?? (here.may('bases') ? FRESH : '')) : v === FRESH ? FRESH : '');
+      // Новое поле может опираться на соседние: формула на свои числа, показ по условию на своё «да».
+      for (const f of asked) {
+        if (fields.get(f) !== FRESH) continue;
+        for (const x of namedIn(source, { ...b.fields[f], base: undefined }).fields) if (!wanted.has(x)) { wanted.add(x); grown = true; }
+      }
+    }
+  }
+
+  // ——— Списки ———
+  for (const [f, k] of fields) {
+    const b = source.bases[source.owner.get(f)!];
+    const to = use.get(`bases.${source.owner.get(f)!}`);
+    if (!b.fields[f].options || !k || k === FRESH || !to || to === FRESH) continue;
+    const m = matchOptions(b.fields[f].options!.filter((o) => used(o.id)), (here.docs.bases[to] as unknown as Base).fields[k], (id) => source.said('bases', source.owner.get(f)!, 'fields', f, 'options', id, 'label'));
+    options.set(f, m.pairs);
+    if (m.add.length) (here.may('bases') ? added : lacking).set(f, m.add);
+  }
+
+  const world = tale(source);
+  const needs = [...use].map(([ref, value]): Need => {
+    const [part, key] = split(ref);
+    const x = thing(source.parts, ref)!;
+    const b = part === 'bases' ? source.bases[key] : null;
+    const own = b && value && value !== FRESH ? (here.docs.bases[value] as unknown as Base) : null;
+    return {
+      ref, key, part, title: ONE[part] ? tr(ONE[part]) : getPart(part)!.title, name: String(x.name ?? key), about: String(x.about ?? ''), why: part === 'roles' ? dutiesOf(proc.def, ref, world) : [], value, options: listOf(part, key), may: here.may(part), must: part === 'kinds', ...(maybe.has(ref) ? { maybe: maybe.get(ref) } : {}),
+      ...(b ? {
+        whole: Object.values(b.fields).map((f) => f.name),
+        fields: own ? Object.keys(b.fields).filter((f) => fields.has(f)).map((f): CatalogField => ({
+          key: f, name: b.fields[f].name, type: b.fields[f].type, value: fields.get(f)!, added: (added.get(f) ?? []).map((o) => o.label),
+          options: Object.entries(own.fields).filter(([, y]) => suits(b.fields[f], y, mineOf(use, b.fields[f].base))).map(([k, y]) => ({ value: k, label: y.name })),
+        })) : [],
+      } : {}),
+    };
+  });
+  return { needs, use, fields, options, added, lacking };
+}
+/** Адрес своей базы, которую выбрали вместо базы шаблона. */
+const mineOf = (use: Map<string, string>, ref: string | undefined): string | null => { const v = ref ? use.get(ref) : undefined; return v && v !== FRESH ? `bases.${v}` : null; };
+
+// ——— Документ ———
+
+interface Built {
+  doc: ConfigDoc;
+  key: string;
+  name: string;
+  blanks: string[];
+  notes: string[];
+}
+function build(e: Entry, here: Here, c: Choice, a: CatalogAnswers): Built {
+  const { source, proc } = e;
+  const { names, docs } = here;
+  const parts: Record<string, Items> = {};
+  const put = (part: string, key: string, x: Obj) => { (parts[part] ??= {})[key] = x; };
+  const blanks: string[] = [];
+  const taken = (part: string, where?: (x: Obj) => boolean) => (name: string) => [...Object.values(docs[part] ?? {}), ...Object.values(parts[part] ?? {})].some((x) => low(x.name) === low(name) && (!where || where(x)));
+  const wanted = a.name?.trim() || proc.name;
+  const name = a.name?.trim() ? wanted : freeName(proc.name, taken('processes'), tr('из каталога'), 120);
+
+  /** Адрес или поле шаблона → своё. */
+  const swap = new Map<string, string>();
+  const lost: string[] = [];
+  for (const n of c.needs) {
+    if (!n.value) { lost.push(n.ref); blanks.push(tr('{title} «{name}»', { title: n.title, name: n.name })); continue; }
+    const to = n.value === FRESH ? freeKey(names, n.part, n.key) : n.value;
+    if (to !== n.key) swap.set(n.ref, `${n.part}.${to}`);
+  }
+  for (const [f, k] of c.fields) {
+    const base = source.owner.get(f)!;
+    if (k && k !== FRESH) { if (k !== f) swap.set(f, k); }
+    else if (!k && c.use.get(`bases.${base}`)) {
+      // Поле с таким же ключом в базе может быть, а человек сказал оставить пустым. Ключ, которого нет, проверка назовёт сама.
+      const own = (docs.bases[c.use.get(`bases.${base}`)!] as unknown as Base).fields;
+      let none = `${f}_none`;
+      while (none in own) none += '_';
+      swap.set(f, none);
+      blanks.push(tr('Поле «{field}» базы «{base}»', { field: source.bases[base].fields[f].name, base: source.bases[base].name }));
+    }
+  }
+  for (const [f, list] of c.lacking) for (const o of list) blanks.push(tr('Вариант «{option}» в поле «{field}»', { option: o.label, field: source.bases[source.owner.get(f)!].fields[f].name }));
+  /** На месте того, что оставили пустым, стоит HIDDEN: в черновике это место не заполнено, и «Проверить» приведёт к нему. */
+  const empty = (v: unknown): unknown => {
+    if (!lost.length) return v;
+    if (typeof v === 'string') return lost.some((r) => v === r || v.startsWith(`${r}.`)) ? HIDDEN : v;
+    if (Array.isArray(v)) return v.map(empty).filter((x) => x !== HIDDEN);
+    if (!isObj(v)) return v;
+    return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => { const y = empty(x); return k === 'same' && y === HIDDEN ? [] : [[k, y]]; }));
+  };
+  const mine = <T>(v: T): T => readdress(empty(v) as T, swap);
+
+  // ——— Базы ———
+  const linkTo = (f: Field): string | null => {
+    if (!f.base) return null;
+    const v = c.use.get(f.base);
+    if (v !== undefined) return v || null;
+    const [, key] = split(f.base);
+    return likely(here, source, 'bases', key, new Set(), new Set()).value || null;
+  };
+  /** Поле новой или дополненной базы. null: без базы, которой нет, ему нечего показать. */
+  const fresh = (f: Field): Field | null => {
+    const { people, ...rest } = f as Field & { people?: unknown };
+    if (f.type === 'link') {
+      const to = linkTo(f);
+      if (!to) return null;
+      return { ...mine(rest as Field), base: to === FRESH ? (swap.get(f.base!) ?? f.base!) : `bases.${to}` };
+    }
+    const roles = namedIn(source, people).refs;
+    return { ...mine(rest as Field), ...(people && roles.every((r) => c.use.get(r)) ? { people: mine(people) } : {}) } as Field;
+  };
+  for (const n of c.needs.filter((x) => x.part === 'bases' && x.value)) {
+    const b = source.bases[n.key];
+    const key = n.value === FRESH ? split(swap.get(n.ref) ?? n.ref)[1] : n.value;
+    const own = n.value === FRESH ? null : (docs.bases[n.value] as unknown as Base);
+    const add: Record<string, Field> = {};
+    for (const [f, x] of Object.entries(b.fields)) {
+      if (own ? c.fields.get(f) !== FRESH : false) continue;
+      const ready = fresh(x);
+      if (ready) add[f] = own ? { ...ready, name: freeName(x.name, (t) => [...Object.values(own.fields), ...Object.values(add)].some((y) => low(y.name) === low(t)), proc.name) } : ready;
+    }
+    // Без убранного поля не живут формула, показ по условию и вид, которые на него опираются.
+    const has = (v: unknown) => namedIn(source, v).fields.every((f) => source.owner.get(f) !== n.key || f in add || (own && c.fields.get(f)));
+    for (let again = true; again;) {
+      again = false;
+      for (const [f, x] of Object.entries(b.fields)) if (f in add && !has({ ...x, base: undefined })) { delete add[f]; again = true; }
+    }
+    const patch: Obj = { ...(Object.keys(add).length ? { fields: add } : {}) };
+    for (const [f, list] of c.added) if (own && source.owner.get(f) === n.key) patch.fields = { ...(patch.fields as object), [c.fields.get(f)!]: { options: [...own.fields[c.fields.get(f)!].options!, ...list] } };
+    if (!own) {
+      const views = Object.fromEntries(Object.entries(b.views ?? {}).filter(([, v]) => has(v)));
+      put('bases', key, { ...b, views, ...patch, name: freeName(b.name, taken('bases'), proc.name) });
+      n.whole = Object.values(add).map((f) => f.name);
+    } else if (Object.keys(patch).length) put('bases', key, patch);
+  }
+
+  // ——— Остальное новое ———
+  const key = freeKey(names, 'processes', e.item.id);
+  const at = (n: Need) => split(swap.get(n.ref) ?? n.ref)[1];
+  for (const n of c.needs.filter((x) => x.value === FRESH && x.part !== 'bases')) {
+    const x = thing(source.parts, n.ref)!;
+    const inside = n.part === 'categories' ? (y: Obj) => y.kind === x.kind : undefined;
+    put(n.part, at(n), { ...mine(x), ...(x.name ? { name: freeName(String(x.name), taken(n.part, inside), proc.name, n.part === 'roles' ? 60 : 80) } : {}), ...(n.part === 'processes' ? { published: false } : {}) });
+    // Новая роль получает ровно то, без чего не сделать своих задач: этот процесс и его базы.
+    if (n.part === 'roles') put('rights', at(n), { processes: { [key]: run('own') }, bases: Object.fromEntries(c.needs.filter((y) => y.part === 'bases' && y.value).map((y) => [y.value === FRESH ? at(y) : y.value, look])) });
+  }
+
+  // ——— Сам процесс ———
+  const world: DefWorld = {
+    side: 'system', object: (_, v) => v, field: (_, id) => id, action: () => undefined, accountCurrency: () => undefined,
+    base: (ref) => Object.entries(source.bases[split(ref)[1]]?.fields ?? {}).map(([id, f]) => asField(id, f)),
+    option: (f, v) => { const m = c.options.get(f.id); const one = (x: Json): Json => (typeof x === 'string' ? (m?.get(x) ?? x) : x); return !m ? v : Array.isArray(v) ? v.map(one) : one(v); },
+  };
+  // Туда и обратно: варианты списков меняются по дороге, а суммы возвращаются в основные единицы.
+  const def = c.options.size ? mapDef(mapDef(proc.def, world), { ...world, side: 'doc', option: undefined }) : proc.def;
+  const { published: _, ...head } = proc;
+  put('processes', key, { ...head, name, kind: mine(proc.kind), published: false, def: mine(def) });
+  return { doc: { version: CONFIG_VERSION, name, parts }, key, name, blanks, notes: cautions(e, here, c) };
+}
+/** Чего процесс не знает о выбранной базе. Он пройдёт проверку, а остановится потом, на живой заявке, поэтому об этом говорят заранее. */
+function cautions({ proc }: Entry, here: Here, c: Choice): string[] {
+  const out = new Set<string>();
+  const steps = allSteps(proc.def.steps);
+  for (const s of steps) {
+    if (s.kind !== 'record' || s.op !== 'create' || !s.baseId) continue;
+    const key = c.use.get(s.baseId);
+    if (!key || key === FRESH) continue;
+    const base = here.docs.bases[key] as unknown as Base;
+    const filled = new Map(s.set.map((x) => [c.fields.get(x.fieldId), x.fieldId]));
+    /** Поля, по которым процесс сам ищет строку, прежде чем завести новую: повтора он не создаст. */
+    const looked = new Set(steps.flatMap((x) => ((x.kind === 'record' && x.op === 'find') || x.kind === 'total') && x.baseId === s.baseId ? filterFields(x.filter as Filter) : []));
+    for (const [k, f] of Object.entries(base.fields)) {
+      if (isComputed(asField(k, f))) continue;
+      if (f.required && !f.initial && !f.showWhen && !filled.has(k)) out.add(tr('В базе «{base}» обязательно поле «{field}», а процесс его не заполняет: новая строка не сохранится. Сделайте поле необязательным или впишите в черновике, что туда записать', { base: base.name, field: f.name }));
+      if (f.unique && filled.has(k) && !looked.has(filled.get(k)!)) out.add(tr('В базе «{base}» поле «{field}» без повторов. Когда такое значение уже есть, заявка остановится с ошибкой', { base: base.name, field: f.name }));
+    }
+    for (const k of here.open('processes')) {
+      const p = here.docs.processes[k] as Obj & { name: string; published: boolean; def: ProcessDef };
+      if (p.published && p.def.start.kind === 'row' && p.def.start.on === 'create' && p.def.start.baseId === `bases.${key}`) out.add(tr('Новая строка в базе «{base}» запускает ещё и процесс «{process}»', { base: base.name, process: p.name }));
+    }
+  }
+  return [...out];
+}
+
+/** Вопросы и документ, который остаётся применить. */
+export async function readyFor(db: Db, user: SessionUser, id: string, a: CatalogAnswers): Promise<{ item: CatalogItem; needs: CatalogNeed[] } & Built> {
+  const entry = entryOf(id);
+  const here = await survey(db, user, entry.source.parts);
+  const c = choose(entry, here, a);
+  const built = build(entry, here, c, a);
+  return { item: entry.item, needs: c.needs.map(({ key: _, ...n }) => n), ...built };
+}
+/** «Нужно заполнить заново» здесь лишнее: пустые места человек выбрал сам, и они перечислены отдельно. */
+const calm = (plan: Plan, key: string): Plan => ({ ...plan, warnings: plan.warnings.filter((w) => !(w.kind === 'note' && w.path === `processes.${key}`)) });
+
+export async function planCatalog(app: FastifyInstance, user: SessionUser, id: string, a: CatalogAnswers, o: PlanOptions = {}): Promise<CatalogPlan & { doc: ConfigDoc }> {
+  const x = await readyFor(app.sql, user, id, a);
+  const { plan } = await planConfig(app, user, x.doc, { ...o, publish: false });
+  return { item: x.item, name: x.name, needs: x.needs, blanks: x.blanks, notes: x.notes, plan: calm(plan, x.key), doc: x.doc };
+}
+/** Всё или ничего. Процесс остаётся черновиком и ничего не делает, пока его не опубликуют. */
+export async function createFromCatalog(app: FastifyInstance, user: SessionUser, id: string, a: CatalogAnswers, o: PlanOptions & { stamp: string; source: ConfigSource; label?: string; stale?: boolean }): Promise<CatalogMade> {
+  const x = await readyFor(app.sql, user, id, a);
+  const r = await applyConfig(app, user, x.doc, { ...o, publish: false, label: o.label ?? tr('Каталог: {name}', { name: x.name }) });
+  const [made] = await app.sql<{ id: string }[]>`select object_id as id from config_keys where scope = 'processes' and key = ${x.key}`;
+  return { id: made.id, key: x.key, name: x.name, blanks: x.blanks, historyId: r.historyId };
+}

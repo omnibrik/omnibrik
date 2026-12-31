@@ -1,6 +1,6 @@
 // Задачи и подтверждения: кому поставить, как принять ответ и что делать, если исполнитель пропал.
 import { fieldStates, holds, isDyn, isEmpty, isGroup, settleFields, type Condition, type FieldDef, type FieldStates, type Filter, type Json, type RowData } from '@crm/shared/fields';
-import { veiled } from '@crm/shared/choose';
+import { isOpenLink, veiled } from '@crm/shared/choose';
 import { phrase, type Phrase, recall, tr } from '@crm/shared/i18n';
 import { currencyOf, toMajor } from '@crm/shared/money';
 import { upOf } from '@crm/shared/rights';
@@ -8,7 +8,7 @@ import { textRefs, type AiStep, type ApprovalStep, type Branch, type CalculatorS
 import { allSteps, closesAfter, fieldsOfStep, formOf } from '@crm/shared/tree';
 import type { ShiftEmpty } from '@crm/shared/shifts';
 import { commonShow, seeOf } from '@crm/shared/sight';
-import { isSlot } from '@crm/shared/slots';
+import { isBooked } from '@crm/shared/slots';
 import { claimSlots, keepSlots } from '../../core/slots.ts';
 import { choiceOf, ruleSays } from '../../core/choices.ts';
 import { needChosen, type Refusal } from '../../core/choose.ts';
@@ -26,6 +26,7 @@ import { onShift } from '../shifts/duty.ts';
 import { passDue, startDue } from '../shifts/due.ts';
 import { tellAlone, waitShift } from '../shifts/wait.ts';
 import { handOver } from './issue.ts';
+import { openLinks } from './outside.ts';
 import { formRefusals } from './pick.ts';
 import { NOBODY, type People, type Person } from './people.ts';
 import { Run, type Token } from './run.ts';
@@ -240,8 +241,11 @@ function leaveOut(values: Values, data: RowData, wrong: Refusal[]): void {
 }
 
 const isInner = (f: FieldDef) => f.type === 'user' || f.type === 'team' || f.type === 'link' || !!f.pick;
-/** Поля, которые можно дать человеку без входа: внутренних списков он не видит и их значений не присылает. */
-export const outerForm = (form: FormField[]): FormField[] => form.filter((f) => !isInner(f));
+/** Поля, которые можно дать человеку без входа: внутренних списков он не видит и их значений не присылает. Строки базы видит, только если автор это разрешил. */
+export const outerForm = (form: FormField[]): FormField[] => form.filter((f) => !isInner(f) || isOpenLink(f));
+
+/** Одни и те же слова для строки, которой нет, которую только что заняли и которую показывать нельзя. */
+const GONE = () => tr('Этого в списке уже нет. Выберите другое');
 
 const idsOf = (v: Json | undefined): string[] => (Array.isArray(v) ? v.map(String) : isEmpty(v) ? [] : [String(v)]);
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -282,10 +286,14 @@ export async function readForm(db: Db, values: Values, form: FormField[], raw: R
   const { data } = mergeData(fields, known, raw);
   const states = dropHidden(values, form, before, data);
   if (strict) requireData(fields, data, states);
-  await checkLinks(db, fields, data, known, doer, requestId);
+  if ('link' in doer) {
+    const { wrong } = await openLinks(values, form, known, data);
+    if (wrong.length) throw bad('Проверьте заполнение полей', Object.fromEntries(wrong.map((f) => [f.id, GONE()])));
+  }
+  await checkLinks(db, 'link' in doer ? fields.filter((f) => !isOpenLink(f)) : fields, data, known, doer, requestId);
   if (!draft) {
     const wrong = await formRefusals(db, values, form, before, data, { user: 'user' in doer ? doer.user : undefined, requestId });
-    needChosen(wrong.filter((x) => fields.some((f) => f.id === x.id)));
+    needChosen(wrong.filter((x) => fields.some((f) => f.id === x.id)).map((x) => ('link' in doer && form.some((f) => f.id === x.id && isOpenLink(f)) ? { ...x, text: GONE() } : x)));
     // Человек без входа внутренних полей не видит и поправить их не может.
     leaveOut(values, data, wrong);
   }
@@ -295,7 +303,7 @@ export async function readForm(db: Db, values: Values, form: FormField[], raw: R
 
 /** Занимает время, которое выбрали в этой форме. Значения, собранные самим движком, сюда не попадают: их время уже занял тот, кто выбирал. */
 export async function bookForm(run: Run, form: FormField[], raw: RowData, before: RowData, data: RowData, doer: Doer): Promise<RowData> {
-  if (!form.some(isSlot)) return data;
+  if (!form.some(isBooked)) return data;
   const o = { fields: form as FieldDef[], before, raw, outside: 'link' in doer, nameless: 'link' in doer && doer.nameless, owner: { requestId: run.id } };
   const done = await claimSlots(run.db, { ...o, data });
   await keepSlots(run.db, { ...o, data: done.data }, done.claims);
@@ -304,7 +312,7 @@ export async function bookForm(run: Run, form: FormField[], raw: RowData, before
 
 /** При отказе время не занимают. Останься оно в заявке, следующее согласие сочло бы его уже своим, и на него записались бы двое. */
 function unbooked(form: FormField[], before: RowData, data: RowData): RowData {
-  const kept = new Set(form.filter(isSlot).flatMap((f) => [f.id, ...(f.slot!.by ? [f.slot!.by] : [])]));
+  const kept = new Set(form.filter(isBooked).flatMap((f) => [f.id, f.slot?.by, f.stay?.by, f.stay?.until]));
   return Object.fromEntries(Object.entries(data).map(([id, v]) => [id, kept.has(id) ? (before[id] ?? null) : v]));
 }
 

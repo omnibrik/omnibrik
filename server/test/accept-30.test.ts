@@ -50,14 +50,14 @@ test('три готовых решения ложатся на работающ�
 });
 
 test('пятьдесят продаж разом при остатке 60: сотрудники, программа по ключу и приход идут вместе, минуса нет ни на миг', { timeout: 120_000 }, async () => {
-  const lamp = await add('stock_goods', { sk_name: 'Лампа', sk_price: '15', sk_min: 5 });
+  const lamp = await add('stock_goods', { gd_name: 'Лампа', gd_price: '15', gd_min: 5 });
   const [arrival, sale] = [await t.id('processes', 'stock_arrival'), await t.id('processes', 'stock_sale')];
   await finished(t, await start(t.admin, arrival, { data: { in_goods: [lamp], in_count: 60 } }));
-  const left = async () => Number((await t.sql`select data ->> 'sk_left' as n from rows where id = ${lamp}`)[0].n);
+  const left = async () => Number((await t.sql`select data ->> 'gd_left' as n from rows where id = ${lamp}`)[0].n);
   assert.equal(await left(), 60);
   // Самое низкое значение остатка за всё время записывает сама база, а не проверка между запросами.
   await t.sql`create table low (n numeric)`;
-  await t.sql.unsafe(`create function note_low() returns trigger language plpgsql as $$ begin if new.data ? 'sk_left' then insert into low values ((new.data ->> 'sk_left')::numeric); end if; return new; end $$; create trigger note_low after update on rows for each row execute function note_low();`);
+  await t.sql.unsafe(`create function note_low() returns trigger language plpgsql as $$ begin if new.data ? 'gd_left' then insert into low values ((new.data ->> 'gd_left')::numeric); end if; return new; end $$; create trigger note_low after update on rows for each row execute function note_low();`);
 
   const sellers: Client[] = [t.admin, ...(await Promise.all(Array.from({ length: 4 }, () => t.user({ roles: ['admin'] }))))];
   const key = await makeKey(t, t.admin, { scopes: { processes: { '*': 'write' }, bases: { '*': 'read' } } });

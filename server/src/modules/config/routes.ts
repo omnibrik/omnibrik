@@ -37,9 +37,9 @@ export default async function routes(app: FastifyInstance) {
       const u = await sql.begin((tx) => undoDoc(tx, user, b.undo!));
       return { doc: u.doc, o: { publish: b.publish, soft: true, notes: u.notes }, source: 'undo', label: u.label, undoOf: b.undo };
     }
-    const doc = b.templateId ? await loadTemplate(sql, b.templateId) : upgradeDoc(b.doc);
+    const { doc, notes } = b.templateId ? await loadTemplate(sql, b.templateId) : { doc: upgradeDoc(b.doc), notes: undefined };
     const parts = b.parts ? Object.fromEntries(Object.entries(doc.parts).filter(([k]) => b.parts!.includes(k))) : doc.parts;
-    return { doc: { ...doc, parts }, o: { publish: b.publish }, source: b.templateId ? 'template' : 'file', label: b.templateId ? doc.name! : b.label || (doc.name ?? '') };
+    return { doc: { ...doc, parts }, o: { publish: b.publish, notes }, source: b.templateId ? 'template' : 'file', label: b.templateId ? doc.name! : b.label || (doc.name ?? '') };
   }
 
   /** Разделы и объекты, которые этот человек может выгрузить. */

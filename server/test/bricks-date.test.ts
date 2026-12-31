@@ -88,3 +88,55 @@ test('каждый год, 29 февраля, минуты до встречи �
   await dateTick(t.sql, at('2027-02-28 10:15'));
   assert.deepEqual(await titles(soon), ['Созвон']);
 });
+
+test('опоздавшие строки: раньше даты начинаются сразу, пока она впереди, позже даты только тронутые, и всегда один раз', async () => {
+  const b = await makeBase(t, { Имя: { type: 'text' }, Срок: { type: 'date' }, Встреча: { type: 'datetime' } });
+  const title = `{{row.${b.f.Имя}}}`;
+  const two = { shift: { n: 2, unit: 'week', dir: 'before' } } as const;
+  // Таблицу заполнили раньше, чем включили процесс.
+  for (const [Имя, Срок] of [['Прошло', '2027-03-09'], ['Сегодня', '2027-03-10'], ['Скоро', '2027-03-15'], ['Потом', '2027-06-01']]) await b.add({ Имя, Срок });
+  const plain = await publish(t, { start: before3(b.id, b.f.Срок, two), title, steps });
+  const quick = await publish(t, { start: before3(b.id, b.f.Срок, { ...two, missed: true }), title, steps });
+  for (const p of [plain, quick]) await watch(p, '2027-03-10 12:00', ['2027-03-10 12:01', '2027-03-10 12:02']);
+  assert.deepEqual(await titles(plain), [], 'без отметки всё как прежде');
+  assert.deepEqual((await titles(quick)).sort(), ['Сегодня', 'Скоро']);
+  const late = await b.add({ Имя: 'Внесли поздно', Срок: '2027-03-20' });
+  await dateTick(t.sql, at('2027-03-10 12:03'));
+  await dateTick(t.sql, at('2027-03-11 12:03'));
+  assert.deepEqual((await titles(quick)).slice(2), ['Внесли поздно']);
+  // Продлили на близкий день: начинается снова. Далёкий ждёт своего часа.
+  await ok(edit(t, late, { [b.f.Срок]: '2027-03-18' }));
+  await dateTick(t.sql, at('2027-03-11 12:04'));
+  await ok(edit(t, late, { [b.f.Срок]: '2027-05-01' }));
+  await dateTick(t.sql, at('2027-03-11 12:05'));
+  assert.equal((await titles(quick)).length, 4);
+
+  // Позже даты: публикация не поднимает старые долги, а тронутая после неё строка начинается сразу.
+  const debt = await makeBase(t, { Имя: { type: 'text' }, Срок: { type: 'date' } });
+  await debt.add({ Имя: 'Старый долг', Срок: '2020-01-01' });
+  const seen = await debt.add({ Имя: 'Тронули', Срок: '2021-01-01' });
+  await t.sql`update rows set updated_at = '2020-01-01' where base_id = ${debt.id}`;
+  const after = await publish(t, { start: before3(debt.id, debt.f.Срок, { shift: { n: 1, unit: 'day', dir: 'after' }, missed: true }), title: `{{row.${debt.f.Имя}}}`, steps });
+  await dateTick(t.sql, new Date());
+  assert.deepEqual(await titles(after), []);
+  await ok(edit(t, seen, { [debt.f.Имя]: 'Тронули снова' }));
+  await dateTick(t.sql, new Date());
+  await dateTick(t.sql, new Date());
+  assert.deepEqual(await titles(after), ['Тронули снова']);
+
+  // Время в самом поле и ежегодная дата.
+  await b.add({ Имя: 'Через час', Встреча: at('2027-04-01 13:00').toISOString() });
+  await b.add({ Имя: 'Час назад', Встреча: at('2027-04-01 11:00').toISOString() });
+  const visit = await publish(t, { start: before3(b.id, b.f.Встреча, { shift: { n: 1, unit: 'day', dir: 'before' }, time: null, missed: true }), title, steps });
+  await watch(visit, '2027-04-01 12:00', ['2027-04-01 12:01']);
+  assert.deepEqual(await titles(visit), ['Через час']);
+  const born = await makeBase(t, { Имя: { type: 'text' }, Рождение: { type: 'date' } });
+  for (const [Имя, Рождение] of [['Был', '1990-12-20'], ['Скоро', '1991-01-05'], ['Нескоро', '1992-06-01']]) await born.add({ Имя, Рождение });
+  const birthday = await publish(t, { start: before3(born.id, born.f.Рождение, { ...two, yearly: true, missed: true }), title: `{{row.${born.f.Имя}}}`, steps });
+  await watch(birthday, '2027-12-31 12:00', ['2027-12-31 12:01', '2028-01-01 12:00']);
+  assert.deepEqual(await titles(birthday), ['Скоро']);
+  // Каждый год «позже даты»: прошлогоднюю не поднимает.
+  const wish = await publish(t, { start: before3(born.id, born.f.Рождение, { shift: { n: 3, unit: 'day', dir: 'after' }, yearly: true, missed: true }), title: `{{row.${born.f.Имя}}}`, steps });
+  await watch(wish, '2027-08-01 12:00', ['2027-08-01 12:01']);
+  assert.deepEqual(await titles(wish), []);
+});

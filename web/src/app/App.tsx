@@ -6,6 +6,7 @@ import type { Setup } from '@crm/shared/config/doc';
 import type { Directory, Me } from '@crm/shared/directory';
 import { tr } from '@crm/shared/i18n';
 import { setCurrencies, unpackCurrencies } from '@crm/shared/money';
+import { setZone } from '@crm/shared/zone';
 import { Empty, Loading } from '../ui/kit';
 import { ToastZone } from '../ui/toast';
 import { useIdle } from '../pages/settings/signin/idle';
@@ -124,7 +125,11 @@ function Inside() {
     api.put('/me/lang', { lang: picked }).then(() => queryClient.invalidateQueries({ queryKey: ['/me'] }), () => followLang(lang));
   }, [lang]);
   // До первой отрисовки: от списка валют зависит точность каждой суммы.
-  useMemo(() => directory.data && setCurrencies(unpackCurrencies(directory.data), directory.data.currency), [directory.data]);
+  useMemo(() => {
+    if (!directory.data) return;
+    setCurrencies(unpackCurrencies(directory.data), directory.data.currency);
+    setZone(directory.data.timezone);
+  }, [directory.data]);
 
   useIdle(me.data?.idleMinutes, checkMe);
 

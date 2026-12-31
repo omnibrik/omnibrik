@@ -3,7 +3,7 @@ import { mark, tr } from '@crm/shared/i18n';
 import type { Executor } from '@crm/shared/process';
 import { processGrant, reachOf } from '@crm/shared/rights';
 import { loadAccess } from '../../core/access.ts';
-import type { Db } from '../../db.ts';
+import type { Db, Fragment } from '../../db.ts';
 import { onShift, type Duty } from '../shifts/duty.ts';
 
 export interface Person {
@@ -102,9 +102,23 @@ export class People {
     const chief = this.heir(teamId ?? p?.teamId ?? null, except);
     return chief ? { id: chief, why: !p ? tr('исполнитель не указан') : p.active ? tr('{name} в отпуске, заместителя нет', { name: p.name }) : tr('{name} больше не работает', { name: p.name }) } : null;
   }
+  /** Среди кого идёт очередь: люди роли, которые сейчас работают, кроме except. Нужна смена: те, кто на смене, а если там никого, то все они. */
+  inTurn(who: Extract<Executor, { kind: 'role' }>, teamId: string | null, except: string[] = []): string[] {
+    const free = (team: string | null) => this.holders(who.roleId, team).filter((p) => !p.away && !except.includes(p.id));
+    const near = who.team === 'request' ? this.up(teamId).find((id) => free(id).length) : undefined;
+    const list = free(who.team === 'any' ? null : who.team === 'request' ? (near ?? teamId) : who.team);
+    const here = who.shift ? list.filter((p) => this.onShift(p.id)) : [];
+    return (here.length ? here : list).map((p) => p.id);
+  }
   /** Сотрудники с ролью в команде и во всех командах внутри неё. */
   holders = (roleId: string, teamId: string | null): Person[] =>
     [...this.list.values()].filter((p) => p.active && p.roleIds.includes(roleId) && (!teamId || this.up(p.teamId).includes(teamId)));
+}
+
+/** По кругу: тот из ids, кто дольше всех ничего не получал. last: запрос, который отвечает на вопрос, когда сотрудник x.id получил последнее. */
+export async function nextInTurn(tx: Db, ids: string[], last: Fragment): Promise<string | null> {
+  const [next] = await tx<{ id: string }[]>`select x.id from unnest(${ids}::uuid[]) x(id) left join lateral (${last}) d(at) on true order by d.at nulls first, x.id limit 1`;
+  return next?.id ?? null;
 }
 
 export type Crew =

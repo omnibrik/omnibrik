@@ -2,19 +2,20 @@
 // Права проверяет вызывающий код (needBase), потому что процессы пишут в базы от имени системы.
 import { calc, ExprError } from '@crm/shared/expr';
 import { movingFormulas } from '@crm/shared/formula';
-import { coverValue, fieldStates, isComputed, isEmpty, isGathered, isSecretRef, kindOf, parseValue, toHuman, type FieldDef, type FieldStates, type Json, type RowData } from '@crm/shared/fields';
+import { coverValue, fieldStates, isComputed, isEmpty, isGathered, isSecretRef, kindOf, ownerFieldOf, parseValue, toHuman, type FieldDef, type FieldStates, type Json, type RowData } from '@crm/shared/fields';
 import { answered, unansweredText } from '@crm/shared/choose';
 import { tr } from '@crm/shared/i18n';
 import { currencyOf, rescale, toMinor } from '@crm/shared/money';
+import { bookedWith, isBooked } from '@crm/shared/slots';
 import type { Db } from '../db.ts';
 import { loadFields, toField, toRow, type RowRecord } from './base-fields.ts';
-import { initials, limited, needChosen, refusals, rowLooks } from './choose.ts';
+import { holdChosen, initials, limited, needChosen, refusals, rowLooks } from './choose.ts';
 import { AppError, bad, conflict, missing } from './errors.ts';
 import { emit, on } from './events.ts';
 import { exprEnv } from './rates.ts';
 import { dependents, gather, putGathered, ROLLUP_BATCH, touched, type Cause, type Change, type RollupEvent } from './rollup.ts';
 import { secretPrint } from './security.ts';
-import { claimSlots, dropSlots, keepSlots } from './slots.ts';
+import { bookable, claimSlots, dropSlots, keepSlots, serviceChanged, type SlotOwner } from './slots.ts';
 import { dropSecrets, hideSecrets, keepSecrets, type Pending } from './vault.ts';
 
 export interface BaseRecord {
@@ -48,6 +49,12 @@ export interface Source {
   reason?: string;
   /** Значения переезжают из другой строки этой же базы: их уже выбирали, и второй раз условие выбора не проверяется. */
   moved?: boolean;
+  /** Пишется много строк: кому они достались, складывается сюда, а вызывающий сам шлёт каждому одно уведомление через tellOwners. */
+  given?: Given[];
+}
+export interface Given {
+  ownerId: string;
+  rowId: string;
 }
 /** База, которую заняли до конца транзакции. Её поля и всё, что из них посчитано, до тех пор никто не поменяет, и читать их для каждой строки незачем. */
 export interface Held {
@@ -131,11 +138,18 @@ export function requireData(fields: FieldDef[], data: RowData, states: FieldStat
 }
 
 /** Проверяет, что выбранные строки и сотрудники подходят под условия полей, и держит эти строки до конца транзакции. */
-export async function checkChosen(db: Db, fields: FieldDef[], list: { before: RowData; data: RowData; ownerId?: string | null; teamId?: string | null }[], source: Source): Promise<void> {
+export async function checkChosen(db: Db, fields: FieldDef[], list: { before: RowData; data: RowData; ownerId?: string | null; teamId?: string | null; auto?: string[] }[], source: Source): Promise<void> {
   if (source.moved || !fields.some(limited)) return;
   const who = { id: source.userId };
   const looks = await rowLooks(db, fields, list, who);
-  for (const one of await refusals(db, list.map((x, i) => ({ fields, before: x.before, data: x.data, look: looks[i], who })), freshRows, 'row')) needChosen(one);
+  for (const one of await refusals(db, list.map((x, i) => ({ fields, before: x.before, data: x.data, look: looks[i], who, auto: x.auto })), freshRows, 'row')) needChosen(one);
+}
+
+/** Занимает выбранное время. Строки, которые потом проверит checkChosen, берутся под замок раньше места: в этом же порядке идёт форма. auto: что в строку поставила сама система. */
+async function takeSlots(db: Db, source: Source, o: { fields: FieldDef[]; before: RowData; data: RowData; owner: SlotOwner }) {
+  if (!source.moved && o.fields.some(isBooked)) await holdChosen(db, o.fields, o.before, o.data);
+  const done = await claimSlots(db, { ...o, outside: false });
+  return { ...done, auto: done.data === o.data ? [] : o.fields.map((f) => f.id).filter((id) => done.data[id] !== o.data[id]) };
 }
 
 /** Пересчитывает формулы. Ошибка в формуле даёт пустое значение, а не срывает запись. only: считать только эти, у остальных берётся сохранённое. */
@@ -242,25 +256,68 @@ async function record(db: Db, fields: FieldDef[], row: RowRecord, event: 'create
 }
 export const causeOf = (s: Source): Cause => ({ userId: s.userId, requestId: s.requestId ?? null, depth: s.depth ?? 0, silent: !!s.silent, ...(s.ai ? { ai: true } : {}) });
 
+interface Owner {
+  ownerId?: string | null;
+  teamId?: string | null;
+  /** Строку отдаёт процесс: сотрудник узнаёт об этом. */
+  given?: boolean;
+}
+/** Событие очереди 'row_owner': эти строки базы достались сотруднику. */
+export interface OwnerEvent {
+  baseId: string;
+  ownerId: string;
+  rowIds: string[];
+}
+/**
+ * Кто отвечает за строку после записи. Есть поле «Он и отвечает за строку»: ответственный следует за ним, а команда строки за ответственным.
+ * now: кто отвечал бы без этого поля, named: кого назвали вместе с правкой. people: команды сотрудников из таких полей.
+ */
+function ownerAfter(lead: FieldDef | undefined, before: RowData, data: RowData, now: { ownerId: string | null; teamId: string | null }, named: Owner, people: Map<string, string | null>): { ownerId: string | null; teamId: string | null } {
+  const said = { ownerId: named.ownerId === undefined ? now.ownerId : named.ownerId, teamId: named.teamId === undefined ? now.teamId : named.teamId };
+  const [old, next] = lead ? [before[lead.id] ?? null, data[lead.id] ?? null] : [null, null];
+  if (!lead || (old === next && said.ownerId === now.ownerId)) return said;
+  if (isEmpty(next)) return old === next ? said : { ...said, ownerId: named.ownerId ?? null };
+  const id = String(next);
+  // Человека с таким номером нет: ответственным он стать не может.
+  if (!people.has(id)) return said;
+  return { ownerId: id, teamId: named.teamId !== undefined ? named.teamId : id === now.ownerId ? now.teamId : (people.get(id) ?? now.teamId) };
+}
+async function teamsOf(db: Db, lead: FieldDef | undefined, list: RowData[]): Promise<Map<string, string | null>> {
+  const ids = lead ? [...new Set(list.flatMap((d) => (typeof d[lead.id] === 'string' ? [d[lead.id] as string] : [])))] : [];
+  return new Map(ids.length ? (await db<{ id: string; team_id: string | null }[]>`select id, team_id from users where id::text = any(${ids})`).map((u) => [u.id, u.team_id]) : []);
+}
+async function tellOwner(db: Db, row: RowRecord, source: Source, told: boolean): Promise<void> {
+  if (!told || !row.ownerId || row.ownerId === source.userId || source.moved) return;
+  if (source.given) source.given.push({ ownerId: row.ownerId, rowId: row.id });
+  else if (!source.batch && !source.silent) await tellOwners(db, row.baseId, [{ ownerId: row.ownerId, rowId: row.id }]);
+}
+/** Каждому, кому достались строки, уходит одно уведомление, сколько бы их ни было. */
+export async function tellOwners(db: Db, baseId: string, list: Given[]): Promise<void> {
+  for (const [ownerId, rows] of Map.groupBy(list, (x) => x.ownerId)) await emit(db, 'row_owner', { baseId, ownerId, rowIds: [...new Set(rows.map((x) => x.rowId))] } satisfies OwnerEvent);
+}
+
 /** db должен быть транзакцией: строка, история и событие пишутся вместе. */
-export async function createRow(db: Db, baseId: string, raw: RowData, source: Source, extra: { ownerId?: string | null; teamId?: string | null } = {}): Promise<RowRecord> {
+export async function createRow(db: Db, baseId: string, raw: RowData, source: Source, extra: Owner = {}): Promise<RowRecord> {
   await holdBase(db, baseId);
   const fields = await loadFields(db, baseId);
   const start = source.moved ? {} : (await initials(db, fields, { id: source.userId }))(raw);
   const { data: wanted, states } = await settle(db, fields, null, {}, cleanData(fields, { ...start, ...raw }, {}, source.secrets));
   requireData(fields, wanted, states);
-  const { data: plain, claims } = await claimSlots(db, { fields, before: {}, data: wanted, outside: false, owner: { requestId: source.requestId, newRow: true } });
-  await checkChosen(db, fields, [{ before: {}, data: plain, ...extra }], source);
+  const { data: plain, claims, auto } = await takeSlots(db, source, { fields, before: {}, data: wanted, owner: { requestId: source.requestId, newRow: true } });
+  const lead = ownerFieldOf(fields);
+  const who = ownerAfter(lead, {}, plain, { ownerId: extra.ownerId ?? null, teamId: extra.teamId ?? null }, {}, await teamsOf(db, lead, [plain]));
+  await checkChosen(db, fields, [{ before: {}, data: plain, ...who, auto }], source);
   const { data, pending } = await hideSecrets(db, fields, {}, plain, source.secrets);
   await checkUnique(db, baseId, fields, data, null, () => true, pending);
   const [n] = await db<{ no: number }[]>`update bases set next_no = next_no + 1 where id = ${baseId} and archived_at is null returning next_no - 1 as no`;
   if (!n) throw missing('Такой базы нет');
   const [r] = await db`insert into rows (base_id, no, data, owner_id, team_id, created_by)
-    values (${baseId}, ${n.no}, ${db.json(data as never)}, ${extra.ownerId ?? null}, ${extra.teamId ?? null}, ${source.userId}) returning *`;
+    values (${baseId}, ${n.no}, ${db.json(data as never)}, ${who.ownerId}, ${who.teamId}, ${source.userId}) returning *`;
   const row = toRow(r);
   await keepSecrets(db, pending.map((x) => ({ ...x, rowId: row.id })));
   await keepSlots(db, { fields, before: {}, data, owner: { rowId: row.id } }, claims);
   await record(db, fields, row, 'create', null, source);
+  await tellOwner(db, row, source, extra.given || (!!lead && !isEmpty(data[lead.id])));
   return row;
 }
 
@@ -283,7 +340,10 @@ export async function createRows(db: Db, baseId: string, list: RowData[], source
     made.push(await hideSecrets(db, fields, {}, data, source.secrets));
   }
   const ready = made.map((x) => x.data);
-  await checkChosen(db, fields, ready.map((data) => ({ before: {}, data, ownerId: extra.ownerId, teamId: extra.teamId })), source);
+  const lead = ownerFieldOf(fields);
+  const people = await teamsOf(db, lead, ready);
+  const who = ready.map((data) => ownerAfter(lead, {}, data, { ownerId: extra.ownerId ?? null, teamId: extra.teamId ?? null }, {}, people));
+  await checkChosen(db, fields, ready.map((data, i) => ({ before: {}, data, ...who[i] })), source);
   for (const f of fields.filter((x) => x.unique && x.type === 'secret')) {
     const prints = made.flatMap((x) => x.pending.filter((p) => p.fieldId === f.id).map((p) => p.print));
     if (new Set(prints.map((p) => p.toString('hex'))).size < prints.length) throw new AppError(409, 'duplicate', tr('Поле «{name}»: значение повторяется', { name: f.name }));
@@ -304,8 +364,8 @@ export async function createRows(db: Db, baseId: string, list: RowData[], source
   if (!n) throw missing('Такой базы нет');
   const saved = await db<{ id: string; no: number }[]>`
     insert into rows (base_id, no, data, owner_id, team_id, created_by)
-    select ${baseId}, ${n.no}::bigint + i - 1, d::jsonb, ${extra.ownerId ?? null}, ${extra.teamId ?? null}, ${source.userId}
-    from unnest(${ready.map((d) => JSON.stringify(d))}::text[]) with ordinality t(d, i) returning id, no`;
+    select ${baseId}, ${n.no}::bigint + i - 1, d::jsonb, o, g, ${source.userId}
+    from unnest(${ready.map((d) => JSON.stringify(d))}::text[], ${who.map((x) => x.ownerId)}::uuid[], ${who.map((x) => x.teamId)}::uuid[]) with ordinality t(d, o, g, i) returning id, no`;
   const byNo = saved.toSorted((a, b) => a.no - b.no);
   const ids = byNo.map((r) => r.id);
   await keepSecrets(db, made.flatMap((x, i) => x.pending.map((p) => ({ ...p, rowId: ids[i] }))));
@@ -317,30 +377,37 @@ export async function createRows(db: Db, baseId: string, list: RowData[], source
     await db`select pg_notify('outbox', '')`;
   }
   // Запись на время занимается и при переносе из таблицы. «К кому» здесь не подбирается: строка уже записана такой, какой её прислали.
-  for (const f of fields.filter((x) => x.slot)) {
+  for (const f of fields.filter(isBooked)) {
+    const near = fields.filter((x) => x === f || (bookedWith(f).includes(x.id) && !isBooked(x)));
     for (const [i, r] of byNo.entries()) {
-      if (isEmpty(ready[i][f.id]) || (f.slot!.by && isEmpty(ready[i][f.slot!.by]))) continue;
-      const o = { fields: fields.filter((x) => x === f || x.id === f.slot!.by), before: {}, data: ready[i], owner: { rowId: r.id, requestId: source.requestId } };
-      await keepSlots(db, o, (await claimSlots(db, { ...o, outside: false })).claims);
+      if (!bookable(f, ready[i])) continue;
+      const o = { fields: near, before: {}, data: ready[i], owner: { rowId: r.id, requestId: source.requestId } };
+      await keepSlots(db, o, (await claimSlots(db, { ...o, outside: false, settled: true })).claims);
     }
   }
+  if (lead) source.given?.push(...ids.flatMap((rowId, i) => (isEmpty(ready[i][lead.id]) || !who[i].ownerId || who[i].ownerId === source.userId ? [] : [{ ownerId: who[i].ownerId!, rowId }])));
   if (!source.batch) await emit(db, 'push', { userIds: 'all', topic: `rows:${baseId}` });
   await touched(db, baseId, byNo.map((r, i): Change => ({ id: r.id, before: null, after: ready[i], fresh: true })), causeOf(source), new Date(Date.now() + (extra.spread ?? 0) * 1000));
   return byNo.map((r) => ({ id: r.id, no: r.no }));
 }
 
 /** patch меняет только переданные поля; null очищает поле. version защищает от перезаписи чужих правок. note: пометка в истории вместе с правкой. clear: эти поля очистить, даже если они скрыты условием. */
-export async function updateRow(db: Db, rowId: string, patch: RowData, source: Source, extra: { version?: number; ownerId?: string | null; teamId?: string | null; note?: Record<string, [Json, Json]>; check?: (row: RowRecord) => void; clear?: string[] } = {}): Promise<RowRecord> {
+export async function updateRow(db: Db, rowId: string, patch: RowData, source: Source, extra: Owner & { version?: number; note?: Record<string, [Json, Json]>; check?: (row: RowRecord) => void; clear?: string[] } = {}): Promise<RowRecord> {
   const { held } = source;
   if (!held) await holdBase(db, (await loadRow(db, rowId)).baseId);
   const row = await loadRow(db, rowId, true);
   extra.check?.(row);
   if (extra.version !== undefined && extra.version !== row.version) throw conflict('Строку уже изменил кто-то другой. Обновите страницу и повторите');
   const fields = held?.baseId === row.baseId ? held.fields : await loadFields(db, row.baseId);
-  const { clean, data: merged } = mergeData(fields, row.data, patch, source.secrets);
+  const lead = ownerFieldOf(fields);
+  // Ответственного назвали сами по себе: он записывается в поле, которое его задаёт, иначе они разошлись бы.
+  const put = lead && extra.ownerId !== undefined && extra.ownerId !== row.ownerId && !(lead.id in patch) ? { [lead.id]: extra.ownerId } : {};
+  const { clean, data: merged } = mergeData(fields, row.data, { ...patch, ...put }, source.secrets);
   const { data: wanted, states } = await settle(db, fields, rowId, row.data, merged, extra.clear);
-  const { data: plain, claims } = await claimSlots(db, { fields, before: row.data, data: wanted, outside: false, owner: { rowId, requestId: source.requestId } });
-  await checkChosen(db, fields, [{ before: row.data, data: plain, ownerId: extra.ownerId === undefined ? row.ownerId : extra.ownerId, teamId: extra.teamId === undefined ? row.teamId : extra.teamId }], source);
+  const { data: plain, claims, auto } = await takeSlots(db, source, { fields, before: row.data, data: wanted, owner: { rowId, requestId: source.requestId } });
+  if (lead && lead.id in put && !source.moved && (plain[lead.id] ?? null) !== (put[lead.id] ?? null)) throw bad(tr('За строку отвечает тот, кто выбран в поле «{name}», а оно сейчас скрыто своим условием', { name: lead.name }), { '@owner': tr('Сначала покажите поле «{name}»', { name: lead.name }) });
+  const who = ownerAfter(lead, row.data, plain, row, extra, await teamsOf(db, lead, [plain]));
+  await checkChosen(db, fields, [{ before: row.data, data: plain, ...who, auto }], source);
   const { data, pending } = await hideSecrets(db, fields, row.data, plain, source.secrets);
   const changed = (id: string) => JSON.stringify(data[id] ?? null) !== JSON.stringify(row.data[id] ?? null);
   // Проверяются присланные поля и те, которые стали обязательными из-за этой правки. Старый пробел и старое «Нет» чужую правку не останавливают.
@@ -351,13 +418,14 @@ export async function updateRow(db: Db, rowId: string, patch: RowData, source: S
   await dropSecrets(db, fields, row.data, data);
   await keepSlots(db, { fields, before: row.data, data, owner: { rowId } }, claims);
   const [r] = await db`update rows set data = ${db.json(data as never)}, version = version + 1, updated_at = now(),
-    owner_id = ${extra.ownerId === undefined ? row.ownerId : extra.ownerId}, team_id = ${extra.teamId === undefined ? row.teamId : extra.teamId}
-    where id = ${rowId} returning *`;
+    owner_id = ${who.ownerId}, team_id = ${who.teamId} where id = ${rowId} returning *`;
   const next = toRow(r);
+  await serviceChanged(db, [rowId]);
   const moved: Record<string, [Json, Json]> = { ...extra.note };
   if (next.ownerId !== row.ownerId) moved['@owner'] = [row.ownerId, next.ownerId];
   if (next.teamId !== row.teamId) moved['@team'] = [row.teamId, next.teamId];
   await record(db, fields, next, 'change', row.data, source, moved);
+  if (next.ownerId !== row.ownerId) await tellOwner(db, next, source, extra.given || !!lead);
   return next;
 }
 
@@ -374,8 +442,8 @@ export async function restoreRow(db: Db, rowId: string, source: Source): Promise
   const fields = await loadFields(db, row.baseId);
   await checkUnique(db, row.baseId, fields, row.data, rowId, () => true);
   // Пока строка лежала в корзине, её время могли занять.
-  const o = { fields: fields.filter((f) => !f.slot?.by || !isEmpty(row.data[f.slot.by])), before: {}, data: row.data, owner: { rowId } };
-  await keepSlots(db, o, (await claimSlots(db, { ...o, outside: false })).claims);
+  const o = { fields: fields.filter((f) => !isBooked(f) || bookable(f, row.data)), before: {}, data: row.data, owner: { rowId } };
+  await keepSlots(db, o, (await claimSlots(db, { ...o, outside: false, settled: true })).claims);
   // Пока строка лежала в корзине, связанные строки могли измениться.
   const [sums] = fields.some(isGathered) ? await gather(db, fields, [row]) : [];
   if (sums) row.data = withFormulas(fields, putGathered(row.data, sums));
@@ -410,6 +478,7 @@ export async function refreshRows(db: Db, baseId: string, ids: string[], cause: 
     if (!cause.silent && (await listens(db, baseId))) {
       for (const x of next) await emit(db, 'row', { rowId: x.id, baseId, event: 'change', before: x.before, after: x.after, userId: cause.userId, requestId: cause.requestId, depth: cause.depth, ...(cause.ai ? { ai: true } : {}) } satisfies RowEvent);
     }
+    await serviceChanged(db, next.map((x) => x.id));
     await emit(db, 'push', { userIds: 'all', topic: `rows:${baseId}` });
     await touched(db, baseId, next, cause);
   }

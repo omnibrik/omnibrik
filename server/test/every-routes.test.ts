@@ -88,6 +88,8 @@ const OWN = new Set([
   ...`me/lang me/look finance/pairs learning/me cabinet/fields cabinet/notices mail/mine`.split(' ').map((x) => `PUT /api/${x}`),
   ...`calendar/link cabinet/photo`.split(' ').map((x) => `DELETE /api/${x}`),
 ]);
+/** Своё человек видит, чужое нет: когда номер выпал свой, спрашиваем ещё раз. */
+const SELF = new Set(['GET /api/motivation/users/:id/level']);
 /** Свой чат заводит каждый и в нём хозяин. Что в чужой никто не пишет, проверяет запрос к базе после обхода. */
 const CHATS = /^\w+ \/api\/(talk|chats)\//;
 /** start-many отвечает не общим отказом, а причиной по каждой строке. */
@@ -98,7 +100,9 @@ test('человек без ролей: чужое закрыто, открыт�
   for (const route of all) {
     if (routes.get(route)!.public) continue;
     for (let i = 0; i < 3; i++) {
-      const a = await send(nobody, route, fill(w, route.split(' ')[1]), likely(route), 'без ролей');
+      const url = fill(w, route.split(' ')[1]);
+      if (SELF.has(route) && url.includes(nobody.id)) continue;
+      const a = await send(nobody, route, url, likely(route), 'без ролей');
       if (a && a.status < 400 && !OWN.has(route) && !EMPTY.has(route) && !CHATS.test(route)) { open.push(`${route}: ${a.text.slice(0, 200)}`); break; }
     }
   }

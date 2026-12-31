@@ -463,11 +463,12 @@ async function judge(t: TestApp): Promise<string> {
   return judged.cookie;
 }
 /** Человек, от имени которого стреляем. Запрос может закрыть ему вход: тогда на его место встаёт новый. */
-export interface Shooter { cookie: string; check: () => Promise<void> }
+export interface Shooter { id: string; cookie: string; check: () => Promise<void> }
 export async function shooter(t: TestApp, range: Range, roles: string[]): Promise<Shooter> {
   let who = await t.user({ roles });
   await range.writes();
   return {
+    get id() { return who.id; },
     get cookie() { return who.cookie; },
     async check() {
       const alive = (await who.get('/directory')).status === 200 && (!roles.includes('admin') || (await who.get('/roles')).status === 200);

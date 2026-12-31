@@ -7,7 +7,7 @@ import { isGroup, kindOf, type Condition, type FieldDef, type Filter, type Json,
 import { tr } from '@crm/shared/i18n';
 import { mainCurrency, toMajor, toMinor } from '@crm/shared/money';
 import { type Executor, type FormField, type Guide, type Operand, type ProcessDef, type Step } from '@crm/shared/process';
-import { sameSlot, type SlotRules } from '@crm/shared/slots';
+import { sameSlot, type SlotRules, type StayRules } from '@crm/shared/slots';
 import type { FieldSight, Viewer } from '@crm/shared/sight';
 import { allSteps, filterBaseId, requestFields, startBaseId, withBranches } from '@crm/shared/tree';
 
@@ -25,6 +25,8 @@ export interface DefWorld {
   /** Входы и результаты системного действия. */
   action: (id: string) => { inputs: FieldDef[]; template?: string } | undefined;
   accountCurrency: (value: string) => string | undefined;
+  /** Вариант списка на другой стороне. Нужен каталогу процессов: у компании свой список с такими же подписями, но другими ключами. */
+  option?: (field: FieldDef, value: Json) => Json;
 }
 
 /**
@@ -89,7 +91,7 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
   const expr = (t: string) => t.replace(/\{([^{}]+)\}/g, (_, r: string) => `{${ref(r.trim())}}`);
   const text = (t: string) => t.replace(/\{\{([^{}]+)\}\}/g, (_, r: string) => `{{${ref(r.trim())}}}`);
   const object = <T extends string | null | undefined>(part: string, v: T): T | string => (v && v !== HIDDEN ? (w.object(part, v) ?? HIDDEN) : v);
-  const value = (f: FieldDef | undefined, v: Json) => (f ? typed(f, v, w.side, w.object) : v);
+  const value = (f: FieldDef | undefined, v: Json) => (f ? typed(f, w.option ? w.option(f, v) : v, w.side, w.object) : v);
 
   const operand = <T extends Operand | null | undefined>(o: T, f?: FieldDef): T => {
     if (!o) return o;
@@ -117,7 +119,8 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
   const near = (f: Filter): Filter => ({ ...f, items: f.items.map((x) => (isGroup(x) ? near(x) : condition(x, forms.get(x.field), x.field))) });
   const field = (f: FormField): FormField => ({
     ...f, ...(f.linkBaseId ? { linkBaseId: object('bases', f.linkBaseId) } : {}), ...(f.expr ? { expr: expr(f.expr) } : {}), ...(f.default ? { default: operand(f.default, f) } : {}),
-    ...(f.showWhen ? { showWhen: near(f.showWhen) } : {}), ...(f.requiredWhen ? { requiredWhen: near(f.requiredWhen) } : {}), ...(f.slot ? { slot: slot(f.slot) } : {}), ...(f.see ? { see: sight(f.see) } : {}),
+    ...(f.showWhen ? { showWhen: near(f.showWhen) } : {}), ...(f.requiredWhen ? { requiredWhen: near(f.requiredWhen) } : {}), ...(f.slot ? { slot: slot(f.slot) } : {}), ...(f.stay ? { stay: stay(f.stay) } : {}),
+    ...(f.outside ? { outside: { ...f.outside, show: f.outside.show.map((x) => (f.linkBaseId ? w.field(f.linkBaseId, x) : x)) } } : {}), ...(f.see ? { see: sight(f.see) } : {}),
     ...(f.where ? { where: filter(f.where, f.linkBaseId ?? null) } : {}), ...(f.people ? { people: folk(f.people) } : {}),
   });
   /** Роль, которой в системе нет, не снимает ограничения: на её месте останется HIDDEN, и проверка публикации попросит выбрать другую. */
@@ -130,10 +133,16 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
   });
   const sight = (s: FieldSight): FieldSight => ({ ...s, who: s.who.flatMap((x) => viewers([x.who]).map((who) => ({ ...x, who }))), ...(s.opens ? { opens: viewers(s.opens) } : {}) });
   const view = (s: { view?: string[] }) => (s.view ? { view: s.view.map(ref) } : {});
-  const slot = (s: SlotRules): SlotRules => {
+  const source = (s: { same?: string }) => {
     const from = s.same ? sameSlot(s.same) : null;
+    return from ? { same: `${object('bases', from.baseId)}.${w.field(from.baseId, from.fieldId)}` } : {};
+  };
+  const stay = (s: StayRules): StayRules => ({ ...s, ...source(s), ...(s.where && s.by ? { where: filter(s.where, forms.get(s.by)?.linkBaseId ?? null) } : {}) });
+  const slot = (s: SlotRules): SlotRules => {
+    const offers = s.service ? forms.get(s.service)?.linkBaseId : undefined;
+    const there = (id: string) => (offers ? w.field(offers, id) : id);
     return {
-      ...s, ...(from ? { same: `${object('bases', from.baseId)}.${w.field(from.baseId, from.fieldId)}` } : {}), ...(s.roles ? { roles: roles(s.roles) } : {}), ...(s.team ? { team: object('teams', s.team) } : {}),
+      ...s, ...source(s), ...(s.serviceMinutes ? { serviceMinutes: there(s.serviceMinutes) } : {}), ...(s.serviceWho ? { serviceWho: s.serviceWho.map(there) } : {}), ...(s.roles ? { roles: roles(s.roles) } : {}), ...(s.team ? { team: object('teams', s.team) } : {}),
       ...(s.where && s.by ? { where: filter(s.where, forms.get(s.by)?.linkBaseId ?? null) } : {}),
     };
   };
@@ -186,6 +195,7 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
         return {
           ...s, baseId: object('bases', s.baseId), filter: filter(s.filter, s.baseId), target: s.target.startsWith('ref:') ? `ref:${ref(s.target.slice(4))}` : s.target,
           set: s.set.map((x) => ({ ...x, fieldId: s.baseId ? w.field(s.baseId, x.fieldId) : x.fieldId, value: operand(x.value, inBase(s.baseId, x.fieldId)), ...(x.min ? { min: operand(x.min, inBase(s.baseId, x.fieldId)) } : {}) })),
+          ...(s.owner ? { owner: who(s.owner) } : {}),
         };
       case 'each':
         return { ...s, baseId: object('bases', s.baseId), filter: filter(s.filter, s.baseId), order: named(s.baseId, s.order), sum: s.sum && ref(s.sum), ...(s.rates ? { rates: rates(s.rates) } : {}) };
@@ -228,7 +238,7 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
       case 'notify':
         return { ...s, who: who(s.who), text: text(s.text) };
       case 'message':
-        return { ...s, text: text(s.text), ...(s.reveal ? { reveal: s.reveal.map(ref) } : {}), files: s.files.map(ref), reply: s.reply && field(s.reply) };
+        return { ...s, ...(s.to ? { to: ref(s.to) } : {}), text: text(s.text), ...(s.reveal ? { reveal: s.reveal.map(ref) } : {}), files: s.files.map(ref), reply: s.reply && field(s.reply) };
       case 'mail':
         return { ...s, mailboxId: object('mailboxes', s.mailboxId), to: operand(s.to), subject: text(s.subject), text: text(s.text), ...(s.reveal ? { reveal: s.reveal.map(ref) } : {}), files: s.files.map(ref) };
       case 'paper':

@@ -1,27 +1,49 @@
 // Что можно выбрать в поле: какие строки связанной базы и каких сотрудников. Одинаково для поля базы и для поля формы.
-import { MINE } from '@crm/shared/choose';
+import { MINE, mayShowOutside, outerTitle } from '@crm/shared/choose';
 import { everything, SYSTEM_FIELDS, type FieldDef } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { useGet } from '../app/api';
 import { useDirectory } from '../app/session';
 import { FilterEditor, type DynOption } from './FilterEditor';
-import { Picker, Select } from './kit';
+import { Picker, Select, Toggle } from './kit';
 
 export type ChoicePatch = Pick<FieldDef, 'where' | 'people'>;
 type Edit = (patch: ChoicePatch, key?: string) => void;
 
 /** there: поля связанной базы. dyn: с чем ещё можно сравнить, кроме своего значения. */
-export function RowsChoice({ field, there, dyn, onChange }: { field: Pick<FieldDef, 'where'>; there: FieldDef[]; dyn: DynOption[]; onChange: Edit }) {
+export function RowsChoice({ field, there, dyn, onChange }: { field: Pick<FieldDef, 'where' | 'outside'>; there: FieldDef[]; dyn: DynOption[]; onChange: Edit }) {
   const label = tr('Какие строки можно выбрать?');
   return (
     <div className="when">
       <span className="choice-ask">{label}</span>
-      <Select label={label} value={field.where ? 'some' : 'all'} options={[{ value: 'all', label: tr('Любую, которую человек видит') }, { value: 'some', label: tr('Только подходящие') }]}
+      <Select label={label} value={field.where ? 'some' : 'all'} options={[{ value: 'all', label: field.outside ? tr('Любую строку базы') : tr('Любую, которую человек видит') }, { value: 'some', label: tr('Только подходящие') }]}
         onChange={(v) => onChange({ where: v === 'some' ? (field.where ?? everything) : undefined })} />
       {field.where && (
         <>
           <FilterEditor filter={field.where} fields={[...there.filter((f) => f.type !== 'secret' && f.type !== 'file'), ...SYSTEM_FIELDS]} dyn={dyn} empty={tr('Добавьте условие, например «Статус» равно «Свободен»')} onChange={(where) => onChange({ where }, 'where')} />
           <small className="hint">{tr('Другую строку система не примет, откуда бы её ни прислали. Кому не видно поле из условия, тот выбрать не сможет: это меняется в правилах компании, раздел «Защита данных».')}</small>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Разрешает человеку без входа в CRM выбирать из строк базы. Автор сам называет, что он при этом увидит. */
+export function OutsideRowsChoice({ field, base, alone, onChange }: { /** К этому полю записывают или его бронируют: одна запись держит одно место, и выбрать несколько нельзя. */ alone?: boolean; field: Pick<FieldDef, 'outside' | 'where'>; base: { name: string; titleField: string | null; fields: FieldDef[] }; onChange: (patch: Pick<FieldDef, 'outside'>, key?: string) => void }) {
+  const title = outerTitle(base.fields, base.titleField);
+  const open = field.outside;
+  const fits = base.fields.filter((f) => f.id !== title?.id && mayShowOutside(f));
+  return (
+    <div className="when">
+      <Toggle on={!!open} onChange={(on) => onChange({ outside: on ? { show: [] } : undefined })}>{tr('Показывать строки людям без входа в CRM')}</Toggle>
+      {!open ? <small className="hint">{tr('Для каталога: услуги, квартиры, товары. Без этого в форме по ссылке, на сайте и в кабинете клиента поля не будет.')}</small> : (
+        <>
+          <span className="choice-ask">{tr('Что видно рядом с названием')}</span>
+          <Picker multiple label={tr('Что видно рядом с названием')} placeholder={tr('Только название')} value={open.show.filter((id) => fits.some((f) => f.id === id))} options={fits.map((f) => ({ value: f.id, label: f.name }))} onChange={(show) => onChange({ outside: { ...open, show } })} />
+          {(!alone || open.many) && <Toggle on={!!open.many} onChange={(many) => onChange({ outside: { show: open.show, ...(many ? { many: true } : {}) } })}>{tr('Можно выбрать несколько')}</Toggle>}
+          {alone && <small className={open.many ? 'form-error' : 'hint'}>{tr('Одна запись или бронь занимает что-то одно, поэтому выбрать несколько здесь нельзя.')}</small>}
+          {!title && <small className="form-error" role="alert">{tr('Строки базы «{base}» называются полем, которое нельзя показать снаружи. Выберите в настройках базы другое поле для названия.', { base: base.name })}</small>}
+          <small className="hint">{field.where?.items.length ? tr('Наружу уйдут название и отмеченные поля подходящих строк, больше ничего.') : tr('Наружу уйдут название и отмеченные поля всех строк базы «{base}». Если нужны не все, добавьте условие выше.', { base: base.name })} {tr('Личных и скрытых полей, файлов и сотрудников в этом списке нет.')}</small>
         </>
       )}
     </div>

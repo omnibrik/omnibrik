@@ -11,7 +11,7 @@ import { MAX_LOOP } from '@crm/shared/validate';
 import { bad, conflict } from '../../core/errors.ts';
 import { emit, on } from '../../core/events.ts';
 import { orderSql, whereSql } from '../../core/filter-sql.ts';
-import { loadBase } from '../../core/rows.ts';
+import { loadBase, tellOwners, type Given } from '../../core/rows.ts';
 import { afresh, type Db, type Sql } from '../../db.ts';
 import { loadDef } from './defs.ts';
 import { atomic, isBroken, newState, Run, type State, type Token } from './run.ts';
@@ -72,6 +72,13 @@ const countRows = async (db: Db, passId: number): Promise<Omit<Counts, 'total'>>
   (await db<Omit<Counts, 'total'>[]>`select count(*) filter (where status = 'done') as done, count(*) filter (where status = 'failed') as failed, count(*) filter (where status = 'skipped') as skipped from each_rows where pass_id = ${passId}`)[0];
 /** Обработанные строки больше не нужны, строки с ошибкой остаются: их показывает заявка. */
 const forget = (db: Db, passId: number) => db`delete from each_rows where pass_id = ${passId} and status in ('done', 'skipped')`;
+/** Кому достались строки баз, пока обрабатывалась эта. Каждая идёт своей транзакцией, поэтому сотрудники узнают обо всех сразу, когда проход закончится. */
+export const keepGiven = async (run: Run, baseId: string, list: Given[]): Promise<void> =>
+  void (await run.db`update each_rows set given = coalesce(given, '[]') || ${run.db.json(list.map((x) => ({ base: baseId, owner: x.ownerId, id: x.rowId })) as never)} where id = ${run.row!.id}`);
+async function tellGiven(db: Db, passId: number): Promise<void> {
+  const list = await db<{ base: string; owner: string; id: string }[]>`select g.base, g.owner, g.id from each_rows e, jsonb_to_recordset(e.given) g(base uuid, owner uuid, id uuid) where e.pass_id = ${passId}`;
+  for (const [baseId, rows] of Map.groupBy(list, (x) => x.base)) await tellOwners(db, baseId, rows.map((x) => ({ ownerId: x.owner, rowId: x.id })));
+}
 
 /** Все строки разобраны: складывает итоги, и заявка идёт дальше. */
 async function finishPass(tx: Db, passId: number, requestId: string): Promise<void> {
@@ -97,6 +104,7 @@ async function finishPass(tx: Db, passId: number, requestId: string): Promise<vo
     }
     run.steps[step.id] = result;
     await run.db`update each_passes set status = 'done', finished_at = now(), done = ${c.done}, failed = ${c.failed}, skipped = ${c.skipped} where id = ${passId}`;
+    await tellGiven(run.db, passId);
     await forget(run.db, passId);
     const n = { done: c.done, failed: c.failed, skipped: c.skipped };
     await run.log('each', shown ? tr('Обработано строк: {done}, с ошибкой: {failed}, пропущено: {skipped}. Сумма: {sum}', { ...n, sum: shown }) : tr('Обработано строк: {done}, с ошибкой: {failed}, пропущено: {skipped}', n), { stepId: step.id });
@@ -120,6 +128,7 @@ export async function stopPass(run: Run, token: Token): Promise<void> {
   await db`update each_rows set status = 'skipped' where pass_id = ${p.id} and status in ('wait', 'busy', 'child')`;
   const c = await countRows(db, p.id);
   await db`update each_passes set done = ${c.done}, failed = ${c.failed}, skipped = ${c.skipped} where id = ${p.id}`;
+  await tellGiven(db, p.id);
   await forget(db, p.id);
 }
 on('engine_stop', async (tx, e: { requestId: string }) => {
@@ -292,9 +301,13 @@ async function settleMessages(sql: Sql): Promise<void> {
         const run = await Run.loadRow(tx, x.request_id, { id: x.id });
         const token = run?.state.tokens.find((t) => t.wait === 'sent');
         if (!run || !token) return;
-        if (x.status === 'failed' || x.status === null) return run.fail(token, tr('Сообщение не дошло: {error}', { error: x.error ?? tr('диалог удалён') }));
+        const step = run.step(token.step);
+        const lost = x.status === 'failed' || x.status === null;
+        const branches = branchesOf(step);
+        if (lost && !branches.length) return run.fail(token, tr('Сообщение не дошло: {error}', { error: x.error ?? tr('диалог удалён') }));
+        if (lost) run.steps[step.id] = { ...run.steps[step.id], sent: false };
         delete token.wait;
-        await run.leave(token);
+        await run.enter(token, step, branches[lost ? 1 : 0]?.steps ?? []);
         await run.go();
       });
     } catch (e) {

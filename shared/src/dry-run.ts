@@ -7,7 +7,7 @@ import { locale, quoted, tr } from './i18n.ts';
 import { convertMinor, currencyOf, mainCurrency, toMinor } from './money.ts';
 import { fillText, type Branch, type CalculatorStep, type CodeStep, type ConditionStep, type FormField, type Operand, type ProcessDef, type Step } from './process.ts';
 import { branchesOf, closesAfter, fieldsOfStep, formOf, locate, startBaseId, trail } from './tree.ts';
-import { DECISION, DONE_AT, DONE_BY, doneBy, type ValueInfo } from './values.ts';
+import { DECISION, DONE_AT, DONE_BY, doneBy, SENT, type ValueInfo } from './values.ts';
 import { ownZone, zoned } from './zone.ts';
 
 type Frame =
@@ -248,7 +248,7 @@ export function asks(w: RunWorld, id: string, values: RowData = {}): FieldDef[] 
     // Если его дальше только ставят исполнителем, ответ ни на что не повлияет.
     if (name === DONE_BY.id) return named(v.ref);
     // Количество выданных строк известно из настроек шага.
-    return name !== DONE_AT.id && name !== 'rowId' && !(s.kind === 'approval' && name === DECISION.id) && s.kind !== 'issue' && s.kind !== 'paper' && !(s.kind === 'wait' && s.branches) && !changedRow(w, s, values);
+    return name !== DONE_AT.id && name !== 'rowId' && !(s.kind === 'approval' && name === DECISION.id) && s.kind !== 'issue' && s.kind !== 'paper' && !((s.kind === 'wait' || ((s.kind === 'message' || s.kind === 'mail') && name === SENT.id)) && s.branches) && !changedRow(w, s, values);
   };
   for (const f of own) {
     for (const v of w.values) {
@@ -364,7 +364,7 @@ export function decide(step: ConditionStep, values: RowData, w: Known = { values
 }
 /** Ветки, между которыми на этом шаге выбирает человек. Пусто: выбирать нечего. */
 export const choices = (step: Step, values: RowData, w?: Known): Branch[] =>
-  step.kind === 'condition' ? (decide(step, values, w) ? [] : step.branches) : step.kind === 'answer' || step.kind === 'record' || step.kind === 'paper' || step.kind === 'wait' ? branchesOf(step) : [];
+  step.kind === 'condition' ? (decide(step, values, w) ? [] : step.branches) : step.kind === 'answer' || step.kind === 'record' || step.kind === 'paper' || step.kind === 'wait' || step.kind === 'message' || step.kind === 'mail' ? branchesOf(step) : [];
 
 export const isAuto = (w: RunWorld, step: Step, values: RowData): boolean =>
   !choices(step, values, w).length && (step.kind === 'condition' || (step.kind !== 'task' && step.kind !== 'approval' && step.kind !== 'calculator' && !asks(w, step.id, values).length));
@@ -417,7 +417,9 @@ function compute(w: RunWorld, step: Step, values: RowData, choice: Choice, again
     return { note: tr('Сумма: {sum}', { sum: w.show({ id: 'a', name: tr('Сумма'), type: 'money', currency: currency ?? undefined }, amount, values) }) };
   }
   if (step.kind === 'notify') return step.text ? { note: quoted(filled(w, values, step.text)) } : {};
-  if (step.kind === 'message') return step.text ? { note: tr('Клиенту: «{text}»', { text: filled(w, values, step.text) }) } : {};
+  const gone = (step.kind === 'message' || step.kind === 'mail') && !!step.branches && choice.branch === step.branches[1]?.id;
+  if (gone) return { set: { [`step.${step.id}.sent`]: false, ...(step.kind === 'message' && step.wait ? { [`step.${step.id}.replied`]: false, ...(step.reply ? { [`data.${step.reply.id}`]: null } : {}) } : {}) } };
+  if (step.kind === 'message') return { ...(step.branches ? { set: { [`step.${step.id}.sent`]: true } } : {}), ...(step.text ? { note: tr('Клиенту: «{text}»', { text: filled(w, values, step.text) }) } : {}) };
   if (step.kind === 'mail') return { set: { [`step.${step.id}.sent`]: true }, note: tr('Письмо «{subject}»: {text}', { subject: filled(w, values, step.subject), text: filled(w, values, step.text) }) };
   if (step.kind === 'paper') {
     const [yes] = branchesOf(step);

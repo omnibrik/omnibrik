@@ -7,7 +7,7 @@ import { setImmediate as breathe } from 'node:timers/promises';
 import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { COMPUTED, coverValue, FIELD_TYPES, isComputed, isCovered, isEmpty, parseValue, type FieldDef, type FieldType, type Json, type RowData } from '@crm/shared/fields';
+import { COMPUTED, coverValue, FIELD_TYPES, isComputed, isCovered, isEmpty, ownerFieldOf, parseValue, type FieldDef, type FieldType, type Json, type RowData } from '@crm/shared/fields';
 import { phrase, tr } from '@crm/shared/i18n';
 import { answered, NOTHING, picks, unansweredText } from '@crm/shared/choose';
 import { matchKey } from '@crm/shared/match';
@@ -20,7 +20,7 @@ import { initials, limited, refusals, rowLooks } from '../../core/choose.ts';
 import { AppError, bad, conflict, forbidden, missing } from '../../core/errors.ts';
 import { audit, emit, notify } from '../../core/events.ts';
 import { loadPhoneRule } from '../../core/phones.ts';
-import { createRows, freshRows, holdBatch, settleData, updateRow, type Source } from '../../core/rows.ts';
+import { createRows, freshRows, holdBatch, settleData, tellOwners, updateRow, type Given, type Source } from '../../core/rows.ts';
 import { openSecret, sealSecret, secretPrint } from '../../core/security.ts';
 import type { Db, Sql } from '../../db.ts';
 import { atomic, savepoint } from '../engine/run.ts';
@@ -295,11 +295,12 @@ async function prepare(db: Db, u: SessionUser, s: Sight, p: Plan, rows: string[]
   }
   // Кого и какие строки выбирать нельзя, лучше сказать до переноса. У строк, которые обновляются, это решит сама запись: там важно, что стояло раньше.
   if (list.some((t) => limited(t.field))) {
+    const lead = ownerFieldOf(s.base.fields);
     const who = { id: u.id };
     const good: Work['creates'] = [];
     for (let i = 0; i < out.creates.length; i += 500) {
       const part = out.creates.slice(i, i + 500);
-      const looks = await rowLooks(db, s.base.fields, part.map((x) => ({ data: x.data, ownerId: u.id, teamId: u.teamId })), who);
+      const looks = await rowLooks(db, s.base.fields, part.map((x) => ({ data: x.data, ownerId: (lead && (x.data[lead.id] as string)) || u.id, teamId: u.teamId })), who);
       const wrong = await refusals(db, part.map((x, n) => ({ fields: s.base.fields, before: {}, data: x.data, look: looks[n], who })), freshRows, 'row');
       for (const [n, x] of part.entries()) {
         if (!wrong[n].length) good.push(x);
@@ -331,7 +332,8 @@ async function execute(sql: Sql, u: SessionUser, importId: string, baseId: strin
   if (fresh.length) s = await openBase(sql, u, baseId, 'import');
   const work = await prepare(sql, u, s, { ...p, columns, dedupe: columns.find((c) => `new:${c.index}` === p.dedupe)?.fieldId ?? p.dedupe }, rows);
   const report: ImportReport = { created: 0, updated: 0, skipped: work.skipped, errorCount: work.errorCount, errors: work.problems.map(({ value: _, ...x }) => x), twins: work.twins };
-  const source: Source = { userId: u.id, batch: true, silent: p.silent };
+  const given: Given[] = [];
+  const source: Source = { userId: u.id, batch: true, silent: p.silent, given };
   const fail = (line: number, e: unknown) => {
     if (!(e instanceof AppError)) throw e;
     report.errorCount++;
@@ -345,9 +347,10 @@ async function execute(sql: Sql, u: SessionUser, importId: string, baseId: strin
 
   /** Пачка в одной транзакции. Если база отменила её из-за чужой правки тех же строк, пачка и её счёт начинаются заново. */
   const portion = async (work: (tx: Db) => Promise<void>) => {
-    const before = structuredClone(report);
+    const [before, told] = [structuredClone(report), given.length];
     await atomic(sql, async (tx) => {
       Object.assign(report, structuredClone(before));
+      given.length = told;
       await work(tx);
     });
   };
@@ -389,6 +392,7 @@ async function execute(sql: Sql, u: SessionUser, importId: string, baseId: strin
     });
   }
   await sql.begin(async (tx) => {
+    await tellOwners(tx, baseId, given);
     await tx`update imports set status = 'done', done = total, report = ${tx.json(report as never)}, updated_at = now() where id = ${importId}`;
     await audit(tx, { userId: u.id, action: 'import', entity: 'base', entityId: baseId, title: s.base.name, data: { file: name, created: report.created, updated: report.updated, skipped: report.skipped, errors: report.errorCount } });
     if (rows.length > 2000) await notify(tx, [u.id], phrase('Импорт «{name}» закончен: создано {created}, обновлено {updated}, с ошибками {errorCount}', { name, created: report.created, updated: report.updated, errorCount: report.errorCount }), `/bases/${baseId}`);

@@ -6,14 +6,24 @@ import { SEED_BASES, SEED_CATEGORIES, SEED_KINDS, SEED_ROLES } from '../../../se
 import { SEED_GRANTS, SEED_PROCESSES } from '../../../seed/processes.ts';
 import { companyViews, EVERYTHING } from '../../views/samples.ts';
 import { slug } from '../names.ts';
+import type { ProcessGroup } from '@crm/shared/config/catalog';
 import { ACCOUNT, base, CORE, process, views, type Builtin } from './kit.ts';
 import { tr } from '@crm/shared/i18n';
 
 const byName = new Map([...SEED_CATEGORIES, { key: null, name: 'Комиссия за сделки', kind: 'income' }].map((c) => [c.key ?? c.name, { ref: c.key ?? slug(c.name), name: c.name, kind: c.kind }]));
 
+/** Место процессов наполнения в каталоге. Чего здесь нет, то в каталог не попадает: такое же, только проще, есть в библиотеке ../recipes. */
+const SHELF: Record<string, { group: ProcessGroup; gain?: string }> = {
+  service_testing: { group: 'quality' }, service_tasks: { group: 'quality', gain: 'Задачи раздают только по проверенным сервисам, а результат каждой кто-то смотрит.' }, digital_sale: { group: 'sales' },
+  payroll: { group: 'people', gain: 'Ведомость не нужно собирать руками: её проверяют руководители и утверждает один человек.' }, advance: { group: 'people' }, hiring: { group: 'people' },
+  dismissal: { group: 'people' }, promotion: { group: 'people' }, profile_change: { group: 'people' },
+};
+
 export const company: Builtin = {
   id: 'testing-sales', icon: 'clipboard-check', name: 'Команды тестирования и продажи',
   about: 'Компания с командами: проверка сервисов, задачи для джунов, продажа цифровых товаров, P2P-сделки, платежи, зарплаты и кадры. Восемь ролей, шесть баз, готовые процессы.',
+  group: 'service', words: 'тестировщики сервисы аккаунты цифровые товары пример большая', fits: ['Команда, которая проверяет сервисы', 'Продажа цифровых товаров', 'Посмотреть, как устроена большая система'],
+  lacks: 'Записи клиентов и склада здесь нет. Система большая: если вас меньше десяти человек, начните с другого шаблона.', later: ['mail', 'telegram'],
   parts() {
     const defs = Object.fromEntries(SEED_BASES.map((b) => [b.key, b.fields]));
     const ids = {
@@ -31,7 +41,7 @@ export const company: Builtin = {
       roles: Object.fromEntries(SEED_ROLES.filter((r) => !r.admin).map((r) => [r.key, { name: r.name, color: r.color, about: r.about, hireable: !!r.hireable }])),
       bases: Object.fromEntries(SEED_BASES.map((b) => [b.key, base(b.name, b.icon, '', b.fields)])),
       kinds: Object.fromEntries(SEED_KINDS.map(({ key, ...k }) => [key, k])),
-      processes: Object.fromEntries(SEED_PROCESSES.map((p) => [p.key, process({ name: p.name, about: p.about, icon: p.icon, kind: p.kind, def: p.def(ids) }, Object.fromEntries(Object.entries(defs)))])),
+      processes: Object.fromEntries(SEED_PROCESSES.map((p) => [p.key, process({ ...(SHELF[p.key] ?? { group: null }), name: p.name, about: p.about, icon: p.icon, kind: p.kind, def: p.def(ids) }, Object.fromEntries(Object.entries(defs)))])),
       reports: screens.reports, sections: screens.sections,
       rights: Object.fromEntries(SEED_ROLES.filter((r) => !r.admin).map((r) => {
         const own = (group: 'processes' | 'bases') => Object.fromEntries(SEED_GRANTS.filter((g) => g.role === r.key && g.group === group).map((g) => [g.key, g.rights]));
@@ -45,13 +55,15 @@ export const company: Builtin = {
 export const payouts: Builtin = {
   id: 'payouts', icon: 'wallet', name: 'Аванс и увольнение',
   about: 'Два процесса для денег сотрудников. Аванс человек просит сам, а ведомость потом вычитает выплаченное. При увольнении система закрывает вход, считает расчёт и записывает выплату. Кому можно просить аванс, отметьте потом в правах ролей.',
+  group: 'addon', words: 'зарплата аванс увольнение расчёт сотрудники кадры выплата', fits: ['К любой компании с сотрудниками'],
+  lacks: 'Налоги, взносы и сроки выплат по закону вашей страны вы вписываете сами.', later: ['mail'],
   parts() {
     type Named = Record<string, Record<string, unknown>>;
     const all = company.parts() as Record<string, Named>;
     const only = (list: unknown, keys: string[]) => Object.fromEntries(Object.entries((list ?? {}) as Named).filter(([k]) => keys.includes(k)));
     const [mine, team] = [['advance', 'dismissal'], ['lead', 'findir', 'finance', 'hr']];
     return {
-      ...CORE, bases: { staff: all.bases.staff }, kinds: only(all.kinds, ['finance', 'hr']), roles: only(all.roles, team), processes: only(all.processes, mine),
+      ...CORE, kinds: only(all.kinds, ['finance', 'hr']), roles: only(all.roles, team), processes: only(all.processes, mine),
       // Остальные права ролей у компании уже свои: добавляется только то, что нужно этим двум процессам.
       rights: Object.fromEntries(team.map((r) => [r, { processes: only(all.rights[r].processes, mine), kinds: only(all.rights[r].kinds, ['finance', 'hr']) }])),
     };

@@ -19,7 +19,7 @@ import { closed, fieldsInFilter, getSource, listSources } from './sources.ts';
 const one = z.object({ id: z.guid('Такого отчёта нет') });
 const head = z.object({ name: z.string().trim().min(1, 'Напишите название').max(120, 'Слишком длинное название'), about: z.string().trim().max(2000).default('') });
 /** Смотрящий выбирает только период. По какой дате отбирать, решает отчёт. */
-export const look = periodSchema.pick({ kind: true, from: true, to: true }).optional();
+export const look = periodSchema.pick({ kind: true, from: true, to: true, days: true }).optional();
 const key = z.string().max(200).nullable();
 export const drill = z.object({
   /** Ключи групп по порядку. { any: true }: любая группа. */

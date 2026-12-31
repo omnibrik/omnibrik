@@ -58,6 +58,7 @@ How to work in the system, set it up for your company and extend it. The same pa
 
 - [Your first change](develop/start.md): from a clone to a pull request
 - [How it is built](develop/architecture.md): folders, rules, where to look
+- [Add a template](develop/template.md): a whole business or a ready process for the catalog
 - [Add a step type](develop/step.md)
 - [Add a field type](develop/field.md)
 - [Add a language](develop/language.md)

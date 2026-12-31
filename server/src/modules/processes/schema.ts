@@ -9,7 +9,7 @@ import { LATER, OPEN_BY, SHOW_IDS, VIEWER, type FieldSight, type Viewer } from '
 import { allSteps, branchesOf } from '@crm/shared/tree';
 import { bad } from '../../core/errors.ts';
 import { peopleSchema } from '../bases/pick-schema.ts';
-import { slotSchema } from '../portal/slot-schema.ts';
+import { slotSchema, staySchema } from '../portal/slot-schema.ts';
 
 const keys = <T extends string>(o: Record<T, unknown>) => Object.keys(o) as [T, ...T[]];
 const id = z.string().regex(/^[\w-]{1,60}$/);
@@ -38,8 +38,12 @@ const field: z.ZodType<FormField> = z.object({
   options: z.array(z.object({ id, label: short, color: z.string().max(20).optional() })).max(300).optional(),
   mask: z.number().int().min(0).max(MAX_MASK).optional(),
   linkBaseId: id.optional(), currency: z.string().max(10).optional(), currencyField: id.optional(), pick: z.enum(keys(PICKS)).optional(), expr: text.optional(), resultType: z.enum(['number', 'money', 'text', 'date']).optional(), default: operand.optional(),
-  showWhen: filter.optional(), requiredWhen: filter.optional(), slot: slotSchema(filter).optional(), see: see.optional(),
+  showWhen: filter.optional(), requiredWhen: filter.optional(), slot: slotSchema(filter).optional(), stay: staySchema(filter).optional(), see: see.optional(),
   where: filter.optional(), people: peopleSchema.optional(), onlyYes: z.boolean().optional(),
+  outside: z.object({
+    show: z.array(id).max(20).default([]).describe('Поля связанной базы, которые видно рядом с названием строки. Личные, закрытые, файлы, сотрудники и связи не подходят'),
+    many: z.boolean().optional().describe('true: можно выбрать несколько строк'),
+  }).optional(),
 });
 const form = z.array(field).max(100);
 const who = z.discriminatedUnion('kind', [
@@ -55,7 +59,7 @@ const who = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('external'), label: short }),
 ]).nullable();
-const due = z.object({ n: whole(100_000), unit: z.enum(['min', 'hour', 'day', 'workday']) });
+const due = z.object({ n: whole(100_000), unit: z.enum(['min', 'hour', 'day', 'workday']), work: z.boolean().optional() });
 const stepDue = z.union([due.extend({ shift: z.boolean().optional() }), z.strictObject({ ref })]).nullable();
 const late = z.enum(['remind', 'lead', 'return']);
 /** Имя значения внутри кода. Неподходящее имя сохраняется в черновике, о нём скажет проверка. */
@@ -90,7 +94,7 @@ const step: z.ZodType<Step> = z.lazy(() => z.discriminatedUnion('kind', [
   }),
   z.object({
     ...common, kind: z.literal('record'), op: z.enum(['create', 'update', 'find']), baseId: id.nullable(), target: z.string().max(80), filter,
-    set: z.array(recordValue).max(200), branches: branches.optional(),
+    set: z.array(recordValue).max(200), branches: branches.optional(), owner: who.optional(),
   }),
   z.object({ ...common, kind: z.literal('money'), op: z.enum(['income', 'expense', 'accrual']), categoryId: id.nullable(), accountId: id.nullable(), amount: operand.nullable(), currency: operand.nullable().optional(), rateSetId: id.nullable().optional(), who, comment: text }),
   z.object({ ...common, kind: z.literal('calc'), field, expr: text }),
@@ -118,8 +122,11 @@ const step: z.ZodType<Step> = z.lazy(() => z.discriminatedUnion('kind', [
     baseId: id.nullable().optional(), target: z.string().max(80).optional(), rows: z.enum(['all', 'any']).optional(), within: due.nullable().optional(), branches: branches.optional(),
   }),
   z.object({ ...common, kind: z.literal('notify'), who, text }),
-  z.object({ ...common, kind: z.literal('message'), text, reveal: z.array(ref).max(20).optional(), files: z.array(ref).max(20).default([]), wait: z.boolean().default(false), reply: field.nullable().default(null), due: due.nullable().default(null) }),
-  z.object({ ...common, kind: z.literal('mail'), mailboxId: id.nullable().default(null), to: operand.nullable(), subject: z.string().max(1000), text: z.string().max(50_000), reveal: z.array(ref).max(20).optional(), files: z.array(ref).max(20).default([]), bulk: z.boolean().optional() }),
+  z.object({
+    ...common, kind: z.literal('message'), to: ref.nullable().optional(), text, reveal: z.array(ref).max(20).optional(), files: z.array(ref).max(20).default([]), wait: z.boolean().default(false), reply: field.nullable().default(null), due: due.nullable().default(null),
+    branches: branches.optional(),
+  }),
+  z.object({ ...common, kind: z.literal('mail'), mailboxId: id.nullable().default(null), to: operand.nullable(), subject: z.string().max(1000), text: z.string().max(50_000), reveal: z.array(ref).max(20).optional(), files: z.array(ref).max(20).default([]), bulk: z.boolean().optional(), branches: branches.optional() }),
   z.object({
     ...common, kind: z.literal('paper'), paperId: id.nullable(), row: ref.nullable().default(null), format: z.enum(['pdf', 'word', 'both']).default('pdf'), field: field.nullable().default(null), rowField: id.nullable().optional(), renew: z.boolean().optional(),
     consent: z.object({ to: operand.nullable().default(null), due: due.nullable().default(null) }).nullable().optional(), branches: branches.optional(),
@@ -176,7 +183,7 @@ const start = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('date'), baseId: id.nullable(), field: z.string().max(60), shift: z.object({ n: z.number().int().min(0).max(100_000), unit: z.enum(['min', 'hour', 'day', 'week', 'month']), dir: z.enum(['before', 'after']) }),
-    time: time.nullable(), yearly: z.boolean().optional(), filter,
+    time: time.nullable(), yearly: z.boolean().optional(), missed: z.boolean().optional(), filter,
   }),
   z.object({ kind: z.literal('link') }),
   z.object({ kind: z.literal('webhook') }),

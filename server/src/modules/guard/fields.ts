@@ -12,11 +12,14 @@ import { me, need, type SessionUser } from '../../core/access.ts';
 import { coverRoutes } from '../../core/coverage.ts';
 import { forbidden, missing } from '../../core/errors.ts';
 import { audit } from '../../core/events.ts';
+import { firstChannels } from '../../core/channels.ts';
 import { read } from '../../core/read.ts';
+import { config } from '../../config.ts';
 import type { Db } from '../../db.ts';
 import { needFresh } from '../auth/session.ts';
 import { describeProps } from '../config/describe.ts';
 import { registerConfigPart } from '../config/registry.ts';
+import { sendersFor } from '../mail/boxes.ts';
 
 coverRoutes([{ part: 'newFields' }, 'PUT /guard/fields']);
 
@@ -96,7 +99,7 @@ export default async function newFields(app: FastifyInstance) {
     const [p] = await sql<{ kind_id: string; created_by: string | null }[]>`select kind_id, created_by from processes where id = ${id}`;
     if (!p) throw missing('Такого процесса нет');
     if (!(can(u.access, 'processes') || processGrant(u.access, id, p.kind_id).edit || p.created_by === u.id)) throw forbidden('Менять этот процесс вам нельзя');
-    return sightWorld(sql, id, fields.split(',').filter((x) => /^[\w-]+$/.test(x)));
+    return { ...(await sightWorld(sql, id, fields.split(',').filter((x) => /^[\w-]+$/.test(x)))), sends: { mail: config.sandbox || (await sendersFor(sql, u.access)).length > 0, talk: config.sandbox || (await firstChannels(sql)).length > 0 } };
   });
 }
 

@@ -10,7 +10,7 @@ const PLACES = ['shared/src', 'server/src', 'web/src', 'deploy'];
 export const isRussian = (s) => /[а-яё«»№]/i.test(s);
 
 /** Номер аргумента с текстом. Остальное переводит тот, кто текст показывает. */
-const FIRST = { tr: 0, trParts: 0, phraseParts: 0, rich: 0, phrase: 0, mark: 0, trIn: 1, told: 0, bad: 0, missing: 0, conflict: 0, forbidden: 0, AppError: 2, ruleSays: 2 };
+const FIRST = { tr: 0, trParts: 0, phraseParts: 0, rich: 0, phrase: 0, mark: 0, trIn: 1, told: 0, bad: 0, nowhere: 0, missing: 0, conflict: 0, forbidden: 0, AppError: 2, ruleSays: 2 };
 /** Второй аргумент bad и четвёртый AppError: ошибки по полям. */
 const FIELDS = { bad: 1, AppError: 3 };
 const ZOD = new Set(['min', 'max', 'length', 'regex', 'refine', 'guid', 'uuid', 'url', 'email', 'int', 'positive', 'nonnegative', 'nonempty', 'gt', 'gte', 'lt', 'lte', 'startsWith', 'endsWith', 'string', 'number', 'enum', 'literal', 'multipleOf', 'date', 'datetime', 'array', 'custom', 'union', 'check', 'superRefine', 'boolean', 'object', 'includes', 'iso']);

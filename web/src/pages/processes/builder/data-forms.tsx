@@ -1,7 +1,7 @@
 // Настройки шагов с данными, деньгами, другими процессами и сервисами.
 import { Plus, X } from 'lucide-react';
 import { inWords } from '@crm/shared/cast';
-import { isComputed, kindOf, SYSTEM_FIELDS, type FieldDef, type RowData } from '@crm/shared/fields';
+import { isComputed, kindOf, ownerFieldOf, SYSTEM_FIELDS, type FieldDef, type RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { currencyOf } from '@crm/shared/money';
 import type { ActionStep, CalcStep, ConvertStep, FormField, HttpStep, MoneyStep, Operand, RecordStep, RecordValue, SubprocessStep } from '@crm/shared/process';
@@ -71,6 +71,9 @@ export function RecordForm({ step }: { step: RecordStep }) {
   const { dyn } = useConditionValues();
   const fields = d.base(step.baseId)?.fields ?? [];
   const writable = fields.filter((f) => !isComputed(f));
+  /** Поле, за которым ответственный следует сам: шаг его заполняет, и спрашивать уже не о чем. */
+  const lead = ownerFieldOf(fields);
+  const led = !!lead && step.set.some((x) => x.fieldId === lead.id);
   const { start, steps } = ctx.def;
   const loop = loopOf(steps, step.id);
   const targetsIn = (baseId: string | null) => [
@@ -94,7 +97,7 @@ export function RecordForm({ step }: { step: RecordStep }) {
   return (
     <>
       <Field q={tr('Что сделать со строкой?')}>
-        <Select label={tr('Действие')} value={step.op} options={[{ value: 'create', label: tr('Создать новую') }, { value: 'update', label: tr('Изменить') }, { value: 'find', label: tr('Найти') }]} onChange={(op) => set({ op, ...(op === 'update' && step.baseId && !targets.some((t) => t.value === step.target) ? { target: targets[0].value } : {}) })} />
+        <Select label={tr('Действие')} value={step.op} options={[{ value: 'create', label: tr('Создать новую') }, { value: 'update', label: tr('Изменить') }, { value: 'find', label: tr('Найти') }]} onChange={(op) => set({ op, ...(op === 'find' ? { owner: undefined } : {}), ...(op === 'update' && step.baseId && !targets.some((t) => t.value === step.target) ? { target: targets[0].value } : {}) })} />
       </Field>
       <Field q={tr('В какой базе?')}>
         <Select label={tr('База')} placeholder={tr('Выберите базу')} value={step.baseId} options={d.bases.map((b) => ({ value: b.id, label: b.name }))}
@@ -132,6 +135,10 @@ export function RecordForm({ step }: { step: RecordStep }) {
           )}
         </Field>
       )}
+      {step.baseId && step.op !== 'find' && (led && !step.owner ? <p className="hint">{tr('Отвечать за строку будет тот, кто записан в поле «{name}»', { name: lead!.name })}</p> : (
+        <WhoField q={tr('Кто отвечает за строку?')} who={step.owner ?? null} onChange={(owner, key) => set({ owner }, key)}
+          row={{ keep: step.op === 'create' ? tr('Как обычно: автор заявки') : tr('Не менять'), onKeep: () => set({ owner: undefined }) }} />
+      ))}
       {((step.op === 'update' && step.set.some((x) => x.min)) || step.branches) && (
         <Field q={tr('Что делать, если не хватает?')} hint={tr('Строка останется как была. Две заявки сразу последнее не заберут: они считаются по очереди')}>
           <Radios label={tr('Если не хватает')} value={step.branches ? 'branch' : 'stop'}

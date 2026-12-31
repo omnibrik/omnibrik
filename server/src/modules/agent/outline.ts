@@ -42,7 +42,9 @@ export function outline(schema: Obj, defs: Obj = {}, about: (kind: string, name:
     for (const [name, raw] of Object.entries(props)) {
       if (name === 'kind' && kind) continue;
       const p = open(raw);
-      const text = about(kind, name) ?? (p.description ? tr(String(p.description)) : '');
+      // У вложенного объекта пояснение своё: «where» у записи на время и «where» у поля формы означают разное.
+      const own = p.description ? tr(String(p.description)) : '';
+      const text = (!kind && own) || (about(kind, name) ?? own);
       const usual = 'default' in p && p.default !== null && !isObj(p.default) && !(Array.isArray(p.default) && !p.default.length) && p.default !== '' ? ` = ${JSON.stringify(p.default)}` : '';
       out.push(`${pad}${name}${(s.required as string[] | undefined)?.includes(name) ? '*' : ''}: ${short(raw)}${usual}${text ? `. ${text}` : ''}`);
       const list = inner(raw);

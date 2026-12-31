@@ -77,6 +77,7 @@ export function useLookups(processId?: string, def?: ProcessDef, fresh = false):
       base: (id) => d.base(id)?.fields,
       // Всё видит только администратор. Остальным база или процесс могут быть просто не открыты.
       baseName: (id) => d.base(id)?.name ?? (isAdmin(me.access) ? tr('удалённая база') : tr('недоступная вам база')),
+      titleField: (id) => d.base(id)?.titleField,
       role: (id) => !!d.role(id), user: (id) => !!d.user(id)?.active, team: (id) => !!d.team(id), category: (id) => !!d.category(id), account: (id) => !!d.account(id),
       accountCurrency: (id) => d.account(id)?.currency,
       secret: (name) => d.secrets.includes(name),
@@ -91,7 +92,7 @@ export function useLookups(processId?: string, def?: ProcessDef, fresh = false):
         const g = item(id)?.grant ?? d.process(id)?.grant;
         return !!g && (g.start || g.edit);
       },
-      ...(fresh ? { live: null } : {}), ...(sight ? { sight } : {}),
+      ...(fresh ? { live: null } : {}), ...(sight ? { sight } : {}), ...(sight?.sends ? { mailReady: sight.sends.mail, talkReady: sight.sends.talk } : {}),
       baseKey: (id) => d.base(id)?.key,
       ...(services ? { service: (id: string) => services.find((s) => s.id === id) } : {}),
       ...(papers ? { paper: (id: string) => papers.find((p) => p.id === id) } : {}),

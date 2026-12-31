@@ -38,6 +38,8 @@ Use the client preview and check that nothing extra is visible.
 
 On the **Chat and forms on your site** tab enter the address of your site and copy one line of code into its pages. The chat and the form will not open on other sites. A form is an ordinary process that starts **From a link**.
 
+To let a visitor choose a service or a flat from your table, allow it in the field itself: see [A catalogue of services in a form](../recipes/booking.md#a-catalogue-of-services-in-a-form-from-a-link).
+
 ## Other channels
 
 WhatsApp, Instagram, telephony and other channels are connected with [modules](../modules.md) or through the [API](../api.md). There are no ready connections in the box: these services require your own contract and keys.

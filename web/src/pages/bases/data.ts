@@ -4,7 +4,7 @@ import { useMemo, useRef } from 'react';
 import {
   AlignLeft, Banknote, Calculator, Calendar, CalendarClock, Coins, CornerDownRight, Hash, Link, Link2, List, ListChecks, LockKeyhole, Mail, Paperclip, Phone, Sigma, ToggleLeft, Type, User, Users, type LucideIcon,
 } from 'lucide-react';
-import { hrefOf, isMasked, kindOf, SYSTEM_FIELDS, toHuman, type FieldDef, type FieldType, type Filter, type Json, type RowData } from '@crm/shared/fields';
+import { hrefOf, isMasked, kindOf, ownerFieldOf, SYSTEM_FIELDS, toHuman, type FieldDef, type FieldType, type Filter, type Json, type RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { ownZone } from '@crm/shared/zone';
 import { findRate, type RateBook } from '@crm/shared/money';
@@ -188,7 +188,11 @@ export function titleOf(base: Pick<BaseInfo, 'fields' | 'titleField'>, row: Row)
   return v === null || v === undefined || v === '' ? tr('№ {no}', { no: row.no }) : String(v);
 }
 /** Что можно менять прямо в ячейке. */
-export const canEditField = (base: BaseInfo, f: FieldDef) => f.id === '@owner' || f.id === '@team' || base.writable.includes(f.id);
+/** Ответственного задаёт поле базы: менять его может тот, кто меняет само поле. */
+export const canEditField = (base: BaseInfo, f: FieldDef): boolean => {
+  const lead = f.id === '@owner' ? ownerFieldOf(base.fields) : undefined;
+  return lead ? base.writable.includes(lead.id) : f.id === '@owner' || f.id === '@team' || base.writable.includes(f.id);
+};
 /** Тело запроса на правку одного поля: ответственный и команда хранятся отдельно от полей. */
 export const patchOf = (fieldId: string, value: Json) => (fieldId === '@owner' ? { ownerId: value } : fieldId === '@team' ? { teamId: value } : { data: { [fieldId]: value } });
 

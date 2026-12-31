@@ -16,7 +16,11 @@ The setup file is readable: you can keep it, compare it and edit it. AI agents w
 
 ## Templates
 
-The **Templates** tab: ready solutions that come with the system (stock, subscriptions, campaigns, orders and documents) and your own. A template adds to the system and deletes nothing.
+The **Templates** tab: a catalog of ready solutions and your own templates. Ready ones are grouped and can be searched with ordinary words. Before you install, the card shows what will appear, what is not there and what to connect later.
+
+A template adds to the system and deletes nothing. It recognizes your tables, roles and fields: if “Clients” already exists, a new template uses it and only adds the missing fields. A role that does not need contacts, such as “Warehouse”, does not see phones, emails or fields the template knows nothing about in your table. Installing the same template again is safe: what you renamed or removed does not come back.
+
+Need one process instead of a whole template? Take it [from the process catalog](processes.md).
 
 ## Sandbox
 

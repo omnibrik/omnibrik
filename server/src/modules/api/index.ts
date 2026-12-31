@@ -13,6 +13,7 @@ import './ops/work.ts';
 import './ops/choices.ts';
 import './ops/talk.ts';
 import './ops/company.ts';
+import './ops/catalog.ts';
 import './ops/issued.ts';
 import './ops/people.ts';
 import './ops/money.ts';

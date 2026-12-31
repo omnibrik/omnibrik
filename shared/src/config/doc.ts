@@ -1,5 +1,6 @@
 // Документ настройки: вся настройка системы без данных людей. Объекты связаны адресами вида «роли.ключ»: roles.lead, bases.orders.fields.amount.
 import { mark } from '../i18n.ts';
+import type { TemplateCard } from './catalog.ts';
 
 export const CONFIG_VERSION = 1;
 
@@ -102,10 +103,12 @@ export interface TemplateInfo {
   builtin: boolean;
   icon: string;
   createdAt: string | null;
-  /** Что внутри: раздел и названия объектов. */
-  contents: { part: string; title: string; names: string[] }[];
+  /** Что внутри: раздел, названия объектов и их описания в том же порядке. */
+  contents: { part: string; title: string; names: string[]; abouts?: string[] }[];
   /** Внутри есть ещё разделы или объекты, которые этому человеку не открыты. */
   partial: boolean;
+  /** Группа, слова поиска и честная строка. null: шаблон сохранили в этой системе. */
+  card: TemplateCard | null;
 }
 
 export type SetupStep = 'brand' | 'currency' | 'template' | 'people';

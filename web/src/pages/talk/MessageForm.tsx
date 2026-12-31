@@ -7,9 +7,9 @@ import type { InboxSettings } from '@crm/shared/talk';
 import { useGet } from '../../app/api';
 import { useCan, useDirectory } from '../../app/session';
 import { Chips, Field, Radios, Segmented, Select, TextField, Toggle } from '../../ui/kit';
-import { DueRow } from '../processes/builder/fields';
+import { DueRow, FailField } from '../processes/builder/fields';
 import { RevealField } from '../processes/builder/RevealField';
-import { RefTags, TemplateField, ValueMenu } from '../processes/builder/values';
+import { RefField, RefTags, TemplateField, ValueMenu } from '../processes/builder/values';
 import { newField } from '../processes/model/edit';
 import { useStore } from '../processes/store';
 import { useChannels } from './ClientChat';
@@ -23,6 +23,22 @@ export function MessageForm({ step }: { step: MessageStep }) {
   const set = (p: Partial<MessageStep>, key?: string) => patch(step.id, p, key);
   return (
     <>
+      <Field q={tr('Кому?')}>
+        <Radios label={tr('Кому')} value={typeof step.to === 'string' ? 'field' : 'own'}
+          options={[
+            { value: 'own', label: tr('Клиенту этой заявки'), hint: tr('Тому, кто написал сам, или тому, чья строка начала заявку') },
+            { value: 'field', label: tr('Клиенту из поля'), hint: tr('Например, заявку начала сделка, а написать нужно клиенту, который в ней выбран') },
+          ]}
+          onChange={(v) => (v === 'field') !== (typeof step.to === 'string') && set({ to: v === 'field' ? '' : undefined })}
+          extra={{
+            field: (
+              <>
+                <RefField label={tr('В каком поле выбран клиент')} placeholder={tr('Выберите поле «Связь с базой»')} types={['link']} value={step.to || null} onChange={(to) => set({ to })} />
+                <p className="hint">{tr('Адрес возьмётся из телефона или почты этой строки. Если выбрано несколько строк, сообщение получит первая')}</p>
+              </>
+            ),
+          }} />
+      </Field>
       <Field q={tr('Что написать клиенту?')} hint={tr('Сообщение уйдёт туда, откуда клиент писал последним')}>
         <TemplateField label={tr('Текст сообщения')} rows={3} placeholder={tr('Например, ваш заказ собран')} value={step.text} onChange={(text) => set({ text }, 'text')} />
         <RefTags value={step.files} onChange={(files) => set({ files })} />
@@ -48,6 +64,7 @@ export function MessageForm({ step }: { step: MessageStep }) {
           </>
         )}
       </Field>
+      <FailField step={step} />
     </>
   );
 }

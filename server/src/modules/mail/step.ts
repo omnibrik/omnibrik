@@ -4,17 +4,18 @@ import { escapeMarks, marksToText, oneAddress, oneLine } from '@crm/shared/mail'
 import type { MailStep } from '@crm/shared/process';
 import { clientShow } from '@crm/shared/sight';
 import { loadInbox, queueMessage } from '../../core/channels.ts';
-import { bad } from '../../core/errors.ts';
+import { AppError, bad, nowhere } from '../../core/errors.ts';
 import type { Db } from '../../db.ts';
 import type { Run, Token } from '../engine/run.ts';
 import { handedRows, handOut } from '../guard/handout.ts';
+import { missed, sending, trySend } from '../talk/step.ts';
 import { isClosed, loadBox, pickBox, type Mailbox } from './boxes.ts';
 import { offByBox, personOf } from './optout.ts';
 import { MAX_FILES_SIZE } from './send.ts';
 
 /** Выбранный в шаге, иначе тот, куда писал клиент, иначе ящик команды. */
 async function boxFor(run: Run, step: MailStep): Promise<Mailbox> {
-  if (step.mailboxId) return loadBox(run.db, step.mailboxId);
+  if (step.mailboxId) return loadBox(run.db, step.mailboxId).catch((e) => { throw step.branches && e instanceof AppError ? nowhere(e.message) : e; });
   const asked = run.row ? null : run.steps['@client']?.box;
   const [b] = run.row ? [] : await run.db<Mailbox[]>`select b.* from mailboxes b left join contacts c on c.account = b.id::text and c.channel = 'mail' and c.dialog_id = ${run.dialogId}
     where b.archived_at is null and b.secret is not null and (b.address = ${typeof asked === 'string' ? asked : null} or c.last_in_at is not null) order by b.address = ${typeof asked === 'string' ? asked : ''} desc, c.last_in_at desc nulls last limit 1`;
@@ -37,12 +38,13 @@ async function dialogWith(tx: Db, b: Mailbox, address: string, rowId: string | n
   return { dialogId: d.id, contactId: c.id };
 }
 
-export async function mailStep(run: Run, token: Token, step: MailStep): Promise<void> {
+export const mailStep = (run: Run, token: Token, step: MailStep): Promise<void> => trySend(run, token, step, () => write(run, token, step));
+async function write(run: Run, token: Token, step: MailStep): Promise<void> {
   const { db, values } = run;
   const raw = await values.operand(step.to, { id: 'to', name: tr('Кому'), type: 'text' });
-  if (!raw) throw bad('Писать некуда: адрес получателя пустой');
+  if (!raw) throw nowhere('Писать некуда: адрес получателя пустой');
   const address = oneAddress(String(raw));
-  if (!address) throw bad('Адрес получателя записан неверно. Нужен один адрес, например anna@example.com');
+  if (!address) throw nowhere('Адрес получателя записан неверно. Нужен один адрес, например anna@example.com');
   // В истории адрес выглядит так же, как в поле: если его закрыли точками, точки будут и здесь.
   const shownTo = step.to && 'ref' in step.to ? await values.fill(`{{${step.to.ref}}}`) : address;
 
@@ -51,8 +53,10 @@ export async function mailStep(run: Run, token: Token, step: MailStep): Promise<
   // Отписка от одного ящика: сначала нужно знать, с какого пишем.
   const from = bulk && (await offByBox(db)) ? await boxFor(run, step) : null;
   if (bulk && (await personOf(db, address, from?.id)).off) {
+    const said = tr('Письмо не отправлено: {address} больше не получает рассылки', { address: shownTo });
+    if (step.branches) return missed(run, token, step, said, { optedOut: true });
     run.steps[step.id] = { sent: false, optedOut: true };
-    await run.log('message', tr('Письмо не отправлено: {address} больше не получает рассылки', { address: shownTo }), { stepId: step.id });
+    await run.log('message', said, { stepId: step.id });
     return run.leave(token);
   }
 
@@ -85,5 +89,5 @@ export async function mailStep(run: Run, token: Token, step: MailStep): Promise<
     await db`update requests set dialog_id = ${dialogId} where id = ${run.id}`;
   }
   await run.log('message', tr('Письмо для {address}: «{subject}»', { address: shownTo, subject }), { stepId: step.id });
-  return run.leave(token);
+  return sending(run, token, step);
 }

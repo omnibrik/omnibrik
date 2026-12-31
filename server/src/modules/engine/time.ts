@@ -44,6 +44,8 @@ export async function loadWorkdays(db: Db): Promise<Workdays> {
 
 export function addDue(from: Date, due: Due, w: Workdays): Date {
   const n = Math.max(0, due.n);
+  // Рабочие часы: заявка в пятницу за полчаса до закрытия, срок «1 час» кончается в понедельник через полчаса после открытия.
+  if (due.work && (due.unit === 'min' || due.unit === 'hour')) return addShift(from, n * (due.unit === 'hour' ? 60 : 1), [], w, 40_000);
   if (due.unit !== 'workday') return new Date(from.getTime() + n * { min: 60_000, hour: 3_600_000, day: 86_400_000 }[due.unit]);
   // Рабочий день это рабочие часы: поставленная в пятницу в 15:00 задача на один день кончается в понедельник в 15:00.
   const [open, close] = [minutesOf(w.from), minutesOf(w.to)];
@@ -69,7 +71,7 @@ export interface Span {
   to: number;
 }
 /** Рабочее время по графику смен. Дальше последней поставленной смены график ещё не составлен: там идут рабочие часы компании. */
-function* shiftTime(spans: Span[], from: number, w: Workdays): Generator<Span> {
+function* shiftTime(spans: Span[], from: number, w: Workdays, ahead = 400): Generator<Span> {
   let end = -Infinity;
   for (const s of spans.toSorted((a, b) => a.from - b.from)) {
     // Смены разных людей накладываются: одна и та же минута считается один раз.
@@ -79,16 +81,16 @@ function* shiftTime(spans: Span[], from: number, w: Workdays): Generator<Span> {
   }
   let date = zoned(new Date(Math.max(from, end)), w.timezone).date;
   if (end > from) date = nextDate(date);
-  for (let i = 0; i < 400; i++, date = nextDate(date)) {
+  for (let i = 0; i < ahead; i++, date = nextDate(date)) {
     if (!w.days.includes(weekday(date)) || w.holidays.includes(date)) continue;
     const [open, close] = [instant(date, w.from, w.timezone).getTime(), instant(date, w.to, w.timezone).getTime()];
     if (close > from) yield { from: Math.max(open, from), to: close };
   }
 }
-/** Срок по часам смены: «2 часа», начатые за час до конца смены, кончаются через час после начала следующей. */
-export function addShift(from: Date, minutes: number, spans: Span[], w: Workdays): Date {
+/** Срок по часам смены: «2 часа», начатые за час до конца смены, кончаются через час после начала следующей. ahead: на сколько дней вперёд смотреть. */
+export function addShift(from: Date, minutes: number, spans: Span[], w: Workdays, ahead?: number): Date {
   let left = Math.max(0, minutes) * 60_000;
-  for (const s of shiftTime(spans, from.getTime(), w)) {
+  for (const s of shiftTime(spans, from.getTime(), w, ahead)) {
     if (left <= s.to - s.from) return new Date(s.from + left);
     left -= s.to - s.from;
   }

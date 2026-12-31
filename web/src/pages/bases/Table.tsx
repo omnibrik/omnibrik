@@ -4,15 +4,17 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, EyeOff, Maximize2, Plus,
 import { DropdownMenu } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import { useLocation } from 'wouter';
-import { decimalText, hrefOf, isComputed, isCovered, isEmpty, kindOf, toHuman, type FieldDef, type Json } from '@crm/shared/fields';
+import { decimalText, hrefOf, isComputed, isCovered, isEmpty, kindOf, toHuman, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
 import { locale, tr } from '@crm/shared/i18n';
 import { formatMoney } from '@crm/shared/money';
 import { count as counted } from '@crm/shared/plural';
 import { inScope } from '@crm/shared/rights';
+import { isStay } from '@crm/shared/slots';
 import { api, useSend } from '../../app/api';
 import { useMe } from '../../app/session';
 import { FieldInput, FieldValue, type Labels } from '../../ui/fields';
 import { PickFrom } from '../../ui/picks';
+import { SlotsFrom } from '../../ui/slot';
 import { Empty, IconButton, Loading } from '../../ui/kit';
 import { say } from '../../ui/toast';
 import { LimitBar } from './Limit';
@@ -24,10 +26,18 @@ const NO_WIDTH = 76;
 const TYPED = ['text', 'long', 'number', 'money', 'phone', 'email', 'url'];
 const PICKED = ['list', 'user', 'team', 'currency'];
 
-/** Правка одной ячейки. Сохраняет по Enter, Tab и щелчку мимо; Escape отменяет. */
-export function CellEditor({ field, row, labels, start, onSave, onCancel }: { field: FieldDef; row: Row; labels: Labels; start?: string; onSave: (value: Json, next: 'stay' | 'down' | 'right') => void; onCancel: () => void }) {
+/** Бронь по дням занимает два поля, и одно без другого сервер не примет: из ячейки любого из них открывается общий календарь. */
+type Pair = [from: FieldDef, until: FieldDef];
+function pairOf(base: BaseInfo, f: FieldDef): Pair | undefined {
+  const from = base.fields.find((x) => isStay(x) && [x.id, x.stay!.until].includes(f.id));
+  const until = from && base.fields.find((x) => x.id === from.stay!.until);
+  return until && canEditField(base, from) && canEditField(base, until) ? [from, until] : undefined;
+}
+
+/** Правка одной ячейки. Сохраняет по Enter, Tab и щелчку мимо; Escape отменяет. pair: значение это оба дня брони сразу. */
+export function CellEditor({ field, pair, row, labels, start, onSave, onCancel }: { field: FieldDef; pair?: Pair; row: Row; labels: Labels; start?: string; onSave: (value: Json, next: 'stay' | 'down' | 'right') => void; onCancel: () => void }) {
   const box = useRef<HTMLDivElement>(null);
-  const [value, setValue] = useState<Json | undefined>(start ?? valueOf(row, field));
+  const [value, setValue] = useState<Json | undefined>(() => (pair ? Object.fromEntries(pair.map((f) => [f.id, row.data[f.id] ?? null])) : (start ?? valueOf(row, field))));
   const latest = useRef({ value, onSave, onCancel, changed: start !== undefined });
   latest.current = { ...latest.current, value, onSave, onCancel };
   const finish = useCallback((next: 'stay' | 'down' | 'right') => {
@@ -49,7 +59,8 @@ export function CellEditor({ field, row, labels, start, onSave, onCancel }: { fi
         input.value = '';
         input.value = typed;
       }
-    } else if (isCovered(field)) el.querySelector<HTMLButtonElement>('button')?.focus();
+    } else if (pair) el.focus();
+    else if (isCovered(field)) el.querySelector<HTMLButtonElement>('button')?.focus();
     else el.querySelector<HTMLButtonElement>('button.select')?.click();
     const outside = (e: globalThis.PointerEvent) => {
       const target = e.target as Element;
@@ -57,18 +68,31 @@ export function CellEditor({ field, row, labels, start, onSave, onCancel }: { fi
     };
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
-  }, [finish, start, field]);
+    // Поле и пара собираются заново при каждой перерисовке таблицы, а ячейка та же.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finish, start, field.id]);
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === 'Escape') onCancel();
+    // По дням и часам ходят клавишей Tab, а выбирают их клавишей Enter.
+    else if ((e.target as Element).closest('.slot button') || (pair && e.key === 'Tab')) return;
     else if (e.key === 'Enter' && !(field.type === 'long' && !e.ctrlKey) && !(e.target as Element).closest('.menu, .file, .files')) finish('down');
     else if (e.key === 'Tab') finish('right');
     else return;
     e.preventDefault();
   };
   return (
-    <div className="cell-editor" ref={box} onKeyDown={keys} data-type={field.type} data-covered={isCovered(field) || undefined} onDoubleClick={(e) => e.stopPropagation()}>
-      <FieldInput
+    <div className="cell-editor" ref={box} tabIndex={-1} onKeyDown={keys} data-type={pair ? 'stay' : field.type} data-covered={isCovered(field) || undefined} onDoubleClick={(e) => e.stopPropagation()}>
+      {pair ? (
+        <FieldInput field={{ ...pair[0], required: false }} until={pair[1]} value={(value as RowData)[pair[0].id]} data={{ ...row.data, ...(value as RowData) }} onChange={() => undefined}
+          onData={(patch) => {
+            const both = { ...(latest.current.value as RowData), ...patch };
+            setValue(both);
+            latest.current.changed = true;
+            latest.current.value = both;
+            if (Object.keys(patch).length > 1) finish('stay');
+          }} />
+      ) : <FieldInput
         field={field}
         value={value}
         labels={labels}
@@ -79,7 +103,7 @@ export function CellEditor({ field, row, labels, start, onSave, onCancel }: { fi
           latest.current.value = v;
           if (PICKED.includes(field.type)) finish('stay');
         }}
-      />
+      />}
     </div>
   );
 }
@@ -228,13 +252,13 @@ export function Table({ base, look, config, columns, onConfig, onOpen, selected,
   };
   const mayEdit = (row: Row | undefined, f: FieldDef) => !!row && canEditField(base, f) && inScope(me.access, base.grant.edit, row.ownerId, row.teamId);
 
-  const save = useSend(({ row, field, value }: { row: Row; field: FieldDef; value: Json }) => api.patch<{ row: Row; labels: Labels }>(`/rows/${row.id}`, { version: row.version, ...patchOf(field.id, value) }), {
+  const save = useSend(({ row, patch }: { row: Row; patch: ReturnType<typeof patchOf> }) => api.patch<{ row: Row; labels: Labels }>(`/rows/${row.id}`, { version: row.version, ...patch }), {
     onDone: (r) => putRow(base.id, r.row, r.labels),
   });
   const write = (row: Row, field: FieldDef, value: Json) =>
-    save.mutate({ row, field, value }, { onError: (e) => {
-      const text = Object.values(e.fields)[0];
-      if (text) say(`${field.name}: ${text}`);
+    save.mutate({ row, patch: pairOf(base, field) ? { data: value as RowData } : patchOf(field.id, value) }, { onError: (e) => {
+      const [id, text] = Object.entries(e.fields)[0] ?? [];
+      if (text) say(`${base.fields.find((f) => f.id === id)?.name ?? field.name}: ${text}`);
       if (e.status === 409) virtual.measure();
     } });
 
@@ -279,7 +303,7 @@ export function Table({ base, look, config, columns, onConfig, onOpen, selected,
     else if (e.key === 'Delete' || e.key === 'Backspace') {
       if (mayEdit(row, f) && !isEmpty(valueOf(row, f))) {
         if (isCovered(f)) onOpen(row.id);
-        else write(row, f, null);
+        else write(row, f, pairOf(base, f) ? Object.fromEntries(pairOf(base, f)!.map((x) => [x.id, null])) : null);
       }
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && TYPED.includes(f.type)) begin(row, f, e.key);
     else return;
@@ -304,7 +328,7 @@ export function Table({ base, look, config, columns, onConfig, onOpen, selected,
     if (editing || !row || !f || (e.target as HTMLElement).closest('input')) return;
     e.preventDefault();
     if (!mayEdit(row, f)) return;
-    if (['user', 'team', 'link', 'file', 'datetime'].includes(f.type)) return say(tr('Это значение выберите в самой ячейке: нажмите Enter'));
+    if (['user', 'team', 'link', 'file', 'datetime'].includes(f.type) || pairOf(base, f)) return say(tr('Это значение выберите в самой ячейке: нажмите Enter'));
     write(row, f, e.clipboardData.getData('text/plain').trim().split('\n')[0] || null);
   };
 
@@ -409,8 +433,8 @@ export function Table({ base, look, config, columns, onConfig, onOpen, selected,
                     onDoubleClick={() => row && begin(row, c.field)}
                   >
                     {on && editing && row ? (
-                      <PickFrom value={{ url: `/bases/${base.id}/pick`, rowId: row.id, data: {} }}><CellEditor field={{ ...c.field, required: false }} row={row} labels={labels} start={editing.start} onCancel={() => { setEditing(null); focus(); }}
-                        onSave={(value, next) => { setEditing(null); write(row, c.field, value); focus(); if (next !== 'stay') move(next === 'down' ? 1 : 0, next === 'right' ? 1 : 0); }} /></PickFrom>
+                      <SlotsFrom value={`/slots?row=${row.id}&`}><PickFrom value={{ url: `/bases/${base.id}/pick`, rowId: row.id, data: {} }}><CellEditor field={{ ...c.field, required: false }} pair={pairOf(base, c.field)} row={row} labels={labels} start={editing.start} onCancel={() => { setEditing(null); focus(); }}
+                        onSave={(value, next) => { setEditing(null); write(row, c.field, value); focus(); if (next !== 'stay') move(next === 'down' ? 1 : 0, next === 'right' ? 1 : 0); }} /></PickFrom></SlotsFrom>
                     ) : row && c.closed ? (
                       <span className="cell-value hint" title={closedText()}>—</span>
                     ) : row ? (

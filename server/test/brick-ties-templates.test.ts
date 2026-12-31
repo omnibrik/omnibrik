@@ -12,11 +12,11 @@ test('день в мастерской: свободный велосипед д
     const plan = await ok<Plan>(t.admin.post('/config/plan', body));
     assert.deepEqual([plan.problems, plan.warnings.filter((w) => w.kind === 'note')], [[], []]);
     await ok(t.admin.post('/config/apply', { ...body, stamp: plan.stamp }));
-    const [desk, first, second] = [await t.user({ roles: ['ws_desk'] }), await t.user({ roles: ['ws_master'] }), await t.user({ roles: ['ws_master'] })];
+    const [desk, first, second] = [await t.user({ roles: ['ws_desk'] }), await t.user({ roles: ['master'] }), await t.user({ roles: ['master'] })];
     const id = async (table: 'bases' | 'processes', key: string) => t.id(table, key);
-    const [bikes, clients, repairs] = [await id('bases', 'ws_bikes'), await id('bases', 'ws_clients'), await id('bases', 'ws_repairs')];
+    const [bikes, clients, repairs] = [await id('bases', 'ws_bikes'), await id('bases', 'clients'), await id('bases', 'ws_repairs')];
     const row = async (base: string, data: object): Promise<string> => (await ok(t.admin.post(`/bases/${base}/rows`, { data }))).row.id;
-    const client = await row(clients, { wc_name: 'Анна', wc_phone: '+1 202 555 01 23' });
+    const client = await row(clients, { cl_name: 'Анна', cl_phone: '+1 202 555 01 23' });
     const cell = async (rowId: string, field: string) => (await t.sql<{ v: string }[]>`select data ->> ${field} as v from rows where id = ${rowId}`)[0].v;
     const go = async (who: Client, process: string, data: object) => who.post(`/processes/${await id('processes', process)}/start`, { data });
     /** Берёт задачу по словам из названия и сдаёт её. */

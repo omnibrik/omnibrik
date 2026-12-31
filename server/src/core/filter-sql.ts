@@ -1,7 +1,7 @@
-import { coinBeside, isDyn, isEmpty, isGroup, isSecretRef, kindOf, parseValue, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json } from '@crm/shared/fields';
+import { coinBeside, isDyn, isEmpty, isGroup, isSecretRef, kindOf, parseValue, soonDays, soonRange, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { currencyList, currencyOf, digitsOf, toMajor } from '@crm/shared/money';
-import { instant } from '@crm/shared/zone';
+import { instant, isoDay } from '@crm/shared/zone';
 import type { Db, Fragment } from '../db.ts';
 import { bad } from './errors.ts';
 import { companyZone } from './lang.ts';
@@ -13,6 +13,7 @@ const COLUMNS: Record<string, string> = {
 };
 /** Список фрагментов подряд. Пустой массив драйвер принял бы за параметр. */
 const all = (db: Db, parts: unknown[]) => (parts.length ? parts : db``) as Fragment;
+const nextDay = (d: string) => isoDay(Date.parse(`${d}T00:00:00Z`) + 86_400_000);
 const like = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`;
 
 function find(fields: FieldDef[], id: string): FieldDef {
@@ -78,6 +79,14 @@ function one(db: Db, t: Fragment, fields: FieldDef[], c: Condition, resolve: (re
     return q(db`(${list.map((x, i) => (i ? db`or ${contains([x])}` : contains([x])))})`);
   }
   if (c.op === 'has') return q(db`${v}::text ilike ${like(String(e))}`);
+  if (c.op === 'soon') {
+    const days = soonDays(e);
+    if (days === null || (kind !== 'date' && kind !== 'datetime')) throw bad(tr('Поле «{name}»: ближайшие дни пишут целым числом, а само поле должно быть датой', { name: f.name }));
+    const { from, to } = soonRange(days, companyZone());
+    if (kind === 'date') return q(db`(${v} collate "C" >= ${from} and ${v} collate "C" <= ${to})`);
+    const [start, end] = [instant(from, '00:00', companyZone()), instant(nextDay(to), '00:00', companyZone())];
+    return column ? q(db`(${v} >= ${start} and ${v} < ${end})`) : q(db`(${v} collate "C" >= ${start.toISOString()} and ${v} collate "C" < ${end.toISOString()})`);
+  }
 
   const cmp = { eq: db`=`, gt: db`>`, gte: db`>=`, lt: db`<`, lte: db`<=` }[c.op as 'eq'];
   if (kind === 'number' || kind === 'money') {

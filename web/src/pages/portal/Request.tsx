@@ -43,7 +43,7 @@ export function RequestPage({ id, me }: { id: string; me: PortalMe }) {
   if (!r) return <Loading />;
   const goods = [...new Set(r.goods.map((g) => g.task))];
   // Время будущей записи уже показано выше, вместе с её отменой.
-  const fields = r.fields.filter((v) => !(v.kind === 'booking' && r.bookings.some((b) => b.name === v.name)));
+  const fields = r.fields.filter((v) => !r.bookings.some((b) => (v.kind === 'booking' ? b.name === v.name : v.kind === 'date' && b.days && [b.days.from, b.days.until].includes(v.text))));
   const facts = fields.length > 0 && <section><h2>{tr('Сведения')}</h2><dl className="panel portal-fields">{fields.map((v, i) => <div key={i}><dt>{v.name}</dt><dd><Value v={v} zone={me.timezone} /></dd></div>)}</dl></section>;
   // Прежде чем ответить, человек видит, о чём речь: цену, срок. Длинный список ответ не заслоняет.
   const before = r.tasks.length > 0 && fields.length <= 8;

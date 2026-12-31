@@ -38,6 +38,8 @@ Requests that agents understand:
 
 - “Set up the CRM for my repair shop: we take a device in, fix it and give it back to the client”;
 - “Why are deals stuck and what should change in the process so that it does not happen again?”;
+- “I fix phones. Which ready-made set fits, and what does it not include?”;
+- “Add the time off request from the catalog, the director approves”;
 - “Make a report on how much each team earned this week”;
 - “Check that every role has the permissions it needs”.
 

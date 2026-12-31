@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { kindOf, type FieldDef, type Filter } from '@crm/shared/fields';
 import { toIcs, type IcsEvent } from '@crm/shared/ics';
 import { mark, tr } from '@crm/shared/i18n';
+import { stayFree } from '@crm/shared/slots';
 import { isAdmin } from '@crm/shared/rights';
 import type { RoleRule } from '@crm/shared/signin';
 import { config } from '../../config.ts';
@@ -73,7 +74,10 @@ async function events(sql: Sql, u: SessionUser, link: { tasks: boolean; shifts: 
     const { sight: s, field } = v;
     const moment = kindOf(field) === 'datetime';
     const near = (op: 'gte' | 'lt', shift: number) => ({ id: op, field: field.id, op, value: moment ? `${day(shift)}T00:00:00.000Z` : day(shift) }) as const;
-    const filter: Filter = { match: 'all', items: [near('gte', -PAST), near('lt', FUTURE), ...(v.filter?.items.length ? [v.filter] : [])] };
+    // Бронь на несколько дней видна, пока не кончилась, а не пока не началась.
+    const until = field.stay && s.fields.find((f) => f.id === field.stay!.until);
+    const lives = until ? { match: 'any' as const, items: [near('gte', -PAST), { id: 'until', field: until.id, op: 'gte' as const, value: day(-PAST) }] } : near('gte', -PAST);
+    const filter: Filter = { match: 'all', items: [lives, near('lt', FUTURE), ...(v.filter?.items.length ? [v.filter] : [])] };
     let rows: Record<string, any>[];
     try {
       const { sql: order } = await rowsOrder(sql, s.fields, [{ field: field.id }], undefined, s.open);
@@ -85,11 +89,11 @@ async function events(sql: Sql, u: SessionUser, link: { tasks: boolean; shifts: 
     }
     const { ids } = await takeViews(sql, u, s.base, s.grant, 'list', rows.map((r) => r.id));
     const name = titleField(s.base.titleField, s.fields);
-    if (ids.size) await auditPersonal(sql, u, { ...s, fields: [field, ...(name ? [name] : [])] }, 'base', s.base.id, s.base.name);
+    if (ids.size) await auditPersonal(sql, u, { ...s, fields: [field, ...(until ? [until] : []), ...(name ? [name] : [])] }, 'base', s.base.id, s.base.name);
     for (const r of rows) {
       const value = String(r.data[field.id]);
       if (!ids.has(r.id) || Number.isNaN(Date.parse(value))) continue;
-      out.push({ uid: `row-${r.id}-${field.id}@crm`, title: titleOf(s, r as never), about: `${s.base.name}. ${field.name}`, url: `${config.publicUrl}/bases/${s.base.id}?row=${r.id}`, at: moment ? new Date(value) : value.slice(0, 10), changed: r.updated_at });
+      out.push({ uid: `row-${r.id}-${field.id}@crm`, title: titleOf(s, r as never), about: `${s.base.name}. ${field.name}`, url: `${config.publicUrl}/bases/${s.base.id}?row=${r.id}`, at: moment ? new Date(value) : value.slice(0, 10), ...(until && typeof r.data[until.id] === 'string' ? { free: stayFree(field.stay!.turn, r.data[until.id]) } : {}), changed: r.updated_at });
     }
   }
   return out;

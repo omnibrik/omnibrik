@@ -9,6 +9,7 @@ import { allSteps, requestFields } from '@crm/shared/tree';
 import type { CalculatorDef } from '@crm/shared/calculator';
 import { getAction } from '../../core/actions.ts';
 import { companySql } from '../../core/access.ts';
+import { firstChannels } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { companyFields } from '../../core/companies.ts';
 import { toField } from '../../core/rows.ts';
@@ -21,7 +22,7 @@ import { sightWorld } from '../guard/fields.ts';
 import { paperInfos } from '../papers/world.ts';
 
 export async function loadWorld(db: Db, access: Access, processId?: string): Promise<PublishWorld & { outputs: (id: string) => FieldDef[] | undefined }> {
-  const bases = await db<{ id: string; key: string | null; name: string }[]>`select id, key, name from bases where archived_at is null`;
+  const bases = await db<{ id: string; key: string | null; name: string; title_field: string | null }[]>`select id, key, name, title_field from bases where archived_at is null`;
   const fields = await db`select * from fields where archived_at is null order by position, created_at`;
   const processes = await db<{ id: string; kind_id: string; name: string; created_by: string | null; def: ProcessDef }[]>`
     select p.id, p.kind_id, p.name, p.created_by, v.def from processes p join process_versions v on v.process_id = p.id and v.version = p.published where p.archived_at is null`;
@@ -78,6 +79,7 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
     mailbox: (id) => boxes.find((b) => b.id === id),
     paper: (id) => papers.get(id),
     mailReady: config.sandbox || boxes.length > 0,
+    talkReady: config.sandbox || (await firstChannels(db)).length > 0,
     aiOn: ai.enabled,
     aiReady: ai.ready,
     mayGive: await loadPermits(db, processId),
@@ -85,6 +87,7 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
     calculator: (id, version) => calculators.find((c) => c.id === id && (version ? c.version === version : c.current))?.def,
     base: (id) => byBase.get(id),
     baseName: (id) => bases.find((b) => b.id === id)?.name ?? tr('удалённая база'),
+    titleField: (id) => bases.find((b) => b.id === id)?.title_field,
     role: has(ids.roles), user: has(ids.users), team: has(ids.teams), category: has(ids.categories), secret: has(ids.secrets), currency: has(ids.currencies), rateSet: has(ids.sets),
     account: (id) => accounts.some((a) => a.id === id),
     accountCurrency: (id) => accounts.find((a) => a.id === id)?.currency,

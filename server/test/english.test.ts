@@ -19,8 +19,8 @@ after(() => t.close());
 const RUSSIAN = /[а-яё«»№⟨⟩]/i;
 /** Язык называют на нём самом. */
 const OWN = new Set([LANGS.ru.name]);
-/** Слова на всех языках сразу: по ним узнают поле и ищут операцию. И комментарии в коде для авторов модулей. */
-const EVERY = /\.kinds\.\w+\.words\.#$|^\/keys\/operations\.#\.find$|^\/modules\/crm-page\.js$/;
+/** Слова на всех языках сразу: по ним узнают поле и ищут операцию, шаблон и процесс каталога. И комментарии в коде для авторов модулей. */
+const EVERY = /\.kinds\.\w+\.words\.#$|^\/keys\/operations\.#\.find$|^\/catalog\.#\.words$|^\/config\/templates\.#\.card\.words$|^\/modules\/crm-page\.js$/;
 /** Русские строки ответа с их местом. */
 function russian(x: unknown, at = ''): string[] {
   if (typeof x === 'string') return RUSSIAN.test(x) && !OWN.has(x) && !EVERY.test(at) ? [`${at}: ${x.slice(0, 160)}`] : [];

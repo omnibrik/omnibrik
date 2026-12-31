@@ -1,5 +1,6 @@
 // Описание отчёта: по нему проверяют запросы и документ настройки, и по нему же отчёт составляет ИИ-агент.
 import { z } from 'zod';
+import { MAX_SOON } from '@crm/shared/fields';
 import { later, tr } from '@crm/shared/i18n';
 import { FNS, PERIODS, STEPS, VIEWS, type DateStep, type Fn, type PeriodKind, type ReportConfig, type ReportView } from '@crm/shared/report';
 import { filterSchema } from '../bases/common.ts';
@@ -14,6 +15,7 @@ export const periodSchema = z.object({
   kind: z.enum(keys<PeriodKind>(PERIODS)).default('month').describe(later(() => tr('Период. {list}', { list: words(PERIODS) }))),
   from: day.nullish().describe('Начало. ГГГГ-ММ-ДД, только для kind custom'),
   to: day.nullish().describe('Конец. ГГГГ-ММ-ДД включительно, только для kind custom'),
+  days: z.number().int().min(0).max(MAX_SOON).nullish().describe('Дней вперёд. Только для kind next: с сегодняшнего дня и ещё столько дней, 0 это один сегодняшний день. Обычно 14'),
 });
 export const configSchema = z.object({
   source: z.string().min(1).max(40).describe('Источник. base: строки базы, requests: заявки, tasks: задачи и решения, issued: выдача строк, operations: операции, accruals: начисления'),

@@ -108,6 +108,12 @@ export function DateStartForm({ start, onChange }: { start: DateStart; onChange:
             </div>
           )}
           <Toggle on={!!start.yearly} onChange={(on) => onChange({ ...start, yearly: on || undefined })}>{tr('Каждый год, например в день рождения')}</Toggle>
+          {(!start.yearly || dir === 'before') && (
+            <>
+              <Toggle on={!!start.missed} onChange={(on) => onChange({ ...start, missed: on || undefined })}>{tr('Не пропускать опоздавшие строки')}</Toggle>
+              <p className="hint">{dir === 'before' ? tr('Строку добавили, когда этот момент уже прошёл: заявка начнётся сразу, пока не прошла сама дата.') : tr('Строку добавили или изменили, когда этот день уже прошёл: заявка начнётся сразу.')}</p>
+            </>
+          )}
           <FilterEditor filter={start.filter} fields={base!.fields} empty={tr('Подходит каждая строка, где дата заполнена')} onChange={(filter) => onChange({ ...start, filter }, 'filter')} />
           <p className="hint">{tr('Для каждой строки и даты заявка начинается один раз. Если дату перенесут, она начнётся снова в новый срок.')}</p>
         </>

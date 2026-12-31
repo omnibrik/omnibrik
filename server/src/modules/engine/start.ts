@@ -6,6 +6,7 @@ import type { ProcessDef } from '@crm/shared/process';
 import { bad } from '../../core/errors.ts';
 import { emit, notify, on } from '../../core/events.ts';
 import { loadFields, toRow, type RowEvent } from '../../core/rows.ts';
+import { moveStays } from '../../core/stays.ts';
 import { recountDue } from '../shifts/due.ts';
 import { newToken } from '../../core/security.ts';
 import type { Db } from '../../db.ts';
@@ -176,8 +177,10 @@ on('workdays_changed', async (tx) => {
     const p = await published(tx, t.process_id);
     if (p) await planNext(tx, p.id, p.def);
   }
-  // Смена с 9 до 18 в новом поясе это другие часы, поэтому сроки по часам смены считаются заново.
-  await recountDue(tx, await loadWorkdays(tx));
+  // Смена с 9 до 18 в новом поясе это другие часы, поэтому сроки по часам смены считаются заново. И день брони начинается в другой момент.
+  const w = await loadWorkdays(tx);
+  await recountDue(tx, w);
+  await moveStays(tx, w);
 });
 
 /** Расписания процессов, опубликованных в обход события: например, готовых процессов новой системы. */
@@ -207,7 +210,7 @@ export function byName(def: ProcessDef, raw: Record<string, unknown>): RowData {
     const v = Object.hasOwn(raw, f.id) ? raw[f.id] : find(f.name);
     if (isEmpty(v as never)) continue;
     // Число в поле денег от сервиса это обычная сумма, а не минимальные единицы.
-    out[f.id] = (f.type === 'money' && typeof v === 'number' ? String(v) : typeof v === 'object' && f.type !== 'multi' ? JSON.stringify(v) : v) as never;
+    out[f.id] = (f.type === 'money' && typeof v === 'number' ? String(v) : typeof v === 'object' && f.type !== 'multi' && f.type !== 'link' ? JSON.stringify(v) : v) as never;
   }
   return out;
 }

@@ -2,7 +2,8 @@
 import { habits } from './habits.ts';
 import { lang, locale, live, tr } from './i18n.ts';
 import { currencyOf, isCurrency, currencyList, toMajor, toMinor, unrounded } from './money.ts';
-import type { SlotRules } from './slots.ts';
+import type { SlotRules, StayRules } from './slots.ts';
+import { instant, isoDay, ourZone, zoned } from './zone.ts';
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
@@ -28,6 +29,15 @@ export interface PeopleRule {
   roles?: string[];
   /** id команды вместе с командами внутри неё; 'mine': команда того, кто заполняет. */
   team?: string;
+}
+/** Строки базы, которые автор процесса разрешил показать человеку без входа в CRM. Какие именно, решает where того же поля. */
+export interface OutsideRows {
+  /** Поля связанной базы, которые видно рядом с названием строки: цена, минуты. Личные и закрытые сюда не попадают. */
+  show: string[];
+  /** Можно выбрать несколько строк. */
+  many?: boolean;
+  /** Только в форме, которая ушла наружу: от каких её полей зависит список. Само условие остаётся на сервере. */
+  near?: string[];
 }
 /** Из чего сложилось значение сводного поля. all: нужны все строки базы, а не только свои. */
 export interface Need {
@@ -79,6 +89,8 @@ export interface FieldDef {
   where?: Filter;
   /** Для user: кого можно выбрать. Нет значения: всех. */
   people?: PeopleRule;
+  /** Для user в базе: этот сотрудник и отвечает за строку, кто бы поле ни поменял. Такое поле в базе одно. */
+  owner?: boolean;
   /** Для обязательного bool: подходит только «Да», как в согласии с условиями. */
   onlyYes?: boolean;
   /** Начальное значение поля базы: его получает новая строка, если поле не прислали. Постоянное или одно из INITIAL. У поля формы для этого есть default. */
@@ -100,6 +112,10 @@ export interface FieldDef {
   requiredWhen?: Filter;
   /** Для datetime: «Время для записи». Выбирают только свободное время по этим правилам, а занятое держит server/src/core/slots.ts. */
   slot?: SlotRules;
+  /** Для date: «Бронь по дням». Это первый день, а последний лежит в соседнем поле, занятое держит тот же server/src/core/slots.ts. */
+  stay?: StayRules;
+  /** Для link у поля формы: строки можно показать и человеку без входа в CRM. Нет значения: он этого поля не видит. */
+  outside?: OutsideRows;
   /** Только в ответе сервера: этому человеку значение закрыто, см. sight.ts. dots: его можно открыть, filled: видно лишь, что оно есть. */
   shut?: 'dots' | 'filled';
   /** Только в ответе сервера: открыть закрытое этому человеку нельзя. */
@@ -341,7 +357,8 @@ export function parseValue(field: FieldDef, raw: Json | undefined, data?: RowDat
       return isCurrency(s) || !currencyList().length ? good(s) : bad(tr('Валюты «{n}» нет в списке', { n: s }));
     }
     case 'date': {
-      const d = parseDate(String(v));
+      // Вместе с первым днём брони человек снаружи присылает выбранное место: «день|место».
+      const d = parseDate(field.stay ? String(v).split('|')[0] : String(v));
       return d ? good(d) : bad('Нужна дата, например 25.12.2026');
     }
     case 'datetime': {
@@ -406,7 +423,7 @@ export { formatMoney } from './money.ts';
 
 // ——— Условия ———
 
-export type Op = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'has' | 'in' | 'empty' | 'filled';
+export type Op = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'has' | 'in' | 'soon' | 'empty' | 'filled';
 export const OPS: Record<Op, string> = live({
   eq: 'равно',
   ne: 'не равно',
@@ -416,6 +433,7 @@ export const OPS: Record<Op, string> = live({
   lte: 'не больше',
   has: 'содержит',
   in: 'одно из',
+  soon: 'в ближайшие, дней',
   empty: 'пусто',
   filled: 'заполнено',
 });
@@ -460,13 +478,15 @@ const OPS_FOR: Partial<Record<FieldType, Op[]>> = {
   currency: ['eq', 'ne', 'empty', 'filled'],
   secret: ['eq', 'empty', 'filled'],
 };
+const DATE_OPS: Op[] = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'soon', 'empty', 'filled'];
 /** Искать по части и сравнивать закрытое значение нельзя: так его подобрали бы по знаку. */
 const COVERED_OPS: Op[] = ['eq', 'ne', 'in', 'empty', 'filled'];
 /** open: сотруднику открыто скрытое всех строк, которые он видит. */
 export const opsOpen = (field: FieldDef | undefined, open: boolean): Op[] => opsFor(field).filter((op) => open || !isMasked(field) || COVERED_OPS.includes(op));
 export function opsFor(field: FieldDef | undefined): Op[] {
   const type = field && kindOf(field);
-  if (type === 'money' || type === 'date' || type === 'datetime') return OPS_FOR.number!;
+  if (type === 'date' || type === 'datetime') return DATE_OPS;
+  if (type === 'money') return OPS_FOR.number!;
   if (type === 'team') return OPS_FOR.user!;
   return OPS_FOR[type as FieldType] ?? ['eq', 'ne', 'has', 'empty', 'filled'];
 }
@@ -475,11 +495,24 @@ export const needsValue = (op: Op) => op !== 'empty' && op !== 'filled';
 export const conditionReady = (c: Condition) =>
   !!c.field && (!needsValue(c.op) || (isDyn(c.value) ? !!c.value.ref : !isEmpty(c.value as Json)));
 
+/** Дальше десяти лет «ближайшие дни» не считают. */
+export const MAX_SOON = 3650;
+/** Сколько дней написано в условии «в ближайшие, дней». null: это не число дней. */
+export const soonDays = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v.replace(',', '.')) : NaN;
+  return Number.isInteger(n) && n >= 0 && n <= MAX_SOON ? n : null;
+};
+/** Дни «ближайших N дней»: с сегодняшнего по последний, оба входят. */
+export function soonRange(days: number, zone = ourZone(), now = new Date()): { from: string; to: string } {
+  const from = zoned(now, zone).date;
+  return { from, to: isoDay(Date.parse(`${from}T00:00:00Z`) + days * 86_400_000) };
+}
+
 const same = (a: Json, b: Json) =>
   typeof a === 'string' && typeof b === 'string' ? a.trim().toLowerCase() === b.trim().toLowerCase() : a === b;
 
-/** Проверка одного условия. Пустое значение не равно ничему и не больше и не меньше ничего. */
-export function holds(op: Op, value: Json | undefined, expected: Json | undefined): boolean {
+/** Проверка одного условия. Пустое значение не равно ничему и не больше и не меньше ничего. zone: чьё «сегодня» у ближайших дней. */
+export function holds(op: Op, value: Json | undefined, expected: Json | undefined, zone?: string): boolean {
   if (op === 'empty') return isEmpty(value);
   if (op === 'filled') return !isEmpty(value);
   // Пустое поле «Да или нет» означает «нет».
@@ -489,6 +522,13 @@ export function holds(op: Op, value: Json | undefined, expected: Json | undefine
   const v = value as Json;
   const e = expected as Json;
   switch (op) {
+    case 'soon': {
+      const [days, at] = [soonDays(e), new Date(String(v))];
+      if (days === null || Number.isNaN(at.getTime())) return false;
+      const { from, to } = soonRange(days, zone);
+      const day = String(v).length > 10 ? zoned(at, zone ?? ourZone()).date : String(v);
+      return day >= from && day <= to;
+    }
     case 'eq':
       return Array.isArray(v) ? v.some((x) => same(x, e)) : same(v, e);
     case 'in':
@@ -549,11 +589,26 @@ export const renameFields = (filter: Filter, name: (field: string) => string): F
   ...filter, items: filter.items.map((x) => (isGroup(x) ? renameFields(x, name) : { ...x, field: x.field && name(x.field) })),
 });
 
+/** «В ближайшие, дней» обычными датами: по чужим часам «сегодня» было бы другим днём. Нужно форме, которую откроют вне CRM. */
+export const soonAsDates = (filter: Filter, fields: FieldDef[], zone: string): Filter => ({
+  ...filter, items: filter.items.map((x) => {
+    if (isGroup(x)) return soonAsDates(x, fields, zone);
+    const days = x.op === 'soon' ? soonDays(x.value) : null;
+    if (days === null) return x;
+    const f = fields.find((y) => y.id === x.field);
+    const start = (day: string) => (f && kindOf(f) === 'datetime' ? instant(day, '00:00', zone).toISOString() : day);
+    return { match: 'all', items: [{ ...x, op: 'gte', value: start(soonRange(0, zone).from) }, { ...x, op: 'lt', value: start(soonRange(days + 1, zone).to) }] };
+  }),
+});
+
 export interface FieldStates {
   hidden: Set<string>;
   /** Обязательны сейчас: всегда или по условию. Скрытых и формул здесь нет. */
   required: Set<string>;
 }
+/** Поле «Сотрудник», которое решает, кто отвечает за строку. */
+export const ownerFieldOf = (fields: FieldDef[]): FieldDef | undefined => fields.find((f) => f.type === 'user' && f.owner);
+
 /** Проверка одного условия. undefined: ответить нельзя, потому что поле неизвестно. */
 export type FieldTest = (c: Condition, value: Json | undefined) => boolean | undefined;
 
@@ -648,6 +703,7 @@ export function cleanFilter(filter: Filter, fields: FieldDef[]): Filter {
     const field = [...SYSTEM_FIELDS, ...fields].find((f) => f.id === x.field);
     if (field && x.value !== undefined && !isDyn(x.value) && x.op !== 'in' && typeof x.value === 'string') {
       const type = kindOf(field);
+      if (x.op === 'soon') return soonDays(x.value) === null ? [] : [{ ...x, value: soonDays(x.value) }];
       if (type === 'number' || type === 'money') {
         const sum = sumStored(filter, x, field);
         if (sum !== null) return sum === undefined ? [] : [{ ...x, value: sum }];

@@ -11,6 +11,7 @@ import { useCan, useDirectory } from '../../../app/session';
 import { FilterEditor } from '../../../ui/FilterEditor';
 import { Field, Radios, Select, Toggle } from '../../../ui/kit';
 import { useCtx } from '../../processes/builder/context';
+import { FailField } from '../../processes/builder/fields';
 import { RevealField } from '../../processes/builder/RevealField';
 import { OperandField, RefTags, TemplateField, ValueMenu } from '../../processes/builder/values';
 import { toNames } from '../../processes/model/tokens';
@@ -58,6 +59,7 @@ export function MailForm({ step }: { step: MailStep }) {
         {inLoop ? <p>{tr('Да: шаг стоит внутри «Для каждой строки», и письмо получат многие.')}</p> : <Toggle on={!!step.bulk} onChange={(on) => set({ bulk: on || undefined })}>{tr('Новости, акции и другие письма не по делу получателя')}</Toggle>}
         {bulk && <p className="mail-note">{tr('Рассылать можно только тем, кто на это согласился. Отметьте согласие отдельным полем и отбирайте по нему. В письме будет ссылка «Отписаться», отписавшиеся его не получат, а сверх предела ящика письма уйдут в следующие часы.')}</p>}
       </Field>
+      <FailField step={step} />
     </>
   );
 }

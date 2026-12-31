@@ -9,9 +9,9 @@ import { config } from '../../config.ts';
 import { getChannel, loadInbox, type ClientEvent } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { emit, notify, on } from '../../core/events.ts';
-import type { Db, Sql } from '../../db.ts';
+import type { Db, Fragment, Sql } from '../../db.ts';
 import { published } from '../engine/defs.ts';
-import { People } from '../engine/people.ts';
+import { nextInTurn, People } from '../engine/people.ts';
 import { atomic } from '../engine/run.ts';
 import { startAuto } from '../engine/start.ts';
 import { loadWorkdays, zoned } from '../engine/time.ts';
@@ -19,7 +19,7 @@ import { Values } from '../engine/values.ts';
 import { addressCover } from '../guard/address.ts';
 import { boxPeople, letterValues } from '../mail/boxes.ts';
 import { mailOf } from '../mail/meta.ts';
-import { stepFailed, takeReply } from './step.ts';
+import { stepFailed, stepSent, takeReply } from './step.ts';
 
 
 
@@ -96,8 +96,7 @@ async function nextOf(tx: Db, people: People, roleId: string | null, only: Set<s
   await tx`select pg_advisory_xact_lock(715351)`;
   const ids: string[] = [];
   for (const p of people.holders(roleId, null)) if ((!only || only.has(p.id)) && (await answers(tx, people, p.id))) ids.push(p.id);
-  const [next] = await tx<{ id: string }[]>`select x.id from unnest(${ids}::uuid[]) x(id) left join lateral (select max(assigned_at) as at from dialogs where assignee_id = x.id) d on true order by d.at nulls first, x.id limit 1`;
-  return next?.id ?? null;
+  return nextInTurn(tx, ids, tx`select max(assigned_at) from dialogs where assignee_id = x.id` as unknown as Fragment);
 }
 
 /** Заместитель того, кто не ответит: первый по цепочке, кто на месте и видит эту переписку. */
@@ -206,7 +205,8 @@ export async function dialogTick(sql: Sql): Promise<void> {
 
 /** Заявка сообщения ведёт переписку с другим человеком: это ответ на письмо, которое она написала кому-то ещё. */
 const isAside = async (tx: Db, m: Row): Promise<boolean> =>
-  !!m.answer_to && (await tx`select 1 from requests where id = ${m.answer_to} and dialog_id is distinct from ${m.dialog_id}`).length > 0;
+  !!m.answer_to && (await tx`select 1 from requests where id = ${m.answer_to} and dialog_id is distinct from ${m.dialog_id}
+    and not exists (select 1 from timers where request_id = ${m.answer_to} and kind = 'reply' and done_at is null and payload ->> 'dialogId' = ${m.dialog_id})`).length > 0;
 
 on('client_message', async (tx, e: ClientEvent) => {
   const load = async () => (await tx<Row[]>`select m.id, m.dialog_id, m.request_id, m.kind, m.text, m.call, m.created_at, m.meta, c.channel, c.account, c.address, c.name as contact_name, (select q.request_id from client_messages q where q.id = m.reply_to and not q.incoming) as answer_to
@@ -233,6 +233,12 @@ on('client_message', async (tx, e: ClientEvent) => {
     await notify(tx, ids.filter((id) => !told.some((t) => t.user_id === id)), phrase(m.kind === 'call' ? 'Пропущенный звонок: {name}' : 'Написал клиент: {name}', { name: (await addressCover(tx)).name(dialog.name) }), link, 'client');
   }
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
+});
+
+/** Сообщение ушло, а заявка ждала, чем это закончится. */
+on('client_sent', async (tx, e: { messageId: string }) => {
+  const [m] = await tx<{ id: string; request_id: string | null; step_id: string | null }[]>`select id, request_id, step_id from client_messages where id = ${e.messageId}`;
+  if (m?.request_id && m.step_id) await stepSent(tx, m as { id: string; request_id: string; step_id: string });
 });
 
 on('client_failed', async (tx, e: { messageId: string }) => {

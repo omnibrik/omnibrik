@@ -7,7 +7,7 @@ import { locale, mark, quoted, tr, trParts, type Params } from '@crm/shared/i18n
 import { MAIL_VALUES } from '@crm/shared/mail';
 import { count, type Forms } from '@crm/shared/plural';
 import type { ApprovalStep, Branch, DateStart, Due, DueUnit, Executor, FormField, IssueStep, Operand, ProcessDef, RecordValue, ScheduleStart, Step, StepDue, TotalStep, WaitStep } from '@crm/shared/process';
-import { allSteps, filterBaseId, locate } from '@crm/shared/tree';
+import { allSteps, filterBaseId, locate, peopleOf } from '@crm/shared/tree';
 import { doerStep } from '@crm/shared/values';
 import type { Part } from '../../../ui/kit';
 import { KIND_NAME } from './catalog';
@@ -20,8 +20,10 @@ export const UNITS: Record<DueUnit, Forms> = {
   day: ['день', 'дня', 'дней'],
   workday: ['рабочий день', 'рабочих дня', 'рабочих дней'],
 };
-export const dueText = (d: Due) => count(d.n, UNITS[d.unit]);
-const dueObject = (d: Due) => (d.unit === 'min' ? count(d.n, ['минуту', 'минуты', 'минут']) : dueText(d));
+/** «3 часа» или «3 часа рабочего времени»: на короткий срок рабочие часы влияют сильнее всего. */
+const worked = (d: Due, time: string) => (d.work && (d.unit === 'min' || d.unit === 'hour') ? tr('{time} рабочего времени', { time }) : time);
+export const dueText = (d: Due) => worked(d, count(d.n, UNITS[d.unit]));
+const dueObject = (d: Due) => (d.unit === 'min' ? worked(d, count(d.n, ['минуту', 'минуты', 'минут'])) : dueText(d));
 const upToRows = (n: number) => (n === 1 ? tr('1 строку') : tr('до {n} {n|строки|строк|строк}', { n }));
 
 export const joinParts = (parts: Part[]) => parts.map((p) => p.text).join('');
@@ -82,6 +84,7 @@ function filterText(ctx: Ctx, filter: Filter, find: (id: string) => FieldDef | u
       const f = find(x.field);
       const name = f?.name ?? tr('удалённое поле');
       if (x.op === 'empty' || x.op === 'filled') return `${name} ${tr(OPS[x.op])}`;
+      if (x.op === 'soon' && typeof x.value === 'number') return x.value ? tr('{name}: сегодня или ближайшие {n} {n|день|дня|дней}', { name, n: x.value }) : tr('{name}: сегодня', { name });
       const sum = f && sumShown(filter, x, f);
       const value = isDyn(x.value) ? refName(ctx, x.value.ref) : isEmpty(x.value) ? '…' : valueText(ctx, sum?.field, (sum ?? x).value as Json);
       return `${name} ${SIGN[x.op] ?? tr(OPS[x.op])} ${value}`;
@@ -247,7 +250,7 @@ function plainInfo(step: Step, ctx: Ctx): Info {
       const find = inBase(ctx, step.baseId);
       return {
         label, title: [{ text: { create: tr('Создать строку в {base}', { base }), update: tr('Изменить строку в {base}', { base }), find: tr('Найти строку в {base}', { base }) }[step.op] }],
-        detail: (step.op === 'find' ? filterText(ctx, step.filter, find) : step.set.map((s) => setText(ctx, s, find(s.fieldId))).join(', ')) || undefined,
+        detail: (step.op === 'find' ? filterText(ctx, step.filter, find) : [...step.set.map((s) => setText(ctx, s, find(s.fieldId))), ...(step.owner ? [step.owner.kind === 'role' ? tr('отвечает следующий по очереди: {who}', { who: whoPart(ctx, step.owner).text }) : tr('отвечает: {who}', { who: whoPart(ctx, step.owner).text })] : [])].join(', ')) || undefined,
       };
     }
     case 'money': {
@@ -291,8 +294,8 @@ function plainInfo(step: Step, ctx: Ctx): Info {
     }
     case 'message':
       return {
-        label, title: [{ text: step.wait ? tr('Написать клиенту и ждать ответа') : tr('Написать клиенту') }],
-        detail: [step.text && quoted(toNames(step.text, ctx.values, 'text')), step.wait && step.due && tr('ждать {due}', { due: dueObject(step.due) })].filter(Boolean).join(', ') || undefined,
+        label, title: [{ text: typeof step.to === 'string' ? tr('Написать клиенту из «{name}»', { name: step.to ? refName(ctx, step.to) : '…' }) : step.wait ? tr('Написать клиенту и ждать ответа') : tr('Написать клиенту') }],
+        detail: [step.text && quoted(toNames(step.text, ctx.values, 'text')), step.wait && (step.due ? tr('ждать {due}', { due: dueObject(step.due) }) : typeof step.to === 'string' && tr('ждать ответа'))].filter(Boolean).join(', ') || undefined,
       };
     case 'mail': {
       const to = !step.to ? tr('кому?') : 'ref' in step.to ? quoted(refName(ctx, step.to.ref)) : 'value' in step.to ? String(step.to.value || '') || tr('кому?') : '…';
@@ -382,7 +385,8 @@ function dateStartText(s: DateStart, name: string, base: string): string {
   const span = { min: tr('{n} {n|минуту|минуты|минут}', { n }), hour: tr('{n} {n|час|часа|часов}', { n }), day: tr('{n} {n|день|дня|дней}', { n }), week: tr('{n} {n|неделю|недели|недель}', { n }), month: tr('{n} {n|месяц|месяца|месяцев}', { n }) }[unit];
   const when = !n ? tr('В день «{name}» строки базы «{base}»', { name, base }) : dir === 'before' ? tr('За {span} до «{name}» строки базы «{base}»', { span, name, base }) : tr('Через {span} после «{name}» строки базы «{base}»', { span, name, base });
   const at = s.time ? tr('{when} в {time}', { when, time: s.time }) : when;
-  return s.yearly ? tr('{when}, каждый год', { when: at }) : at;
+  const often = s.yearly ? tr('{when}, каждый год', { when: at }) : at;
+  return !s.missed ? often : dir === 'before' ? tr('{when}, а если осталось меньше, то сразу', { when: often }) : tr('{when}, а если этот день уже прошёл, то сразу', { when: often });
 }
 
 const withWhen = (text: string, when: string) => (when ? `${text}: ${when}` : text);
@@ -421,7 +425,7 @@ export function startParts(ctx: Ctx): Part[] {
 /** Роли, которые участвуют в процессе, в порядке появления. */
 export function rolesIn(def: ProcessDef): string[] {
   const out = new Set<string>();
-  for (const s of allSteps(def.steps)) if ('who' in s && s.who?.kind === 'role') out.add(s.who.roleId);
+  for (const w of allSteps(def.steps).flatMap(peopleOf)) if (w.kind === 'role') out.add(w.roleId);
   return [...out];
 }
 

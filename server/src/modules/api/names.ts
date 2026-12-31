@@ -2,7 +2,7 @@
 // Права проверяют маршруты. Здесь ключу только не подсказывают названий, которые ему не открыты.
 import { z } from 'zod';
 import { initialText, limitsPeople, peopleText, picks } from '@crm/shared/choose';
-import { coverValue, FIELD_TYPES, isComputed, isCovered, isDyn, isEmpty, isFilledMark, isGroup, kindOf, needsValue, OPS as OP_NAMES, parseValue, SYSTEM_FIELDS, toHuman, urlFieldOf, type Condition, type FieldDef, type Filter, type Json, type Op, type Pick, type RowData } from '@crm/shared/fields';
+import { coverValue, FIELD_TYPES, isComputed, isCovered, isDyn, isEmpty, isFilledMark, isGroup, kindOf, MAX_SOON, needsValue, OPS as OP_NAMES, parseValue, soonDays, SYSTEM_FIELDS, toHuman, urlFieldOf, type Condition, type FieldDef, type Filter, type Json, type Op, type Pick, type RowData } from '@crm/shared/fields';
 import { later, tr } from '@crm/shared/i18n';
 import { currencyOf, toMajor } from '@crm/shared/money';
 import { baseGrant, processGrant } from '@crm/shared/rights';
@@ -145,6 +145,7 @@ export const fieldSchema = z.object({
   pick: z.string().optional().describe('Значение выбирают из справочника: role, account, category, project, company и других'),
   choice: z.string().optional().describe('Выбрать можно не всё. У поля link подходящие строки покажет операция rows.choices, а в форме процесса processes.choices. У поля user здесь написано, каких сотрудников можно выбрать'),
   onlyYes: z.boolean().optional().describe('Согласие: когда поле обязательно, подходит только true'),
+  owner: z.boolean().optional().describe('Кто выбран в этом поле, тот и отвечает за строку. Меняя ответственного, вы меняете и это поле'),
   initial: z.string().optional().describe('Что поставит система, если в новой строке это поле не прислать. null в запросе оставит его пустым'),
 });
 /** Условие словами: «Вид клиента» равно Компания. */
@@ -178,7 +179,7 @@ export function describeFields(fields: FieldDef[], o: { writable?: Set<string>; 
     ...(urlFieldOf(f, fields) ? { urlField: urlFieldOf(f, fields)!.name } : {}),
     // Само условие не пересказываем: в нём бывают поля и значения, которых этот ключ не видит.
     ...(picks(f) ? { choice: tr('Подходят не все строки этой базы') } : f.type === 'user' && limitsPeople(f.people) ? { choice: peopleText(f.people, { role: called, team: called }) } : {}),
-    ...(f.type === 'bool' && f.onlyYes ? { onlyYes: true } : {}), ...(f.initial ? { initial: initialText(f, (v) => called(String(v)) ?? String(toHuman(f, v))) } : {}),
+    ...(f.type === 'bool' && f.onlyYes ? { onlyYes: true } : {}), ...(f.type === 'user' && f.owner ? { owner: true } : {}), ...(f.initial ? { initial: initialText(f, (v) => called(String(v)) ?? String(toHuman(f, v))) } : {}),
   }));
 }
 export const baseNames = async (ctx: OperationContext): Promise<Map<string, string>> =>
@@ -344,11 +345,11 @@ export function humanValues(fields: FieldDef[], data: RowData, nameOf: (id: stri
 
 // ——— Условия ———
 
-const OPS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'has', 'in', 'empty', 'filled'] as const;
+const OPS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'has', 'in', 'soon', 'empty', 'filled'] as const;
 const condition = z.strictObject({
   field: z.string().max(200).describe('Название поля, его id или системное: @no номер, @created создана, @updated изменена, @owner ответственный, @team команда'),
-  op: z.enum(OPS).default('eq').describe('Сравнение: eq равно, ne не равно, gt больше, gte не меньше, lt меньше, lte не больше, has содержит, in одно из, empty пусто, filled заполнено'),
-  value: z.unknown().optional().describe('Значение, как в поле. Для in массив. { "ref": "today" | "now" | "me" | "my.team" } подставится само'),
+  op: z.enum(OPS).default('eq').describe('Сравнение: eq равно, ne не равно, gt больше, gte не меньше, lt меньше, lte не больше, has содержит, in одно из, soon дата в ближайшие дни начиная с сегодняшнего, empty пусто, filled заполнено'),
+  value: z.unknown().optional().describe('Значение, как в поле. Для in массив, для soon число дней. { "ref": "today" | "now" | "me" | "my.team" } подставится само'),
 });
 const group = <T extends z.ZodType>(item: T) => z.strictObject({ match: z.enum(['all', 'any']).default('all').describe('all: подходят все условия, any: хотя бы одно'), items: z.array(item).max(50).describe('Условия') });
 export const filterInput = z.union([z.array(condition).max(50), group(z.union([condition, group(condition)]))]).describe(
@@ -365,6 +366,11 @@ export async function toFilter(ctx: OperationContext, fields: FieldDef[], raw: F
     if (c.op === 'empty' || c.op === 'filled') return base;
     if (c.value === undefined || c.value === null) throw missing(tr('В условии по полю «{name}» нет значения', { name: f.name }));
     if (typeof c.value === 'object' && !Array.isArray(c.value) && 'ref' in c.value) return { ...base, value: { ref: String(c.value.ref) } };
+    if (c.op === 'soon') {
+      const days = soonDays(c.value);
+      if (days === null) throw missing(tr('Поле «{name}»: напишите, сколько дней считать ближайшими, от 0 до {n}', { name: f.name, n: MAX_SOON }));
+      return { ...base, value: days };
+    }
     const value = async (v: unknown): Promise<Json> => {
       const plain: FieldDef = { ...f, type: kindOf(f), currencyField: undefined };
       if (plain.type === 'text' || plain.type === 'long' || c.op === 'has' && !['list', 'multi', 'link', 'user', 'team'].includes(plain.type)) return f.pick ? storedValue(ctx, plain, v, [], {}, new Set()) : String(v);

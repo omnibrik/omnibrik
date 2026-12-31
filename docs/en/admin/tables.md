@@ -16,6 +16,7 @@ The first field usually serves as the record’s name: it is shown in lists, lin
 | Number, Money, Currency | Money can be in the main currency, a fixed one or a different one in every record |
 | Date, Date and time | A deadline, a meeting |
 | Booking time | A client or an employee picks only a free time, see the [recipe](../recipes/booking.md) |
+| Booking by days | Check-in and check-out, pick-up and return. Taken days can’t be taken twice, see the [recipe](../recipes/booking.md#booking-for-several-days) |
 | List, Multiple options | Status, type. A list makes a board |
 | Yes or no | Consent, a tick. A required field asks for **Yes** or **No** and won’t let you skip it |
 | Phone, Email, Link | Checked on input, used to find duplicates |
@@ -42,6 +43,21 @@ These questions are in the field window. The usual answer limits nothing.
 The server checks the conditions wherever the value comes from: a card, a form, an import, the API, an AI agent. What was already in the record is not an error: the bicycle has been rented out, and you can still edit the old rental record.
 
 Is the field used for selection hidden from a role? The list would give its value away, so the person can’t choose and sees why. The answer can be changed in **Company rules**.
+
+## Who owns the record
+
+A new record belongs to whoever created it. The owner matters for permissions: a role with access to “only their own” sees the records it owns.
+
+Do you have an “Employee” field, for example “Manager”? Turn on **This person owns the record** in it. Whoever is selected in this field becomes the owner, and the record moves to that person’s team. It works wherever the field is changed: on the card, by import, through the API or by a process. And the other way round: change the owner, and the field changes too.
+
+- A table can have only one such field.
+- Is the field empty in a new record? Whoever created it is the owner. Was the field cleared? There is no owner.
+- When you turn it on in a table with records, they move at once to the people written in the field. The system tells you how many before you save. Where the field is empty or names a dismissed employee, the owner stays as is.
+- When you turn it off, the previous owners don’t come back. The record history shows who they were.
+- Anyone who can’t edit the field can’t change the owner either.
+- Hiding this field from a role isn’t enough: everyone who can open the record sees its owner, and its history shows the previous ones.
+
+A process can hand new records to people in turn, see [Who owns the record](steps.md#who-owns-the-record).
 
 ## A word that opens a link
 

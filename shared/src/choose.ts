@@ -55,6 +55,49 @@ export function typedSoFar(fields: FieldDef[], typed: RowData, saved: RowData = 
 /** Поле без правил выбора: в условиях и постоянных значениях подбирают любое, а решает место, куда его запишут. */
 export const unlimited = <T extends FieldDef>(f: T): T => ({ ...f, where: undefined, picky: undefined, people: undefined, onlyYes: undefined });
 
+// ——— Строки базы для человека без входа ———
+
+/** Автор процесса разрешил показать строки этой базы снаружи. */
+export const isOpenLink = (f: Pick<FieldDef, 'type' | 'outside' | 'linkBaseId'>): boolean => f.type === 'link' && !!f.outside && !!f.linkBaseId;
+const OUTER_TYPES: FieldType[] = ['text', 'long', 'number', 'money', 'currency', 'date', 'datetime', 'list', 'multi', 'bool', 'phone', 'email', 'url'];
+/** Можно ли показать снаружи значение этого поля строки. Личное, закрытое, файлы и внутренние списки не уходят, даже если автор их отметил. */
+export const mayShowOutside = (f: FieldDef): boolean => !f.personal && !isCovered(f) && !f.pick && OUTER_TYPES.includes(kindOf(f));
+/** Поле, которым называют строку снаружи. Нет: вместо названия стоит её номер. */
+export const outerTitle = (fields: FieldDef[], titleId: string | null | undefined): FieldDef | undefined => {
+  const f = fields.find((x) => x.id === titleId) ?? fields[0];
+  return f && mayShowOutside(f) ? f : undefined;
+};
+
+/**
+ * Личное и закрытое, о котором рассказал бы сам список строк. typed: его сравнивают с ответом посетителя, и тот, меняя ответ, узнал бы значение точно.
+ * set: с тем, что вписал автор или решила система, тогда посетитель узнаёт только, что строки под условие подходят. form: поля, которые заполняют люди без входа.
+ */
+export function leaksOutside(f: Pick<FieldDef, 'where' | 'linkBaseId'>, form: FieldDef[], base: (id: string) => FieldDef[] | undefined): { typed: FieldDef[]; set: FieldDef[] } {
+  const out = { typed: new Set<FieldDef>(), set: new Set<FieldDef>() };
+  const closed = (x: FieldDef | undefined) => (x && (x.personal || isCovered(x)) ? x : undefined);
+  const walk = (filter: Filter | undefined) => {
+    for (const x of filter?.items ?? []) {
+      if (isGroup(x)) {
+        walk(x);
+        continue;
+      }
+      const [root, id, sub] = isDyn(x.value) ? x.value.ref.split('.') : [];
+      const asked = root === 'data' ? form.find((y) => y.id === id) : undefined;
+      const typed = !!asked && (isOpenLink(asked) || !(['user', 'team', 'link'].includes(asked.type) || asked.pick));
+      const own = closed(base(f.linkBaseId ?? '')?.find((y) => y.id === x.field));
+      if (own) out[typed ? 'typed' : 'set'].add(own);
+      // Строку выбирает сам посетитель, и список рядом показал бы, что в ней записано.
+      const near = typed && sub && isOpenLink(asked) ? closed(base(asked.linkBaseId!)?.find((y) => y.id === sub)) : undefined;
+      if (near) out.typed.add(near);
+    }
+  };
+  walk(f.where);
+  return { typed: [...out.typed], set: [...out.set].filter((x) => !out.typed.has(x)) };
+}
+/** Базы, поля которых нужны для этой проверки: своя и те, из которых посетитель выбирает строку рядом. */
+export const leakBases = (f: Pick<FieldDef, 'where' | 'linkBaseId'>, form: FieldDef[]): string[] =>
+  [...new Set([f.linkBaseId!, ...siblingsIn(f.where, 'data').flatMap((id) => form.find((x) => x.id === id && isOpenLink(x))?.linkBaseId ?? [])])];
+
 // ——— Кого ———
 
 export const limitsPeople = (rule: PeopleRule | null | undefined): rule is PeopleRule => !!rule && (!!rule.roles?.length || !!rule.team);
@@ -97,7 +140,7 @@ const INITIAL_FOR: Partial<Record<FieldType, InitialRef>> = { date: 'today', dat
 /** Что ещё, кроме постоянного значения, может стоять в новой строке. */
 export const initialRef = (type: FieldType): InitialRef | undefined => INITIAL_FOR[type];
 /** Строку, файл и секрет заранее не ставят, а посчитанное считается само. Время записи выбирают из свободного. */
-export const mayInitial = (f: Pick<FieldDef, 'type' | 'slot' | 'pick'>): boolean => !['link', 'file', 'secret', 'formula', 'rollup', 'lookup'].includes(f.type) && !f.slot;
+export const mayInitial = (f: Pick<FieldDef, 'type' | 'slot' | 'stay' | 'pick'>): boolean => !['link', 'file', 'secret', 'formula', 'rollup', 'lookup'].includes(f.type) && !f.slot && !f.stay;
 /** Начальное значение словами. */
 export const initialText = (f: FieldDef, name: (v: Json) => string): string => (!f.initial ? '' : 'ref' in f.initial ? INITIAL[f.initial.ref as InitialRef] ?? '' : name(f.initial.value));
 

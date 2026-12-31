@@ -102,7 +102,7 @@
 /* Страница отчёта и список */
 .rp-paper { padding: 20px 22px; }
 .rp-bar-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
-.rp-period { display: flex; flex-wrap: wrap; gap: 8px; }
+.rp-period { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rp-period > .select { width: 210px; }
 .rp-period > input { width: 150px; }
 .rp-fresh { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 16px; padding: 12px 16px; border-radius: calc(12px * var(--round)); background: var(--ok-soft); }

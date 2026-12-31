@@ -6,6 +6,7 @@ import { later, live, mark, tr } from '@crm/shared/i18n';
 import { CAP_IDS, CAPS, LEAD_DEFAULT, LEAD_IDS, LEAD_RIGHTS, SCOPES, VIEW_KINDS, type Cap, type LeadRight, type Scope } from '@crm/shared/rights';
 import { bad } from '../../../core/errors.ts';
 import { collection, diffItems, items } from '../describe.ts';
+import { tellSeen } from '../lead.ts';
 import { registerConfigPart, type ApplyContext, type ReadContext } from '../registry.ts';
 
 const role = z.object({
@@ -233,6 +234,7 @@ registerConfigPart<Record<string, Rights>>({
           if (same(old[g.key][k], value)) continue;
           const id = k === '*' ? '*' : ctx.id(`${g.key}.${k}`);
           await put(g.object, id, g.key === 'bases' ? { ...value, hidden: fieldIds(ctx, id, (value as z.infer<typeof base>).hidden), readonly: fieldIds(ctx, id, (value as z.infer<typeof base>).readonly) } : value);
+          if (g.key === 'bases' && id !== '*') await tellSeen(ctx, id, next.bases[k].hidden.filter((f) => !old.bases[k]?.hidden.includes(f)));
         }
       }
       // У роли, которую создаёт этот же документ, людей ещё нет: ничьих прав она не расширяет.

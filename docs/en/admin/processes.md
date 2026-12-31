@@ -4,9 +4,21 @@ A **Process** is the order of work drawn as a diagram. Each run of it is a **Req
 
 ![The builder: steps on the left, the diagram in the middle, settings of the selected step on the right](../../img/en-builder.png)
 
+## Take a ready one
+
+The quickest way: **Processes**, **Create process**, **From the catalog**. It holds common processes: payment approval, time off request, errand, purchase, overdue payment, review after the job, and everything from the business templates.
+
+1. Find a process with a word, such as “vacation”, or open a group. The card says what starts it and what happens step by step.
+2. Check what to use from your system: which table is your clients, which role approves, where the money is recorded. Similar things are already filled in. When it is not certain, the catalog names a similar table and you decide. Nothing fits? Choose “Create” or **Leave empty**. You also see what in your table will get in the way: a required field the process does not fill in, or a field without duplicates.
+3. Press **Create draft**. Only what you chose appears, all at once. You can undo it in the [history](changes.md).
+
+The draft does nothing. Adjust it, then press **Check**: the button leads to the places left empty. Then **Publish**.
+
+The catalog creates no more roles, tables and categories than you are allowed to create by hand.
+
 ## Build a process
 
-1. **Processes**, **Create process**. Write a name and choose a type: a group of similar processes. No such type yet? Choose **New type…** and name it right there. You can **Start from scratch** or **Copy another process**.
+1. **Processes**, **Create process**, **Build it myself**. Write a name and choose a type: a group of similar processes. No such type yet? Choose **New type…** and name it right there. You can **Start from scratch** or **Copy another process**.
 2. Click **Start** and answer the questions on the right: when to launch, what to fill in, how to name requests.
 3. Add steps: press “+” on a line or a step in the list on the left. Every step asks who does it, what to do and how much time it takes.
 4. Press **Check**. Each issue leads to the step that needs fixing. A process with errors cannot be published.
@@ -44,6 +56,7 @@ The repair is finished by the person who inspected it. To do that, choose **Whoe
 A form doesn’t have to offer everything. [Table fields](tables.md#what-can-be-chosen-and-what-is-filled-in-from-the-start) have the same questions.
 
 - For a “Link to table” field, answer **Which records can be chosen?**: for example, bicycles whose “Status” equals “Available”. The right side of the condition can also be a value from the request: the city of the chosen client.
+- Records can also be opened to a person without a CRM account, for example a list of services: turn on **Show records to people without a CRM account**. You decide what exactly they see, see the [recipe](../recipes/booking.md#a-catalogue-of-services-in-a-form-from-a-link).
 - An “Employee” field has the question **Who can be chosen?**
 - For an agreement, turn on **Only “Yes” is accepted: for example, agreement to terms**.
 

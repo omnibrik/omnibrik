@@ -6,6 +6,7 @@ A **Table** is a list your company keeps: clients, goods, orders. A **Record** i
 
 - The search box looks through every field that is open to you.
 - **Filter** picks records by conditions, **Order** sorts them, **Groups** puts similar ones together, **Columns** hides what you do not need.
+- A date can be compared with the days ahead: the condition “within the next, days” and the number 7 keep what falls on today or the next seven days. You do not have to change such a view every morning.
 - Save a handy set with **New view**. A view can be a table, a board or a calendar. Only you see your personal views.
 
 ## Add and edit

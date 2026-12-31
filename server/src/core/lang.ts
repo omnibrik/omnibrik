@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { FastifyRequest } from 'fastify';
 import { choicesOf, habitsOf } from '@crm/shared/choices';
 import { setHabits } from '@crm/shared/habits';
-import { ownZone, shiftName, zoned } from '@crm/shared/zone';
+import { ownZone, setZone, shiftName, zoned } from '@crm/shared/zone';
 import { addWords, isLang, lang, type Lang, langFrom, LANGS, recall } from '@crm/shared/i18n';
 import { config } from '../config.ts';
 import type { Db, Fragment } from '../db.ts';
@@ -45,6 +45,7 @@ export async function refreshLang(db: Db): Promise<void> {
   company = isLang(said) ? said : 'ru';
   setHabits(habitsOf(choicesOf(of('choices'))));
   zone = (await loadWorkdays(db)).timezone;
+  setZone(zone);
   // Названия база берёт из файлов сервера, и там их бывает меньше. Вопрос без ошибки: он бывает и внутри чужой транзакции.
   const [{ known }] = await db<{ known: boolean }[]>`select pg_input_is_valid(${`2027-01-01 00:00:00 ${zone}`}, 'timestamptz') as known`;
   forBase = known ? zone : shiftName(zone);

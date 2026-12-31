@@ -15,7 +15,7 @@ import { Risk } from './Risk';
 
 const NONE = '-';
 /** Менять клиент может только простые поля. То же правило проверяет сервер. */
-const simple = (f: FieldDef) => !['user', 'team', 'link', 'formula', 'rollup', 'lookup', 'secret'].includes(f.type) && !f.pick && !f.slot;
+const simple = (f: FieldDef) => !['user', 'team', 'link', 'formula', 'rollup', 'lookup', 'secret'].includes(f.type) && !f.pick && !f.slot && !f.stay;
 const pickFrom = <T extends string>(o: Record<T, string>) => (Object.keys(o) as T[]).map((id) => ({ value: id, label: tr(o[id]) }));
 
 export function Cabinet({ world, s, set, errors }: PartProps) {

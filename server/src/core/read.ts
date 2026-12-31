@@ -124,6 +124,8 @@ export function describe(e: unknown): AppError | null {
   if (code === '23505') return new AppError(409, 'duplicate', 'Такое название или значение уже есть');
   if (code === '23503') return new AppError(409, 'used', 'Это используется в другом месте');
   if (code === '40001' || code === '40P01') return new AppError(409, 'clash', 'Это же сейчас меняет кто-то ещё. Повторите');
+  // Последняя защита самой базы: два запроса одновременно заняли одно место.
+  if (code === '23P01') return new AppError(400, 'taken', 'Это время только что заняли. Выберите другое');
   if (code === '22P02') return new AppError(404, 'missing', 'Не найдено');
   const far = tooFar(e);
   if (far) return far;

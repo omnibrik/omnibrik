@@ -2,16 +2,19 @@ import { ArchiveRestore, Link2, Pencil, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import type { KindItem, ProcessItem, StartLink } from '@crm/shared/builder';
+import type { CatalogItem } from '@crm/shared/config/catalog';
 import { tr } from '@crm/shared/i18n';
 import { count } from '@crm/shared/plural';
 import { api, refresh, useGet, useSend } from '../../app/api';
 import { useCan, useDirectory } from '../../app/session';
-import { ColorPicker, Empty, Icon, IconButton, IconPicker, Loading, PageHead, Radios, Select, TextField, Toggle } from '../../ui/kit';
+import { ColorPicker, Empty, Icon, IconButton, IconPicker, Loading, PageHead, Radios, Segmented, Select, TextField, Toggle } from '../../ui/kit';
 import { Dialog } from '../../ui/kit';
+import { SHELF_START } from '../../ui/Shelf';
 import { say } from '../../ui/toast';
 import { StartDialog } from '../tasks/StartDialog';
 import { AccessTable } from './Access';
 import { copyText } from './builder/process-forms';
+import { FromCatalog, ProcessCatalog } from './Catalog';
 
 function ProcessRow({ p, onStart }: { p: ProcessItem; onStart: () => void }) {
   const d = useDirectory();
@@ -54,6 +57,10 @@ const FRESH = 'new';
 function CreateDialog({ open, onOpenChange, items }: { open: boolean; onOpenChange: (o: boolean) => void; items: ProcessItem[] }) {
   const d = useDirectory();
   const [, go] = useLocation();
+  /** Готовый процесс поправить проще, чем собрать новый, поэтому каталог открыт первым. */
+  const [ready, setReady] = useState<'catalog' | 'own'>('catalog');
+  const [place, setPlace] = useState(SHELF_START);
+  const [item, setItem] = useState<CatalogItem | null>(null);
   const [name, setName] = useState('');
   const [kindId, setKindId] = useState<string | null>(d.kinds.length === 1 ? d.kinds[0].id : d.kinds.length ? null : FRESH);
   const [kindName, setKindName] = useState(d.kinds.length ? '' : tr('Основные'));
@@ -83,8 +90,10 @@ function CreateDialog({ open, onOpenChange, items }: { open: boolean; onOpenChan
       }} />
   );
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={tr('Новый процесс')}>
-      <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+    <Dialog wide={ready === 'catalog'} open={open} onOpenChange={onOpenChange} title={tr('Новый процесс')}>
+      {!item && <Segmented label={tr('С чего начать')} value={ready} onChange={setReady} options={[{ value: 'catalog', label: tr('Из каталога') }, { value: 'own', label: tr('Собрать самому') }]} />}
+      {ready === 'catalog' && (item ? <FromCatalog key={item.id} item={item} onBack={() => setItem(null)} onDone={() => onOpenChange(false)} /> : <ProcessCatalog place={place} onPlace={setPlace} onOpen={setItem} />)}
+      {ready === 'own' && <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
         <label className="input-field"><span>{tr('Название')}</span><input className="input" autoFocus required maxLength={120} placeholder={tr('Например, Возврат денег')} value={name} onChange={(e) => setName(e.target.value)} /></label>
         <div className="input-field">
           <span>{tr('Вид')}</span>
@@ -106,7 +115,7 @@ function CreateDialog({ open, onOpenChange, items }: { open: boolean; onOpenChan
           <button type="button" className="btn" onClick={() => onOpenChange(false)}>{tr('Отмена')}</button>
           <button type="submit" className="btn primary" disabled={create.isPending || !name.trim() || !kindId || (kindId === FRESH && !kindName.trim()) || (from !== 'empty' && !copyOf)}>{tr('Создать процесс')}</button>
         </div>
-      </form>
+      </form>}
     </Dialog>
   );
 }
@@ -210,7 +219,7 @@ export function ProcessList() {
       {!list.data && <Loading />}
       {list.data && !items.length && (
         archived ? <Empty title={tr('Архив пуст')} text={tr('Сюда попадают процессы, которые больше не нужны.')} />
-          : may ? <Empty title={tr('Процессов пока нет')} text={tr('Создайте первый: добавьте шаги, выберите, кто за что отвечает, и опубликуйте.')} />
+          : may ? <Empty title={tr('Процессов пока нет')} text={tr('Возьмите готовый из каталога или соберите свой: добавьте шаги, выберите, кто за что отвечает, и опубликуйте.')} />
             : <Empty title={tr('Вам пока ничего не открыто')} text={tr('Когда администратор опубликует процесс и откроет его вашей роли, он появится здесь.')} />
       )}
       {groups.filter((g) => g.list.length).map((g) => (

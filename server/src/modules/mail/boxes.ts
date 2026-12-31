@@ -3,7 +3,7 @@ import type { MailboxView, MailSender, MailServer, MailSettings } from '@crm/sha
 import type { Json, RowData } from '@crm/shared/fields';
 import { phrase, tr, type Phrase } from '@crm/shared/i18n';
 import { isAdmin, reachOf, upOf, type Access as Rights } from '@crm/shared/rights';
-import { bad, missing } from '../../core/errors.ts';
+import { bad, missing, nowhere } from '../../core/errors.ts';
 import { notify } from '../../core/events.ts';
 import { openSecret } from '../../core/security.ts';
 import type { Db, Fragment } from '../../db.ts';
@@ -107,7 +107,7 @@ export async function pickBox(db: Db, o: { userId?: string | null; teamId?: stri
   const { systemBoxId } = await loadMail(db);
   const found = list.find((b) => b.team_ids.some((t) => up.includes(t))) ?? list.find((b) => b.role_ids.some((r) => roles.includes(r)))
     ?? list.find((b) => isOpen(b) && b.id === systemBoxId) ?? list.find(isOpen);
-  if (!found) throw bad(list.length ? 'Ни один почтовый ящик вам не открыт. Доступ даёт администратор в «Настройках», «Почта»' : 'Почта ещё не подключена. Ящик добавляет администратор в «Настройках», «Почта»');
+  if (!found) throw nowhere(list.length ? 'Ни один почтовый ящик вам не открыт. Доступ даёт администратор в «Настройках», «Почта»' : 'Почта ещё не подключена. Ящик добавляет администратор в «Настройках», «Почта»');
   return found;
 }
 

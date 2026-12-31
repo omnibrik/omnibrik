@@ -245,7 +245,7 @@ export const unseenFields = (def: ProcessDef, w: MoveWorld = {}): string[] => [.
 export function unseenByPerson(def: ProcessDef, w: MoveWorld = {}): Set<string> {
   const out = new Set<string>();
   const steps = allSteps(def.steps);
-  const parts = steps.flatMap((s) => (s.kind === 'message' ? [{ id: s.id, text: JSON.stringify([s.text, s.files]) }] : s.kind === 'mail' ? [{ id: s.id, text: JSON.stringify([s.to, s.subject, s.text, s.files]) }] : isTelegram(s) && !staffOnly(s.inputs.to) ? [{ id: s.id, text: JSON.stringify(s.inputs.text ?? null) }] : []));
+  const parts = steps.flatMap((s) => (s.kind === 'message' ? [{ id: s.id, text: JSON.stringify([s.to, s.text, s.files]) }] : s.kind === 'mail' ? [{ id: s.id, text: JSON.stringify([s.to, s.subject, s.text, s.files]) }] : isTelegram(s) && !staffOnly(s.inputs.to) ? [{ id: s.id, text: JSON.stringify(s.inputs.text ?? null) }] : []));
   if (!parts.length) return out;
   for (const a of answersIn(steps, w)) {
     const { known, open } = trail(def, a);

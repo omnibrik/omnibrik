@@ -75,7 +75,7 @@ const SEEN_CHARS = 2;
 /** Поле таким, каким его видит клиент: администратор может закрыть открытое и открыть закрытое. */
 export const seenAs = (f: FieldDef, show: Show): FieldDef => (show === 'full' ? { ...f, mask: undefined } : show === 'dots' ? { ...f, mask: f.mask ?? SEEN_CHARS } : f);
 /** Менять сам клиент может только простые поля: списки сотрудников и чужие строки ему не видны. */
-export const canEdit = (f: FieldDef): boolean => !['user', 'team', 'link', 'formula', 'rollup', 'lookup', 'secret'].includes(f.type) && !f.pick && !f.slot && f.mask === undefined;
+export const canEdit = (f: FieldDef): boolean => !['user', 'team', 'link', 'formula', 'rollup', 'lookup', 'secret'].includes(f.type) && !f.pick && !f.slot && !f.stay && f.mask === undefined;
 
 export async function problemsOf(db: Db, s: PortalSettings): Promise<string[]> {
   const fields = s.baseId ? await loadFields(db, s.baseId) : [];

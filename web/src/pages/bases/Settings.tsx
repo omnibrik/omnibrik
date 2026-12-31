@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import { limitsPeople } from '@crm/shared/choose';
 import { FIELD_TYPES, isComputed, isMasked, type FieldDef, type RowData } from '@crm/shared/fields';
-import { SLOT_NAME } from '@crm/shared/slots';
+import { SLOT_NAME, STAY_NAME } from '@crm/shared/slots';
 import { tr } from '@crm/shared/i18n';
 import { doubleFields, MATCH_TYPES } from '@crm/shared/match';
 import { api, refresh, useGet, useSend } from '../../app/api';
@@ -80,7 +80,7 @@ function Fields({ base, reload }: { base: Structure; reload: () => Promise<unkno
                     onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); shift(f.id, e.key === 'ArrowUp' ? -1 : 1); } }}><GripVertical size={16} /></button>
                   <button type="button" className="field-open" aria-expanded={open} onClick={() => setDraft(open ? null : f)}>
                     <I size={16} /> <b>{f.name}</b>
-                    <small>{[f.slot ? tr(SLOT_NAME) : FIELD_TYPES[f.type], isMasked(f) && tr('часть скрыта'), f.required ? tr('обязательное') : f.requiredWhen && tr('обязательное по условию'), f.showWhen && tr('видно по условию'), f.unique && tr('без повторов'), f.type === 'link' && !!f.where?.items.length && tr('не все строки'), f.type === 'user' && limitsPeople(f.people) && tr('не все сотрудники'), f.onlyYes && tr('только «Да»'), f.initial && tr('есть начальное значение'), f.personal && tr('личное'), f.id === base.titleField && tr('название строки')].filter(Boolean).join(', ')}</small>
+                    <small>{[f.slot ? tr(SLOT_NAME) : f.stay ? tr(STAY_NAME) : FIELD_TYPES[f.type], isMasked(f) && tr('часть скрыта'), f.required ? tr('обязательное') : f.requiredWhen && tr('обязательное по условию'), f.showWhen && tr('видно по условию'), f.unique && tr('без повторов'), f.type === 'link' && !!f.where?.items.length && tr('не все строки'), f.type === 'user' && limitsPeople(f.people) && tr('не все сотрудники'), f.type === 'user' && f.owner && tr('отвечает за строку'), f.onlyYes && tr('только «Да»'), f.initial && tr('есть начальное значение'), f.personal && tr('личное'), f.id === base.titleField && tr('название строки')].filter(Boolean).join(', ')}</small>
                   </button>
                   {!base.systemFields.includes(f.id) && <IconButton label={tr('Удалить «{name}»', { name: f.name })} onClick={() => remove.mutate(f)}><Trash2 size={15} /></IconButton>}
                 </div>

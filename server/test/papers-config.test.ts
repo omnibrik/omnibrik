@@ -33,7 +33,7 @@ test('готовое решение ставится на пустую сист�
     assert.deepEqual(checkDef(process.draft, await loadWorld(t.sql, access, process.id)).issues, []);
 
     const add = async (key: string, data: object) => (await ok(t.admin.post(`/bases/${await t.id('bases', key)}/rows`, { data }))).row.id;
-    const client = await add('doc_clients', { dc_name: 'ООО «Ромашка»', dc_tax: '7701234567' });
+    const client = await add('clients', { cl_name: 'ООО «Ромашка»', cl_tax: '7701234567' });
     const order = await add('doc_orders', { do_name: 'Заказ 7', do_client: [client] });
     await add('doc_items', { di_name: 'Стул', di_order: [order], di_count: 3, di_price: 1_000_000 });
     for (const [i, part] of [[0, 'К оплате: 30 000,00'], [1, 'Всего на сумму 30 000,00'], [2, '1. Предмет договора'], [3, 'Заказ 7']] as const) {

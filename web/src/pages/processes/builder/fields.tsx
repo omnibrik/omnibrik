@@ -1,16 +1,20 @@
 import { useMemo, useState } from 'react';
 import type { FieldDef } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
-import type { Due, DueUnit, Executor, StepDue, TaskStep } from '@crm/shared/process';
+import type { Due, DueUnit, Executor, MailStep, MessageStep, StepDue, TaskStep } from '@crm/shared/process';
 import { plural } from '@crm/shared/plural';
 import { can } from '@crm/shared/rights';
 import { SHIFT_EMPTY, type ShiftEmpty } from '@crm/shared/shifts';
+import { writesFirst } from '@crm/shared/validate';
 import { doerStep } from '@crm/shared/values';
 import { useDirectory, useMe } from '../../../app/session';
 import type { DynOption } from '../../../ui/FilterEditor';
-import { Chips, Field, NumberField, Picker, Select, TextField, Toggle, type Option } from '../../../ui/kit';
+import { Chips, Field, NumberField, Picker, Radios, Select, TextField, Toggle, type Option } from '../../../ui/kit';
+import { say } from '../../../ui/toast';
 import { RoleDialog } from '../../people/Roles';
+import { newBranch } from '../model/edit';
 import { UNITS } from '../model/text';
+import { useStore } from '../store';
 import { useCtx } from './context';
 import { DoerField, nearest, useDoers } from './DoerField';
 import { RefField } from './values';
@@ -26,9 +30,10 @@ export function useTeamOptions(): Option[] {
 
 /** Роли, которой ещё нет: её создают, не уходя со схемы. */
 const FRESH = 'new';
+const KEEP = 'keep';
 /** Кто выполняет шаг: роль и команда, человек, автор, руководитель, сотрудник из поля, человек по ссылке. */
-export function WhoField({ q, who, onChange, external, shift, pay }: {
-  q: string; who: Executor | null; onChange: (who: Executor, key?: string) => void; /** Можно ли поручить шаг человеку без входа в CRM. */ external?: boolean; /** Можно ли выбрать только тех, кто сейчас на смене. */ shift?: boolean; /** Этому сотруднику начисляют деньги. */ pay?: boolean;
+export function WhoField({ q, who, onChange, external, shift, pay, row }: {
+  q: string; who: Executor | null; onChange: (who: Executor, key?: string) => void; /** Можно ли поручить шаг человеку без входа в CRM. */ external?: boolean; /** Можно ли выбрать только тех, кто сейчас на смене. */ shift?: boolean; /** Этому сотруднику начисляют деньги. */ pay?: boolean; /** Выбирают ответственного за строку: можно никого не назначать, а роль получает строки по очереди. */ row?: { keep: string; onKeep: () => void };
 }) {
   const d = useDirectory();
   const roles = useRoleOptions();
@@ -38,6 +43,7 @@ export function WhoField({ q, who, onChange, external, shift, pay }: {
   const { access } = useMe();
   const [making, setMaking] = useState(false);
   const options: Option[] = [
+    ...(row ? [{ value: KEEP, label: row.keep }] : []),
     ...roles,
     ...(can(access, 'roles') ? [{ value: FRESH, label: tr('Новая роль…') }] : []),
     { value: 'starter', label: tr('Автор заявки') },
@@ -50,6 +56,7 @@ export function WhoField({ q, who, onChange, external, shift, pay }: {
   ];
   const pick = (v: string) => {
     if (v === FRESH) setMaking(true);
+    else if (v === KEEP) row?.onKeep();
     else if (v === 'starter' || v === 'lead') onChange({ kind: v });
     else if (v === 'user') onChange({ kind: 'user', userId: '' });
     else if (v === 'ref') onChange({ kind: 'ref', ref: '' });
@@ -59,10 +66,16 @@ export function WhoField({ q, who, onChange, external, shift, pay }: {
   };
   return (
     <Field q={q}>
-      <Select label={q} placeholder={tr('Выберите роль или человека')} value={who && (who.kind === 'role' ? who.roleId : doer !== null ? 'doer' : who.kind)} options={options} onChange={pick} />
+      <Select label={q} placeholder={tr('Выберите роль или человека')} value={who ? (who.kind === 'role' ? who.roleId : doer !== null ? 'doer' : who.kind) : row ? KEEP : null} options={options} onChange={pick} />
       {making && <RoleDialog onMade={pick} onClose={() => setMaking(false)} />}
       {who?.kind === 'role' && (
         <Select label={tr('Из какой команды')} value={who.team} options={[{ value: 'request', label: tr('Из команды заявки') }, { value: 'any', label: tr('Из любой команды') }, ...teams]} onChange={(team) => onChange({ ...who, team })} />
+      )}
+      {row && who?.kind === 'role' && (
+        <>
+          <Toggle on={!!who.shift} onChange={(on) => { const { shift: _, ...rest } = who; onChange(on ? { ...rest, shift: 'usual' } : rest); }}>{tr('Сначала тем, кто сейчас на смене')}</Toggle>
+          <p className="hint">{tr('Строки достаются людям этой роли по очереди: следующую получает тот, кто дольше всех их не получал. Считаются строки, которые отдал процесс, а те, что сотрудник завёл или забрал сам, нет. Кто в отпуске, того очередь пропускает')}</p>
+        </>
       )}
       {shift && who?.kind === 'role' && (
         <>
@@ -99,14 +112,30 @@ export function WhoField({ q, who, onChange, external, shift, pay }: {
   );
 }
 
-const BY_SHIFT: DueUnit[] = ['min', 'hour'];
-export function DueRow({ due, onChange }: { due: Due; onChange: (due: Due, key?: string) => void }) {
+/** Минуты и часы можно считать не подряд. shift: у срока есть исполнитель, и время идёт, пока у него смена. */
+export function DueRow({ due, shift, onChange }: { due: Due; shift?: boolean; onChange: (due: Due, key?: string) => void }) {
   const units = (Object.keys(UNITS) as DueUnit[]).map((u) => ({ value: u, label: plural(due.n, UNITS[u]) }));
+  const short = (unit: DueUnit) => unit === 'min' || unit === 'hour';
+  const count = (how: Pick<Due, 'shift' | 'work'>) => onChange({ n: due.n, unit: due.unit, ...how });
   return (
-    <div className="row">
-      <NumberField label={tr('Сколько')} value={due.n} onChange={(n) => onChange({ ...due, n }, 'due')} />
-      <Select label={tr('Единица времени')} value={due.unit} options={units} onChange={(unit) => onChange({ ...due, unit })} />
-    </div>
+    <>
+      <div className="row">
+        <NumberField label={tr('Сколько')} value={due.n} onChange={(n) => onChange({ ...due, n }, 'due')} />
+        <Select label={tr('Единица времени')} value={due.unit} options={units} onChange={(unit) => onChange(short(unit) ? { ...due, unit } : { n: due.n, unit })} />
+      </div>
+      {(short(due.unit) || due.work) && (
+        <>
+          <Toggle on={!!due.work} onChange={(on) => count(on ? { work: true } : {})}>{tr('Считать только рабочие часы')}</Toggle>
+          {due.work && <p className="hint">{tr('Ночью, в выходные и праздники время стоит. Рабочие дни и часы компании задают в «Настройках»')}</p>}
+        </>
+      )}
+      {shift && short(due.unit) && (
+        <>
+          <Toggle on={!!due.shift} onChange={(on) => count(on ? { shift: true } : {})}>{tr('Считать только часы смены')}</Toggle>
+          {due.shift && <p className="hint">{tr('Срок идёт, пока у исполнителя смена по графику. Кому смен не ставят, тому считаются рабочие часы компании')}</p>}
+        </>
+      )}
+    </>
   );
 }
 /** Срок: через время, к дате из заявки или без срока. */
@@ -117,14 +146,29 @@ export function DueField({ due, onChange }: { due: StepDue | null; onChange: (du
       <Select label={tr('Срок')} value={way}
         options={[{ value: 'time', label: tr('Через время после начала шага') }, { value: 'date', label: tr('К дате из заявки') }, { value: 'none', label: tr('Без срока') }]}
         onChange={(w) => w !== way && onChange(w === 'none' ? null : w === 'date' ? { ref: '' } : { n: 1, unit: 'workday' })} />
-      {due && !('ref' in due) && <DueRow due={due} onChange={(d, key) => onChange(BY_SHIFT.includes(d.unit) ? d : { n: d.n, unit: d.unit }, key)} />}
-      {due && !('ref' in due) && BY_SHIFT.includes(due.unit) && (
-        <>
-          <Toggle on={!!due.shift} onChange={(on) => onChange({ n: due.n, unit: due.unit, ...(on ? { shift: true } : {}) })}>{tr('Считать только часы смены')}</Toggle>
-          {due.shift && <p className="hint">{tr('Срок идёт, пока у исполнителя смена по графику. Кому смен не ставят, тому считаются рабочие часы компании')}</p>}
-        </>
-      )}
+      {due && !('ref' in due) && <DueRow due={due} shift onChange={onChange} />}
       {due && 'ref' in due && <RefField label={tr('Поле с датой')} placeholder={tr('Выберите поле с датой')} types={['date', 'datetime']} value={due.ref || null} onChange={(ref) => onChange({ ref })} />}
+    </Field>
+  );
+}
+/** Что делать, когда письмо или сообщение отправить не вышло. */
+export function FailField({ step }: { step: MessageStep | MailStep }) {
+  const { ctx } = useCtx();
+  const patch = useStore((s) => s.patchStep);
+  return (
+    <Field q={tr('Если отправить не вышло?')}>
+      <Radios label={tr('Если отправить не вышло')} value={step.branches ? 'branch' : 'stop'}
+        options={[
+          { value: 'stop', label: tr('Остановить заявку'), hint: tr('Если писать некуда, в ней будет написано почему, и шаг можно повторить. О письме или сообщении, которое не дошло, останется запись в истории') },
+          { value: 'branch', label: tr('Пойти по отдельной ветке'), hint: tr('На схеме появятся ветки «Отправлено» и «Не вышло». Во вторую заявка пойдёт, если писать некуда, канал не подключён или сообщение не дошло') },
+        ]}
+        onChange={(v) => {
+          if ((v === 'branch') === !!step.branches) return;
+          const lost = step.branches?.some((b) => b.steps.length);
+          patch(step.id, { branches: v === 'branch' ? [newBranch(tr('Отправлено'), null), newBranch(tr('Не вышло'), null)] : undefined });
+          if (lost) say(tr('Ветки удалены вместе с шагами'), () => useStore.getState().undo());
+        }} />
+      {step.kind === 'message' && !step.branches && ctx.world.talkReady === false && writesFirst(ctx.def, step) && <p className="hint">{tr('Написать клиенту первым пока нечем: заявка здесь остановится. Почту и другие каналы подключает администратор в «Настройках». Или добавьте ветку «Не вышло»')}</p>}
     </Field>
   );
 }

@@ -26,7 +26,7 @@ export interface PickPlace {
 export const PickFrom = createContext<PickPlace>({});
 
 /** Значение, которое не менялось четверть секунды: пока человек печатает, сервер не спрашиваем. */
-function useSettled(value: string): string {
+export function useSettled(value: string): string {
   const [ready, setReady] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setReady(value), 250);

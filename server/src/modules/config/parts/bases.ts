@@ -6,15 +6,17 @@ import { COLORS } from '@crm/shared/directory';
 import { mayInitial, MINE, renameRefs } from '@crm/shared/choose';
 import { FIELD_TYPES, filterFields, isGathered, isGroup, isMasked, MASK_TYPES, MAX_MASK, mayLead, OPS, ROLLUPS, SYSTEM_FIELDS, urlFieldOf, type FieldDef, type FieldType, type Filter, type Json, type Op, type PeopleRule, type RollupOp } from '@crm/shared/fields';
 import { later, mark, tr } from '@crm/shared/i18n';
-import type { SlotRules } from '@crm/shared/slots';
+import type { SlotRules, StayRules } from '@crm/shared/slots';
 import { bad } from '../../../core/errors.ts';
 import { toField } from '../../../core/rows.ts';
 import type { Db } from '../../../db.ts';
 import { describeProps, diffItems, items, keepKey } from '../describe.ts';
 import { loadRules } from '../../health/rules.ts';
+import { tellSeen } from '../lead.ts';
 import { typed } from '../def-map.ts';
+import type { Following } from '../../bases/owner.ts';
 import { initialSchema, peopleShape } from '../../bases/pick-schema.ts';
-import { slotShape } from '../../portal/slot-schema.ts';
+import { slotShape, stayShape } from '../../portal/slot-schema.ts';
 import type { Names } from '../names.ts';
 import { registerConfigPart, type ApplyContext, type ReadContext } from '../registry.ts';
 
@@ -25,12 +27,16 @@ const when: z.ZodType<Filter> = z.lazy(() => z.strictObject({
   match: z.enum(['all', 'any']).default('all').describe('all: верны все условия, any: хотя бы одно'),
   items: z.array(z.union([when, z.strictObject({
     id: z.string().max(60).describe('Любая неповторимая пометка'), field: z.string().max(60).describe('Ключ соседнего поля этой же базы'),
-    op: z.enum(Object.keys(OPS) as [Op, ...Op[]]).describe('eq равно, ne не равно, gt больше, gte не меньше, lt меньше, lte не больше, has содержит, in одно из, empty пусто, filled заполнено'),
+    op: z.enum(Object.keys(OPS) as [Op, ...Op[]]).describe('eq равно, ne не равно, gt больше, gte не меньше, lt меньше, lte не больше, has содержит, in одно из, soon дата в ближайшие дни начиная с сегодняшнего (value это число дней), empty пусто, filled заполнено'),
     value: z.json().optional().describe('С чем сравнить: вариант списка его ключом, сумма в основных единицах'),
   })])).max(30),
 }) as unknown as z.ZodType<Filter>);
 const condition = z.union([when, z.null()]).transform((v) => v ?? undefined).optional();
-const { same: _same, ...slotRules } = slotShape(when);
+/** Документ дополняет систему, поэтому необязательное правило внутри поля убирают словом null. */
+const erased = <S extends Record<string, z.ZodType>>(shape: S): S => Object.fromEntries(Object.entries(shape).map(([k, s]) =>
+  [k, s instanceof z.ZodOptional ? (s.unwrap() as z.ZodType).nullable().transform((v) => v ?? undefined).optional().describe(s.description ?? '') : s])) as S;
+const { same: _same, ...slotRules } = erased(slotShape(when));
+const { same: _sameStay, ...stayRules } = erased(stayShape(when));
 const field = z.object({
   name: z.string().trim().min(1).max(80).describe('Название'),
   type: z.enum(Object.keys(FIELD_TYPES) as [FieldType, ...FieldType[]]).describe(later(() => tr('Тип. {list}', { list: Object.entries(FIELD_TYPES).map(([k, v]) => `${k}: ${v.toLowerCase()}`).join(', ') }))),
@@ -56,8 +62,10 @@ const field = z.object({
   partial: z.boolean().optional().describe('Показывать и тем, кому в связанной базе открыта только часть строк. Для типов rollup и lookup. Без этого они видят прочерк: значение рассказало бы о чужих строках'),
   showWhen: condition.describe('Когда показывать. Условие на соседние поля; скрытое поле не требуется, а присланное в него значение отбрасывается. null: показывать всегда'),
   requiredWhen: condition.describe('Когда обязательно. Условие на соседние поля. null: только если стоит required'),
-  slot: z.union([z.strictObject(slotRules), z.null()]).transform((v) => v ?? undefined).optional().describe('Время для записи. Для типа datetime: выбирают только свободное время, двое одно не займут. by: ключ соседнего поля user или link, к кому запись; roles: адреса ролей; where: условие на строки связанной базы. null: обычные дата и время'),
+  slot: z.union([z.strictObject(slotRules), z.null()]).transform((v) => (v ? tidy(v) : undefined)).optional().describe('Время для записи. Для типа datetime: выбирают только свободное время, двое одно не займут. by: ключ соседнего поля user или link, к кому запись; roles: адреса ролей; where: условие на строки связанной базы; service: ключ соседнего поля link, в котором выбирают услугу, а serviceMinutes и serviceWho ключи полей базы услуг. null: обычные дата и время'),
+  stay: z.union([z.strictObject(stayRules), z.null()]).transform((v) => (v ? tidy(v) : undefined)).optional().describe('Бронь по дням. Для типа date: это первый день брони, until: ключ соседнего поля date с последним; by: ключ поля link, какое место занимают; where: условие на места. Занятые дни второй раз не займут. null: обычная дата'),
   people: z.union([z.strictObject(peopleShape()), z.null()]).transform((v) => v ?? undefined).optional().describe('Кого можно выбрать. Для типа user: { roles: ["roles.master"] }, { team: "teams.sales" }, { team: "mine" } команда того, кто заполняет, или роли и команда вместе. null: всех'),
+  owner: z.boolean().optional().describe('Он и отвечает за строку. Для типа user, одно такое поле в базе: ответственный и команда строки всегда следуют за тем, кто выбран, как бы поле ни поменяли. Пустое поле у новой строки: отвечает тот, кто её создал. В базе со строками ответственные сменятся сразу, кроме строк, где записан уволенный. Скрыть такое поле от роли мало: ответственного видит каждый, кому открыта строка'),
   onlyYes: z.boolean().optional().describe('Подходит только «Да». Для обязательного поля типа bool, например согласия с условиями. Без этого «Нет» тоже ответ'),
   initial: z.union([initialSchema, z.null()]).transform((v) => v ?? undefined).optional().describe('Начальное значение. Его получает новая строка, если поле не прислали: { value: "new" } постоянное (вариант ключом, сумма в основных единицах), { ref: "today" } для date, { ref: "now" } для datetime, { ref: "me" } кто создаёт для user, { ref: "my.team" } его команда для team. Старые строки не меняются. null: пусто'),
   total: z.boolean().nullable().transform((v) => v ?? undefined).optional().describe('Складывать в итогах. Для чисел и денег: false убирает сумму внизу таблицы, true возвращает. null: решает система: складывает всё, кроме полей с названием вроде «Номер» или «Код»'),
@@ -127,19 +135,26 @@ function fieldDoc(names: Names, baseId: string, f: FieldDef, fields: FieldDef[],
     base: f.type === 'link' && linked ? `bases.${linked}` : undefined,
     mask: isMasked(f) ? f.mask : undefined, currency: f.currency || undefined, currencyField: f.currencyField ? key(f.currencyField) : undefined,
     expr: f.type === 'formula' && f.expr !== undefined ? swapRefs(f.expr, key) : undefined, resultType: f.type === 'formula' ? (f.resultType as FieldDoc['resultType']) : undefined, daily: f.daily || undefined,
-    showWhen: rule(f.showWhen), requiredWhen: rule(f.requiredWhen), slot: f.slot && slotDoc(names, f.slot, fields, key, object, all),
+    showWhen: rule(f.showWhen), requiredWhen: rule(f.requiredWhen), slot: f.slot && slotDoc(names, f.slot, fields, key, object, all), stay: f.stay && stayDoc(names, f.stay, fields, key, object, all),
     where: f.type === 'link' && f.where && linked ? swapRow(swapFilter(f.where, 'doc', all(f.linkBaseId!), inBase(f.linkBaseId), object), key, (near) => inBase(fields.find((x) => x.id === near)?.linkBaseId)) : undefined,
-    people: f.people && swapPeople(f.people, object), onlyYes: f.onlyYes || undefined, total: f.total, urlField,
+    people: f.people && swapPeople(f.people, object), owner: f.owner || undefined, onlyYes: f.onlyYes || undefined, total: f.total, urlField,
     initial: f.initial && ('value' in f.initial ? { value: typed(f, f.initial.value, 'doc', object) } : f.initial),
   });
 }
 function slotDoc(names: Names, s: SlotRules, fields: FieldDef[], key: (id: string) => string, object: Objects, all: AllFields): FieldDoc['slot'] {
-  const { same: _, by, roles, team, where, ...rest } = s;
+  const { same: _, by, roles, team, where, service, serviceMinutes, serviceWho, ...rest } = s;
   const from = fields.find((x) => x.id === by)?.linkBaseId;
+  const offers = fields.find((x) => x.id === service)?.linkBaseId;
+  const there = (id: string) => (offers && names.key(fieldsOf(offers), id)) || id;
   return tidy({
-    ...rest, by: by && key(by), roles: roles?.flatMap((r) => object('roles', r) ?? []), team: (team && object('teams', team)) || undefined,
+    ...rest, by: by && key(by), service: service && key(service), serviceMinutes: serviceMinutes && there(serviceMinutes), serviceWho: serviceWho?.map(there), roles: roles?.flatMap((r) => object('roles', r) ?? []), team: (team && object('teams', team)) || undefined,
     where: where && from ? swapFilter(where, 'doc', all(from), (id) => names.key(fieldsOf(from), id) ?? id, object) : undefined,
   });
+}
+function stayDoc(names: Names, s: StayRules, fields: FieldDef[], key: (id: string) => string, object: Objects, all: AllFields): FieldDoc['stay'] {
+  const { same: _, by, until, where, ...rest } = s;
+  const from = fields.find((x) => x.id === by)?.linkBaseId;
+  return tidy({ ...rest, until: key(until), by: by && key(by), where: where && from ? swapFilter(where, 'doc', all(from), (id) => names.key(fieldsOf(from), id) ?? id, object) : undefined });
 }
 
 /** Настройки вида: id полей ↔ ключи, суммы в основных единицах, людей и строк наружу не отдаём. */
@@ -262,8 +277,8 @@ async function currentFields(ctx: ApplyContext, baseId: string): Promise<FieldDe
 /** Свойства, которые есть не у всякого типа. Остальным сервер их не сохранит: без предупреждения автор думал бы, что они подействовали. */
 const ONLY: { [K in keyof FieldDoc]?: FieldType[] } = {
   options: ['list', 'multi'], base: ['link', 'rollup', 'lookup'], currency: ['money', 'formula'], currencyField: ['money', 'formula'], expr: ['formula'], resultType: ['formula'], daily: ['formula'],
-  via: ['rollup', 'lookup'], op: ['rollup'], of: ['rollup', 'lookup'], where: ['rollup', 'link'], by: ['rollup'], into: ['rollup'], partial: ['rollup', 'lookup'], slot: ['datetime'], mask: MASK_TYPES,
-  people: ['user'], onlyYes: ['bool'], total: ['number', 'money', 'formula', 'rollup', 'lookup'], urlField: (Object.keys(FIELD_TYPES) as FieldType[]).filter((type) => mayLead({ type })), initial: (Object.keys(FIELD_TYPES) as FieldType[]).filter((type) => mayInitial({ type })),
+  via: ['rollup', 'lookup'], op: ['rollup'], of: ['rollup', 'lookup'], where: ['rollup', 'link'], by: ['rollup'], into: ['rollup'], partial: ['rollup', 'lookup'], slot: ['datetime'], stay: ['date'], mask: MASK_TYPES,
+  people: ['user'], owner: ['user'], onlyYes: ['bool'], total: ['number', 'money', 'formula', 'rollup', 'lookup'], urlField: (Object.keys(FIELD_TYPES) as FieldType[]).filter((type) => mayLead({ type })), initial: (Object.keys(FIELD_TYPES) as FieldType[]).filter((type) => mayInitial({ type })),
 };
 function warnIdle(ctx: ApplyContext, baseId: string, baseName: string, key: string, f: FieldDoc, old: Partial<FieldDoc>): void {
   const idle = (Object.keys(ONLY) as (keyof FieldDoc)[]).filter((k) => f[k] !== undefined && f[k] !== '' && f[k] !== false && !same(f[k], old[k]) && !ONLY[k]!.includes(f.type));
@@ -315,17 +330,19 @@ async function applyField(ctx: ApplyContext, baseId: string, baseName: string, k
     return found ? `${part}.${found}` : null;
   };
   const old = list.find((x) => x.id === known.id)!;
-  const aside = old.from ?? list.find((x) => x.id === old.slot?.by)?.linkBaseId;
-  const near = aside ? await currentFields(ctx, aside) : [];
+  const linked = (id: string | undefined) => list.find((x) => x.id === id)?.linkBaseId;
+  const near = new Map<string, FieldDef[]>();
+  for (const id of new Set([old.from, linked(old.slot?.by), linked(old.slot?.service), linked(old.stay?.by)])) if (id) near.set(id, await currentFields(ctx, id));
   /** Свойства второго прохода: они смотрят на соседние поля, другие базы и роли. У сводного поля условие ставится сразу. */
-  const split = ({ showWhen, requiredWhen, slot, people, onlyYes, where, ...rest }: FieldDoc) => ({ late: { showWhen, requiredWhen, slot, people, onlyYes, where: gathered ? undefined : where }, rest: gathered ? tidy({ ...rest, where }) : rest });
-  const { late: was, rest: now } = split(fieldDoc(ctx.names, baseId, old, list, address, () => near));
+  const split = ({ showWhen, requiredWhen, slot, stay, people, owner, onlyYes, where, ...rest }: FieldDoc) => ({ late: { showWhen, requiredWhen, slot, stay, people, owner, onlyYes, where: gathered ? undefined : where }, rest: gathered ? tidy({ ...rest, where }) : rest });
+  const { late: was, rest: now } = split(fieldDoc(ctx.names, baseId, old, list, address, (id) => near.get(id) ?? []));
   const { late: will, rest: next } = split(f);
-  warnIdle(ctx, baseId, baseName, key, f, { ...now, slot: was.slot, where: was.where, people: was.people, onlyYes: was.onlyYes });
+  warnIdle(ctx, baseId, baseName, key, f, { ...now, slot: was.slot, stay: was.stay, where: was.where, people: was.people, owner: was.owner, onlyYes: was.onlyYes });
   // Старое условие, которое документ меняет, не должно мешать менять соседние поля.
+  const moved = <T>(a: T | undefined, b: T | undefined, props: (keyof T)[]) => !!a && props.some((p) => !same(a[p], b?.[p]));
   const cleared = {
-    ...(was.showWhen && !same(was.showWhen, will.showWhen) ? { showWhen: null } : {}), ...(was.requiredWhen && !same(was.requiredWhen, will.requiredWhen) ? { requiredWhen: null } : {}), ...(was.slot && was.slot.by !== will.slot?.by ? { slot: null } : {}),
-    ...(was.where && !same(was.where, will.where) ? { where: null } : {}), ...(was.people && !will.people ? { people: null } : {}), ...(was.onlyYes && !will.onlyYes ? { onlyYes: false } : {}),
+    ...(was.showWhen && !same(was.showWhen, will.showWhen) ? { showWhen: null } : {}), ...(was.requiredWhen && !same(was.requiredWhen, will.requiredWhen) ? { requiredWhen: null } : {}), ...(moved(was.slot, will.slot, ['by', 'service', 'serviceMinutes', 'serviceWho']) ? { slot: null, soon: !!will.slot } : {}), ...(moved(was.stay, will.stay, ['by', 'until']) ? { stay: null, soon: !!will.stay } : {}),
+    ...(was.where && !same(was.where, will.where) ? { where: null } : {}), ...(was.people && !will.people ? { people: null } : {}), ...(was.owner && !will.owner ? { owner: false } : {}), ...(was.onlyYes && !will.onlyYes ? { onlyYes: false } : {}),
   };
   if (same(now, next)) return void (Object.keys(cleared).length && (await ctx.call('PATCH', `/fields/${known.id}`, cleared)));
   const where = tr('База «{baseName}», поле «{name}»', { baseName, name: f.name });
@@ -363,6 +380,13 @@ async function applyConditions(ctx: ApplyContext, baseId: string, baseName: stri
       }, (_, ref) => ctx.id(ref));
       if (JSON.stringify(rule).includes(HIDDEN)) ctx.warn('note', tr('База «{base}», поле «{field}»: условие по сотруднику или строке пропадёт, люди и строки в документ не входят', { base: baseName, field: f.name }), `bases.${ctx.names.key('bases', baseId)}.fields.${key}`);
       else if (!same(rule, old[part])) body[part] = rule;
+    }
+    if (f.owner && f.type === 'user' && !old.owner) {
+      body.owner = true;
+      const { rows, gone } = await ctx.call<Following>('GET', `/fields/${id}/follow`);
+      const [where, path] = [tr('База «{baseName}», поле «{name}»', { baseName, name: f.name }), `bases.${ctx.names.key('bases', baseId)}.fields.${key}`];
+      if (rows) ctx.warn('rights', tr('{where}: ответственный сменится в {n} {n|строке|строках|строках}. Прежний ответственный с доступом «Свои» перестанет их видеть, и снятая отметка его не вернёт', { where, n: rows }), path);
+      if (gone) ctx.warn('note', tr('{where}: в {n} {n|строке|строках|строках} записан тот, кто уже не работает. Там ответственный останется прежним', { where, n: gone }), path);
     }
     if (f.onlyYes && f.type === 'bool' && !old.onlyYes) {
       if (!f.required && !f.requiredWhen) ctx.warn('note', tr('База «{base}», поле «{field}»: onlyYes действует только у обязательного поля. Добавьте required или requiredWhen', { base: baseName, field: f.name }), `bases.${ctx.names.key('bases', baseId)}.fields.${key}`);
@@ -446,22 +470,38 @@ async function apply(ctx: ApplyContext<Record<string, BaseDoc>>): Promise<void> 
   }
 }
 
-/** Правила записи на время: они смотрят на соседние поля, строки другой базы и роли, а роли появляются после баз. */
-async function applySlot(ctx: ApplyContext, base: { id: string; name: string }, key: string, f: FieldDoc): Promise<void> {
+/** Правила записи на время и брони: они смотрят на соседние поля, строки другой базы и роли, а роли появляются после баз. */
+async function applyBooking(ctx: ApplyContext, base: { id: string; name: string }, key: string, f: FieldDoc): Promise<void> {
   const list = await currentFields(ctx, base.id);
   const old = list.find((x) => x.id === ctx.names.byKey(fieldsOf(base.id), key)?.id);
-  if (!old || f.type !== 'datetime') return;
-  if (!f.slot) return void (old.slot && (await ctx.call('PATCH', `/fields/${old.id}`, { slot: null })));
+  if (!old || (f.type !== 'datetime' && f.type !== 'date')) return;
+  const part = f.type === 'date' ? 'stay' : 'slot';
+  if (!f[part]) return void (old[part] && (await ctx.call('PATCH', `/fields/${old.id}`, { [part]: null })));
+  const tell = ({ tight }: { tight?: number }) => {
+    if (tight) ctx.warn('note', tr('База «{base}», поле «{field}»: по новым правилам {n} {n|записи|записям|записям} не хватает времени, рядом уже кто-то записан. Проверьте их в календаре', { base: base.name, field: f.name, n: tight }), `bases.${ctx.names.key('bases', base.id)}.fields.${key}`);
+  };
   const idOf = (baseId: string) => (k: string): string => {
     const known = ctx.names.byKey(fieldsOf(baseId), k);
     if (!known || known.archived) throw bad(tr('База «{base}», поле «{field}»: в правилах записи указано поле «{key}», которого нет', { base: base.name, field: f.name, key: k }));
     return known.id;
   };
-  const { by, roles, team, where, ...rest } = f.slot;
-  const near = by ? list.find((x) => x.id === idOf(base.id)(by)) : undefined;
+  const own = (k: string) => list.find((x) => x.id === idOf(base.id)(k));
+  const near = f[part].by ? own(f[part].by) : undefined;
   const from = near?.linkBaseId;
-  const slot = { ...rest, ...(near ? { by: near.id } : {}), ...(roles?.length ? { roles: roles.map((r) => ctx.id(r)) } : {}), ...(team ? { team: ctx.id(team) } : {}), ...(where && from ? { where: swapFilter(where, 'system', await currentFields(ctx, from), idOf(from), (_, ref) => ctx.id(ref)) } : {}) };
-  if (!same(slot, old.slot)) await ctx.call('PATCH', `/fields/${old.id}`, { slot });
+  if (part === 'stay') {
+    const { by: _, until, where, ...rest } = f.stay!;
+    const stay = { ...rest, until: idOf(base.id)(until), ...(near ? { by: near.id } : {}), ...(where && from ? { where: swapFilter(where, 'system', await currentFields(ctx, from), idOf(from), (_, ref) => ctx.id(ref)) } : {}) };
+    if (!same(stay, old.stay)) tell(await ctx.call('PATCH', `/fields/${old.id}`, { stay }));
+    return;
+  }
+  const { by: _, roles, team, where, service, serviceMinutes, serviceWho, ...rest } = f.slot!;
+  const offer = service ? own(service) : undefined;
+  const there = idOf(offer?.linkBaseId ?? '');
+  const slot = {
+    ...rest, ...(near ? { by: near.id } : {}), ...(offer ? { service: offer.id } : {}), ...(serviceMinutes ? { serviceMinutes: there(serviceMinutes) } : {}), ...(serviceWho?.length ? { serviceWho: serviceWho.map(there) } : {}), ...(roles?.length ? { roles: roles.map((r) => ctx.id(r)) } : {}), ...(team ? { team: ctx.id(team) } : {}),
+    ...(where && from ? { where: swapFilter(where, 'system', await currentFields(ctx, from), idOf(from), (_, ref) => ctx.id(ref)) } : {}),
+  };
+  if (!same(slot, old.slot)) tell(await ctx.call('PATCH', `/fields/${old.id}`, { slot }));
 }
 
 /** Виды создаются последними: чтобы сохранить вид, базу нужно видеть, а права на новую базу только что выдали. */
@@ -469,8 +509,9 @@ async function finish(ctx: ApplyContext<Record<string, BaseDoc>>): Promise<void>
   for (const key of ctx.changed.filter((k) => ctx.after[k])) {
     const id = ctx.id(`bases.${key}`);
     for (const [k, f] of Object.entries(ctx.after[key].fields)) {
-      if (!same(ctx.before[key]?.fields[k]?.slot, f.slot)) await applySlot(ctx, { id, name: ctx.after[key].name }, k, f);
+      if (!same(ctx.before[key]?.fields[k]?.slot, f.slot) || !same(ctx.before[key]?.fields[k]?.stay, f.stay)) await applyBooking(ctx, { id, name: ctx.after[key].name }, k, f);
       if (!same(ctx.before[key]?.fields[k]?.people, f.people)) await applyPeople(ctx, { id, name: ctx.after[key].name }, k, f);
+      if (f.owner && !ctx.before[key]?.fields[k]?.owner) await tellSeen(ctx, id);
     }
     const fields = await currentFields(ctx, id);
     for (const [k, v] of Object.entries(ctx.after[key].views)) {
@@ -510,12 +551,15 @@ registerConfigPart<Record<string, BaseDoc>>({
   nested, read, apply, finish,
   irreversible(a: BaseDoc | undefined, b: BaseDoc | undefined, kept) {
     const changed = Object.entries(a?.fields ?? {}).filter(([k, f]) => b?.fields[k] && (b.fields[k].type !== f.type || (f.options ?? []).some((o) => !b.fields[k].options?.some((x) => x.id === o.id))));
-    if (!changed.length) return null;
+    const lead = Object.entries(a?.fields ?? {}).find(([k, f]) => !f.owner && b?.fields[k]?.owner)?.[1];
+    const led = lead ? [tr('База «{name}»: отметка у поля «{field}» снимется, а ответственные за строки останутся нынешние. Прежние записаны в истории строк', { name: a!.name, field: lead.name })] : [];
+    if (!changed.length) return led[0] ?? null;
     const names = (list: typeof changed) => list.map(([, f]) => tr('«{name}»', { name: f.name })).join(', ');
-    if (!kept) return tr('База «{name}»: настройки полей {changed} вернутся, но значения строк, которые изменились или пропали вместе с типом или вариантом, останутся такими, какие сейчас', { name: a!.name, changed: names(changed) });
+    if (!kept) return [...led, tr('База «{name}»: настройки полей {changed} вернутся, но значения строк, которые изменились или пропали вместе с типом или вариантом, останутся такими, какие сейчас', { name: a!.name, changed: names(changed) })].join('. ');
     // Открытый текст будущего секрета не копируют.
     const secret = changed.filter(([k, f]) => f.type === 'secret' || b!.fields[k].type === 'secret');
     return [
+      ...led,
       tr('База «{name}»: вместе с полями {changed} вернутся и прежние значения. Строки, которые с тех пор меняли, останутся как сейчас', { name: a!.name, changed: names(changed) }),
       ...(secret.length ? [tr('Значения полей {secret} не вернутся: секреты не копируются', { secret: names(secret) })] : []),
     ].join('. ');

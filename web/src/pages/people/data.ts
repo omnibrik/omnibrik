@@ -71,7 +71,7 @@ export interface RoleCard extends Omit<RoleRow, 'people'> {
   grants: GrantRow[];
 }
 export interface Objects {
-  bases: { id: string; name: string; icon: string; fields: { id: string; name: string; type: FieldType; personal: boolean }[] }[];
+  bases: { id: string; name: string; icon: string; fields: { id: string; name: string; type: FieldType; personal: boolean; owner?: boolean }[] }[];
   kinds: { id: string; name: string; icon: string; color: string }[];
   processes: { id: string; name: string; icon: string; kindId: string }[];
   sections: { id: string; name: string; icon: string }[];

@@ -34,7 +34,7 @@ registerChannel({
 test('склад: приход прибавляет, продажа отнимает, лишнего не продать, адрес нужен только для доставки', async () => {
   const t = await install('stock');
   try {
-    const lamp = await add(t, 'stock_goods', { sk_name: 'Лампа', sk_price: '1500', sk_min: 5 });
+    const lamp = await add(t, 'goods', { gd_name: 'Лампа', gd_price: '1500', gd_min: 5 });
     const [arrival, sale, check] = [await t.id('processes', 'stock_arrival'), await t.id('processes', 'stock_sale'), await t.id('processes', 'stock_check')];
     await start(t.admin, arrival, { data: { in_goods: [lamp], in_count: 10 } });
     const none = await t.admin.post(`/processes/${sale}/start`, { data: { sa_goods: [lamp], sa_count: 1, sa_way: 'ship' } });
@@ -43,7 +43,7 @@ test('склад: приход прибавляет, продажа отнима
     const got = await Promise.all(ids.map((id) => view(t, id)));
     assert.deepEqual(got.map((r) => r.status).sort(), ['done', 'done', 'failed']);
     assert.ok(got.every((r) => !r.data.sa_address), 'адрес скрытого поля не сохранился');
-    assert.deepEqual(await read(t, lamp, 'sk_left', 'sk_need'), [2, 3]);
+    assert.deepEqual(await read(t, lamp, 'gd_left', 'gd_need'), [2, 3]);
     assert.deepEqual((await t.sql`select amount from operations order by id`).map((o) => o.amount), [600_000, 600_000]);
     const wrong = await start(t.admin, arrival, { data: { in_goods: [lamp], in_count: -5 } });
     assert.equal((await view(t, wrong)).result, 'Количество должно быть больше нуля');

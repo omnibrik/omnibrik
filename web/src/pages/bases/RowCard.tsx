@@ -4,7 +4,7 @@ import { DropdownMenu } from 'radix-ui';
 import { useState } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import { locale, tr } from '@crm/shared/i18n';
-import { SYSTEM_FIELDS, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
+import { ownerFieldOf, SYSTEM_FIELDS, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
 import { api, refresh, useGet, useSend } from '../../app/api';
 import { useUnsaved } from '../../app/leave';
 import { useCan, useDirectory } from '../../app/session';
@@ -105,6 +105,7 @@ export function RowCard({ id, base, onClose }: { id: string; base: BaseInfo; onC
   const d = useDirectory();
   const [, go] = useLocation();
   const audits = useCan('audit');
+  const lead = ownerFieldOf(base.fields);
   const url = `/rows/${id}`;
   const { data, error } = useGet<Card>(url);
   const asked = new URLSearchParams(useSearch()).get('tab');
@@ -208,7 +209,8 @@ export function RowCard({ id, base, onClose }: { id: string; base: BaseInfo; onC
               <div className="card-owner">
                 <div className="input-field">
                   <span>{tr('Ответственный')}</span>
-                  {data.can.edit ? <Picker label={tr('Ответственный')} placeholder={tr('Не назначен')} value={data.row.ownerId ? [data.row.ownerId] : []} options={d.users.filter((u) => u.active || u.id === data.row.ownerId).map((u) => ({ value: u.id, label: u.name, hint: d.team(u.teamId)?.name }))} onChange={([v]) => assign.mutate({ ownerId: v ?? null })} /> : <span>{d.user(data.row.ownerId)?.name ?? tr('Не назначен')}</span>}
+                  {data.can.edit && (!lead || base.writable.includes(lead.id)) ? <Picker label={tr('Ответственный')} placeholder={tr('Не назначен')} value={data.row.ownerId ? [data.row.ownerId] : []} options={d.users.filter((u) => u.active || u.id === data.row.ownerId).map((u) => ({ value: u.id, label: u.name, hint: d.team(u.teamId)?.name }))} onChange={([v]) => assign.mutate({ ownerId: v ?? null })} /> : <span>{d.user(data.row.ownerId)?.name ?? tr('Не назначен')}</span>}
+                  {lead && <small className="hint">{tr('Тот, кто выбран в поле «{name}»', { name: lead.name })}</small>}
                 </div>
                 <div className="input-field">
                   <span>{tr('Команда')}</span>

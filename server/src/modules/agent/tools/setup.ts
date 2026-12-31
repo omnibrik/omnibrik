@@ -1,16 +1,17 @@
 // Устройство системы: посмотреть, сравнить, применить, вернуть.
 import { z } from 'zod';
-import { isObj, same, type HistoryItem, type Obj, type PlanOptions } from '@crm/shared/config/doc';
+import { isObj, same, type HistoryItem, type Obj } from '@crm/shared/config/doc';
 import { mark, tr } from '@crm/shared/i18n';
 import { ASK_BEFORE, ASK_KINDS, EXTRA_IDS, EXTRAS, LEVELS, levelOf, type AskKind } from '@crm/shared/operations';
 import { mainCurrency } from '@crm/shared/money';
 import { listScopes } from '../../../core/operations.ts';
 import { AppError, bad, missing } from '../../../core/errors.ts';
-import { allowed, applyConfig, exportDoc, openNames, planConfig, readContext, type Result } from '../../config/engine.ts';
+import { allowed, applyConfig, exportDoc, openNames, planConfig, readContext, type Result, type RunOptions } from '../../config/engine.ts';
 import { listHistory, undoDoc } from '../../config/history.ts';
 import { configParts, getPart } from '../../config/registry.ts';
 import { listTemplates, loadTemplate } from '../../config/templates.ts';
 import { choose } from '../../api/names.ts';
+import { templatesFound } from '../../api/ops/catalog.ts';
 import { askHuman } from '../asks.ts';
 import { asks, builds, changesOf, changesText, data, has, humanOnly, limitsOf, link, note, problemsError, say, setsUp, tainted, tool, warningsOf, whyAsked, type Agent, type Tool } from '../common.ts';
 import type { Keep } from '@crm/shared/health';
@@ -152,15 +153,15 @@ function forHuman(a: Agent, r: Result, removes: boolean): string | null {
 
 interface Compared {
   doc: Obj;
-  options: PlanOptions;
+  options: RunOptions;
   result: Result;
   human: string | null;
 }
 /** Сначала всё, что агент может исправить сам, потом то, что решает человек. */
 async function compare(a: Agent, q: { doc?: unknown; template?: string }): Promise<Compared> {
   if (!q.doc === !q.template) throw bad(tr('Пришлите что-то одно: doc или template'));
-  const ready = q.template ? await loadTemplate(a.sql, choose(await listTemplates(a.sql, a.user), q.template, tr('Шаблона «{name}» нет. Список: read templates.list', { name: q.template })).id) : null;
-  const raw = ready ? { version: ready.version, parts: ready.parts } : q.doc;
+  const ready = q.template ? await loadTemplate(a.sql, choose(await listTemplates(a.sql, a.user), q.template, tr('Шаблона «{name}» нет. Список: template_catalog', { name: q.template })).id) : null;
+  const raw = ready ? { version: ready.doc.version, parts: ready.doc.parts } : q.doc;
   // Документ часто присылают без обёртки parts. Удаление и тогда остаётся удалением, а не незнакомым разделом.
   const bare = (o: Obj) => { const { remove, ...parts } = o; return { parts, ...(remove === undefined ? {} : { remove }) }; };
   const given = isObj(raw) && !('parts' in raw) ? bare(raw) : raw;
@@ -169,7 +170,7 @@ async function compare(a: Agent, q: { doc?: unknown; template?: string }): Promi
   for (const [i, x] of (Array.isArray(doc.remove) ? doc.remove : []).entries()) (doc.remove as string[])[i] = removalOf(f, String(x), `remove[${i}]`);
   f.trouble.end(tr('Документ не подошёл, ничего не изменено'));
   // Удаление и потеря значений не ошибка документа: такое агент готовит, а применяет человек.
-  const options = { deny: limitsOf(a).deny.filter((d) => d !== 'loss' && d !== 'remove') };
+  const options: RunOptions = { deny: limitsOf(a).deny.filter((d) => d !== 'loss' && d !== 'remove'), notes: ready?.notes };
   const result = await planConfig(a.app, a.user, doc, options);
   if (result.plan.problems.length) throw problemsError(result.plan);
   return { doc, options, result, human: forHuman(a, result, !!(doc.remove as string[] | undefined)?.length) };
@@ -177,7 +178,7 @@ async function compare(a: Agent, q: { doc?: unknown; template?: string }): Promi
 const shown = (r: Result) => ({ changes: changesOf(r.plan.changes), warnings: warningsOf(r.plan.warnings) });
 
 const doc = z.record(z.string(), z.unknown()).describe('Документ настройки: { parts: { bases: { sdelki: { name, fields: {…} } }, roles: {…} } }. Дополняет систему: чего в нём нет, то остаётся как было. Ссылки пишутся адресом «раздел.ключ» или «раздел.Название». Как устроен каждый раздел, рассказывает get_guide с topic: "config"');
-const template = z.string().max(200).optional().describe('Вместо doc: готовый шаблон, название или id из операции templates.list. Добавляет своё к тому, что уже есть');
+const template = z.string().max(200).optional().describe('Вместо doc: готовый шаблон, название или id из template_catalog. Добавляет своё к тому, что уже есть');
 /** Как вернуть удалённое и потерянное: чтобы агент сказал об этом человеку сразу. */
 const wayBack = (removed: boolean, copies: boolean, keep: Keep): string => [
   tr('Применено. Вернуть назад: undo_config с этим history'), ...(removed ? [tr('Удалённые базы и поля лежат в корзине {n} {n|день|дня|дней}, строки вернутся вместе с ними', { n: keep.trash })] : []),
@@ -207,6 +208,16 @@ export const setupTools: Tool[] = [
       if (only && !all[only]) throw missing(tr('Раздел «{name}» этому подключению не открыт', { name: only }));
       const secrets = setsUp(a, 'read') ? (await a.sql<{ name: string }[]>`select name from secrets order by name`).map((s) => s.name) : [];
       return data({ crm: link('/'), today: zoned(new Date(), (await loadWorkdays(a.sql)).timezone).date, main_currency: mainCurrency(), access: may(a), parts: only ? { [only]: all[only] } : all, ...(only ? {} : { secret_names: secrets }) });
+    },
+  }),
+  tool({
+    name: 'template_catalog', title: mark('Готовые наборы для дела'), hints: { reads: true, again: true }, when: (a) => setsUp(a, 'read'),
+    about: mark('Наборы под дело целиком: магазин, мастерская, агентство и другие, вместе с ролями, базами, процессами и отчётами. Вызывайте первым, когда систему собирают с нуля. Без template: список с поиском. С template: что именно появится. Перед установкой скажите человеку, чего в наборе нет (lacks). Ставит набор apply_config с template.'),
+    input: z.strictObject({ search: z.string().max(200).optional().describe('Слова самого человека о его деле: чиню телефоны, делаю ногти'), template: z.string().max(200).optional().describe('id или название из списка') }),
+    async run({ search, template: name }, a) {
+      const list = await listTemplates(a.sql, a.user);
+      if (name) return data(templatesFound([choose(list, name, tr('Шаблона «{name}» нет. Список: template_catalog', { name }))])[0], tr('Поставить: сначала plan_config с template, потом apply_config'));
+      return data({ items: templatesFound(list, search).map(({ contents: _, ...t }) => t) }, tr('Что внутри набора: template_catalog с template'));
     },
   }),
   tool({

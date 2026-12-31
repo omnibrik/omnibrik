@@ -6,6 +6,7 @@ import type { Block } from '@crm/shared/section';
 import { calc, count, is, only, period, report } from '@crm/shared/report-samples';
 import { all, approval, branch, choice, condition, end, field, money, must, notify, record, ref, starter, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show, ready } from '../../views/samples.ts';
+import { categories, good, GOODS, goods as commonGoods, goodsBase } from './common.ts';
 import { ACCOUNT, base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
 
 const def = (d: Partial<ProcessDef>): ProcessDef => ({ ...emptyDef(), ...d });
@@ -18,21 +19,20 @@ const FINANCE = ['finance_view', 'finance_operate', 'reports'];
 
 // ——— Склад ———
 
-const goods: FieldDef[] = [
-  field('sk_name', 'Название', 'text', must), field('sk_code', 'Артикул', 'text', { unique: true }), field('sk_price', 'Цена', 'money', must), field('sk_left', 'Остаток', 'number', { hint: 'Меняют процессы «Приход» и «Продажа»' }),
-  field('sk_min', 'Пора заказать, когда осталось', 'number'), field('sk_need', 'Сколько не хватает до запаса', 'formula', { resultType: 'number', expr: 'макс({sk_min} - {sk_left}; 0)' }),
-];
+// Без цены продажу не посчитать, поэтому здесь она обязательна.
+const goods = commonGoods({ ...good.price, ...must }, good.min, good.need);
 const moves: FieldDef[] = [
-  field('mv_what', 'Что произошло', 'text', must), field('mv_goods', 'Товар', 'link', { ...must, linkBaseId: 'bases.stock_goods' }), field('mv_kind', 'Вид', 'list', { ...must, options: [choice('in', 'Приход', 'green'), choice('out', 'Продажа', 'blue')] }),
+  field('mv_what', 'Что произошло', 'text', must), field('mv_goods', 'Товар', 'link', { ...must, linkBaseId: GOODS }), field('mv_kind', 'Вид', 'list', { ...must, options: [choice('in', 'Приход', 'green'), choice('out', 'Продажа', 'blue')] }),
   field('mv_count', 'Сколько', 'number', must), field('mv_sum', 'Сумма', 'money'), field('mv_address', 'Куда доставить', 'text'),
 ];
-const GOODS = 'bases.stock_goods';
 const MOVES = 'bases.stock_moves';
 export const stock: Builtin = {
   id: 'stock', icon: 'package', name: 'Склад: приход, продажа и остатки',
   about: 'Приход прибавляет остаток, продажа отнимает. Сколько бы человек ни продавали одновременно, остаток не уйдёт в минус: кому не хватило, увидит это сразу. Каждое утро управляющий узнаёт, что пора заказать.',
+  group: 'addon', words: 'склад остатки учёт товар приход запас инвентаризация артикул', fits: ['К магазину', 'К мастерской: запчасти и расходники', 'К салону: материалы'],
+  lacks: 'Один склад и одна цена: партий, сроков годности и нескольких складов здесь нет. Чек покупателю печатает ваша касса.', later: ['telegram'], was: ['bases.stock_goods'],
   parts() {
-    const bases = { stock_goods: goods, stock_moves: moves };
+    const bases = { goods, stock_moves: moves };
     const pick = (id: string) => field(id, 'Товар', 'link', { ...must, linkBaseId: GOODS });
     const v = views({
       reports: [{
@@ -44,39 +44,40 @@ export const stock: Builtin = {
         blocks: [
           buttons('go', 'Начать', 'processes.stock_sale', 'processes.stock_arrival'),
           show('sold', 'third', 'Продано за месяц', report('base', MOVES, { view: 'number', compare: 'prev', period: period('month'), filter: only(is('mv_kind', 'eq', 'out')), measures: [calc('sum', 'Сумма', 'sum', 'mv_sum')] })),
-          show('need', 'third', 'Пора заказать', report('base', GOODS, { view: 'number', period: period('all'), filter: only(is('sk_need', 'gt', 0)), measures: [count('n', 'Товаров')] })),
+          show('need', 'third', 'Пора заказать', report('base', GOODS, { view: 'number', period: period('all'), filter: only(is('gd_need', 'gt', 0)), measures: [count('n', 'Товаров')] })),
           rows('goods', 'full', 'Товары', GOODS), rows('moves', 'full', 'Приход и продажи', MOVES),
         ],
       }],
     });
     const take: RecordStep = {
-      ...record('sa_take', 'update', GOODS, 'ref:data.sa_goods', {}), set: [{ fieldId: 'sk_left', op: 'sub', value: ref('data.sa_count'), min: val(0) }],
+      ...record('sa_take', 'update', GOODS, 'ref:data.sa_goods', {}), set: [{ fieldId: 'gd_left', op: 'sub', value: ref('data.sa_count'), min: val(0) }],
       branches: [
         branch('sa_enough', 'Хватило', null,
-          { id: 'sa_calc', kind: 'calc', field: field('sa_sum', 'Сумма продажи', 'money'), expr: '{data.sa_goods.sk_price} * {data.sa_count}' },
-          record('sa_move', 'create', MOVES, 'source', { mv_what: { expr: 'текст("Продажа: "; {data.sa_goods.sk_name})' }, mv_goods: ref('data.sa_goods'), mv_kind: val('out'), mv_count: ref('data.sa_count'), mv_sum: ref('data.sa_sum'), mv_address: ref('data.sa_address') }),
+          { id: 'sa_calc', kind: 'calc', field: field('sa_sum', 'Сумма продажи', 'money'), expr: '{data.sa_goods.gd_price} * {data.sa_count}' },
+          record('sa_move', 'create', MOVES, 'source', { mv_what: { expr: 'текст("Продажа: "; {data.sa_goods.gd_name})' }, mv_goods: ref('data.sa_goods'), mv_kind: val('out'), mv_count: ref('data.sa_count'), mv_sum: ref('data.sa_sum'), mv_address: ref('data.sa_address') }),
           money('sa_money', 'income', 'categories.sales', ACCOUNT, ref('data.sa_sum'), 'Продажа: {{data.sa_goods}}, {{data.sa_count}} шт.')),
         branch('sa_short', 'Не хватило', null, notify('sa_tell', role('keeper'), 'Не хватило товара «{{data.sa_goods}}»: просили {{data.sa_count}}'), end('sa_none', 'Нет в наличии')),
       ],
     };
     return {
-      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, sales: { name: 'Продажи', kind: 'income' } },
+      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('sales') },
       roles: { seller: { name: 'Продавец', color: 'blue', about: 'Продаёт и видит остатки', hireable: true }, keeper: { name: 'Управляющий складом', color: 'teal', about: 'Принимает товар и следит за запасом', hireable: true } },
-      bases: { ...CORE.bases, stock_goods: base('Товары', 'package', 'Что продаём и сколько осталось', goods), stock_moves: base('Приход и продажи', 'arrow-left-right', 'Каждое изменение остатка', moves) },
+      bases: { ...CORE.bases, goods: goodsBase(goods), stock_moves: base('Приход и продажи', 'arrow-left-right', 'Каждое изменение остатка', moves) },
       kinds: { stock: { name: 'Склад', icon: 'package', color: 'teal', about: 'Приход, продажи и запас' } },
       processes: {
         stock_arrival: process({
-          name: 'Приход товара', about: 'Прибавляет остаток и записывает приход.', icon: 'package', kind: 'stock',
+          group: 'stock', name: 'Приход товара', about: 'Прибавляет остаток и записывает приход.', icon: 'package', kind: 'stock',
           def: def({
             title: 'Приход: {{data.in_goods}}, {{data.in_count}} шт.', form: [pick('in_goods'), field('in_count', 'Сколько пришло', 'number', must), field('in_bill', 'Накладная', 'file')],
             steps: [
               condition('in_right', 'Количество больше нуля?', branch('in_yes', 'Да', all(when('data.in_count', 'gt', 0))), branch('in_no', 'Нет', null, end('in_stop', 'Количество должно быть больше нуля'))),
-              { ...record('in_add', 'update', GOODS, 'ref:data.in_goods', {}), set: [{ fieldId: 'sk_left', op: 'add', value: ref('data.in_count') }] },
-              record('in_move', 'create', MOVES, 'source', { mv_what: { expr: 'текст("Приход: "; {data.in_goods.sk_name})' }, mv_goods: ref('data.in_goods'), mv_kind: val('in'), mv_count: ref('data.in_count') }),
+              { ...record('in_add', 'update', GOODS, 'ref:data.in_goods', {}), set: [{ fieldId: 'gd_left', op: 'add', value: ref('data.in_count') }] },
+              record('in_move', 'create', MOVES, 'source', { mv_what: { expr: 'текст("Приход: "; {data.in_goods.gd_name})' }, mv_goods: ref('data.in_goods'), mv_kind: val('in'), mv_count: ref('data.in_count') }),
             ],
           }),
         }, bases),
         stock_sale: process({
+          group: 'stock', gain: 'Продать больше, чем есть на складе, не получится, а деньги сразу попадают в финансы.',
           name: 'Продажа товара', about: 'Отнимает остаток. Если товара не хватает, продажа не проходит, а управляющий складом узнаёт об этом.', icon: 'shopping-cart', kind: 'stock',
           def: def({
             title: 'Продажа: {{data.sa_goods}}, {{data.sa_count}} шт.',
@@ -86,24 +87,26 @@ export const stock: Builtin = {
             ],
             steps: [
               condition('sa_right', 'Количество больше нуля?', branch('sa_yes', 'Да', all(when('data.sa_count', 'gt', 0))), branch('sa_no', 'Нет', null, end('sa_stop', 'Количество должно быть больше нуля'))),
+              // В базе, которая была раньше, цена бывает и пустой. Узнать об этом нужно до списания, а не после.
+              condition('sa_priced', 'Цена указана?', branch('sa_known', 'Да', all(when('data.sa_goods.gd_price', 'gt', 0))), branch('sa_free', 'Нет', null, notify('sa_ask', role('keeper'), 'У товара «{{data.sa_goods}}» нет цены: продажа остановлена, остаток не тронут'), end('sa_unpriced', 'У товара нет цены'))),
               take,
             ],
           }),
         }, bases),
         stock_check: process({
-          name: 'Что пора заказать', about: 'По рабочим дням утром считает товары, которых осталось меньше нужного.', icon: 'clipboard-check', kind: 'stock',
+          group: 'stock', name: 'Что пора заказать', about: 'По рабочим дням утром считает товары, которых осталось меньше нужного.', icon: 'clipboard-check', kind: 'stock',
           def: def({
             start: { kind: 'schedule', every: 'day', day: 1, time: '09:00', workdays: true }, title: 'Что пора заказать',
             steps: [
-              total('ck_count', 'Товаров пора заказать', GOODS, all(when('sk_need', 'gt', 0))),
+              total('ck_count', 'Товаров пора заказать', GOODS, all(when('gd_need', 'gt', 0))),
               condition('ck_any', 'Есть что заказать?', branch('ck_yes', 'Да', all(when('data.ck_count', 'gt', 0)), notify('ck_tell', role('keeper'), 'Пора заказать товаров: {{data.ck_count}}. Список в базе «Товары»')), branch('ck_no', 'Нет', null)),
             ],
           }),
         }, bases),
       },
       rights: {
-        seller: { ...v.rights('seller'), bases: { stock_goods: look, stock_moves: look }, processes: { stock_sale: run('own') } },
-        keeper: { ...v.rights('keeper', true), caps: FINANCE, bases: { stock_goods: work, stock_moves: look, staff: look }, kinds: { stock: lead } },
+        seller: { ...v.rights('seller'), bases: { goods: look, stock_moves: look }, processes: { stock_sale: run('own') } },
+        keeper: { ...v.rights('keeper', true), caps: FINANCE, bases: { goods: work, stock_moves: look, staff: look }, kinds: { stock: lead } },
       },
     };
   },
@@ -120,6 +123,8 @@ const service = (id: string, o: Partial<HttpStep>): HttpStep => ({ id, kind: 'ht
 export const subscriptions: Builtin = {
   id: 'subscriptions', icon: 'repeat', name: 'Подписки: напоминание, счёт и продление',
   about: 'За 3 дня до конца подписки клиент получает счёт. Пришла оплата: срок сам сдвигается на месяц, а деньги попадают в финансы. Впишите адрес своего платёжного сервиса в шаги «Запрос в сервис» и подключите почту или мессенджер в «Каналах».',
+  group: 'addon', words: 'абонемент абонентская плата ежемесячно продление членство клуб', fits: ['Онлайн-сервис с оплатой раз в месяц', 'Клуб или сообщество', 'Абонентское обслуживание'],
+  lacks: 'Своего приёма карт в системе нет: нужен платёжный сервис вашей страны. Чеки и налоги остаются за вами.', later: ['pay', 'mail', 'telegram'],
   parts() {
     const bases = { subscribers };
     const mark = (id: string, status: string): Step => record(id, 'update', SUBS, 'source', { su_status: val(status) });
@@ -143,9 +148,10 @@ export const subscriptions: Builtin = {
       kinds: { subscriptions: { name: 'Подписки', icon: 'repeat', color: 'blue', about: 'Счета и продления' } },
       processes: {
         renewal: process({
+          group: 'money', gain: 'Клиент вовремя получает счёт, а оплаченный срок сдвигается сам.',
           name: 'Продление подписки', about: 'Начинается сама за 3 дня до даты «Оплачено до». После оплаты дата сдвигается, и через месяц всё повторится.', icon: 'repeat', kind: 'subscriptions',
           def: def({
-            start: { kind: 'date', baseId: SUBS, field: 'su_until', shift: { n: 3, unit: 'day', dir: 'before' }, time: '10:00', filter: all(when('su_status', 'eq', 'active')) }, title: 'Продление: {{row.su_name}}',
+            start: { kind: 'date', baseId: SUBS, field: 'su_until', shift: { n: 3, unit: 'day', dir: 'before' }, time: '10:00', missed: true, filter: all(when('su_status', 'eq', 'active')) }, title: 'Продление: {{row.su_name}}',
             steps: [
               service('rn_bill', { title: 'Выставить счёт', body: '{"amount": {{row.su_price}}, "order": {{req.no}}, "callback": {{step.rn_wait.url}}}', save: [{ path: 'id', field: field('rn_id', 'Номер счёта', 'text') }, { path: 'link', field: field('rn_link', 'Ссылка на оплату', 'url') }] }),
               message('rn_ask', '{{row.su_name}}, подписка действует до {{row.su_until}}. Продлить её на месяц можно здесь: {{data.rn_link}}'),
@@ -191,6 +197,8 @@ const MAILINGS = 'bases.mailings';
 export const newsletter: Builtin = {
   id: 'newsletter', icon: 'mail', name: 'Рассылка по условию с отчётом',
   about: 'Письмо уходит только тем, кто согласился и выбрал тему, каждому со своим именем. Перед отправкой видно, сколько человек его получит, а после: кому дошло и кому нет. Подключите почту или мессенджер в «Каналах».',
+  group: 'addon', words: 'письма рассылка новости акции скидки маркетинг', fits: ['Новости и акции для клиентов', 'Приглашения на встречи'],
+  lacks: 'Писать можно только тем, кто согласился. Открыл ли человек письмо, система не узнаёт.', later: ['mail', 'telegram'],
   parts() {
     const bases = { readers, mailings };
     const fits = all(when('rd_agree', 'eq', true), when('rd_topics', 'has', { ref: 'data.nl_topic' }));
@@ -221,7 +229,7 @@ export const newsletter: Builtin = {
       kinds: { mailings: { name: 'Рассылки', icon: 'mail', color: 'violet', about: 'Письма получателям' } },
       processes: {
         newsletter: process({
-          name: 'Рассылка', about: 'Считает получателей, ждёт разрешения и отправляет каждому своё письмо.', icon: 'mail', kind: 'mailings',
+          group: 'clients', name: 'Рассылка', about: 'Считает получателей, ждёт разрешения и отправляет каждому своё письмо.', icon: 'mail', kind: 'mailings',
           def: def({
             title: 'Рассылка: {{data.nl_name}}', form: [field('nl_name', 'Тема⟨письма⟩', 'text', must), field('nl_topic', 'О чём', 'list', { ...must, options: topics, hint: 'Письмо получат те, кто выбрал эту тему' }), field('nl_text', 'Текст письма', 'long', must)],
             steps: [

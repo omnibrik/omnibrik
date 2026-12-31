@@ -47,7 +47,7 @@ export default async function roles(app: FastifyInstance) {
   /** Всё, на что можно дать права: конструктору ролей нужны и те объекты, которых сам управляющий ролями не видит. */
   app.get('/roles/objects', async (req) => {
     need(req, 'roles');
-    const fields = await sql`select id, base_id, name, type, personal from fields where archived_at is null order by position, created_at`;
+    const fields = await sql`select id, base_id, name, type, personal, coalesce((config ->> 'owner')::boolean, false) as owner from fields where archived_at is null order by position, created_at`;
     const [bases, kinds, processes, sections, reports, calculators] = await Promise.all([
       sql`select id, name, icon from bases where archived_at is null order by position, name`,
       sql`select id, name, icon, color from process_kinds where archived_at is null order by position, name`,
@@ -57,7 +57,7 @@ export default async function roles(app: FastifyInstance) {
       sql`select id, name from calculators where archived_at is null order by position, name`,
     ]);
     return {
-      bases: bases.map((b) => ({ id: b.id, name: b.name, icon: b.icon, fields: fields.filter((f) => f.base_id === b.id).map((f) => ({ id: f.id, name: f.name, type: f.type, personal: f.personal })) })),
+      bases: bases.map((b) => ({ id: b.id, name: b.name, icon: b.icon, fields: fields.filter((f) => f.base_id === b.id).map((f) => ({ id: f.id, name: f.name, type: f.type, personal: f.personal, ...(f.owner ? { owner: true } : {}) })) })),
       kinds: [...kinds], processes: processes.map((p) => ({ id: p.id, name: p.name, icon: p.icon, kindId: p.kind_id })), sections: [...sections], reports: [...reports], calculators: [...calculators],
     };
   });

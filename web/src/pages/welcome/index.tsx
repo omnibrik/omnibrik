@@ -12,12 +12,14 @@ import { BrandSettings } from '../../app/BrandSettings';
 import { useDirectory, useIsAdmin } from '../../app/session';
 import { ZonePicker } from '../../app/ZonePicker';
 import { currencyOptions, matchCurrencies } from '../../ui/fields';
-import { Empty, Loading, PageHead, Picker, Radios } from '../../ui/kit';
+import { Empty, Loading, PageHead, Picker } from '../../ui/kit';
+import { SHELF_START } from '../../ui/Shelf';
 import { PEOPLE, type UsersReply } from '../people/data';
 import { useLead } from '../people/Lead';
 import type { Workdays } from '../settings/General';
 import { PlanView } from '../settings/config/PlanView';
-import { Contents } from '../settings/config/Templates';
+import { BusinessCard, BusinessCatalog } from '../settings/config/Catalog';
+import { OwnTemplates } from '../settings/config/Templates';
 import { copy } from '../tasks/parts';
 import './welcome.css';
 
@@ -56,20 +58,11 @@ function Currency({ first, next }: { first: boolean; next: () => void }) {
   );
 }
 
-/** Ответ на вопрос «чем занимаетесь» указывает на готовый шаблон. */
-const WORK: { id: string; label: string }[] = [
-  { id: 'testing-sales', label: mark('Проверяем сервисы, продаём цифровые товары, есть несколько команд') },
-  { id: 'p2p', label: mark('Меняем валюту, проводим P2P-сделки') },
-  { id: 'exchange', label: mark('Продаём валюту покупателям, сначала проверяем счета для оплаты') },
-  { id: 'shop', label: mark('Продаём товары и доставляем заказы') },
-  { id: 'workshop', label: mark('Чиним, сдаём напрокат, принимаем по записи') },
-  { id: 'agency', label: mark('Ведём клиентов и проекты') },
-  { id: 'solo', label: mark('Работаю один, нужны дела и учёт денег') },
-  { id: 'empty', label: mark('Другое, соберу сам') },
-];
+/** Тот же каталог, что и на экране «Шаблоны»: список ведёт сервер. */
 function Template({ next }: { next: () => void }) {
   const { data, error } = useGet<TemplateInfo[]>('/config/templates');
   const [id, setId] = useState('');
+  const [place, setPlace] = useState(SHELF_START);
   const [comparing, setComparing] = useState(false);
   if (error) return <Empty title={tr('Шаблоны не загрузились')} text={error.message} />;
   if (!data) return <Loading />;
@@ -78,17 +71,13 @@ function Template({ next }: { next: () => void }) {
   if (comparing && template) {
     return <PlanView target={{ templateId: template.id }} action={tr('Поставить шаблон')} onCancel={() => setComparing(false)} onApplied={next} />;
   }
+  if (template) {
+    return <BusinessCard template={template} onBack={() => setId('')}><button type="button" className="btn primary" onClick={() => setComparing(true)}>{tr('Посмотреть и поставить')}</button></BusinessCard>;
+  }
   return (
     <div className="form">
-      <Radios label={tr('Чем занимаетесь')} value={id} onChange={setId} options={[...WORK.filter((w) => data.some((t) => t.id === w.id)).map((w) => ({ value: w.id, label: tr(w.label) })), ...own.map((t) => ({ value: t.id, label: t.name, hint: t.about }))]} />
-      {template && (
-        <section className="welcome-inside" aria-live="polite">
-          <h3>{tr('Что внутри: «{name}»', { name: template.name })}</h3>
-          <p className="hint">{template.about}</p>
-          <Contents template={template} />
-        </section>
-      )}
-      <button type="button" className="btn primary" disabled={!template} onClick={() => setComparing(true)}>{tr('Посмотреть и поставить')}</button>
+      <BusinessCatalog list={data} place={place} onPlace={setPlace} onOpen={setId} />
+      {own.length > 0 && <section className="welcome-inside"><h3>{tr('Мои шаблоны')}</h3><OwnTemplates list={own} onOpen={setId} /></section>}
     </div>
   );
 }

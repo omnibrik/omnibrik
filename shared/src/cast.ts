@@ -77,7 +77,7 @@ export function testFilter(filter: Filter, get: (field: string) => Found, look: 
     const t = get(x.field);
     const own = currencyOf(t.field, t.data);
     const { op, value } = rightSide(x, t.field, own, look, env);
-    if (kind(t.field) !== 'money') return holds(op, t.value, value);
+    if (kind(t.field) !== 'money') return holds(op, t.value, value, env.timezone);
     // Суммы сравниваются в основных единицах: у разных валют разное число знаков.
     if (typeof t.value !== 'number') return holds(op, t.value, value);
     if (isDyn(x.value) || typeof value !== 'number') return holds(op, toMajor(t.value, own), value);

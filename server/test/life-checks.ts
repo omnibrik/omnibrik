@@ -152,7 +152,7 @@ export async function compare(w: World): Promise<void> {
   for (const x of await sql<Row[]>`select r.no, r.status from requests r where r.status = 'done' and r.finished_at < now() - interval '1 hour' and not exists (select 1 from counted_requests c where c.request_id = r.id) limit 5`) say(`выполненная заявка ${x.no} не посчитана: событие о закрытии потерялось`);
 
   // ——— Склад, выдача, запись на время ———
-  for (const g of await sql<Row[]>`select id, no, (data ->> 'sk_left')::numeric as have, 40 + coalesce((select sum((m.data ->> 'mv_count')::numeric * case m.data ->> 'mv_kind' when 'in' then 1 else -1 end) from rows m where m.base_id = ${w.id['bases.stock_moves']} and m.data -> 'mv_goods' ? r.id::text), 0) as want from rows r where base_id = ${w.id['bases.stock_goods']} and deleted_at is null`) {
+  for (const g of await sql<Row[]>`select id, no, (data ->> 'gd_left')::numeric as have, 40 + coalesce((select sum((m.data ->> 'mv_count')::numeric * case m.data ->> 'mv_kind' when 'in' then 1 else -1 end) from rows m where m.base_id = ${w.id['bases.stock_moves']} and m.data -> 'mv_goods' ? r.id::text), 0) as want from rows r where base_id = ${w.id['bases.stock_goods']} and deleted_at is null`) {
     if (Number(g.have) < 0) say(`остаток товара ${g.no} ушёл в минус: ${g.have}`);
     if (Number(g.have) !== Number(g.want)) say(`остаток товара ${g.no}: ${g.have}, а по движению ${g.want}`);
   }

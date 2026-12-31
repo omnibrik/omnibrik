@@ -6,6 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { mark, tr } from '@crm/shared/i18n';
 import { siteAllowed, siteOrigin, type PortalSettings, type SiteForm, type SiteLook, type SiteReply } from '@crm/shared/portal';
+import type { OuterRows } from '@crm/shared/runtime';
 import type { FreeTimes } from '@crm/shared/slots';
 import { config, root } from '../../config.ts';
 import { ChannelError, receive, registerChannel } from '../../core/channels.ts';
@@ -15,7 +16,8 @@ import { codeHash, newToken, pagePolicy, sameHash, tokenHash } from '../../core/
 import type { Db, Sql } from '../../db.ts';
 import { needOwnPage } from '../auth/session.ts';
 import { loadBrand } from '../brand.ts';
-import { limit, linkTeam, needFileField, openLink, outerAnswer, startPage, startTimes, takeUpload, timesQuery } from '../engine/public.ts';
+import { limit, linkTeam, needFileField, openLink, outerAnswer, startPage, startRows, startTimes, takeUpload, timesQuery } from '../engine/public.ts';
+import { outerPick } from '../engine/outside.ts';
 import { atomic } from '../engine/run.ts';
 import { startRequest } from '../engine/start.ts';
 import { giveFile } from './papers.ts';
@@ -188,9 +190,10 @@ export default async function site(app: FastifyInstance) {
 
   app.get('/site/forms/:token', open(60, 'form'), async (req): Promise<SiteForm> => {
     const { p } = await form(req);
-    return { page: startPage(p), check: newCheck(p.id) };
+    return { page: await startPage(sql, p), check: newCheck(p.id) };
   });
   app.get('/site/forms/:token/slots', open(60, 'form-slots'), async (req): Promise<FreeTimes> => startTimes(sql, (await form(req)).p, read(timesQuery, req.query)));
+  app.post('/site/forms/:token/pick', open(60, 'form-pick'), async (req): Promise<OuterRows> => startRows(sql, (await form(req)).p, read(outerPick, req.body)));
   app.post('/site/forms/:token/files', open(10, 'form-file'), async (req) => {
     const { p, token } = await form(req);
     needFileField(p.def.form);

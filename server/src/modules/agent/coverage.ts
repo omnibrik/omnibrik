@@ -64,10 +64,10 @@ coverRoutes(
   [{ op: 'reports.run' }, 'POST /data/reports/:id/run', 'POST /data/reports/:id/rows', 'POST /data/reports/:id/export', 'POST /data/reports/run', 'POST /data/reports/rows', 'POST /data/home/:metric/rows', 'POST /data/sections/:id/:block/run', 'POST /data/sections/:id/:block/rows', 'POST /data/sections/:id/:block/export'],
   // Система
   [{ part: 'workdays' }, 'PUT /settings'], [{ op: 'brand.logo' }, 'PUT /brand'], [{ op: 'secrets.save' }, 'POST /secrets'], [{ op: 'secrets.remove' }, 'POST /secrets/delete'],
-  [{ tool: 'apply_config' }, 'POST /config/apply'], [{ tool: 'plan_config' }, 'POST /config/plan'], [{ tool: 'get_config' }, 'POST /config/export'], [{ op: 'templates.save' }, 'POST /config/templates'], [{ op: 'templates.remove' }, 'DELETE /config/templates/:id'],
+  [{ tool: 'apply_config' }, 'POST /config/apply'], [{ tool: 'plan_config' }, 'POST /config/plan'], [{ tool: 'get_config' }, 'POST /config/export'], [{ op: 'templates.save' }, 'POST /config/templates'], [{ op: 'templates.remove' }, 'DELETE /config/templates/:id'], [{ op: 'catalog.card' }, 'POST /catalog/:id/plan'], [{ op: 'catalog.create' }, 'POST /catalog/:id/create'],
   [{ part: 'connections' }, 'POST /connections', 'PATCH /connections/:id', 'DELETE /connections/:id', 'PUT /connections/:id/tools'], [{ op: 'services.check' }, 'POST /connections/:id/check'], [{ op: 'services.permit' }, 'POST /connections/permits'], [{ human: SERVICE_LOGIN }, 'POST /connections/:id/login', 'POST /connections/back'],
   [{ part: 'ai' }, 'PUT /ai', 'PUT /ai/enabled'], [{ part: 'webhooks' }, 'POST /webhooks', 'PATCH /webhooks/:id', 'DELETE /webhooks/:id'], [{ op: 'hooks.retry' }, 'POST /webhooks/:id/test', 'POST /webhooks/:id/retry', 'POST /webhooks/deliveries/:id/retry'], [{ human: HOOK_SECRET }, 'POST /webhooks/:id/secret'],
   // Не для агента
   [{ none: 'Это и есть вход для программ: те же операции' }, 'POST /v1/:operation', 'PUT /v1/:operation', 'PATCH /v1/:operation', 'DELETE /v1/:operation', 'POST /v1/files'], [{ none: 'Программа агента сама получает и сдаёт свой ключ' }, 'POST /oauth/register', 'POST /oauth/token', 'POST /oauth/revoke'],
-  [{ none: OUTSIDE }, 'POST /start/:token', 'POST /start/:token/files', 'POST /x/:token', 'POST /x/:token/files', 'POST /x/:token/reveal', 'POST /answer/:token', 'POST /hook/:token'],
+  [{ none: OUTSIDE }, 'POST /start/:token', 'POST /start/:token/files', 'POST /start/:token/pick', 'POST /x/:token/pick', 'POST /x/:token', 'POST /x/:token/files', 'POST /x/:token/reveal', 'POST /answer/:token', 'POST /hook/:token'],
 );

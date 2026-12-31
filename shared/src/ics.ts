@@ -9,6 +9,8 @@ export interface IcsEvent {
   url: string;
   /** Весь день: 'ГГГГ-ММ-ДД'. Или точное время. */
   at: string | Date;
+  /** Для события на несколько дней: первый день, когда оно уже закончилось. */
+  free?: string;
   /** Сколько длится событие с точным временем. */
   minutes?: number;
   changed: Date;
@@ -33,9 +35,9 @@ function fold(line: string): string {
   return [...out, part].join('\r\n ');
 }
 /** Когда событие кончается. После 31.12.9999 дня нет, и строки тоже: без неё событие длится один день, а с точным временем кончается сразу. */
-function endOf({ at, minutes = 30 }: IcsEvent): string[] {
+function endOf({ at, free, minutes = 30 }: IcsEvent): string[] {
   if (typeof at === 'string') {
-    const next = inCalendar(() => isoDay(Date.parse(`${at}T00:00:00Z`) + 86_400_000));
+    const next = free && free > at ? free : inCalendar(() => isoDay(Date.parse(`${at}T00:00:00Z`) + 86_400_000));
     return next ? [`DTEND;VALUE=DATE:${next.replaceAll('-', '')}`] : [];
   }
   const end = new Date(at.getTime() + minutes * 60_000);

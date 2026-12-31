@@ -1,5 +1,5 @@
 // Отчёт: откуда брать данные, что посчитать и как показать. Один и тот же вид у сохранённого отчёта, блока на странице и документа настройки.
-import { kindOf, type FieldDef, type FieldType, type Filter } from './fields.ts';
+import { kindOf, MAX_SOON, soonDays, type FieldDef, type FieldType, type Filter } from './fields.ts';
 import { daysIntoWeek } from './habits.ts';
 import { locale, mark, tr } from './i18n.ts';
 import { isoDay } from './zone.ts';
@@ -22,11 +22,11 @@ export const VIEWS: Record<ReportView, { name: string; about: string }> = {
   funnel: { name: mark('Воронка'), about: mark('Сколько дошло до каждого этапа и где потери') },
 };
 
-export type PeriodKind = 'today' | 'yesterday' | 'week' | 'month' | 'quarter' | 'year' | 'last_week' | 'last_month' | 'last_quarter' | 'days7' | 'days30' | 'days90' | 'custom' | 'all';
+export type PeriodKind = 'today' | 'yesterday' | 'week' | 'month' | 'quarter' | 'year' | 'last_week' | 'last_month' | 'last_quarter' | 'days7' | 'days30' | 'days90' | 'next' | 'custom' | 'all';
 export const PERIODS: Record<PeriodKind, string> = {
   today: mark('Сегодня'), yesterday: mark('Вчера'), week: mark('Эта неделя'), month: mark('Этот месяц'), quarter: mark('Этот квартал'), year: mark('Этот год'),
   last_week: mark('Прошлая неделя'), last_month: mark('Прошлый месяц'), last_quarter: mark('Прошлый квартал'), days7: mark('Последние 7 дней'), days30: mark('Последние 30 дней'), days90: mark('Последние 90 дней'),
-  custom: mark('Свои даты'), all: mark('За всё время'),
+  next: mark('Ближайшие дни'), custom: mark('Свои даты'), all: mark('За всё время'),
 };
 
 export interface Period {
@@ -36,7 +36,10 @@ export interface Period {
   /** Для custom: ГГГГ-ММ-ДД, обе даты входят. */
   from?: string | null;
   to?: string | null;
+  /** Для next: сколько дней вперёд, сегодняшний входит всегда. Нет значения: NEXT_DAYS. */
+  days?: number | null;
 }
+export const NEXT_DAYS = 14;
 export interface ReportGroup {
   field: string;
   /** Для дат: каким шагом складывать. */
@@ -248,7 +251,7 @@ const UNIT: Partial<Record<PeriodKind, [DateStep, number]>> = {
   today: ['day', 0], yesterday: ['day', -1], week: ['week', 0], month: ['month', 0], quarter: ['quarter', 0], year: ['year', 0], last_week: ['week', -1], last_month: ['month', -1], last_quarter: ['quarter', -1],
 };
 /** Даты периода, обе входят. null: за всё время. */
-export function rangeOf(p: Pick<Period, 'kind' | 'from' | 'to'>, today: string): Range | null {
+export function rangeOf(p: Pick<Period, 'kind' | 'from' | 'to' | 'days'>, today: string): Range | null {
   const unit = UNIT[p.kind];
   if (unit) {
     const from = nextStep(startOf(today, unit[0]), unit[0], unit[1]);
@@ -256,12 +259,13 @@ export function rangeOf(p: Pick<Period, 'kind' | 'from' | 'to'>, today: string):
   }
   const last = { days7: 7, days30: 30, days90: 90 }[p.kind as 'days7'];
   if (last) return { from: addDays(today, 1 - last), to: today };
+  if (p.kind === 'next') return { from: today, to: addDays(today, soonDays(p.days ?? NEXT_DAYS) ?? NEXT_DAYS) };
   return p.kind === 'custom' && p.from && p.to ? { from: p.from, to: p.to } : null;
 }
 /** С чем сравнивать. Незаконченный период сравнивается с такой же частью прошлого, иначе половина месяца всегда проигрывала бы целому. */
 export function previousRange(p: Pick<Period, 'kind'>, range: Range, compare: 'prev' | 'year', today: string): Range {
   const unit = UNIT[p.kind];
-  const passed = today >= range.from && today < range.to ? daysBetween(range.from, today) : null;
+  const passed = p.kind !== 'next' && today >= range.from && today < range.to ? daysBetween(range.from, today) : null;
   const from = compare === 'year' ? months(range.from, -12) : unit ? nextStep(range.from, unit[0], -1) : addDays(range.from, -daysBetween(range.from, range.to));
   // Последний день месяца остаётся последним: год назад в феврале мог быть лишний день.
   const end = compare === 'year' ? [months(range.to, -12), addDays(months(addDays(range.to, 1), -12), -1)].sort()[1] : addDays(range.from, -1);
@@ -326,6 +330,7 @@ export function reportProblem(c: ReportConfig, fields: SourceField[]): string | 
   if (c.view === 'line' && !isDateField(find(c.groups[0].field)!)) return tr('Линия строится по датам: первой группой выберите дату');
   if (c.view === 'rating' && !isPersonField(find(c.groups[0].field)!)) return tr('Сравнивать можно сотрудников или команды: выберите такое поле первой группой');
   if (c.view === 'pivot' && c.groups.length !== 2) return tr('Сводной таблице нужны две группы: для строк и для колонок');
+  if (c.period.kind === 'next' && c.period.days != null && soonDays(c.period.days) === null) return tr('Ближайших дней может быть от 0 до {n}', { n: MAX_SOON });
   if (c.period.kind === 'custom' && (!c.period.from || !c.period.to || c.period.from > c.period.to)) return tr('Проверьте даты периода');
   return null;
 }

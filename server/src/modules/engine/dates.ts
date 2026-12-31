@@ -76,8 +76,13 @@ interface Due {
   /** Чем отличается это срабатывание от других: значение даты, у ежегодных вместе с годом. */
   moment: string;
 }
+/** Сама дата ещё впереди. У даты без времени до конца дня. */
+const ahead = (s: DateStart, value: string, now: Date, w: Workdays, year?: number): boolean => (dateMoment({ ...s, shift: { n: 0, unit: 'day', dir: 'before' }, time: isDay(value) ? '23:59' : null }, value, w, year) ?? now) > now;
 async function dueRows(sql: Sql, p: Published, s: DateStart, fields: FieldDef[], from: Date, to: Date, w: Workdays): Promise<Due[]> {
-  const near = reach(s, from, to, w);
+  const window = reach(s, from, to, w);
+  // Момент прошёл до прошлой проверки, а строку не потеряли. «Позже даты» годятся только тронутые с тех пор, иначе публикация подняла бы все старые долги разом. У ежегодной даты «позже» такого нет: это была бы прошлогодняя.
+  const late = s.missed && !(s.yearly && s.shift.dir === 'after') ? s.shift.dir : null;
+  const near: typeof window = window && (late === 'after' ? ['0000-01-01', window[1]] : late === 'before' ? [[window[0], nextDate(zoned(to, w.timezone).date, -2)].sort()[0], window[1]] : window);
   const field = fields.find((f) => f.id === s.field);
   if (!near || !field) return [];
   const [low, high] = near;
@@ -87,20 +92,20 @@ async function dueRows(sql: Sql, p: Published, s: DateStart, fields: FieldDef[],
   if (days.includes('02-28')) days.push('02-29');
   // Дата со временем хранится по Гринвичу, поэтому день сравнивается с запасом в сутки. «~» в порядке знаков идёт после «T»: последний день входит вместе со временем.
   const spot = { sql: s.yearly ? sql`substr(${v.sql}, 6, 5) = any(${days})` : sql`${v.sql} collate "C" >= ${low} and ${v.sql} collate "C" < ${`${high}~`}` };
-  const values = await sql<{ value: string }[]>`select distinct ${v.sql} as value from rows r where r.base_id = ${s.baseId} and r.deleted_at is null and ${spot.sql}`;
+  const values = await sql<{ value: string }[]>`select distinct ${v.sql} as value from rows r where r.base_id = ${s.baseId} and r.deleted_at is null and ${spot.sql} ${late === 'after' ? sql`and (r.updated_at > ${from} or ${v.sql} collate "C" >= ${window![0]})` : sql``}`;
   const years = [Number(low.slice(0, 4)) - 1, Number(low.slice(0, 4)), Number(high.slice(0, 4)), Number(high.slice(0, 4)) + 1];
-  const hits = new Map<string, string>();
+  const hits = new Map<string, { moment: string; past: boolean }>();
   for (const { value } of values) {
     for (const year of s.yearly ? new Set(years) : [undefined]) {
       const at = dateMoment(s, value, w, year);
-      if (at && at > from && at <= to) hits.set(value, year === undefined ? value : `${value}@${year}`);
+      if (at && at <= to && (at > from || (late === 'before' ? ahead(s, value, to, w, year) : late))) hits.set(value, { moment: year === undefined ? value : `${value}@${year}`, past: at <= from && late === 'after' });
     }
   }
   if (!hits.size) return [];
   const calc = new Values({ db: sql, def: p.def, no: null, starterId: null, teamId: null, createdAt: new Date(), rowId: null, data: {}, steps: {}, me: { id: null, teamId: null }, workdays: w });
   await calc.prepare(s.filter);
   const pairs = [...hits];
-  return afresh(sql<Due[]>`select r.id, r.no, r.team_id, ${v.sql} as value, h.moment from rows r join unnest(${pairs.map((x) => x[0])}::text[], ${pairs.map((x) => x[1])}::text[]) h(value, moment) on h.value = ${v.sql}
+  return afresh(sql<Due[]>`select r.id, r.no, r.team_id, ${v.sql} as value, h.moment from rows r join unnest(${pairs.map(([x]) => x)}::text[], ${pairs.map(([, x]) => x.moment)}::text[], ${pairs.map(([, x]) => x.past)}::bool[]) h(value, moment, past) on h.value = ${v.sql} and (not h.past or r.updated_at > ${from})
     where r.base_id = ${s.baseId} and r.deleted_at is null and ${whereSql(sql, [...SYSTEM_FIELDS, ...fields], calc.bind(s.filter, fields))} ${p.def.teams ? sql`and r.team_id = any(${p.def.teams}::uuid[])` : sql``}
       and not exists (select 1 from date_runs d where d.process_id = ${p.id} and d.row_id = r.id and d.moment = h.moment) order by h.value, r.no limit ${BATCH}`);
 }

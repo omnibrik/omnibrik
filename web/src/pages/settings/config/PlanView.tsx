@@ -41,7 +41,7 @@ export function ChangeList({ changes, past }: { changes: Change[]; past?: boolea
   );
 }
 
-function Warnings({ list }: { list: Warning[] }) {
+export function Warnings({ list }: { list: Warning[] }) {
   return (
     <div className="cfg-warnings">
       {WARNINGS.map(([kind, title]) => {

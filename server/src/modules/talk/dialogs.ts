@@ -170,13 +170,27 @@ export async function firstFor(db: Db, rowId: string | null, u?: SessionUser): P
   return s ? list.filter((x) => s.fields.some((f) => f.id === x.fieldId)) : [];
 }
 
+/** Есть ли в этих диалогах кому отправить. Клиент мог только звонить, а написать в ответ на звонок нельзя. */
+async function sendable(db: Db, ids: string[]): Promise<Set<string>> {
+  const list = ids.length ? await db<{ dialog_id: string; channel: string }[]>`select dialog_id, channel from contacts where dialog_id = any(${ids}::uuid[])` : [];
+  return new Set(list.filter((c) => getChannel(c.channel)?.send).map((c) => c.dialog_id));
+}
+interface Wanted {
+  first?: { channel: string; address: string };
+  userId?: string | null;
+  requestId?: string | null;
+  /** Диалог нужен, чтобы написать. Если в прежнем писать некуда, к нему добавляется адрес из строки. */
+  send?: boolean;
+}
 /** Диалог клиента этой строки: прежний или новый по адресу из неё. null: писать некуда. */
-export async function dialogForRow(tx: Db, rowId: string, o: { first?: { channel: string; address: string }; userId?: string | null; requestId?: string | null }): Promise<string | null> {
-  const [known] = await tx<{ id: string }[]>`select id from dialogs where row_id = ${rowId} order by last_at desc limit 1`;
+export async function dialogForRow(tx: Db, rowId: string, o: Wanted): Promise<string | null> {
+  const all = await tx<{ id: string }[]>`select id from dialogs where row_id = ${rowId} order by last_at desc`;
+  const open = o.send ? await sendable(tx, all.map((d) => d.id)) : null;
+  const known = open ? all.find((d) => open.has(d.id)) : all[0];
   if (known) return known.id;
   const list = await firstFor(tx, rowId);
   const to = o.first ? list.find((x) => x.channel === o.first!.channel && x.address === o.first!.address) : list[0];
-  if (!to) return null;
+  if (!to) return all[0]?.id ?? null;
   const account = (await getChannel(to.channel)?.account?.(tx, { userId: o.userId ?? null, requestId: o.requestId ?? null })) ?? '';
   await tx`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([to.channel, account, to.address])}, 1))`;
   const [contact] = await tx<{ dialog_id: string }[]>`select dialog_id from contacts where channel = ${to.channel} and account = ${account} and address = ${to.address}`;
@@ -184,17 +198,19 @@ export async function dialogForRow(tx: Db, rowId: string, o: { first?: { channel
     await tx`update dialogs set row_id = coalesce(row_id, ${rowId}) where id = ${contact.dialog_id}`;
     return contact.dialog_id;
   }
-  const [d] = await tx<{ id: string }[]>`insert into dialogs (name, row_id, assignee_id, assigned_at) values (${to.address}, ${rowId}, ${o.userId ?? null}, ${o.userId ? tx`now()` : null}) returning id`;
+  const [d] = all.length ? all : await tx<{ id: string }[]>`insert into dialogs (name, row_id, assignee_id, assigned_at) values (${to.address}, ${rowId}, ${o.userId ?? null}, ${o.userId ? tx`now()` : null}) returning id`;
   await tx`insert into contacts (dialog_id, channel, account, address) values (${d.id}, ${to.channel}, ${account}, ${to.address})`;
   return d.id;
 }
 /** Диалог заявки. Если его ещё не было, находит диалог клиента или начинает новый по адресу из строки. null: писать некуда. */
-export async function dialogForRequest(tx: Db, requestId: string, o: { dialogId: string | null; rowId: string | null; first?: { channel: string; address: string }; userId?: string | null; /** Заявка пишет многим клиентам: её собственным этот диалог не становится. */ many?: boolean }): Promise<string | null> {
-  if (o.dialogId) return o.dialogId;
-  if (!o.rowId) return null;
-  const dialogId = await dialogForRow(tx, o.rowId, { ...(o.first ? { first: o.first } : {}), userId: o.userId ?? null, requestId });
-  if (!dialogId) return null;
-  if (!o.many) await tx`update requests set dialog_id = ${dialogId} where id = ${requestId}`;
+export async function dialogForRequest(tx: Db, requestId: string, o: Omit<Wanted, 'requestId'> & { dialogId: string | null; rowId: string | null; /** Заявка пишет многим клиентам: её собственным этот диалог не становится. */ many?: boolean }): Promise<string | null> {
+  if (o.dialogId && (!o.send || (await sendable(tx, [o.dialogId])).size)) return o.dialogId;
+  // Заявка началась со звонка: клиента показывает сам диалог.
+  const rowId = (o.dialogId && (await tx<{ row_id: string | null }[]>`select row_id from dialogs where id = ${o.dialogId}`)[0]?.row_id) || o.rowId;
+  if (!rowId) return o.dialogId;
+  const dialogId = await dialogForRow(tx, rowId, { ...(o.first ? { first: o.first } : {}), userId: o.userId ?? null, requestId, send: o.send });
+  if (!dialogId) return o.dialogId;
+  if (!o.many && !o.dialogId) await tx`update requests set dialog_id = ${dialogId} where id = ${requestId}`;
   return dialogId;
 }
 

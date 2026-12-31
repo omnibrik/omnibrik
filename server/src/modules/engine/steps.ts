@@ -1,7 +1,7 @@
 // Что делает каждый вид шага.
 import { createHash } from 'node:crypto';
 import { amountOf, withMarkup } from '@crm/shared/cast';
-import { isEmpty, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
+import { isEmpty, ownerFieldOf, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
 import { moves, NEEDS_PERSON } from '@crm/shared/ai';
 import { locale, phrase, type Phrase, recall, tr } from '@crm/shared/i18n';
 import { convertMinor, currencyOf, formatMoney, mainCurrency, rescale } from '@crm/shared/money';
@@ -17,7 +17,7 @@ import { AppError, bad } from '../../core/errors.ts';
 import { whereSql } from '../../core/filter-sql.ts';
 import { addAccrual, postOperation } from '../../core/ledger.ts';
 import { rateBook, rateNow } from '../../core/rates.ts';
-import { createRow, holdBase, loadBase, loadRow, rowTitle, updateRow, type RowRecord, type Source } from '../../core/rows.ts';
+import { createRow, holdBase, loadBase, loadRow, rowTitle, tellOwners, updateRow, type Given, type RowRecord, type Source } from '../../core/rows.ts';
 import { afresh, type Db } from '../../db.ts';
 import { openAnswer } from './answer.ts';
 import { knownRows, waitChange } from './change.ts';
@@ -28,9 +28,10 @@ import { mailStep } from '../mail/step.ts';
 import { paperStep } from '../papers/step.ts';
 import { messageStep } from '../talk/step.ts';
 import { published } from './defs.ts';
-import { openPass } from './each.ts';
+import { keepGiven, openPass } from './each.ts';
 import { queueHttp } from './http.ts';
 import { issue } from './issue.ts';
+import { heirOf, holdTurn, tookTurn, type Heir } from './owner.ts';
 import { mayWatch } from './people.ts';
 import { savepoint, type Run, type Token } from './run.ts';
 import { sightOf } from './sight.ts';
@@ -289,6 +290,39 @@ async function record(run: Run, step: RecordStep): Promise<Branch | undefined> {
     for (const f of base.fields) if (f.showWhen && !isEmpty(wanted[f.id]) && JSON.stringify(saved[f.id] ?? null) !== JSON.stringify(wanted[f.id])) values.notes.push(tr('Поле «{name}» базы «{base}» скрыто её условием, поэтому значение не записано', { name: f.name, base: base.name }));
   };
 
+  const lead = ownerFieldOf(base.fields);
+  /** Поле, за которым следует ответственный, заполняет сам этот шаг: выбирать больше некого. */
+  const own = !!lead && step.set.some((x) => x.fieldId === lead.id);
+  const from: Source = { ...source(run, step), given: [] as Given[] };
+  const heads = new Set<string>();
+  let lost: string | undefined;
+  /** Новый ответственный строки. Поле, за которым он следует, меняется вместе с ним. */
+  const give = async (tx: Db, wanted: RowData, row?: RowRecord): Promise<Heir | null> => {
+    if (!step.owner || own) return null;
+    const heir = await heirOf(run, tx, base.id, step.owner, lead, lead && row?.data[lead.id]);
+    if (!heir.id) {
+      lost ??= heir.why;
+      return null;
+    }
+    if (lead) wanted[lead.id] = heir.id;
+    return heir;
+  };
+  /** Верить нужно самой строке: условие базы могло скрыть поле, и тогда отвечает прежний. */
+  const gave = async (tx: Db, heir: Heir | null, row: RowRecord, was?: RowRecord): Promise<void> => {
+    if (heir && row.ownerId !== heir.id) return void (lost ??= tr('поле «{name}» скрыто своим условием', { name: lead!.name }));
+    if (heir?.way === 'turn' || (heir?.way && was?.ownerId !== heir.id)) await tookTurn(tx, base.id, heir.id!);
+    if (step.owner && (heir || own) && row.ownerId) heads.add(row.ownerId);
+  };
+  const tellHeads = async (): Promise<void> => {
+    const people = await run.people();
+    const names = [...heads].map((id) => people.name(id) ?? '');
+    if (names.length) await run.log('record', names.length === 1 ? tr('Отвечает {name}', { name: names[0] }) : tr('Отвечают {list}', { list: names.slice(0, 10).join(', ') + (names.length > 10 ? '…' : '') }), { stepId: step.id });
+    if (lost) await run.log('note', tr('Ответственный не назначен: {why}', { why: lost }), { stepId: step.id });
+    if (!from.given!.length) return;
+    if (run.row) await keepGiven(run, base.id, from.given!);
+    else await tellOwners(run.db, base.id, from.given!);
+  };
+
   if (step.op === 'find') {
     if (!step.filter.items.length) throw bad('Не указано, какую строку искать');
     const ids = await found(100);
@@ -297,9 +331,12 @@ async function record(run: Run, step: RecordStep): Promise<Branch | undefined> {
   }
   if (step.op === 'create') {
     const wanted = await collect({});
-    const row = await createRow(db, base.id, wanted, source(run, step), { ownerId: run.starterId, teamId: run.teamId });
+    const heir = await give(db, wanted);
+    const row = await createRow(db, base.id, wanted, from, heir ? { ownerId: heir.id, teamId: heir.teamId ?? run.teamId, given: true } : { ownerId: run.starterId, teamId: run.teamId });
     dropped(wanted, row.data);
+    await gave(db, heir, row);
     await finish([row.id], tr('В базу «{name}» добавлена строка «{base}»', { name: base.name, base: rowTitle(base, row) }));
+    await tellHeads();
     return;
   }
 
@@ -316,12 +353,16 @@ async function record(run: Run, step: RecordStep): Promise<Branch | undefined> {
   if (!ids.length && target !== 'filter' && target !== 'issued') throw bad(tr('Менять нечего: строка базы «{name}» не найдена', { name: base.name }));
   const change = async (tx: Db): Promise<void> => {
     await holdBase(tx, base.id);
-    // Замки берутся в одном порядке, чтобы две заявки не ждали друг друга по кругу.
+    // Замки берутся в одном порядке, чтобы две заявки не ждали друг друга по кругу. Очередь из роли раньше строк.
+    if (step.owner && !own && run.actual(step.owner)?.kind === 'role') await holdTurn(tx, base.id);
     for (const id of [...ids].sort()) {
       const row = await loadRow(tx, id, true);
       if (row.baseId !== base.id) throw bad(tr('Эта строка не из базы «{name}»', { name: base.name }));
       const wanted = await collect(row.data, row);
-      dropped(wanted, (await updateRow(tx, id, wanted, source(run, step), { clear: step.set.flatMap((x) => (x.op === 'clear' ? [x.fieldId] : [])) })).data);
+      const heir = await give(tx, wanted, row);
+      const next = await updateRow(tx, id, wanted, from, { clear: step.set.flatMap((x) => (x.op === 'clear' ? [x.fieldId] : [])), ...(heir ? { ownerId: heir.id, teamId: heir.teamId ?? undefined, given: true } : {}) });
+      dropped(wanted, next.data);
+      await gave(tx, heir, next, row);
     }
   };
   const [enough, short] = step.branches ?? [];
@@ -336,6 +377,7 @@ async function record(run: Run, step: RecordStep): Promise<Branch | undefined> {
     }
   } else await change(db);
   await finish(ids, ids.length === 1 ? tr('В базе «{name}» изменена строка «{base}»', { name: base.name, base: rowTitle(base, await loadRow(db, ids[0])) }) : tr('В базе «{name}» изменено: {n} {n|строка|строки|строк}', { name: base.name, n: ids.length }));
+  await tellHeads();
   return enough;
 }
 

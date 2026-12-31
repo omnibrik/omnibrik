@@ -19,7 +19,7 @@ export const savedPlace = (id: string): Place => ({ url: `/data/reports/${id}` }
 export const blockPlace = (section: string, block: string): Place => ({ url: `/data/sections/${section}/${block}` });
 export const draftPlace = (config: ReportConfig): Place => ({ url: '/data/reports', config });
 
-export type Range = Pick<Period, 'kind' | 'from' | 'to'>;
+export type Range = Pick<Period, 'kind' | 'from' | 'to' | 'days'>;
 export const bodyOf = (place: Place, period?: Range): object => ({ ...(place.config ? { config: place.config } : {}), ...(period ? { period } : {}) });
 export function useReport(place: Place | null, period?: Range, every?: number) {
   const body = place ? bodyOf(place, period) : {};

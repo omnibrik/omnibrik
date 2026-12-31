@@ -221,4 +221,20 @@ export interface ExternalPage {
   currency: string | null;
   /** Часы компании: по ним назначена запись. */
   zone?: string;
+  /** Строки, которые в форме уже стоят, по id: полям с outside. */
+  picked?: Record<string, OuterRow>;
+}
+/** Строка базы, которую автор процесса разрешил показать снаружи. */
+export interface OuterRow {
+  id: string;
+  title: string;
+  /** Поля рядом с названием, которые отметил автор: цена, сколько длится. */
+  about: { name: string; text: string }[];
+}
+/** POST …/pick { field, q, data }: строки для поля с outside. more: подошли не все, их ищут по названию. */
+export interface OuterRows {
+  rows: OuterRow[];
+  more: boolean;
+  /** Почему список пуст. */
+  why?: string;
 }

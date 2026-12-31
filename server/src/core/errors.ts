@@ -18,6 +18,9 @@ export class AppError extends Error {
   }
 }
 export const bad = (message: string, fields?: Record<string, string>) => new AppError(400, 'bad', message, fields);
+/** Отправить некуда или нечем. У процесса для такого случая бывает своя ветка, остальные ошибки его останавливают. Снаружи это обычная ошибка: код у неё прежний. */
+export class Nowhere extends AppError {}
+export const nowhere = (message: string) => new Nowhere(400, 'bad', message);
 export const forbidden = (message = tr('На это нет прав')) => new AppError(403, 'forbidden', message);
 export const missing = (message = tr('Не найдено')) => new AppError(404, 'missing', message);
 export const conflict = (message: string) => new AppError(409, 'conflict', message);

@@ -38,7 +38,7 @@ export function patchField(def: ProcessDef, id: string, patch: Partial<FormField
       case 'ai':
         return { ...s, fill: s.fill.map(one) };
       case 'message':
-        return { ...s, reply: s.reply && one(s.reply) };
+        return withBranches({ ...s, reply: s.reply && one(s.reply) }, inner);
       case 'answer':
         return withBranches({ ...s, save: s.save.map((x) => ({ ...x, field: one(x.field) })) }, inner);
       case 'total':
@@ -91,7 +91,7 @@ export function extractBlock(step: Step, def: ProcessDef, values: ValueInfo[]): 
     const fieldId = root === 'data' ? id : (renamed.get(ref)?.slice(5) ?? uid('f'));
     if (root !== 'data') renamed.set(ref, `data.${fieldId}`);
     if (!source || form.has(fieldId)) return fieldId;
-    const { personal: _p, unique: _u, expr: _e, showWhen: _s, requiredWhen: _r, resultType: _t, via: _v, back: _b, op: _o, of: _f, where: _w, by: _y, into: _i, partial: _q, from: _m, needs: _n, people: _g, onlyYes: _a, initial: _d, total: _x, urlField: _l, ...rest } = source;
+    const { personal: _p, unique: _u, expr: _e, showWhen: _s, requiredWhen: _r, resultType: _t, via: _v, back: _b, op: _o, of: _f, where: _w, by: _y, into: _i, partial: _q, from: _m, needs: _n, people: _g, owner: _h, onlyYes: _a, initial: _d, total: _x, urlField: _l, ...rest } = source;
     const { see } = rest as FormField;
     // Шаги снаружи блок не знает: исполнители чужих шагов ему никто.
     form.set(fieldId, { ...rest, id: fieldId, name: source.name, type: kindOf(source), required: must.has(ref) || undefined, ...(see ? { see: { ...see, who: see.who.filter((x) => !x.who.startsWith('step:') || innerIds.has(x.who.slice(5))), opens: see.opens?.filter((x) => !x.startsWith('step:') || innerIds.has(x.slice(5))) } } : {}) });

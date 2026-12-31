@@ -8,11 +8,12 @@ import type { Block } from '@crm/shared/section';
 import { count, only, report } from '@crm/shared/report-samples';
 import { branch, choice, field, must, notify, record, ref, starter, val } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
+import { client, CLIENTS, clients as commonClients, INBOX } from './common.ts';
 import { base, CORE, keep, lead, look, process, run, views, work, type Builtin } from './kit.ts';
 
-const clients: FieldDef[] = [field('dc_name', 'Название', 'text', must), field('dc_tax', 'Налоговый номер', 'text'), field('dc_address', 'Адрес', 'text'), field('dc_email', 'Почта', 'email'), field('dc_phone', 'Телефон', 'phone')];
+const clients = commonClients(client.tax, client.address);
 const orders: FieldDef[] = [
-  field('do_name', 'Заказ', 'text', must), field('do_client', 'Клиент', 'link', { ...must, linkBaseId: 'bases.doc_clients' }), field('do_date', 'Дата', 'date'),
+  field('do_name', 'Заказ', 'text', must), field('do_client', 'Клиент', 'link', { ...must, linkBaseId: CLIENTS }), field('do_date', 'Дата', 'date'),
   field('do_status', 'Статус', 'list', { options: [choice('new', 'Новый', 'slate'), choice('agreed', 'Договор согласован', 'green'), choice('refused', 'Клиент отказался', 'red')] }), field('do_files', 'Договор', 'file'),
 ];
 const items: FieldDef[] = [
@@ -20,7 +21,7 @@ const items: FieldDef[] = [
   field('di_sum', 'Сумма', 'formula', { resultType: 'money', expr: '{di_count} * {di_price}' }),
 ];
 const bases: Record<string, { name: string; icon: string; about: string; fields: FieldDef[] }> = {
-  doc_clients: { name: 'Клиенты', icon: 'users', about: 'Реквизиты попадают в документы', fields: clients }, doc_orders: { name: 'Заказы', icon: 'shopping-cart', about: 'Документы создают кнопкой в карточке заказа', fields: orders },
+  clients: { name: 'Клиенты', icon: 'users', about: 'Кто заказывает. Реквизиты попадают в документы', fields: clients }, doc_orders: { name: 'Заказы', icon: 'shopping-cart', about: 'Документы создают кнопкой в карточке заказа', fields: orders },
   doc_items: { name: 'Позиции заказов', icon: 'list-checks', about: 'Из них собирается таблица документа', fields: items },
 };
 const ORDERS = 'bases.doc_orders';
@@ -40,6 +41,8 @@ const rows = (id: string, title: string, baseId: string): Block => ({ id, kind: 
 export const documents: Builtin = {
   id: 'documents', icon: 'file-text', name: 'Заказы и документы',
   about: 'Счёт, акт, договор и этикетка с QR из карточки заказа, в PDF и Word. Договор можно отправить клиенту по личной ссылке: он вводит код из письма и отвечает, согласен ли. Для кодов подключите почту или SMS.',
+  group: 'addon', words: 'счёт акт договор накладная этикетка печать подпись pdf word', fits: ['К любому делу, где нужны счета и договоры', 'Консультации и услуги компаниям', 'Бухгалтер на аутсорсе'],
+  lacks: 'Это обычные образцы документов. Обязательные формы и налоги своей страны вы вписываете сами, а важный договор сначала покажите юристу.', later: ['mail', 'sms'], was: ['bases.doc_clients'],
   parts() {
     const v = views({
       reports: [],
@@ -63,17 +66,19 @@ export const documents: Builtin = {
       ...CORE, reports: v.reports, sections: v.sections,
       roles: { doc_manager: { name: 'Менеджер по документам', color: 'blue', about: 'Ведёт заказы и делает документы', hireable: true }, doc_lead: { name: 'Ответственный за документы', color: 'gold', about: 'Видит все заказы и документы', hireable: true } },
       bases: { ...CORE.bases, ...own },
+      inbox: INBOX,
       papers: { doc_invoice: paper('invoice'), doc_act: paper('act'), doc_contract: paper('contract'), doc_label: paper('label') },
       kinds: { doc_sales: { name: 'Договоры с клиентами', icon: 'handshake', color: 'blue', about: 'Договоры и заказы' } },
       processes: {
         doc_contract: process({
+          group: 'papers', gain: 'Договор готов за минуту, а ответ клиента сохраняется вместе с датой и кодом.',
           name: 'Договор с клиентом', about: 'Делает договор по заказу, отправляет клиенту ссылку и ждёт его ответа пять дней.', icon: 'file-text', kind: 'doc_sales',
           def: { ...emptyDef(), title: 'Договор: {{data.dk_order}}', form: [field('dk_order', 'Заказ', 'link', { ...must, linkBaseId: ORDERS }), field('dk_email', 'Почта клиента', 'email', { ...must, hint: 'Сюда придёт ссылка и код' })], steps: [contract] },
         }, Object.fromEntries(Object.entries(bases).map(([key, b]) => [key, b.fields]))),
       },
       rights: {
-        doc_manager: { ...v.rights('doc_manager'), bases: { doc_clients: work, doc_orders: work, doc_items: keep }, processes: { doc_contract: run('own') } },
-        doc_lead: { ...v.rights('doc_lead', true), caps: ['reports'], bases: { doc_clients: keep, doc_orders: keep, doc_items: keep, staff: look }, kinds: { doc_sales: lead } },
+        doc_manager: { ...v.rights('doc_manager'), bases: { clients: work, doc_orders: work, doc_items: keep }, processes: { doc_contract: run('own') } },
+        doc_lead: { ...v.rights('doc_lead', true), caps: ['reports'], bases: { clients: keep, doc_orders: keep, doc_items: keep, staff: look }, kinds: { doc_sales: lead } },
       },
     };
   },

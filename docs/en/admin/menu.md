@@ -28,6 +28,8 @@ A section can replace a role’s home page. For a manager that could be a board 
 
 A report of your own answers five questions: where the data comes from, for what period, which records to count, what to split them by and how to show them. Any number can be opened to see the records behind it.
 
+A report can also look ahead: the period **Next days** takes today and as many days after it as you write. For example, client bookings for the week or payments that are due soon.
+
 People see in a report only the data open to them, so two people may see different numbers. A report can come on a schedule as a notification.
 
 ## Calculators

@@ -355,7 +355,8 @@ export class Friendly {
         if (from) out.baseId = this.find('bases', from, `${path}.baseId`);
       }
       if ('filter' in shape.props) out.filter = filter(out.filter, `${path}.filter`, kind === 'wait' ? (out.baseId ?? startBase) : out.baseId);
-      for (const k of ['amount', 'currency', 'from', 'to']) if (k in shape.props && out[k] !== undefined) out[k] = operand(out[k], `${path}.${k}`);
+      if (kind === 'message' && out.to) out.to = ref(String(isObj(out.to) ? (out.to.ref ?? '') : out.to), `${path}.to`);
+      for (const k of ['amount', 'currency', 'from', 'to']) if (k in shape.props && out[k] !== undefined && kind !== 'message') out[k] = operand(out[k], `${path}.${k}`);
       if (isObj(out.due) && typeof out.due.ref === 'string') out.due = { ref: ref(out.due.ref, `${path}.due`) };
       if (typeof out.until === 'string') out.until = ref(out.until, `${path}.until`);
       if (kind === 'convert' && isObj(out.rate)) out.rate = out.rate.kind === 'value' ? { ...out.rate, value: operand(out.rate.value, `${path}.rate.value`) } : { ...out.rate, setId: out.rate.setId ? this.find('rateSets', out.rate.setId, `${path}.rate.setId`) : null };
@@ -370,6 +371,7 @@ export class Friendly {
           return { ...x, fieldId, value: operand(x.value, `${path}.set[${i}].value`, f), ...(x.min === undefined ? {} : { min: operand(x.min, `${path}.set[${i}].min`, f) }) };
         });
         if (typeof out.target === 'string' && out.target.startsWith('ref:')) out.target = `ref:${ref(out.target.slice(4), `${path}.target`)}`;
+        if (out.owner) out.owner = who(out.owner, `${path}.owner`);
       }
       if (kind === 'issue') {
         if (Array.isArray(out.editable)) out.editable = out.editable.map((f, i) => this.field(out.baseId, f, `${path}.editable[${i}]`));
@@ -402,7 +404,7 @@ export class Friendly {
         out.branches = (Array.isArray(out.branches) ? out.branches : []).map((b, i) => {
           if (!isObj(b)) return b;
           const here = `${path}.branches[${i}]`;
-          const label = typeof b.label === 'string' && b.label ? b.label : tr('Ветка {n}', { n: i + 1 });
+          const label = typeof b.label === 'string' && b.label ? b.label : kind === 'message' || kind === 'mail' ? (i ? tr('Не вышло') : tr('Отправлено')) : tr('Ветка {n}', { n: i + 1 });
           this.latin(b.id, `${here}.id`);
           return { ...b, id: typeof b.id === 'string' && b.id ? b.id : unique(`${String(out.id)}_${label}`), label, rule: b.rule ? filter(b.rule, `${here}.rule`) : null, ...(b.share === undefined ? {} : { share: operand(b.share, `${here}.share`) }), steps: (Array.isArray(b.steps) ? b.steps : []).map((x, j) => step(x, `${here}.steps[${j}]`)) };
         });
@@ -493,16 +495,43 @@ export class Friendly {
       if (typeof f.linkBaseId === 'string') f.linkBaseId = this.find('bases', f.linkBaseId, `${here}.linkBaseId`);
       if (f.people) f.people = this.people(f.people, `${here}.people`);
       if (typeof f.currencyField === 'string') f.currencyField = (raw as unknown[]).map((y) => (isObj(y) ? y : {})).find((y) => y.id === f.currencyField || low(String(y.name ?? '')) === low(String(f.currencyField)))?.id as string ?? slug(String(f.currencyField));
-      // «Время для записи»: соседнее поле и поле базы можно назвать словами.
+      const near = (raw as unknown[] ?? []).map((y) => (isObj(y) ? y : {}));
+      /** Соседнее поле, названное словами. */
+      const beside = (v: string) => near.find((y) => y.id === v || low(String(y.name ?? '')) === low(v));
+      const besideId = (v: string) => (beside(v)?.id as string | undefined) ?? slug(v);
+      const source = (o: Obj, at: string) => {
+        if (typeof o.same !== 'string' || !o.same.includes('.')) return;
+        const { baseId, fieldId } = sameSlot(o.same);
+        const base = this.find('bases', baseId, `${at}.same`);
+        if (base) o.same = `${base}.${this.field(base, fieldId, `${at}.same`)}`;
+      };
+      // «Время для записи» и «Бронь по дням»: соседнее поле и поле базы можно назвать словами.
+      if (isObj(f.stay)) {
+        const stay: Obj = { ...f.stay };
+        this.known(stay, fieldProps().stay.properties as Obj, `${here}.stay`, (name, list) => tr('У поля формы нет свойства «{name}». Есть: {list}', { name: `stay.${name}`, list }));
+        for (const k of ['until', 'by'] as const) if (typeof stay[k] === 'string') stay[k] = besideId(stay[k]);
+        source(stay, `${here}.stay`);
+        f.stay = stay;
+      }
+      if (f.outside !== undefined && f.outside !== null) {
+        const wide: Obj = f.outside === true ? {} : isObj(f.outside) ? { ...f.outside } : { show: [f.outside].flat() };
+        this.known(wide, fieldProps().outside.properties as Obj, `${here}.outside`, (name, list) => tr('У поля формы нет свойства «{name}». Есть: {list}', { name: `outside.${name}`, list }));
+        f.outside = f.outside === false ? undefined : { ...wide, show: (Array.isArray(wide.show) ? wide.show : []).map((x, k) => this.field(f.linkBaseId, x, `${here}.outside.show[${k}]`)) };
+        if (!f.outside) delete f.outside;
+      }
       if (isObj(f.slot)) {
         const slot: Obj = { ...f.slot };
         this.known(slot, fieldProps().slot.properties as Obj, `${here}.slot`, (name, list) => tr('У поля формы нет свойства «{name}». Есть: {list}', { name: `slot.${name}`, list }));
-        if (typeof slot.by === 'string') slot.by = (raw as unknown[]).map((y) => (isObj(y) ? y : {})).find((y) => y.id === slot.by || low(String(y.name ?? '')) === low(String(slot.by)))?.id as string ?? slug(String(slot.by));
-        if (typeof slot.same === 'string' && slot.same.includes('.')) {
-          const { baseId, fieldId } = sameSlot(slot.same);
-          const base = this.find('bases', baseId, `${here}.slot.same`);
-          if (base) slot.same = `${base}.${this.field(base, fieldId, `${here}.slot.same`)}`;
+        if (typeof slot.by === 'string') slot.by = besideId(slot.by);
+        if (typeof slot.service === 'string') {
+          const offer = beside(slot.service);
+          const named = offer?.linkBaseId ?? offer?.base ?? offer?.baseId;
+          const base = typeof named === 'string' && (slot.serviceMinutes || slot.serviceWho) ? this.find('bases', named, `${here}.slot.service`) : null;
+          slot.service = besideId(slot.service);
+          if (base && slot.serviceMinutes) slot.serviceMinutes = this.field(base, slot.serviceMinutes, `${here}.slot.serviceMinutes`);
+          if (base && slot.serviceWho) slot.serviceWho = [slot.serviceWho].flat().map((x, k) => this.field(base, x, `${here}.slot.serviceWho[${k}]`));
         }
+        source(slot, `${here}.slot`);
         if (Array.isArray(slot.roles)) slot.roles = slot.roles.map((r, k) => this.find('roles', r, `${here}.slot.roles[${k}]`));
         if (typeof slot.team === 'string') slot.team = this.find('teams', slot.team, `${here}.slot.team`);
         f.slot = slot;

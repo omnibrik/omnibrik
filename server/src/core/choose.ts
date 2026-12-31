@@ -96,6 +96,8 @@ export interface Ask {
   data: RowData;
   look: Look;
   who: Filler;
+  /** Поля, которые заполнила сама система: место, доставшееся записи. Его держит занятость, и ждать ещё и строку нельзя: другой уже держит её и ждёт это же место. */
+  auto?: string[];
 }
 export interface Refusal {
   id: string;
@@ -107,15 +109,26 @@ export interface Refusal {
 /** Строка изменилась так недавно, что форму открыли, когда она ещё подходила. */
 const JUST_NOW = 60 * 60_000;
 
+const added = (a: Pick<Ask, 'before' | 'data'>, f: FieldDef) => { const old = idsOf(a.before[f.id]); return [...new Set(idsOf(a.data[f.id]))].filter((id) => !old.includes(id)); };
+/** Замки берутся в одном порядке, чтобы две формы с несколькими полями не ждали друг друга по кругу. */
+const inOrder = (db: Db, ids: string[]) => db`select * from rows where id = any(${ids}::uuid[]) and deleted_at is null order by id for no key update`;
+/**
+ * Берёт выбранные строки под замок заранее. Нужно тому, кто между выбором и проверкой ждёт ещё и место записи: сначала строки, потом место, и везде одинаково.
+ * Иначе двое с одной услугой к одному мастеру ждали бы друг друга, хотя время у них разное.
+ */
+export async function holdChosen(db: Db, fields: FieldDef[], before: RowData, data: RowData): Promise<void> {
+  const ids = [...new Set(fields.filter(picks).flatMap((f) => added({ before, data }, f)))].filter((x) => UUID.test(x));
+  if (ids.length) await inOrder(db, ids);
+}
+
 /** Что из выбранного выбирать нельзя. db это транзакция: строки остаются под замком до её конца. */
 export async function refusals(db: Db, asks: Ask[], fresh: Fresh, own: 'row' | 'data'): Promise<Refusal[][]> {
   const out: Refusal[][] = asks.map(() => []);
-  const added = (a: Ask, f: FieldDef) => { const old = idsOf(a.before[f.id]); return [...new Set(idsOf(a.data[f.id]))].filter((id) => !old.includes(id)); };
   const links = asks.flatMap((a, i) => a.fields.filter(picks).flatMap((f) => { const ids = added(a, f); return ids.length ? [{ a, i, f, ids }] : []; }));
   if (links.length) {
-    const ids = [...new Set(links.flatMap((x) => x.ids))].filter((x) => UUID.test(x));
-    // Замки берутся в одном порядке, чтобы две формы с несколькими полями не ждали друг друга по кругу.
-    const locked = ids.length ? (await db`select * from rows where id = any(${ids}::uuid[]) and deleted_at is null order by id for no key update`).map(toRow) : [];
+    const ids = [...new Set(links.filter((x) => !x.a.auto?.includes(x.f.id)).flatMap((x) => x.ids))].filter((x) => UUID.test(x));
+    const seen = [...new Set(links.flatMap((x) => x.ids))].filter((x) => UUID.test(x) && !ids.includes(x));
+    const locked = [...(ids.length ? await inOrder(db, ids) : []), ...(seen.length ? await db`select * from rows where id = any(${seen}::uuid[]) and deleted_at is null` : [])].map(toRow);
     const rows = new Map((await fresh(db, locked)).map((r) => [r.id, r]));
     const there = new Map<string, FieldDef[]>();
     for (const { f } of links) if (!there.has(f.linkBaseId!)) there.set(f.linkBaseId!, await loadFields(db, f.linkBaseId!));

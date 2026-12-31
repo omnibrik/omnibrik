@@ -9,6 +9,7 @@ import { api, refresh, useGet, useSend } from '../../app/api';
 import { useBrand } from '../../app/brand';
 import { ConfirmButton, Loading, Segmented } from '../../ui/kit';
 import { SlotTime } from '../../ui/slot';
+import { StayDays } from '../../ui/stay';
 import { say } from '../../ui/toast';
 import { OuterForm } from '../tasks/External';
 
@@ -27,7 +28,7 @@ export function Bookings({ list, zone, links }: { list: (PortalBooking & { reque
         <li key={b.id}>
           <CalendarClock size={18} aria-hidden="true" />
           <div>
-            <b><SlotTime at={b.at} zone={zone} /></b>
+            <b>{b.days ? <StayDays {...b.days} /> : <SlotTime at={b.at} zone={zone} />}</b>
             <p>{[links && b.requestId ? <Link key="l" href={`/portal/requests/${b.requestId}`}>{b.name}</Link> : b.name, ...(b.who ? [b.who] : [])].map((x, i) => <span key={i}>{i > 0 && ', '}{x}</span>)}</p>
             {b.until && <small className="hint">{tr('Отменить можно до {time}', { time: new Date(b.until).toLocaleString(locale(), { timeZone: zone, day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) })}</small>}
           </div>
@@ -56,7 +57,7 @@ function Rows({ closed, before, zone }: { closed: boolean; before: string; zone:
                 <b>{r.name}</b>
                 <small>{numberOf(r)}{r.owner && ` · ${r.owner}`}</small>
                 {r.about && <small className="portal-about">{r.about}</small>}
-                {r.booked && <small className="portal-about"><CalendarClock size={14} aria-hidden="true" /> <SlotTime at={r.booked} zone={zone} /></small>}
+                {r.booked && <small className="portal-about"><CalendarClock size={14} aria-hidden="true" /> {r.days ? <StayDays {...r.days} /> : <SlotTime at={r.booked} zone={zone} />}</small>}
               </span>
               {r.unread > 0 && <b className="nav-count" aria-label={tr('Новых ответов: {n}', { n: r.unread })}>{r.unread}</b>}
               <State r={r} />

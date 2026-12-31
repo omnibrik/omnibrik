@@ -46,7 +46,7 @@ const MAX_FILES = 10;
  */
 export function simpleForm(form: FormField[], own = false): boolean {
   const list = form.filter((f) => !isComputed(f));
-  return list.length <= MAX_QUESTIONS && list.every((f) => SIMPLE.includes(f.type) && !f.pick && (own || (!f.personal && !isCovered(f))) && (f.type !== 'list' || (!!f.options?.length && f.options.length <= MAX_OPTIONS)));
+  return list.length <= MAX_QUESTIONS && list.every((f) => SIMPLE.includes(f.type) && !f.stay && !f.pick && (own || (!f.personal && !isCovered(f))) && (f.type !== 'list' || (!!f.options?.length && f.options.length <= MAX_OPTIONS)));
 }
 
 const known = (s: FormState): RowData => ({ ...s.base, ...s.data });

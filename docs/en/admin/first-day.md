@@ -12,10 +12,10 @@ The wizard opens by itself: **Let’s set up the system for you**. You can skip 
 
 1. **Name and logo** appear on the sign-in screen, in the menu and in the browser tab.
 2. **Currency and time zone**. Totals are counted in this currency. Other currencies will work too, but the main one cannot be changed after the first transactions. Reminders and deadlines follow the company clock.
-3. **What you do**. Your answer picks a template: roles, tables and processes. Press **View and install**: first you see what will appear. **Turn on processes right away** is already ticked. Without it they stay drafts.
+3. **What you do**. Find your business with an ordinary word, such as “repair” or “shop”, or open a group that fits. The card shows which roles, tables and processes will appear, who it is for and what is not there. Press **View and install**: the system shows every change. **Turn on processes right away** is already ticked. Without it they stay drafts.
 4. **First people**. Enter a name, choose a role and a team, and press **Create sign-in**. For the person in charge of a team keep **Leads this team** ticked: the team’s approvals and overdue tasks will go to them, not to you. The temporary password is shown once. **Copy all** takes the address, usernames and passwords, so hand them over straight away.
 
-No template fits? Choose **Something else, I’ll set it up myself**: only what HR and finance cannot work without will remain. At the end the wizard shows where to start: roles, tables, processes, or an AI agent that sets everything up from your description.
+No template fits? Choose **I’ll build it myself**: only what HR and finance cannot work without will remain, and you can take the processes you need [from the catalog](processes.md) one by one. You can install several templates too: they share clients, products and roles, so a second “Clients” table will not appear. At the end the wizard shows where to start: roles, tables, processes, or an AI agent that sets everything up from your description.
 
 ## 3. Protect your own sign-in
 
@@ -40,7 +40,7 @@ Look at this page on the second day: a backup should already be in the list. It 
 ## What next
 
 - Import clients from Excel: [Tables and fields](tables.md)
-- Build your own process: [Processes](processes.md)
+- Take a ready process from the catalog or build your own: [Processes](processes.md)
 - Connect email and Telegram: [Channels](channels.md)
 - Hand the setup over to an AI agent: [AI agents](../agents.md)
 - Decide who may approve what for themselves: [Company rules](rules.md)

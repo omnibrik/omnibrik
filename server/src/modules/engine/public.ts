@@ -1,28 +1,32 @@
 // Адреса для людей без входа в CRM и для других сервисов. Наружу уходят только форма и название.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { isSlot, outerSlot, type FreeTimes } from '@crm/shared/slots';
+import { isOpenLink, siblingsIn } from '@crm/shared/choose';
+import { isBooked, outerSlot, outerStay, type FreeTimes } from '@crm/shared/slots';
 import { currencyList, currencyOf, mainCurrency } from '@crm/shared/money';
 import type { FormField, Step } from '@crm/shared/process';
 import { tr } from '@crm/shared/i18n';
-import { isCovered, isEmpty, isSecretRef, type RowData } from '@crm/shared/fields';
+import { isCovered, isEmpty, isSecretRef, soonAsDates, type FieldDef, type Filter, type RowData } from '@crm/shared/fields';
 import { eyesOf, seeOf } from '@crm/shared/sight';
-import type { ExternalPage } from '@crm/shared/runtime';
+import type { ExternalPage, OuterRows } from '@crm/shared/runtime';
 import { locate } from '@crm/shared/tree';
 import { companyZone } from '../../core/lang.ts';
 import { read } from '../../core/read.ts';
 import { forgetHits, tooOften, tooOftenHere } from '../../core/bus.ts';
 import { AppError, bad, conflict, missing } from '../../core/errors.ts';
 import { freeTimes } from '../../core/slots.ts';
+import { idOf, idsOf } from '../../core/spots.ts';
 import type { Db, Sql } from '../../db.ts';
 import { netOf } from '../auth/attempts.ts';
 import { saveFile } from '../bases/files.ts';
 import { published, type Published } from './defs.ts';
 import { takeAnswer } from './answer.ts';
 import { handedRows, handOut } from '../guard/handout.ts';
+import { outerPick, outerPicked, outerRows, sureRows, type OuterPick } from './outside.ts';
 import { atomic, Run } from './run.ts';
 import { seenData, Sight } from './sight.ts';
-import type { Typed } from './values.ts';
+import { loadWorkdays } from './time.ts';
+import { Values, type Typed } from './values.ts';
 import { byName, startRequest } from './start.ts';
 import { completeTask, decideTask, formValues, outerForm, settleForm, type Doer } from './tasks.ts';
 
@@ -48,15 +52,20 @@ export const guard = (kind: string, perIp: number, perToken: number) => async (r
   reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').header('x-robots-tag', 'noindex');
 };
 
-/** Настройки поля, которые нужны форме. Начальные значения со ссылками и связи с базами остаются внутри. */
-export const outer = (form: FormField[], data: RowData = {}): FormField[] => {
+/** Настройки поля, которые нужны форме. Начальные значения со ссылками, условия и связи с базами остаются внутри. whole: форма с условиями, если в form их уже убрали. */
+export const outer = (form: FormField[], data: RowData = {}, whole = form): FormField[] => {
   const list = outerForm(form);
-  return list.map(({ id, name, type, required, hint, options, currency, currencyField, resultType, showWhen, requiredWhen, slot, shut, onlyYes }) => {
+  /** Соседнее поле, которое человек видит сам: от выбранного в нём зависит свободное время. */
+  const seen = (id: string | undefined) => (list.some((f) => f.id === id && isOpenLink(f)) ? id : undefined);
+  const dated = (when: Filter) => soonAsDates(when, whole, companyZone());
+  return list.map(({ id, name, type, required, hint, options, currency, currencyField, resultType, showWhen, requiredWhen, slot, stay, outside, shut, onlyYes }) => {
     // Валюту могли выбрать на другом шаге. Поля с ней на этой странице нет, поэтому называем саму валюту, иначе человек увидит основную.
     const near = currencyField && list.some((f) => f.id === currencyField);
+    const from = outside && siblingsIn(whole.find((f) => f.id === id)?.where, 'data').filter((x) => list.some((f) => f.id === x));
     const code = near || !currencyField ? currency : currencyOf({ currency, currencyField }, data);
     return {
-      id, name, type, ...(shut ? { shut, locked: true as const } : {}), ...(required ? { required } : {}), ...(hint ? { hint } : {}), ...(options ? { options } : {}), ...(code ? { currency: code } : {}), ...(near ? { currencyField } : {}), ...(resultType ? { resultType } : {}), ...(showWhen ? { showWhen } : {}), ...(requiredWhen ? { requiredWhen } : {}), ...(slot ? { slot: outerSlot() } : {}), ...(onlyYes ? { onlyYes } : {}),
+      id, name, type, ...(shut ? { shut, locked: true as const } : {}), ...(required ? { required } : {}), ...(hint ? { hint } : {}), ...(options ? { options } : {}), ...(code ? { currency: code } : {}), ...(near ? { currencyField } : {}), ...(resultType ? { resultType } : {}), ...(showWhen ? { showWhen: dated(showWhen) } : {}), ...(requiredWhen ? { requiredWhen: dated(requiredWhen) } : {}), ...(slot ? { slot: outerSlot({ ...(seen(slot.by) ? { by: slot.by } : {}), ...(seen(slot.service) ? { service: slot.service } : {}) }) } : {}),
+      ...(stay ? { stay: outerStay(stay.until, seen(stay.by)) } : {}), ...(type === 'link' && outside ? { outside: { show: [], ...(outside.many ? { many: true } : {}), ...(from?.length ? { near: from } : {}) } } : {}), ...(onlyYes ? { onlyYes } : {}),
     };
   });
 };
@@ -112,8 +121,8 @@ export const linkTeam = (p: Published) => p.def.teams?.[0] ?? null;
 
 export const outerAnswer = z.object({ data: z.record(z.string(), z.json()).default({}), ok: z.boolean().optional(), comment: z.string().trim().max(5000).default('') });
 export const revealBody = z.object({ n: z.number().int().min(0).max(100), row: z.guid().optional() });
-/** Свободное время для поля формы: у кого и с какого дня. */
-export const timesQuery = z.object({ field: z.string().min(1).max(60), who: z.guid().optional(), from: z.iso.date().optional() });
+/** Свободное время для поля формы: у кого, с какого дня и на какие услуги (id через запятую). */
+export const timesQuery = z.object({ field: z.string().min(1).max(60), who: z.guid().optional(), from: z.iso.date().optional(), service: z.string().max(2000).default('') });
 export type TimesQuery = z.infer<typeof timesQuery>;
 
 // ——— Страница задачи и запуска. Ими пользуются ссылка и кабинет клиента ———
@@ -136,23 +145,49 @@ export async function taskPage(sql: Sql, link: string): Promise<ExternalPage> {
     const sight = new Sight(run.def, eyesOf(run.def, `step:${step.id}`));
     sight.touch('client');
     const seen = sight.fields(settleForm(run.values, outerForm(step.form)), { own: new Set(step.form.map((f) => f.id)) });
-    const form = outer(seen, run.data);
+    const form = outer(seen, run.data, step.form);
     const values = await seenData(tx, null, seen, only(form, await formValues(run.values, outerForm(step.form), run.data)));
     const hidden = (await shownTo(run, step)).map(({ n, name, row }) => ({ n, name, ...(row ? { row } : {}) }));
-    return page({ title: t.title, about: run.processName, form, values, mode: t.kind === 'approval' ? 'decide' : 'fill', ...(hidden.length ? { hidden } : {}) });
+    const picked = await outerPicked(run.values, step.form, values);
+    return page({ title: t.title, about: run.processName, form, values, mode: t.kind === 'approval' ? 'decide' : 'fill', ...(hidden.length ? { hidden } : {}), ...(Object.keys(picked).length ? { picked } : {}) });
   }) as Promise<ExternalPage>;
+}
+/** Открытая задача по ссылке: её форма и значения заявки. */
+async function askedStep(tx: Db, t: { request_id: string; step_id: string }): Promise<{ run: Run; form: FormField[] }> {
+  const run = await Run.load(tx, t.request_id);
+  const step = formStep(run, t.step_id);
+  if (!step) throw missing('Эта ссылка больше не работает');
+  await run.values.prepare(step);
+  return { run, form: step.form };
+}
+/** Соседние поля, от которых зависит свободное время. Что человек выбирает сам, берётся из запроса и проверяется, остальное уже решено раньше. known: что стоит в заявке или в начальных значениях. */
+async function timesFor(db: Db, values: Values, form: FormField[], known: RowData, q: TimesQuery, o: { nameless: boolean; requestId?: string }): Promise<FreeTimes> {
+  const f = form.find((x) => x.id === q.field);
+  if (!f || !isBooked(f)) throw missing('Такого поля в форме нет');
+  const [by, service] = [form.find((x) => x.id === (f.slot?.by ?? f.stay?.by)), form.find((x) => x.id === f.slot?.service)];
+  const was = by ? idOf(known[by.id]) : null;
+  const open = !!by && isOpenLink(by);
+  return freeTimes(db, f, form as FieldDef[], {
+    from: q.from, outside: true, ...o, who: open && q.who === was ? null : q.who, fixed: open && q.who !== was ? null : was,
+    service: service && isOpenLink(service) ? await sureRows(values, form, service, idsOf(q.service.split(','))) : service && known[service.id],
+  });
 }
 export async function taskTimes(sql: Sql, link: string, q: TimesQuery, nameless = false): Promise<FreeTimes> {
   const [t] = await sql`select request_id, step_id from tasks where token = ${link} and status = 'open'`;
   if (!t) throw missing('Эта ссылка больше не работает');
   return sql.begin(async (tx) => {
-    const run = await Run.load(tx, t.request_id);
-    const step = formStep(run, t.step_id);
-    const f = step?.form.find((x) => x.id === q.field);
-    if (!step || !f || !isSlot(f)) throw missing('Такого поля в форме нет');
-    await run.values.prepare(step);
-    return freeTimes(tx, f, step.form, { who: q.who, from: q.from, outside: true, nameless, fixed: oneId((await formValues(run.values, step.form, run.data))[f.slot!.by ?? '']), requestId: run.id });
+    const { run, form } = await askedStep(tx, t as never);
+    return timesFor(tx, run.values, form, await formValues(run.values, form, run.data), q, { nameless, requestId: run.id });
   }) as Promise<FreeTimes>;
+}
+/** Строки базы для поля формы, которое автор открыл человеку без входа. */
+export async function taskRows(sql: Sql, link: string, b: OuterPick): Promise<OuterRows> {
+  const [t] = await sql`select request_id, step_id from tasks where token = ${link} and status = 'open'`;
+  if (!t) throw missing('Эта ссылка больше не работает');
+  return sql.begin(async (tx) => {
+    const { run, form } = await askedStep(tx, t as never);
+    return outerRows(run.values, form, await formValues(run.values, form, run.data), b);
+  }) as Promise<OuterRows>;
 }
 export async function answerTask(sql: Sql, link: string, b: z.infer<typeof outerAnswer>, doer: Doer): Promise<Run> {
   const [t] = await sql<{ kind: string }[]>`select kind from tasks where token = ${link}`;
@@ -167,16 +202,21 @@ export async function answerTask(sql: Sql, link: string, b: z.infer<typeof outer
 }
 /** Начальные значения, которые известны до запуска. */
 const plainDefaults = (form: FormField[]): RowData => Object.fromEntries(form.filter((f) => f.default && 'value' in f.default).map((f) => [f.id, (f.default as { value: RowData[string] }).value]));
-export function startPage(p: Published): ExternalPage {
-  const form = outer(p.def.form);
-  return page({ title: p.name, form, values: only(form, plainDefaults(p.def.form)), mode: 'fill' });
+/** Значения формы, пока заявки ещё нет. rowId: строка, с которой она начнётся, например карточка самого клиента. */
+async function startValues(db: Db, p: Published, rowId: string | null = null): Promise<Values> {
+  const v = new Values({ db, def: p.def, no: null, starterId: null, teamId: linkTeam(p), createdAt: new Date(), rowId, data: {}, steps: {}, me: { id: null, teamId: null }, workdays: await loadWorkdays(db) });
+  await v.prepare(p.def.form);
+  return v;
 }
-export async function startTimes(db: Db, p: Published, q: TimesQuery, nameless = false): Promise<FreeTimes> {
-  const f = p.def.form.find((x) => x.id === q.field);
-  if (!f || !isSlot(f)) throw missing('Такого поля в форме нет');
-  return freeTimes(db, f, p.def.form, { who: q.who, from: q.from, outside: true, nameless, fixed: oneId(plainDefaults(p.def.form)[f.slot!.by ?? '']) });
+/** skip: поле, которое заполнит сама система. */
+export async function startPage(db: Db, p: Published, skip?: string | null): Promise<ExternalPage> {
+  const form = outer(p.def.form.filter((f) => f.id !== skip));
+  const values = only(form, plainDefaults(p.def.form));
+  const picked = form.some((f) => f.outside && !isEmpty(values[f.id])) ? await outerPicked(await startValues(db, p), p.def.form, values) : {};
+  return page({ title: p.name, form, values, mode: 'fill', ...(Object.keys(picked).length ? { picked } : {}) });
 }
-const oneId = (v: unknown): string | null => (Array.isArray(v) ? (v[0] ?? null) : typeof v === 'string' && v ? v : null);
+export const startTimes = async (db: Db, p: Published, q: TimesQuery, nameless = false, rowId?: string | null): Promise<FreeTimes> => timesFor(db, await startValues(db, p, rowId), p.def.form, plainDefaults(p.def.form), q, { nameless });
+export const startRows = async (db: Db, p: Published, b: OuterPick, rowId?: string | null): Promise<OuterRows> => outerRows(await startValues(db, p, rowId), p.def.form, plainDefaults(p.def.form), b);
 
 /** Файл привязан к ссылке: приложить его к чужой форме нельзя. shared: ссылка одна на всех посетителей, а не личная. */
 export async function takeUpload(sql: Sql, req: FastifyRequest, link: string, shared = false) {
@@ -206,6 +246,7 @@ export default async function publicRoutes(app: FastifyInstance) {
 
   app.get('/x/:token', open(60, 60, 'x'), async (req): Promise<ExternalPage> => taskPage(sql, tokenOf(req)));
   app.get('/x/:token/slots', open(60, 60, 'x-slots'), async (req): Promise<FreeTimes> => taskTimes(sql, tokenOf(req), read(timesQuery, req.query)));
+  app.post('/x/:token/pick', open(60, 60, 'x-pick'), async (req): Promise<OuterRows> => taskRows(sql, tokenOf(req), read(outerPick, req.body)));
   /** Покупатель открыл купленный код. Кнопкой, а не сразу: иначе выдачу отметил бы предпросмотр ссылки в мессенджере. */
   app.post('/x/:token/reveal', open(30, 30, 'x-open'), async (req): Promise<{ value: string }> => {
     const link = tokenOf(req);
@@ -226,8 +267,9 @@ export default async function publicRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.get('/start/:token', open(60, 240, 'start'), async (req): Promise<ExternalPage> => startPage(await openLink(sql, tokenOf(req), 'link')));
+  app.get('/start/:token', open(60, 240, 'start'), async (req): Promise<ExternalPage> => startPage(sql, await openLink(sql, tokenOf(req), 'link')));
   app.get('/start/:token/slots', open(60, 240, 'start-slots'), async (req): Promise<FreeTimes> => startTimes(sql, await openLink(sql, tokenOf(req), 'link'), read(timesQuery, req.query)));
+  app.post('/start/:token/pick', open(60, 240, 'start-pick'), async (req): Promise<OuterRows> => startRows(sql, await openLink(sql, tokenOf(req), 'link'), read(outerPick, req.body)));
   app.post('/start/:token', open(10, 60, 'start-send'), async (req) => {
     const link = tokenOf(req);
     const b = read(outerAnswer, req.body);

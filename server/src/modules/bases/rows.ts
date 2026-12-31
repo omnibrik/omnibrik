@@ -2,7 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { inTotals } from '@crm/shared/choose';
-import { coverValue, isComputed, isCovered, kindOf, type Json, type RowData } from '@crm/shared/fields';
+import { coverValue, isComputed, isCovered, kindOf, ownerFieldOf, type Json, type RowData } from '@crm/shared/fields';
 import { can, inScope, isAdmin } from '@crm/shared/rights';
 import { formulaDeps } from '@crm/shared/formula';
 import { tr } from '@crm/shared/i18n';
@@ -13,7 +13,7 @@ import { choiceOf, ruleSays } from '../../core/choices.ts';
 import { AppError, bad, conflict, forbidden, missing } from '../../core/errors.ts';
 import { audit, emit } from '../../core/events.ts';
 import { mergedInto, unmergeRows } from '../../core/merge.ts';
-import { createRow, deleteRow, holdBase, holdBatch, loadBase, loadRow, restoreRow, toRow, updateRow, type RowRecord, type Source } from '../../core/rows.ts';
+import { createRow, deleteRow, holdBase, holdBatch, loadBase, loadRow, restoreRow, tellOwners, toRow, updateRow, type Given, type RowRecord, type Source } from '../../core/rows.ts';
 import { afresh, type Db } from '../../db.ts';
 import { atomic, savepoint } from '../engine/run.ts';
 import { loadRules } from '../health/rules.ts';
@@ -52,6 +52,8 @@ async function edit(tx: Db, u: SessionUser, rowId: string, patch: z.infer<typeof
   if (!source.held) await holdBase(tx, (await loadRow(tx, rowId)).baseId);
   const s = await openRow(tx, u, rowId, 'edit', true);
   needWritable(s, patch.data);
+  const lead = ownerFieldOf(s.base.fields);
+  if (lead && patch.ownerId !== undefined && patch.ownerId !== s.row.ownerId && !s.writable.has(lead.id)) throw forbidden(s.fields.includes(lead) ? tr('За строку отвечает тот, кто выбран в поле «{name}», а менять его вам нельзя', { name: lead.name }) : 'Ответственного за эту строку задаёт поле, которое вам закрыто');
   countUnique(u, s, patch.data);
   await checkRefs(tx, u, s.fields, patch.data, s.row.data);
   const row = await updateRow(tx, rowId, patch.data, source, { version: patch.version, ownerId: patch.ownerId, teamId: patch.teamId });
@@ -267,17 +269,19 @@ export default async function rows(app: FastifyInstance) {
     if (b.action === 'delete') await needReason(sql, b.reason);
     const source: Source = { userId: u.id, batch: true, reason: b.reason };
     const failed: { id: string; no: number | null; message: string }[] = [];
+    const given: Given[] = [];
     let done = 0;
     const ids = [...new Set(b.ids)];
     // Пачками, чтобы не держать замки надолго. Порядок общий: два массовых действия не ждут друг друга по кругу.
     ids.sort();
     for (let i = 0; i < ids.length; i += 100) {
-      const [ready, wrong] = [done, failed.length];
+      const [ready, wrong, told] = [done, failed.length, given.length];
       // Заявка могла держать эти же строки в другом порядке: тогда база отменяет одну из двух, и пачка идёт заново.
       await atomic(sql, async (tx) => {
         done = ready;
         failed.length = wrong;
-        const batch: Source = { ...source, held: await holdBatch(tx, s.base.id) };
+        given.length = told;
+        const batch: Source = { ...source, held: await holdBatch(tx, s.base.id), given };
         const nos = new Map((await tx<{ id: string; no: number }[]>`select id, no from rows where base_id = ${s.base.id} and id = any(${ids.slice(i, i + 100)}::uuid[])`).map((r) => [r.id, r.no]));
         for (const rowId of ids.slice(i, i + 100)) {
           try {
@@ -299,6 +303,7 @@ export default async function rows(app: FastifyInstance) {
         await emit(tx, 'push', { userIds: 'all', topic: `rows:${s.base.id}` });
       });
     }
+    await tellOwners(sql, s.base.id, given);
     if (done) await audit(sql, { userId: u.id, action: b.action === 'edit' ? 'change' : b.action, entity: 'base', entityId: s.base.id, title: s.base.name, data: { rows: done, fields: Object.keys(b.data) } });
     return { done, failed: failed.length, errors: failed.slice(0, 50) };
   });
