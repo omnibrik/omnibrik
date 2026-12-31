@@ -27,6 +27,9 @@
     "release": "node server/scripts/release/make.ts"
   },
   "overrides": {
+    "@fastify/static": {
+      "glob": "^15.0.5"
+    },
     "unzipper": "^0.12.5",
     "uuid": "^11.1.1"
   }

@@ -22,6 +22,7 @@ The project is open: anyone can install the CRM. And inside there are themes now
 
 ### Fixed
 - The help for Docker named commands that did not bring fresh PostgreSQL and a fresh system inside the image. Now it names the right ones.
+- The glob library is updated: a vulnerability was found in the previous version. The CRM was not affected by it.
 
 ## 1.2.0, 2026-12-30
 
