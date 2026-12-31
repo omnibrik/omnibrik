@@ -65,7 +65,7 @@ registerOperation({
   output: z.object({
     id: z.string().describe('id'), name: z.string().describe('Имя'), login: z.string().describe('Логин'), url: z.string().describe('Адрес карточки в CRM'), status: z.enum(['active', 'blocked', 'dismissed']).describe('active: работает, blocked: вход закрыт, dismissed: уволен'), agent: z.boolean().describe('Это ИИ-агент, а не человек'),
     team: refSchema.nullable().describe('Команда'), roles: z.array(refSchema).describe('Роли'), leads: z.array(refSchema).describe('Какие команды ведёт'),
-    away: z.object({ from: z.string().describe('С'), until: z.string().describe('По'), substitute: refSchema.nullable().describe('Заместитель') }).nullable().describe('Отпуск'), seenAt: time.nullable().describe('Последний вход'), newcomer: z.boolean().describe('Временный пароль ещё не сменил'),
+    away: z.object({ from: z.string().describe('С'), until: z.string().describe('По'), substitute: refSchema.nullable().describe('Заместитель') }).nullable().describe('Отпуск: идёт или ближайший'), away_later: z.array(z.object({ from: z.string().describe('С'), until: z.string().describe('По'), substitute: refSchema.nullable().describe('Заместитель') })).describe('Следующие отпуска'), seenAt: time.nullable().describe('Последний вход'), newcomer: z.boolean().describe('Временный пароль ещё не сменил'),
     second: z.array(z.string()).describe('Какие способы второго шага входа настроены. Пусто: никаких'), tasks: z.number().describe('Открытых задач'), rows: z.number().describe('Выданных строк на руках'), mayChange: z.boolean().describe('Можно ли менять эту запись'),
   }),
   run: async (q, ctx) => {
@@ -76,9 +76,9 @@ registerOperation({
     const { ways } = await ctx.whole<{ ways: string[] }>('GET', `/users/${p.id}/signin`);
     const leads = await ctx.sql<{ id: string; name: string }[]>`select id, name from teams where lead_id = ${p.id} and archived_at is null order by name`;
     const roles = await ctx.sql<{ id: string; name: string }[]>`select id, name from roles where id = any(${u.roleIds}::uuid[]) order by position`;
-    const names = await whoIs(ctx, [u.teamId, u.substituteId]);
+    const names = await whoIs(ctx, [u.teamId, u.substituteId, ...u.awayLater.map((x: any) => x.substituteId)]);
     return {
-      id: p.id, name: p.name, login: p.login, url: personUrl(p.id), status: p.status, agent: p.kind === 'agent', team: ref(names, u.teamId), roles: [...roles], leads: [...leads], away: u.awayFrom ? { from: u.awayFrom, until: u.awayUntil, substitute: ref(names, u.substituteId) } : null,
+      id: p.id, name: p.name, login: p.login, url: personUrl(p.id), status: p.status, agent: p.kind === 'agent', team: ref(names, u.teamId), roles: [...roles], leads: [...leads], away: u.awayFrom ? { from: u.awayFrom, until: u.awayUntil, substitute: ref(names, u.substituteId) } : null, away_later: u.awayLater.map((x: any) => ({ from: x.from, until: x.until, substitute: ref(names, x.substituteId) })),
       seenAt: u.seenAt ? new Date(u.seenAt).toISOString() : null, newcomer: u.newcomer, second: ways, tasks: Number(w.tasks), rows: Number(w.rows), mayChange: u.mayChange && ctx.may('people', '*', 'write'),
     };
   },
@@ -135,16 +135,16 @@ registerOperation({
 });
 
 registerOperation({
-  id: 'people.away', title: mark('Отпуск и заместитель'), about: mark('Указать отпуск сотрудника и кто его заменит: новые задачи пойдут заместителю. from: null отменяет отпуск. Заместителя можно назначить и без отпуска.'), scope: 'people', kind: 'write',
+  id: 'people.away', title: mark('Отпуск и заместитель'), about: mark('Указать отпуск сотрудника и кто его заменит: новые задачи пойдут заместителю. from: null отменяет отпуск. Заместителя можно назначить и без отпуска. how: "add" отмечает ещё одни дни и не трогает уже указанный отпуск, "cancel" убирает названные дни.'), scope: 'people', kind: 'write',
   words: mark('отпуск больничный заместитель заменить на время отсутствия vacation leave substitute'),
-  input: z.object({ person: personInput, from: z.iso.date().nullable().describe('Первый день, ГГГГ-ММ-ДД. null: отпуска нет'), until: z.iso.date().nullable().default(null).describe('Последний день'), substitute: z.string().max(200).nullable().default(null).describe('Заместитель: имя, логин или id') }),
-  example: { person: 'Анна', from: '2026-12-01', until: '2026-12-14', substitute: 'Иван' }, output: z.object({ id: z.string().describe('id сотрудника'), name: z.string().describe('Имя'), before: z.object({ from: z.string().nullable().describe('С'), until: z.string().nullable().describe('По'), substitute: z.string().nullable().describe('id заместителя') }).describe('Как было') }), trace: (out) => ({ user: out.id }),
-  back: (out) => tr('Вернуть как было: write people.away с input {input}', { input: JSON.stringify({ person: out.id, ...out.before }) }),
+  input: z.object({ person: personInput, how: z.enum(['replace', 'add', 'cancel']).default('replace').describe('replace: вместо ближайшего отпуска, add: ещё один отпуск, cancel: в эти дни человек работает'), from: z.iso.date().nullable().describe('Первый день, ГГГГ-ММ-ДД. null: отпуска нет'), until: z.iso.date().nullable().default(null).describe('Последний день'), substitute: z.string().max(200).nullable().default(null).describe('Заместитель: имя, логин или id') }),
+  example: { person: 'Анна', from: '2026-12-01', until: '2026-12-14', substitute: 'Иван' }, output: z.object({ id: z.string().describe('id сотрудника'), name: z.string().describe('Имя'), how: z.enum(['replace', 'add', 'cancel']).describe('Что сделано'), before: z.object({ from: z.string().nullable().describe('С'), until: z.string().nullable().describe('По'), substitute: z.string().nullable().describe('id заместителя') }).describe('Как было') }), trace: (out) => ({ user: out.id }),
+  back: (out, q) => tr('Вернуть как было: write people.away с input {input}', { input: JSON.stringify(out.how === 'replace' ? { person: out.id, ...out.before } : { person: out.id, how: out.how === 'add' ? 'cancel' : 'add', from: q.from, until: q.until, substitute: out.before.substitute }) }),
   run: async (q, ctx) => {
     const p = await findPerson(ctx, q.person);
     const [was] = await ctx.sql<{ from: string | null; until: string | null; substitute: string | null }[]>`select away_from::text as "from", away_until::text as until, substitute_id as substitute from users where id = ${p.id}`;
-    await ctx.call('PUT', `/users/${p.id}/away`, { from: q.from, until: q.from && q.until, substituteId: q.substitute && (await findPerson(ctx, q.substitute)).id });
-    return { id: p.id, name: p.name, before: { ...was } };
+    await ctx.call('PUT', `/users/${p.id}/away`, { how: q.how, from: q.from, until: q.from && q.until, substituteId: q.substitute && (await findPerson(ctx, q.substitute)).id });
+    return { id: p.id, name: p.name, how: q.how, before: { ...was } };
   },
 });
 

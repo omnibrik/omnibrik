@@ -206,7 +206,11 @@ export async function setStatus(tx: Db, actor: Actor, id: string, status: Status
   await tx`update users set status = ${status}, updated_at = now(),
     team_id = case when ${status} = 'active' and exists (select 1 from teams where id = team_id and archived_at is not null) then null else team_id end where id = ${id}`;
   // Отпуск, указанный до увольнения, вернувшегося не касается: иначе новые задачи молча уходили бы заместителю.
-  if (u.status === 'dismissed') await tx`update users set away_from = null, away_until = null where id = ${id}`;
+  const today = zoned(new Date(), (await loadWorkdays(tx)).timezone).date;
+  if (u.status === 'dismissed') {
+    await tx`update users set away_from = null, away_until = null where id = ${id}`;
+    await tx`delete from away_more where user_id = ${id} and until_day >= ${today}`;
+  }
   if (status !== 'active') {
     await dropSessions(tx, id);
     await handOver(tx, u, actor, by);
@@ -214,7 +218,8 @@ export async function setStatus(tx: Db, actor: Actor, id: string, status: Status
     await endShift(tx, id, u.roleIds);
     await tellLeftShifts(tx, u, actor.id);
     // Их отпуск ещё впереди или идёт, а заменить их уже некому.
-    const left = await tx<{ id: string }[]>`select id from users where substitute_id = ${id} and status = 'active' and away_from is not null and coalesce(away_until, 'infinity') >= ${zoned(new Date(), (await loadWorkdays(tx)).timezone).date}`;
+    const left = await tx<{ id: string }[]>`select id from users u where status = 'active' and ((substitute_id = ${id} and away_from is not null and coalesce(away_until, 'infinity') >= ${today})
+      or exists (select 1 from away_more a where a.user_id = u.id and a.substitute_id = ${id} and a.until_day >= ${today}))`;
     await notify(tx, left.map((x) => x.id), phrase('{name} не сможет заменить вас в отпуске. Выберите другого заместителя', { name: u.name }), '/me/away');
   }
   if (status === 'dismissed') {

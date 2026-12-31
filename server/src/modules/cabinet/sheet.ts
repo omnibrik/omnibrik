@@ -2,8 +2,10 @@
 import { tr } from '@crm/shared/i18n';
 import { addDays, daysBetween, type Range } from '@crm/shared/report';
 import { can, isAdmin, leadsFor, ledFor } from '@crm/shared/rights';
+import { isAwayOn } from '@crm/shared/shifts';
 import { BREAK_FROM, decimalHours, trackedBy, type DayState, type FixValue, type FixView, type SheetDay, type SheetPerson, type SheetReply, type WorkDay, type WorkReply, type WorkTotals } from '@crm/shared/worktime';
 import type { SessionUser } from '../../core/access.ts';
+import { awayOf, moreAway, type AwayDays, type AwayRow } from '../../core/away.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { bad, forbidden } from '../../core/errors.ts';
 import { byAlphabet } from '../../core/lang.ts';
@@ -28,9 +30,9 @@ export const ownHours = async (db: Db): Promise<boolean> => (await choiceOf(db, 
 /** Кто одобряет часы, тот их и видит, даже если роль открывает только одобрение. */
 export const sees = (u: SessionUser, p: Target): boolean => u.id === p.id || manages(u, p, false) || leadsFor(u.access, p.teamId, 'time') || can(u.access, 'time');
 /** Одинаковый ответ и для чужого, и для несуществующего человека. */
-export async function needTarget(db: Db, u: SessionUser, id: string, manage = false): Promise<Target & { roleIds: string[]; knownAt: Date | null; awayFrom: string | null; awayUntil: string | null }> {
-  const [p] = await db`select u.id, u.name, u.team_id, u.time_known_at, u.away_from, u.away_until, array(select role_id from user_roles where user_id = u.id) as roles from users u where u.id = ${id} and u.kind = 'person'`;
-  const t = p && { id: p.id, name: p.name, teamId: p.team_id, roleIds: p.roles, knownAt: p.time_known_at, awayFrom: p.away_from, awayUntil: p.away_until };
+export async function needTarget(db: Db, u: SessionUser, id: string, manage = false): Promise<Target & { roleIds: string[]; knownAt: Date | null; away: AwayDays | null }> {
+  const [p] = await db`select u.id, u.name, u.team_id, u.time_known_at, u.away_from, u.away_until, ${moreAway(db)}, array(select role_id from user_roles where user_id = u.id) as roles from users u where u.id = ${id} and u.kind = 'person'`;
+  const t = p && { id: p.id, name: p.name, teamId: p.team_id, roleIds: p.roles, knownAt: p.time_known_at, away: awayOf(p as unknown as AwayRow) };
   if (!t || !(manage ? manages(u, t, await ownHours(db)) : sees(u, t))) throw forbidden(tr('Время этого человека вам не открыто'));
   return t;
 }
@@ -131,17 +133,16 @@ function clockOf(f: Fact, w: Workdays): (i: number) => number {
   return (i) => { const z = zoned(new Date(f.startsAt!.getTime() + i * MINUTE), w.timezone); return z.minutes + (z.date > f.day ? 1440 : z.date < f.day ? -1440 : 0); };
 }
 
-const isAway = (p: { awayFrom: string | null; awayUntil: string | null }, day: string) => !!p.awayFrom && p.awayFrom <= day && (!p.awayUntil || day <= p.awayUntil);
 interface Extra {
   fixes: Map<string, FixValue>;
   plan: Map<string, SheetDay['plan']> | undefined;
   today: string;
 }
-function sheetDay(day: string, f: Fact | undefined, person: { awayFrom: string | null; awayUntil: string | null }, x: Extra): SheetDay {
+function sheetDay(day: string, f: Fact | undefined, person: { away: AwayDays | null }, x: Extra): SheetDay {
   const c = f ?? empty(day);
   return {
     day, minutes: c.approved ?? c.minutes, state: stateOf(c, x.today), active: f?.active ?? 0, outside: f?.outside ?? 0, byShift: f?.byShift ?? false, forgotten: f?.forgotten ?? false,
-    fix: x.fixes.has(day), away: isAway(person, day), plan: x.plan?.get(day) ?? null,
+    fix: x.fixes.has(day), away: isAwayOn(person.away, day), plan: x.plan?.get(day) ?? null,
   };
 }
 function totalsOf(days: SheetDay[], facts: Map<string, Fact>, x: Extra): Omit<WorkTotals, 'gaps'> {
@@ -204,7 +205,7 @@ export async function sheetOf(db: Db, u: SessionUser, range: Range, teamId?: str
   const today = zoned(new Date(), w.timezone).date;
   const settings = await loadTime(db);
   const self = await ownHours(db);
-  const people = await db`select u.id, u.name, u.team_id, u.time_known_at, u.away_from, u.away_until, array(select role_id from user_roles where user_id = u.id) as roles from users u
+  const people = await db`select u.id, u.name, u.team_id, u.time_known_at, u.away_from, u.away_until, ${moreAway(db)}, array(select role_id from user_roles where user_id = u.id) as roles from users u
     where u.kind = 'person' and ${reachSql(db, u, self)} and ${inTeam(db, teamId)} and (u.status = 'active' or exists (select 1 from work_sheet s where s.user_id = u.id and s.day between ${range.from}::date and ${range.to}::date)) order by u.name ${byAlphabet(db)}`;
   const ids = people.map((p) => p.id as string);
   const [facts, fixes, plans] = [
@@ -218,7 +219,7 @@ export async function sheetOf(db: Db, u: SessionUser, range: Range, teamId?: str
     people: people.map((p): SheetPerson => {
       const own = new Map((facts.get(p.id) ?? []).map((f) => [f.day, f]));
       const x: Extra = { fixes: new Map(fixes.filter((f) => f.user_id === p.id).map((f) => [f.day, f.after])), plan: plans.get(p.id), today };
-      const days = all.map((day) => sheetDay(day, own.get(day), { awayFrom: p.away_from, awayUntil: p.away_until }, x));
+      const days = all.map((day) => sheetDay(day, own.get(day), { away: awayOf(p as unknown as AwayRow) }, x));
       const tracked = trackedBy(settings, p.roles);
       return {
         id: p.id, name: p.name, teamId: p.team_id, totals: totalsOf(days, own, x), tracked: tracked.activity || tracked.shifts, knownAt: p.time_known_at?.toISOString() ?? null, manage: manages(u, { id: p.id, name: p.name, teamId: p.team_id }, self),

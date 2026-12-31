@@ -1,6 +1,6 @@
 // Каталог процессов для программ и агента: список, карточка с вопросами и готовым документом, создание черновика.
 import { z } from 'zod';
-import { BUSINESS_GROUPS, FRESH, LATER, PROCESS_GROUPS, processTexts, searchIn, templateTexts, type BusinessGroup, type CatalogAnswers, type CatalogItem, type CatalogNeed, type ProcessGroup } from '@crm/shared/config/catalog';
+import { BUSINESS_GROUPS, FRESH, LATER, PROCESS_GROUPS, processTexts, searchIn, templateTexts, type BusinessGroup, type CatalogAnswers, type CatalogAsk, type CatalogItem, type CatalogNeed, type ProcessGroup } from '@crm/shared/config/catalog';
 import type { TemplateInfo } from '@crm/shared/config/doc';
 import { mark, tr } from '@crm/shared/i18n';
 import { can } from '@crm/shared/rights';
@@ -30,10 +30,11 @@ const process = z.string().min(1).max(200).describe('Процесс из catalog
 const word = z.string().max(120);
 export const catalogAnswers = {
   name: z.string().trim().max(120).optional().describe('Как назвать процесс. Без этого название из каталога'),
+  numbers: z.record(word, z.union([z.number(), z.string().max(20)])).optional().describe('Пороги, сроки и часы, которые у каждого свои: ключ из asks и число, время пишут как 09:00. Без ответа останется обычное значение'),
   use: z.record(word, word).optional().describe('Что из вашей системы имеется в виду: адрес из needs и ключ или название своего. "+" создать новое, "" оставить место пустым. Чего здесь нет, подставится само'),
   fields: z.record(word, word).optional().describe('То же для полей баз: ключ поля из needs и ключ или название своего поля'),
 };
-const said = ({ name, use, fields }: CatalogAnswers): CatalogAnswers => ({ name, use, fields });
+const said = ({ name, numbers, use, fields }: CatalogAnswers): CatalogAnswers => ({ name, numbers, use, fields });
 const option = z.object({ value: z.string().describe('Ключ'), label: z.string().describe('Название') });
 const needSchema = z.object({
   ref: z.string().describe('Адрес: его пишут в use'), title: z.string().describe('База, роль, статья, счёт'), name: z.string().describe('Как это названо в каталоге'), why: z.array(z.string()).describe('Что делает роль'),
@@ -41,6 +42,11 @@ const needSchema = z.object({
   maybe: z.string().nullable().describe('Похожая своя база, в которой нет уверенности. Спросите человека, одно ли это и то же, и назовите её в use'),
   fields: z.array(z.object({ key: z.string().describe('Ключ: его пишут в fields'), name: z.string().describe('Поле'), type: z.string().describe('Вид поля'), value: z.string().describe('Своё поле, "+" или пусто'), options: z.array(option).describe('Подходящие поля') })).describe('Поля своей базы, которыми пользуется процесс'),
 });
+const askSchema = z.object({
+  key: z.string().describe('Ключ: его пишут в numbers'), name: z.string().describe('Вопрос'), hint: z.string().describe('Пояснение'), kind: z.enum(['number', 'money', 'time']).describe('Целое число, сумма в основной валюте или время'),
+  value: z.union([z.number(), z.string()]).describe('Что стоит сейчас'), min: z.number().describe('Наименьшее'), max: z.number().describe('Наибольшее. У времени не нужно'),
+});
+export const catalogAsk = ({ key, name, hint, kind, value, min, max }: CatalogAsk) => ({ key, name, hint, kind, value, min, max });
 export const catalogNeed = (n: CatalogNeed) => ({
   ref: n.ref, title: n.title, name: n.name, why: n.why, value: n.value, mayCreate: n.may, options: n.options, maybe: n.maybe ?? null, fields: (n.fields ?? []).map(({ key, name, type, value, options }) => ({ key, name, type, value, options })),
 });
@@ -56,10 +62,11 @@ registerOperation({
   },
 });
 registerOperation({
-  id: 'catalog.card', title: mark('Процесс из каталога'), about: mark('Шаги словами и что процессу нужно: какая ваша база, роль, статья и счёт. Похожее уже подставлено, остальное можно ответить в use и fields. Ничего не записывает. Возвращает stamp для catalog.create и doc: тот же процесс документом настройки, если перед созданием его нужно поправить.'), scope: 'config', kind: 'read', own: true,
+  id: 'catalog.card', title: mark('Процесс из каталога'), about: mark('Шаги словами и что процессу нужно: какая ваша база, роль, статья и счёт. Похожее уже подставлено, остальное можно ответить в use и fields. Свои пороги и сроки пишут в numbers. Ничего не записывает. Возвращает stamp для catalog.create и doc: тот же процесс документом настройки, если перед созданием его нужно поправить.'), scope: 'config', kind: 'read', own: true,
   words: mark('карточка готового процесса что нужно вопросы catalog card'), input: z.object({ process, ...catalogAnswers }), example: { process: 'day_off' },
   output: z.object({
     id: z.string().describe('id'), name: z.string().describe('Название'), about: z.string().describe('Чем полезен'), start: z.string().describe('Чем запускается'), steps: z.array(z.string()).describe('Шаги по порядку. Отступ: шаг внутри ветки'), needs: z.array(needSchema).describe('Что нужно процессу'),
+    asks: z.array(askSchema).describe('Числа и время, которые у каждой компании свои. Обычные уже стоят, другие пишут в numbers'),
     blanks: z.array(z.string()).describe('Что останется пустым: до публикации это заполняют в черновике'), notes: z.array(z.string()).describe('Что помешает процессу в выбранных базах, хотя проверку он пройдёт: обязательное поле, поле без повторов'), changes: z.array(z.string()).describe('Что создастся'), problems: z.array(z.string()).describe('Почему создать нельзя'), stamp: z.string().describe('Отпечаток для catalog.create'),
     doc: z.record(z.string(), z.unknown()).describe('Документ настройки с этим процессом: его понимают config.plan и config.apply'),
   }),
@@ -68,7 +75,7 @@ registerOperation({
     const item = catalogOne(name);
     const p = await planCatalog(ctx.app, user, item.id, said(a), denied(ctx));
     return {
-      id: item.id, name: p.name, about: item.about, start: item.start, steps: item.steps.map((s) => `${'  '.repeat(s.level)}${s.text}`), needs: p.needs.map(catalogNeed), blanks: p.blanks, notes: p.notes,
+      id: item.id, name: p.name, about: item.about, start: p.item.start, steps: p.item.steps.map((s) => `${'  '.repeat(s.level)}${s.text}`), needs: p.needs.map(catalogNeed), asks: p.asks.map(catalogAsk), blanks: p.blanks, notes: p.notes,
       changes: p.plan.changes.map((c) => c.title), problems: p.plan.problems.map((x) => x.text), stamp: p.plan.stamp, doc: p.doc as unknown as Record<string, unknown>,
     };
   },

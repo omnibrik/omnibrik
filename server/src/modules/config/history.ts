@@ -167,7 +167,7 @@ export async function listHistory(db: Db, user: SessionUser, o: { before?: numbe
 }
 
 /** Документ, который возвращает только изменённое этой записью. Более поздние правки других свойств остаются. */
-export async function undoDoc(db: Db, user: SessionUser, id: number): Promise<{ doc: ConfigDoc; notes: Warning[]; label: string }> {
+export async function undoDoc(db: Db, user: SessionUser, id: number): Promise<{ doc: ConfigDoc; notes: Warning[]; label: string; rows?: { drop: string[]; back: string[] } }> {
   const [h] = await db`select * from config_history where id = ${id}`;
   if (!h) throw missing('Такой записи в истории нет');
   if (h.undone_by) throw conflict('Это изменение уже вернули');
@@ -208,6 +208,8 @@ export async function undoDoc(db: Db, user: SessionUser, id: number): Promise<{ 
       if (text) notes.push({ kind: 'note', path: `${p.key}.${key}`, text });
     }
   }
-  if (!Object.keys(doc.parts).length && !doc.remove!.length) throw conflict('Возвращать нечего: система уже такая, какой была до этого изменения');
-  return { doc, notes, label: tr('Откат изменения № {id}', { id }) };
+  const rows = { drop: h.examples as string[], back: h.examples_gone as string[] };
+  const [touch] = await db`select 1 from rows r join bases b on b.id = r.base_id and b.archived_at is null where (r.id = any(${rows.drop}::uuid[]) and r.deleted_at is null) or (r.id = any(${rows.back}::uuid[]) and r.deleted_at is not null) limit 1`;
+  if (!Object.keys(doc.parts).length && !doc.remove!.length && !touch) throw conflict('Возвращать нечего: система уже такая, какой была до этого изменения');
+  return { doc, notes, label: tr('Откат изменения № {id}', { id }), ...(rows.drop.length || rows.back.length ? { rows } : {}) };
 }

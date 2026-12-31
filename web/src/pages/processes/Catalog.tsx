@@ -3,10 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, CircleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation } from 'wouter';
-import { FRESH, PROCESS_GROUPS, processTexts, type CatalogAnswers, type CatalogField, type CatalogItem, type CatalogMade, type CatalogNeed, type CatalogPlan, type ProcessGroup } from '@crm/shared/config/catalog';
+import { FRESH, PROCESS_GROUPS, processTexts, type CatalogAnswers, type CatalogAsk, type CatalogField, type CatalogItem, type CatalogMade, type CatalogNeed, type CatalogPlan, type ProcessGroup } from '@crm/shared/config/catalog';
 import { tr } from '@crm/shared/i18n';
 import { ApiFail, api, queryClient, useGet, useSend } from '../../app/api';
-import { Empty, Icon, Loading, Select } from '../../ui/kit';
+import { mainCurrency } from '@crm/shared/money';
+import { Empty, Icon, Loading, NumberField, Select } from '../../ui/kit';
 import { useSettled } from '../../ui/picks';
 import { Shelf, ShelfRow, type ShelfPlace } from '../../ui/Shelf';
 import { ChangeList, Warnings } from '../settings/config/PlanView';
@@ -74,12 +75,27 @@ function Need({ need: n, onUse, onField }: { need: CatalogNeed; onUse: (v: strin
   );
 }
 
+function Asked({ ask: a, value, onChange }: { ask: CatalogAsk; value: number | string; onChange: (v: number | string) => void }) {
+  const label = a.kind === 'money' && mainCurrency() ? tr('{name}, {currency}', { name: a.name, currency: mainCurrency()! }) : a.name;
+  return (
+    <li className="input-field">
+      <span>{label}</span>
+      {a.kind === 'time' ? <input className="input num" type="time" aria-label={label} value={value} onChange={(e) => e.target.value && onChange(e.target.value)} /> : <NumberField label={label} min={a.min} max={a.max} value={value as number} onChange={onChange} />}
+      {a.hint && <small className="hint">{a.hint}</small>}
+    </li>
+  );
+}
+
 export function FromCatalog({ item, onBack, onDone }: { item: CatalogItem; onBack: () => void; onDone: () => void }) {
   const [, go] = useLocation();
   const [a, setA] = useState<CatalogAnswers>({});
   const [name, setName] = useState<string | null>(null);
-  const typed = useSettled(name ?? '');
-  const body: CatalogAnswers = { ...a, ...(typed.trim() ? { name: typed.trim() } : {}) };
+  const [numbers, setNumbers] = useState<Record<string, number | string>>({});
+  // Пока человек печатает, сервер не спрашиваем.
+  const now = JSON.stringify({ name: name ?? '', numbers });
+  const settled = useSettled(now);
+  const typed = JSON.parse(settled) as { name: string; numbers: typeof numbers };
+  const body: CatalogAnswers = { ...a, ...(typed.name.trim() ? { name: typed.name.trim() } : {}), ...(Object.keys(typed.numbers).length ? { numbers: typed.numbers } : {}) };
   const plan = useQuery<CatalogPlan, ApiFail>({
     queryKey: ['/catalog/plan', item.id, JSON.stringify(body)], queryFn: () => api.post<CatalogPlan>(`/catalog/${item.id}/plan`, body), staleTime: Infinity, gcTime: 0, retry: false, refetchOnWindowFocus: false, placeholderData: (old) => old,
   });
@@ -93,7 +109,8 @@ export function FromCatalog({ item, onBack, onDone }: { item: CatalogItem; onBac
     },
   });
   const p = plan.data;
-  const busy = create.isPending || plan.isFetching || (name ?? '') !== typed;
+  const busy = create.isPending || plan.isFetching || now !== settled;
+  const shown = p?.item ?? item;
   /** Другая база: ответы о полях прежней больше ничего не значат. */
   const use = (n: CatalogNeed, v: string) => setA({ ...a, use: { ...a.use, [n.ref]: v }, fields: Object.fromEntries(Object.entries(a.fields ?? {}).filter(([k]) => !n.fields?.some((f) => f.key === k))) });
   return (
@@ -103,13 +120,20 @@ export function FromCatalog({ item, onBack, onDone }: { item: CatalogItem; onBac
       <section>
         <h3>{tr('Что будет происходить')}</h3>
         <ol className="pc-steps">
-          <li data-start>{tr('Запуск: {start}', { start: item.start })}</li>
-          {item.steps.map((s, i) => <li key={i} data-level={Math.min(s.level, 4) || undefined}>{s.text}</li>)}
+          <li data-start>{tr('Запуск: {start}', { start: shown.start })}</li>
+          {shown.steps.map((s, i) => <li key={i} data-level={Math.min(s.level, 4) || undefined}>{s.text}</li>)}
         </ol>
         {item.from.length > 0 && <p className="hint">{tr('Такой процесс есть в шаблоне: {list}', { list: item.from.join(', ') })}</p>}
       </section>
-      {plan.error ? <Empty title={tr('Каталог не открылся')} text={plan.error.message}><button type="button" className="btn" onClick={() => setA({})}>{tr('Начать заново')}</button></Empty> : !p ? <Loading /> : (
+      {plan.error ? <Empty title={tr('Каталог не открылся')} text={plan.error.message}><button type="button" className="btn" onClick={() => { setA({}); setNumbers({}); }}>{tr('Начать заново')}</button></Empty> : !p ? <Loading /> : (
         <>
+          {p.asks.length > 0 && (
+            <section>
+              <h3>{tr('Подогнать под себя')}</h3>
+              <p className="hint">{tr('Обычные ответы уже стоят. Потом всё это можно поправить в черновике.')}</p>
+              <ul className="pc-needs">{p.asks.map((x) => <Asked key={x.key} ask={x} value={numbers[x.key] ?? x.value} onChange={(v) => setNumbers({ ...numbers, [x.key]: v })} />)}</ul>
+            </section>
+          )}
           <section>
             <h3>{tr('Что взять из вашей системы')}</h3>
             <p className="hint">{tr('Похожее уже подставлено. Проверьте и поправьте, если имеется в виду другое.')}</p>

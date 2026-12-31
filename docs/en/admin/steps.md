@@ -92,9 +92,17 @@ The exception: **Show when…** and **Required when…** of a form field compare
 - **Service tool**: do something in a connected service through MCP.
 - **Service request**: send data to another service or get it.
 - **Wait for service response**: wait for a payment, a signed document or a call. Example: [Taking payments](../recipes/payment.md).
-- **System action**: put together a payroll run, create or block an employee’s sign-in, assign a level.
+- **System action**: put together a payroll run, create or block an employee’s sign-in, assign a level, [mark time off](#time-off-from-a-process).
 
 Modules add their own steps to this list.
+
+### Time off from a process
+
+**Record time off** writes the days and the substitute after an approval, **Cancel time off** removes those days. Tasks, shifts and bookings follow at once, and the substitute is told by the system. A ready process, **Time off request**, is in the [catalog](processes.md).
+
+- The permissions of the person who submitted the request are checked. Anyone can record their own time off, someone else’s is recorded by their manager or by HR.
+- The person’s other time off stays. Do the days overlap? The latest decision counts.
+- All the days have already passed? It is too late to record them, and the action returns “no” in the value **time off recorded**. You can put a condition on it.
 
 ### Who to write to and what if it fails
 
@@ -119,4 +127,4 @@ Any field of a request, a record or an earlier step can be put into text, a cond
 if({Amount} > 100000; {Amount} * 0.05; 0)
 ```
 
-There are functions for dates (`adddays`, `addmonths`), numbers (`round`, `max`, `min`), text and exchange rates. The full list is under the formula field.
+There are functions for dates (`adddays`, `addmonths`, `month`: “May 2027”, `when`: “Tue, Jan 5, 19:00”, `datetime`, `nextday`: the next Tuesday or Thursday), numbers (`round`, `max`, `min`), text and exchange rates. The full list is under the formula field.

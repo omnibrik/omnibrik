@@ -97,10 +97,10 @@ async function finishPass(tx: Db, passId: number, requestId: string): Promise<vo
     if (step.sum) {
       const parts = await run.db<{ currency: string | null; amount: number }[]>`select currency, sum(sum) as amount from each_rows where pass_id = ${passId} and status = 'done' and sum is not null group by currency order by currency`;
       const codes = parts.flatMap((x) => x.currency ?? []);
-      const code = codes.length > 1 ? mainCurrency() : (codes[0] ?? null);
+      const code = codes.length > 1 ? mainCurrency() : (codes[0] || null);
       result['@sum'] = addUp(parts, code, step.rates);
-      if (code) result[LOOP_CURRENCY.id] = code;
-      shown = code ? formatMoney(result['@sum'] as number, code) : numberText(result['@sum'] as number);
+      if (codes.length) result[LOOP_CURRENCY.id] = code;
+      shown = codes.length ? formatMoney(result['@sum'] as number, code) : numberText(result['@sum'] as number);
     }
     run.steps[step.id] = result;
     await run.db`update each_passes set status = 'done', finished_at = now(), done = ${c.done}, failed = ${c.failed}, skipped = ${c.skipped} where id = ${passId}`;
@@ -200,7 +200,8 @@ export async function finishRow(run: Run, error: string | null): Promise<void> {
     await run.values.prepare(ref);
     const { value, field, data } = run.values.look(ref);
     if (typeof value === 'number') sum = value;
-    if (sum !== null && field && kindOf(field) === 'money') currency = currencyOf(field, data);
+    // Основную валюту ещё не выбрали: пустая строка говорит, что это всё-таки деньги, а не число.
+    if (sum !== null && field && kindOf(field) === 'money') currency = currencyOf(field, data) ?? '';
   }
   row.open = false;
   // Получатель отписался от рассылок: в итогах он среди пропущенных, а не среди тех, кому написали.

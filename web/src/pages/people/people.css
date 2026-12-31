@@ -98,6 +98,8 @@
   .person-team { grid-column: 1 / -1; padding-left: 34px; }
   .person-state { grid-column: 2; grid-row: 1; }
 }
+.away-later { margin: 0; padding: 0; list-style: none; }
+.away-later li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; }
 /* Пальцем */
 @media (pointer: coarse), (max-width: 860px) {
   .subnav { margin-top: -10px; }

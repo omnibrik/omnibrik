@@ -8,6 +8,7 @@ import { bookedWith, byShift, isBooked, isSlot, isStay, sameSlot, slotPick, slot
 import type { Db } from '../db.ts';
 import { dateText, instant, loadWorkdays, minutesOf, momentText, nextDate, weekday, zoned, type Span, type Workdays } from '../modules/engine/time.ts';
 import { shiftsOf } from '../modules/shifts/duty.ts';
+import { moreAway, type AwayRow } from './away.ts';
 import { loadFields } from './base-fields.ts';
 import { strangers } from './choose.ts';
 import { AppError, bad, conflict } from './errors.ts';
@@ -55,10 +56,10 @@ const spotOf = (r: Ready, id: string): Spot => (r.by ? (r.by.type === 'user' ? `
 async function hosts(db: Db, { rules, by }: Ready): Promise<Place[]> {
   const roles = rules.roles?.length ? rules.roles : null;
   const team = (byShift(rules) && by?.type !== 'user' && rules.team) || null;
-  const list = await db<{ id: string; name: string; away_from: string | null; away_until: string | null }[]>`with recursive inside as (select id from teams where id::text = ${team} union select t.id from teams t join inside i on t.parent_id = i.id)
-    select u.id, u.name, u.away_from, u.away_until from users u where u.status = 'active' and u.kind = 'person' and (${team}::text is null or u.team_id in (select id from inside))
+  const list = await db<({ id: string; name: string } & AwayRow)[]>`with recursive inside as (select id from teams where id::text = ${team} union select t.id from teams t join inside i on t.parent_id = i.id)
+    select u.id, u.name, u.away_from, u.away_until, ${moreAway(db)} from users u where u.status = 'active' and u.kind = 'person' and (${team}::text is null or u.team_id in (select id from inside))
       and (${roles}::uuid[] is null or exists (select 1 from user_roles x where x.user_id = u.id and x.role_id = any(${roles}::uuid[]))) order by u.name, u.id limit ${MAX_SPOTS}`;
-  return list.map((u) => ({ id: u.id, spot: `user:${u.id}`, name: u.name, away: u.away_from ? [u.away_from, u.away_until ?? '9999-12-31'] : null }));
+  return list.map((u) => ({ id: u.id, spot: `user:${u.id}`, name: u.name, away: [...(u.away_from ? [[u.away_from, u.away_until ?? '9999-12-31']] : []), ...u.away_more] as [string, string][] }));
 }
 async function placesOf(db: Db, r: Ready): Promise<Place[]> {
   if (toCrew(r) || r.by?.type === 'user') {
@@ -153,7 +154,7 @@ export function timesOf(rules: SlotRules, date: string, w: Workdays, minutes = r
 
 /** Можно ли человеку снаружи выбрать это время по срокам записи. */
 const inTime = (rules: SlotRules, at: Date, now: number) => at.getTime() >= now + rules.notice * 60 * MINUTE && at.getTime() <= now + rules.ahead * 1440 * MINUTE;
-const isAway = (p: Place, date: string) => !!p.away && date >= p.away[0] && date <= p.away[1];
+const isAway = (p: Place, date: string) => !!p.away?.some(([from, until]) => date >= from && date <= until);
 
 // ——— Часы из графика смен ———
 

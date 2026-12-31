@@ -8,7 +8,7 @@ import { me, type SessionUser } from '../../core/access.ts';
 import { boundWhere, rowLooks, type Look } from '../../core/choose.ts';
 import { coverRoutes } from '../../core/coverage.ts';
 import { AppError, bad, missing } from '../../core/errors.ts';
-import { whereSql } from '../../core/filter-sql.ts';
+import { nearSql, whereSql } from '../../core/filter-sql.ts';
 import { read } from '../../core/read.ts';
 import { loadRow } from '../../core/rows.ts';
 import { afresh, type Db } from '../../db.ts';
@@ -30,8 +30,9 @@ export async function pickRows(db: Db, user: SessionUser, f: FieldDef, q: string
   const title = titleField(s.base.titleField, s.fields);
   // Ищем только по названию: остальное человеку в списке не видно.
   const only = { ...s, fields: title ? [title] : [] };
-  const fits = whereSql(db, s.base.fields, boundWhere(f, s.base.fields, o.look));
-  const list = await afresh(db`select r.id, r.no, r.data from rows r where ${rowsWhere(db, user, only, { search: q })} and ${fits} order by r.created_at desc, r.id limit 30`);
+  const where = boundWhere(f, s.base.fields, o.look);
+  const fits = whereSql(db, s.base.fields, where);
+  const list = await afresh(db`select r.id, r.no, r.data from rows r where ${rowsWhere(db, user, only, { search: q })} and ${fits} order by ${nearSql(db, s.base.fields, where) ?? db``} r.created_at desc, r.id limit 30`);
   const seen = await takeViews(db as never, user, s.base, s.grant, 'list', list.map((r) => r.id));
   if (seen.limit && !seen.ids.size) throw new AppError(429, 'limit', seen.limit.text);
   const rows = list.filter((r) => seen.ids.has(r.id)).map((r) => ({ id: r.id as string, title: titleOf(s, r as never) }));

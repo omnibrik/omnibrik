@@ -11,7 +11,7 @@ import type { OuterRow, OuterRows } from '@crm/shared/runtime';
 import { rowTyped } from '../../core/base-fields.ts';
 import { boundWhere, castNow } from '../../core/choose.ts';
 import { missing } from '../../core/errors.ts';
-import { searchSql, whereSql } from '../../core/filter-sql.ts';
+import { nearSql, searchSql, whereSql } from '../../core/filter-sql.ts';
 import { freshRows, toRow, type RowRecord } from '../../core/rows.ts';
 import { idsOf, sureOf } from '../../core/spots.ts';
 import { afresh } from '../../db.ts';
@@ -104,7 +104,7 @@ export async function outerRows(values: Values, form: FormField[], before: RowDa
   const { data } = await openLinks(values, form, before, typedSoFar(open, typed, before));
   const v = await withForm(values, form, data);
   const where = boundWhere(f, s.fields, (ref) => v.look(ref));
-  const list = await afresh(db`select r.* from rows r where r.base_id = ${f.linkBaseId!} and r.deleted_at is null and ${whereSql(db, s.fields, where)} and ${searchSql(db, [...(s.title ? [s.title] : []), ...s.shown], b.q)} order by r.no limit ${PAGE + 1}`);
+  const list = await afresh(db`select r.* from rows r where r.base_id = ${f.linkBaseId!} and r.deleted_at is null and ${whereSql(db, s.fields, where)} and ${searchSql(db, [...(s.title ? [s.title] : []), ...s.shown], b.q)} order by ${nearSql(db, s.fields, where) ?? db``} r.no limit ${PAGE + 1}`);
   const rows = await view(values, s, await freshRows(db, list.slice(0, PAGE).map(toRow)));
   const wait = rows.length ? undefined : waitsFor(f.where, 'data', open, data)[0];
   return { rows, more: list.length > PAGE, ...(wait ? { why: tr('Сначала заполните «{name}»: от этого зависит, что можно выбрать', { name: wait.name }) } : {}) };

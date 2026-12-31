@@ -49,6 +49,9 @@ async function issues(t: TestApp, id: string) {
 /** Чего процесс не может знать заранее: каналы ещё не подключены, вложенный процесс ещё черновик. */
 const later = /подключает администратор|не опубликован/;
 
+/** Каталог большой: за один круг вход администратора успел бы «устареть», а новая роль просит свежий. */
+const awake = (s: TestApp) => s.sql`update sessions set proved_at = now()`;
+
 test('у каждого процесса есть группа, польза, начало и шаги, и каждый стоит один раз', () => {
   assert.equal(new Set(list.map((x) => x.id)).size, list.length);
   for (const x of list) {
@@ -64,7 +67,7 @@ test('у каждого процесса есть группа, польза, н
     if (p.group && !t.hidden) assert.ok(list.some((x) => (x.id === key || x.id.endsWith(`_${key}`)) && x.from.includes(t.name)), `${t.id}.${key}`);
   }
   assert.equal(list.filter((x) => x.name === 'Закупка товара').length, 1);
-  assert.deepEqual(list.find((x) => x.id === 'purchase')!.from, ['Магазин и заказы']);
+  assert.deepEqual(list.find((x) => x.id === 'purchase')!.from, ['Магазин и заказы', 'Оптовая торговля и поставки']);
   assert.ok(!list.some((x) => x.id === 'p2p_deal' || x.id === 'payment'));
 });
 
@@ -84,7 +87,9 @@ test('по-английски в карточках и вопросах нет �
 
 test('процессы находятся обычными словами, с окончаниями и опечатками', () => {
   const find = (q: string) => searchIn(list, q, processTexts).map((x) => x.id);
-  for (const [q, id] of [['отпуска', 'day_off'], ['отгул', 'day_off'], ['закупки', 'purchase'], ['соглосование платежа', 'payment_ok'], ['долги', 'payment_late'], ['лиды', 'lead_new'], ['отзыв', 'review_ask'], ['поручения', 'errand'], ['срок договора', 'date_remind'], ['vacation', 'day_off']] as const) {
+  for (const [q, id] of [['отпуска', 'day_off'], ['отгул', 'day_off'], ['закупки', 'purchase'], ['соглосование платежа', 'payment_ok'], ['долги', 'payment_late'], ['лиды', 'lead_new'], ['отзыв', 'review_ask'], ['поручения', 'errand'], ['срок договора', 'date_remind'], ['vacation', 'day_off'],
+    ['командировки', 'trip'], ['собеседование', 'candidate'], ['новый сотрудник', 'new_hire'], ['компенсация', 'expense_back'], ['подотчёт', 'cash_out'], ['аренда', 'regular_payment'], ['счёт от поставщика', 'supplier_bill'], ['подрядчик', 'new_supplier'], ['пересчёт склада', 'stock_count'],
+    ['согласовать договор', 'contract_ok'], ['чек лист', 'day_open'], ['сводка', 'morning'], ['авария', 'incident'], ['принтер сломался', 'broken'], ['выдать ноутбук', 'gear_out'], ['вернуть деньги', 'refund'], ['анкета', 'intake'], ['лист ожидания', 'waitlist'], ['совещание', 'meeting'], ['business trip', 'trip'], ['stocktake', 'stock_count']] as const) {
     assert.ok(find(q).slice(0, 3).includes(id), `${q}: ${find(q).slice(0, 5)}`);
   }
   assert.deepEqual([akin('Клиенты', 'Наши клиенты'), akin('Управляющий', 'Управляющий мастерской'), akin('Клиенты', 'Поставщики')], [true, true, false]);
@@ -93,6 +98,7 @@ test('процессы находятся обычными словами, с о
 test('на пустой системе каждый процесс становится черновиком, ничего не запускает и отменяется', async () => {
   const was = await everything(a);
   for (const x of list) {
+    await awake(a);
     const made = await make(a.admin, x.id);
     assert.deepEqual(made.blanks, [], x.id);
     const row = await draft(a, made.id);
@@ -124,10 +130,13 @@ test('новая роль получает только этот процесс 
   const t = await stand();
   const made = await make(t.admin, 'payment_late');
   const { rights } = (await everything(t)).parts as { rights: Record<string, { caps: string[]; processes: object; bases: Record<string, { view: string; edit: string }>; kinds: object }> };
-  assert.deepEqual([rights.manager.caps, Object.keys(rights.manager.processes), Object.keys(rights.manager.bases), rights.manager.kinds], [[], [made.key], ['payments'], {}]);
-  assert.deepEqual([rights.manager.bases.payments.view, rights.manager.bases.payments.edit], ['all', 'none']);
+  assert.deepEqual([rights.manager.caps, Object.keys(rights.manager.processes), Object.keys(rights.manager.bases), rights.manager.kinds], [[], [made.key], ['payments', 'clients'], {}]);
+  // В задаче сказано, кому звонить, поэтому клиента эта роль видит, но не правит.
+  for (const b of ['payments', 'clients']) assert.deepEqual([rights.manager.bases[b].view, rights.manager.bases[b].edit], ['all', 'none']);
   // «Клиент» связывать не с кем: базы клиентов нет, и о ней никто не спрашивал.
-  const { bases } = (await everything(t)).parts as { bases: Record<string, { fields: object }> };
+  const u = await stand();
+  await make(u.admin, 'payment_in');
+  const { bases } = (await everything(u)).parts as { bases: Record<string, { fields: object }> };
   assert.ok('pm_sum' in bases.payments.fields && !('pm_client' in bases.payments.fields) && !('clients' in bases));
 });
 
@@ -181,6 +190,7 @@ test('у компании со своими базами похожее уже �
 
 test('каждый процесс ложится на чужую систему и не заводит вторых клиентов', async () => {
   for (const x of list) {
+    await awake(b);
     const p = await plan(b.admin, x.id);
     const clients = need(p, 'bases.clients');
     if (clients) assert.equal(clients.options.find((o) => o.value === clients.value)?.label, 'Наши клиенты', x.id);
@@ -211,11 +221,14 @@ test('можно выбрать другое, создать своё или о�
 
   // Без базы остаются пустыми все её места, но черновик всё равно открывается.
   for (const x of list) {
+    await awake(b);
     const asked = await plan(b.admin, x.id);
     const none = Object.fromEntries(asked.needs.filter((n) => !n.must).map((n) => [n.ref, '']));
     const bare = await make(b.admin, x.id, { use: none });
     assert.deepEqual(bare.plan.plan.changes.map((c) => c.part), ['processes'], x.id);
     if (bare.blanks.length) assert.ok((await issues(b, bare.id)).length, x.id);
+    // Проверенный черновик больше не нужен: с сотнями процессов каждая следующая проверка шла бы дольше.
+    await b.sql`update processes set archived_at = now() where id = ${bare.id}`;
   }
 });
 
@@ -229,11 +242,11 @@ test('посторонняя база вместо «Клиентов» сама
   await make1('Станки', [['Инвентарный номер', 'text']]);
   const wrong = async () => {
     const out = [];
-    for (const x of list) for (const n of (await plan(t.admin, x.id)).needs) if (n.part === 'bases' && n.value && n.value !== FRESH && !n.ref.endsWith('staff')) out.push(`${x.id}: ${n.name} → ${n.value}`);
+    for (const x of list) for (const n of (await plan(t.admin, x.id)).needs) if (n.part === 'bases' && n.value && n.value !== FRESH && !n.ref.endsWith('staff') && !(n.ref === 'bases.suppliers' && n.value === 'postavschiki')) out.push(`${x.id}: ${n.name} → ${n.value}`);
     return out;
   };
   assert.deepEqual(await wrong(), []);
-  // Имя, телефон и почта есть и у поставщиков: на них показывают, но выбирает человек.
+  // Имя, телефон и почта есть и у поставщиков: на них показывают, но выбирает человек. Закупке та же база подходит сразу.
   const suppliers = await make1('Поставщики', [['Телефон', 'phone'], ['Почта', 'email'], ['Заметка', 'long']]);
   assert.deepEqual(await wrong(), []);
   const p = await plan(t.admin, 'lead_new');

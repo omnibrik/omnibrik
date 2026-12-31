@@ -16,8 +16,8 @@ export interface Place {
   id: string;
   spot: Spot;
   name: string;
-  /** Отпуск сотрудника: с какого по какой день включительно. */
-  away: [string, string] | null;
+  /** Отпуска сотрудника: с какого по какой день включительно. */
+  away: [string, string][] | null;
 }
 export interface Busy {
   starts_at: Date;

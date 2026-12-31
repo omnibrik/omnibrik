@@ -89,6 +89,14 @@ function dueAt(run: Run, due: StepDue | null): Date | null {
 const shiftRule = (step: HumanStep) => (step.who?.kind === 'role' && !(step.kind === 'approval' && step.mode !== 'one') ? step.who.shift : undefined);
 const poolOf = (people: People, t: { role_id: string | null; team_id: string | null }): Person[] => (t.role_id ? people.holders(t.role_id, t.team_id).filter((p) => !p.away) : []);
 
+/** Кто передаёт ссылку человеку без входа: автор заявки, а если её подал клиент, то сотрудник, который с ней работает. Иначе всё доставалось бы администратору. */
+export async function linkKeeper(run: Run): Promise<string | null> {
+  if (run.starterId) return run.starterId;
+  const people = await run.people();
+  const last = await run.db<{ id: string }[]>`select coalesce(done_by, assignee_id) as id from tasks where request_id = ${run.id} and coalesce(done_by, assignee_id) is not null order by created_at desc, id desc`;
+  return last.find((x) => people.here(x.id))?.id ?? people.chief(run.teamId);
+}
+
 async function addTask(run: Run, token: Token, step: HumanStep, o: { assigneeId?: string | null; roleId?: string | null; teamId?: string | null; pool?: string[]; external?: string; why?: string | null; shift?: 'duty' | 'wait' }): Promise<void> {
   const title = step.kind === 'ai' && !step.title?.trim() ? ('draft' in (run.steps[step.id] ?? {}) ? tr('Проверьте ответ ИИ') : tr('Заполните поля вместо ИИ')) : (await run.values.fill(stepTemplate(step))) || stepName(step);
   const people = await run.people();
@@ -103,7 +111,7 @@ async function addTask(run: Run, token: Token, step: HumanStep, o: { assigneeId?
   if (o.external) {
     await emit(run.db, 'external_task', { taskId: t.id, requestId: run.id, stepId: step.id });
     await run.log('task', tr('«{title}»: ссылка готова, её нужно передать. Выполняет {external}', { title, external: o.external }), { stepId: step.id });
-    await run.tell([run.starterId ?? people.chief(run.teamId)], tr('Передайте ссылку: «{title}», выполняет {external}. {request}', { title, external: o.external, request: run.called }));
+    await run.tell([await linkKeeper(run)], tr('Передайте ссылку: «{title}», выполняет {external}. {request}', { title, external: o.external, request: run.called }));
   } else if (o.assigneeId) {
     const name = people.name(o.assigneeId) ?? '';
     await run.log(o.why ? 'substitute' : 'task', because(step.kind === 'approval' ? phrase('«{title}»: решает {name}', { title, name }) : phrase('«{title}»: выполняет {name}', { title, name }), o.why), { stepId: step.id });

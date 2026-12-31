@@ -2,8 +2,8 @@
 //   если({data.sum} > 100000; {data.sum} * 1%; 500)
 // Аргументы разделяются точкой с запятой, дробная часть пишется через точку или запятую.
 import type { Json } from './fields.ts';
-import { lang, type Lang, live, recall, tr } from './i18n.ts';
-import { zoned } from './zone.ts';
+import { lang, type Lang, live, locale, recall, tr } from './i18n.ts';
+import { instant, zoned } from './zone.ts';
 
 export class ExprError extends Error {
   /** До перевода, для истории заявки. */
@@ -26,7 +26,7 @@ interface Token {
 
 /** Второе имя каждого слова формулы. Работают оба на любом языке, внутри остаётся русское. */
 const ENGLISH: Record<string, string> = {
-  если: 'if', округлить: 'round', мин: 'min', макс: 'max', сумма: 'sum', модуль: 'abs', дней: 'days', плюсдней: 'adddays', плюсмесяцев: 'addmonths', сегодня: 'today', пусто: 'empty',
+  если: 'if', округлить: 'round', мин: 'min', макс: 'max', сумма: 'sum', модуль: 'abs', дней: 'days', плюсдней: 'adddays', плюсмесяцев: 'addmonths', месяц: 'month', когда: 'when', датавремя: 'datetime', ближайший: 'nextday', сегодня: 'today', пусто: 'empty',
   курс: 'rate', конвертация: 'convert', текст: 'text', и: 'and', или: 'or', не: 'not', да: 'yes', нет: 'no',
 };
 // без перевода: это слова самих формул
@@ -173,6 +173,35 @@ function shiftDate(v: Value, days: number, months: number): Value {
   return d.toISOString().slice(0, 10);
 }
 
+/** Время на часах компании: «19:00» из текста или из даты со временем. Времени нет: null. */
+function clock(v: Value, env: ExprEnv): string | null {
+  const text = String(v ?? '').trim();
+  const typed = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(text);
+  if (typed) return `${typed[1].padStart(2, '0')}:${typed[2]}`;
+  const at = /^\d{4}-\d\d-\d\dT/.test(text) ? new Date(text) : null;
+  if (!at || Number.isNaN(at.getTime())) return null;
+  const { minutes } = zoned(at, env.timezone ?? 'UTC');
+  return [minutes / 60, minutes % 60].map((x) => String(Math.floor(x)).padStart(2, '0')).join(':');
+}
+/** Дата и время вместе, по часам компании: занятие в 19:00 остаётся в 19:00 и после перевода часов. */
+function atTime(date: Value, time: Value, env: ExprEnv): Value {
+  if (date === null || date === '' || time === null || time === '') return null;
+  const at = clock(time, env);
+  if (at === null) throw new ExprError(tr('«{value}» не время, напишите его так: 19:00', { value: String(time) }));
+  return instant(new Date(day(date) * 86_400_000).toISOString().slice(0, 10), at, env.timezone ?? 'UTC').toISOString();
+}
+/** Дни недели узнаются по первым двум буквам: «Вт», «вторник», «Tue». */
+const WEEK: Record<string, number> = { пн: 1, по: 1, вт: 2, ср: 3, чт: 4, че: 4, пт: 5, пя: 5, сб: 6, су: 6, вс: 0, во: 0, mo: 1, tu: 2, we: 3, th: 4, fr: 5, sa: 6, su: 0 }; // без перевода: слова формул
+/** Дни не названы: через неделю. */
+function nextDay(date: Value, days: Value): Value {
+  if (date === null || date === '') return null;
+  const words = String(days ?? '').toLowerCase().split(/[^a-zа-яё]+/).filter(Boolean);
+  const wanted = words.map((w) => WEEK[w.slice(0, 2)]);
+  if (wanted.includes(undefined as never)) throw new ExprError(tr('Не понял день недели в «{value}». Напишите так: вт, чт', { value: String(days) }));
+  for (let n = 1; n < 7; n++) if (wanted.includes((day(date) + n + 4) % 7)) return shiftDate(date, n, 0);
+  return shiftDate(date, 7, 0);
+}
+
 /** Данные снаружи: курсы валют. */
 export interface ExprEnv {
   /** Сколько to стоит единица from; null, если курса нет. */
@@ -206,6 +235,21 @@ export const FUNCTIONS: Record<string, Fn> = live({
   дней: { args: [2, 2], about: 'дней(с даты; по дату)', run: ([a, b], _, env) => day(dateOf(b, env)) - day(dateOf(a, env)) },
   плюсдней: { args: [2, 2], about: 'плюсдней(дата; сколько дней)', run: ([d, n], _, env) => shiftDate(dateOf(d, env), Math.trunc(num(n)), 0) },
   плюсмесяцев: { args: [2, 2], about: 'плюсмесяцев(дата; сколько месяцев)', run: ([d, n], _, env) => shiftDate(dateOf(d, env), 0, Math.trunc(num(n))) },
+  месяц: {
+    args: [1, 1], about: 'месяц(дата) словами, например «май 2027»',
+    run: ([d], _, env) => (d === null || d === '' ? null : new Date(day(dateOf(d, env)) * 86_400_000).toLocaleDateString(locale(), { timeZone: 'UTC', month: 'long', year: 'numeric' }).replace(/\s*г\.$/, '')),
+  },
+  когда: {
+    args: [1, 1], about: 'когда(дата) словами, например «вт, 5 янв., 19:00»',
+    run: ([d], _, env) => {
+      if (d === null || d === '') return null;
+      const words = new Date(day(dateOf(d, env)) * 86_400_000).toLocaleDateString(locale(), { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+      const at = clock(d, env);
+      return at === null ? words : `${words}, ${at}`;
+    },
+  },
+  датавремя: { args: [2, 2], about: 'датавремя(дата; время): «19:00» или время другого поля', run: ([d, t], _, env) => atTime(dateOf(d, env), t, env) },
+  ближайший: { args: [2, 2], about: 'ближайший(дата; дни недели) следующий такой день, например «вт, чт»', run: ([d, days], _, env) => nextDay(dateOf(d, env), days) },
   сегодня: { args: [0, 0], about: 'сегодня()', run: (_, now, env) => zoned(now, env.timezone ?? 'UTC').date },
   пусто: { args: [1, 1], about: 'пусто(поле)', run: ([v]) => v === null || v === '' },
   курс: { args: [2, 3], about: 'курс(из валюты; в валюту; набор курсов)', run: ([a, b, s], _, env) => rateFor(env, a, b, s) },

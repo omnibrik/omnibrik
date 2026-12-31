@@ -52,6 +52,7 @@ export function docSchema(only?: string[]): Obj {
       about: { type: 'string', description: tr('Для чего эта настройка') },
       parts: { type: 'object', properties, additionalProperties: true, description: tr('Разделы настройки') },
       remove: { type: 'array', items: { type: 'string' }, description: tr('Что удалить. Адреса: {list}', { list: parts.flatMap((p) => (p.removable ?? []).map((r) => `${p.key}.${r}`)).join(', ') }) },
+      examples: { type: 'object', additionalProperties: { type: 'array', items: { type: 'object' } }, description: tr('Примеры строк: { ключ базы: [{ ключ поля: значение }] }. Суммы в основных единицах, связь названием строки. Появляются только в базе, где строк ещё нет, и только если их попросили добавить') },
     },
     required: ['version', 'parts'], $defs: defs,
   }, true) as Obj;

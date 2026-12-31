@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { after, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import type { CatalogAnswers, CatalogMade, CatalogPlan } from '@crm/shared/config/catalog';
 import type { ConfigDoc, Plan } from '@crm/shared/config/doc';
 import { checkDef } from '@crm/shared/publish';
@@ -14,7 +14,8 @@ import { testApp, type TestApp } from './helpers.ts';
 const old = JSON.parse(readFileSync(resolve(import.meta.dirname, 'templates-1.3.0.json'), 'utf8')) as Record<string, ConfigDoc>;
 const stands: TestApp[] = [];
 const stand = async (): Promise<TestApp> => { const t = await testApp({ empty: true }); stands.push(t); return t; };
-after(async () => { for (const t of stands) await t.close(); });
+// Каждая система держит свои соединения с базой: оставить их открытыми до конца файла значит однажды занять все.
+afterEach(async () => { for (const t of stands.splice(0)) await t.close(); });
 
 const ok = async <T = any>(r: Promise<{ status: number; body: T }>): Promise<T> => {
   const { status, body } = await r;

@@ -20,6 +20,8 @@ The **Templates** tab: a catalog of ready solutions and your own templates. Read
 
 A template adds to the system and deletes nothing. It recognizes your tables, roles and fields: if “Clients” already exists, a new template uses it and only adds the missing fields. A role that does not need contacts, such as “Warehouse”, does not see phones, emails or fields the template knows nothing about in your table. Installing the same template again is safe: what you renamed or removed does not come back.
 
+Some templates bring the first records, such as services with their length. Before you install, you see the list and the switch **Add samples, you can edit or delete them**. They appear only in tables that have no records yet. Undoing the installation removes them too, except those you have edited or already use.
+
 Need one process instead of a whole template? Take it [from the process catalog](processes.md).
 
 ## Sandbox

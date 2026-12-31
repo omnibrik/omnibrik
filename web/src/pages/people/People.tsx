@@ -181,7 +181,7 @@ function Card({ user, reply, onFresh }: { user: UserRow; reply: UsersReply; onFr
         </section>
       )}
       {user.status === 'active' && !user.agent && (user.mayChange || own) && (
-        <section className="card-block"><h3>{tr('Отпуск')}</h3><AwayForm key={JSON.stringify([user.awayFrom, user.awayUntil, user.substituteId])} user={user} quiet /></section>
+        <section className="card-block"><h3>{tr('Отпуск')}</h3><AwayForm key={JSON.stringify([user.awayFrom, user.awayUntil, user.substituteId, user.awayLater])} user={user} quiet /></section>
       )}
       {user.mayChange && !own && (
         <section className="card-block">

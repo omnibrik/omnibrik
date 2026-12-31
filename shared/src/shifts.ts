@@ -149,10 +149,12 @@ export interface Worker {
   roleIds: string[];
   /** Своя команда и все отделы над ней. */
   teams: string[];
-  away: { from: string; until: string | null } | null;
+  away: Away | null;
   cant: Record<string, string>;
 }
-export const isAwayOn = (away: Worker['away'], day: string): boolean => !!away && away.from <= day && (!away.until || day <= away.until);
+/** Отпуск. more: остальные отпуска этого человека, прошедшие и следующие. */
+export interface Away { from: string; until: string | null; more?: { from: string; until: string }[] }
+export const isAwayOn = (away: Away | null, day: string): boolean => !!away && [away, ...(away.more ?? [])].some((x) => x.from <= day && (!x.until || day <= x.until));
 
 /** Map.groupBy есть не во всех телефонах, на которых открывают график. */
 export function groupBy<T, K>(list: T[], key: (x: T) => K): Map<K, T[]> {
@@ -280,7 +282,7 @@ export interface BoardPerson {
   roleIds: string[];
   /** Уже не работает, но смены у него ещё стоят. */
   active: boolean;
-  away: { from: string; until: string | null } | null;
+  away: Away | null;
   /** Дни «не могу» и что человек об этом написал. Видит он сам и тот, кто ведёт его график. */
   cant: Record<string, string>;
   /** Может ли смотрящий менять график этого человека. */

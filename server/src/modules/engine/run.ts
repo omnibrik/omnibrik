@@ -500,8 +500,10 @@ export class Run implements Subject {
     // 'done' в истории означает выполненную задачу, у конца заявки свой вид записи.
     const plain = typeof said !== 'string' && said.text === 'Отменена';
     await this.log(status === 'cancelled' ? 'cancelled' : 'finish', status !== 'cancelled' ? phrase('Заявка закрыта: {result}', { result: said }) : plain ? phrase('Заявка отменена') : phrase('Заявка отменена. {result}', { result: said }), { comment });
+    // Человек поправил строку, а процесс всё сделал сам, без единой задачи: сообщать ему, что какая-то заявка выполнена, незачем.
+    const quiet = status === 'done' && this.def.start.kind === 'row' && !(await this.db`select 1 from tasks where request_id = ${this.id} limit 1`).length;
     if (this.parentId) await emit(this.db, 'engine_child', { childId: this.id, parentId: this.parentId });
-    else await this.tell([this.starterId], status === 'cancelled' ? phrase('{request}: отменена', { request: this.called }) : phrase('{request}: {result}', { request: this.called, result: said }), undefined, 'finished');
+    else if (!quiet) await this.tell([this.starterId], status === 'cancelled' ? phrase('{request}: отменена', { request: this.called }) : phrase('{request}: {result}', { request: this.called, result: said }), undefined, 'finished');
     await this.tell(doers.map((x) => x.id).filter((id) => id !== this.starterId), phrase('{request}: отменена. Ваша задача в ней больше не нужна', { request: this.called }));
     await emit(this.db, 'request_finished', { requestId: this.id, processId: this.processId, status });
     // В ответах сервисов бывают чужие данные, после заявки они не нужны.

@@ -118,9 +118,24 @@ export interface CatalogNeed {
   fields?: CatalogField[];
   whole?: string[];
 }
+/** Число или время, которое у каждого своё: порог суммы, срок в днях, час запуска. Обычное значение уже стоит. */
+export interface CatalogAsk {
+  key: string;
+  /** Вопрос: «С какой суммы нужно согласие». */
+  name: string;
+  hint: string;
+  kind: AskKind;
+  /** Сумма в основной валюте, время как 09:00. */
+  value: number | string;
+  min: number;
+  max: number;
+}
+export type AskKind = 'number' | 'money' | 'time';
 /** Ответы человека. Чего здесь нет, система подставит сама. */
 export interface CatalogAnswers {
   name?: string;
+  /** Ключ вопроса → число или время. */
+  numbers?: Record<string, number | string>;
   /** Адрес в шаблоне → ключ своего объекта, FRESH или пусто. */
   use?: Record<string, string>;
   /** Ключ поля в шаблоне → ключ своего поля, FRESH или пусто. */
@@ -132,6 +147,7 @@ export interface CatalogPlan {
   /** Название, под которым процесс появится. */
   name: string;
   needs: CatalogNeed[];
+  asks: CatalogAsk[];
   /** Чего в черновике не хватит: эти места покажет кнопка «Проверить». */
   blanks: string[];
   /** Что в выбранных базах помешает процессу, хотя проверку он пройдёт: обязательное поле, поле без повторов. */

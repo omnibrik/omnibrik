@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { isObj, same, type HistoryItem, type Obj } from '@crm/shared/config/doc';
 import { mark, tr } from '@crm/shared/i18n';
-import { ASK_BEFORE, ASK_KINDS, EXTRA_IDS, EXTRAS, LEVELS, levelOf, type AskKind } from '@crm/shared/operations';
+import { ASK_BEFORE, ASK_KINDS, EXTRA_IDS, EXTRAS, LEVELS, levelOf, reaches, type AskKind } from '@crm/shared/operations';
 import { mainCurrency } from '@crm/shared/money';
 import { listScopes } from '../../../core/operations.ts';
 import { AppError, bad, missing } from '../../../core/errors.ts';
@@ -151,6 +151,9 @@ function forHuman(a: Agent, r: Result, removes: boolean): string | null {
   return x ? (again ? `${x.why.replace(/\.$/, '')}.${again}` : x.why) : null;
 }
 
+/** Примеры это строки баз: ключ, которому строки закрыты, ставит набор без них. */
+const mayRows = (a: Agent): boolean => !!a.rights.full || reaches(levelOf(a.rights, 'bases'), 'write');
+const examples = z.boolean().default(true).describe('Добавить примеры строк, которые принёс набор: услуги, этапы. Что именно появится, видно в ответе в examples. false: поставить без них. Нужно право менять строки баз');
 interface Compared {
   doc: Obj;
   options: RunOptions;
@@ -158,24 +161,24 @@ interface Compared {
   human: string | null;
 }
 /** Сначала всё, что агент может исправить сам, потом то, что решает человек. */
-async function compare(a: Agent, q: { doc?: unknown; template?: string }): Promise<Compared> {
+async function compare(a: Agent, q: { doc?: unknown; template?: string; examples: boolean }): Promise<Compared> {
   if (!q.doc === !q.template) throw bad(tr('Пришлите что-то одно: doc или template'));
   const ready = q.template ? await loadTemplate(a.sql, choose(await listTemplates(a.sql, a.user), q.template, tr('Шаблона «{name}» нет. Список: template_catalog', { name: q.template })).id) : null;
-  const raw = ready ? { version: ready.doc.version, parts: ready.doc.parts } : q.doc;
+  const raw = ready ? { version: ready.doc.version, parts: ready.doc.parts, ...(ready.doc.examples ? { examples: ready.doc.examples } : {}) } : q.doc;
   // Документ часто присылают без обёртки parts. Удаление и тогда остаётся удалением, а не незнакомым разделом.
-  const bare = (o: Obj) => { const { remove, ...parts } = o; return { parts, ...(remove === undefined ? {} : { remove }) }; };
+  const bare = (o: Obj) => { const { remove, examples, ...parts } = o; return { parts, ...(remove === undefined ? {} : { remove }), ...(examples === undefined ? {} : { examples }) }; };
   const given = isObj(raw) && !('parts' in raw) ? bare(raw) : raw;
   const f = await Friendly.open(a.sql, isObj(given) ? given : undefined);
   const doc = ready ? (given as Obj) : f.doc(given);
   for (const [i, x] of (Array.isArray(doc.remove) ? doc.remove : []).entries()) (doc.remove as string[])[i] = removalOf(f, String(x), `remove[${i}]`);
   f.trouble.end(tr('Документ не подошёл, ничего не изменено'));
   // Удаление и потеря значений не ошибка документа: такое агент готовит, а применяет человек.
-  const options: RunOptions = { deny: limitsOf(a).deny.filter((d) => d !== 'loss' && d !== 'remove'), notes: ready?.notes };
+  const options: RunOptions = { deny: limitsOf(a).deny.filter((d) => d !== 'loss' && d !== 'remove'), notes: ready?.notes, examples: q.examples && mayRows(a) };
   const result = await planConfig(a.app, a.user, doc, options);
   if (result.plan.problems.length) throw problemsError(result.plan);
   return { doc, options, result, human: forHuman(a, result, !!(doc.remove as string[] | undefined)?.length) };
 }
-const shown = (r: Result) => ({ changes: changesOf(r.plan.changes), warnings: warningsOf(r.plan.warnings) });
+const shown = (r: Result) => ({ changes: changesOf(r.plan.changes), warnings: warningsOf(r.plan.warnings), ...(r.plan.examples ? { examples: r.plan.examples } : {}) });
 
 const doc = z.record(z.string(), z.unknown()).describe('Документ настройки: { parts: { bases: { sdelki: { name, fields: {…} } }, roles: {…} } }. Дополняет систему: чего в нём нет, то остаётся как было. Ссылки пишутся адресом «раздел.ключ» или «раздел.Название». Как устроен каждый раздел, рассказывает get_guide с topic: "config"');
 const template = z.string().max(200).optional().describe('Вместо doc: готовый шаблон, название или id из template_catalog. Добавляет своё к тому, что уже есть');
@@ -241,7 +244,7 @@ export const setupTools: Tool[] = [
   tool({
     name: 'plan_config', title: mark('Что изменит настройка'), hints: { reads: true, again: true }, when: (a) => setsUp(a, 'read'),
     about: mark('Проверяет документ настройки и показывает изменения по-русски, ничего не записывая. Ошибки приходят с адресом места и подсказкой, как исправить. Удобно собирать большой документ по частям.'),
-    input: z.strictObject({ doc: doc.optional(), template }),
+    input: z.strictObject({ doc: doc.optional(), template, examples }),
     async run(q, a) {
       const { result, human: why } = await compare(a, q);
       return data({ ...shown(result), ...(why ? { needs_human: why } : {}) }, result.plan.changes.length ? tr('Документ подходит. Применить: apply_config с тем же doc') : tr('Менять нечего: система уже такая'));
@@ -250,7 +253,7 @@ export const setupTools: Tool[] = [
   tool({
     name: 'apply_config', title: mark('Применить настройку'), hints: { destroys: true, again: true }, when: (a) => setsUp(a, 'write'),
     about: mark('Меняет устройство системы: название, валюты, отделы, роли, базы и поля, меню, отчёты и остальное. Всё или ничего, одной записью в истории, которую возвращает undo_config. Процессы удобнее создавать через create_process; здесь они тоже остаются черновиками. Удалить объект: doc с remove: ["bases.staraya", "bases.sdelki.fields.telefon"]. Перед удалением и потерей значений обычно спрашивают человека: ответ скажет об этом.'),
-    input: z.strictObject({ doc: doc.optional(), template, dry_run: dryRun, ...human }),
+    input: z.strictObject({ doc: doc.optional(), template, examples, dry_run: dryRun, ...human }),
     async run(q, a) {
       const { doc: ready, options, result, human: why } = await compare(a, q);
       if (!result.plan.changes.length) return data(shown(result), tr('Менять нечего: система уже такая'));
@@ -274,7 +277,7 @@ export const setupTools: Tool[] = [
       const [h] = await a.sql<{ source: string }[]>`select source from config_history where id = ${q.history}`;
       // Созданное собой агент убрать может: до него этого в системе не было. Чужое удаляет человек.
       const mine = h.source === 'agent';
-      const options = { deny: limitsOf(a).deny.filter((d) => d !== 'remove' || !mine), soft: true, notes: back.notes };
+      const options = { deny: limitsOf(a).deny.filter((d) => d !== 'remove' || !mine), soft: true, notes: back.notes, rows: back.rows };
       const r = await planConfig(a.app, a.user, back.doc, options);
       const page = link(`/settings/config/history`);
       const why = forHuman(a, r, false);

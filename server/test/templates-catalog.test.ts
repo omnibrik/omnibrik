@@ -38,8 +38,17 @@ test('у каждого шаблона есть группа, слова для 
 
 test('дело находится своими словами: с окончаниями, опечатками и на другом языке', () => {
   for (const [q, id] of [
-    ['ремонт телефонов', 'workshop'], ['велосипеды', 'workshop'], ['магазин', 'shop'], ['букеты цветов', 'shop'], ['интернет магазин', 'shop'], ['рекламное агентство', 'agency'], ['дизайнер', 'agency'],
-    ['обмен криптой', 'exchange'], ['остатки на складе', 'stock'], ['догавор', 'documents'], ['абонементы', 'subscriptions'], ['самозанятый', 'solo'], ['зарплаты', 'payouts'], ['bicycle repair', 'workshop'], ['shop', 'shop'],
+    ['ремонт телефонов', 'service_center'], ['велосипеды', 'rental'], ['магазин', 'shop'], ['букеты цветов', 'shop'], ['интернет магазин', 'shop'], ['рекламное агентство', 'agency'], ['дизайнер', 'agency'],
+    ['обмен криптой', 'exchange'], ['остатки на складе', 'stock'], ['догавор', 'documents'], ['абонементы', 'client_subs'], ['самозанятый', 'solo'], ['зарплаты', 'payouts'], ['bicycle repair', 'service_center'], ['ногти', 'salon'], ['барбершоп', 'salon'], ['массаж', 'salon'], ['зубной', 'dentistry'], ['брекеты', 'dentistry'], ['клиника', 'clinic'], ['анализы', 'clinic'], ['nails', 'salon'], ['dentist', 'dentistry'], ['shop', 'shop'],
+    ['ремонт квартиры', 'repair'], ['строительная бригада', 'repair'], ['кухни на заказ', 'custom_made'], ['натяжные потолки', 'custom_made'], ['сантехник', 'field_service'], ['клининг', 'field_service'], ['перевозка грузов', 'logistics'], ['moving company', 'logistics'],
+    ['автосервис', 'auto'], ['шиномонтаж', 'auto'], ['автомойка', 'auto'], ['сто', 'auto'], ['ремонт холодильников', 'service_center'], ['ремонт обуви', 'service_center'], ['прокат авто', 'rental'], ['самокаты', 'rental'], ['гостиница', 'stay'], ['квартира посуточно', 'stay'], ['баня', 'stay'],
+    ['auto repair', 'auto'], ['car wash', 'auto'], ['phone repair', 'service_center'], ['bike rental', 'rental'], ['hotel', 'stay'], ['vacation rental', 'stay'],
+    ['продажи', 'sales'], ['воронка', 'sales'], ['лизинг', 'sales'], ['коммерческое предложение', 'sales'], ['риелтор', 'realty'], ['квартиры', 'realty'], ['застройщик', 'realty'], ['турагентство', 'travel'], ['путевки', 'travel'], ['визы', 'travel'], ['страховой агент', 'insurance'], ['автострахование', 'insurance'], ['продление лицензий', 'insurance'],
+    ['бухгалтер', 'accounting'], ['айти поддержка', 'accounting'], ['охрана', 'accounting'], ['юрист', 'law'], ['адвокат', 'law'], ['наследство', 'law'], ['кадровое агентство', 'recruitment'], ['вакансии', 'recruitment'], ['няня', 'recruitment'], ['сдача в аренду', 'rent'], ['арендаторы', 'rent'], ['гаражи', 'rent'],
+    ['опт', 'wholesale'], ['поставки продуктов', 'wholesale'], ['отсрочка платежа', 'wholesale'], ['свадьбы', 'events'], ['кейтеринг', 'events'], ['аниматоры', 'events'], ['фотограф', 'photo'], ['видеосъёмка', 'photo'], ['абонентская плата', 'client_subs'], ['рассылка', 'mailing'], ['акции и скидки', 'mailing'], ['маркетплейс', 'shop'], ['списание', 'stock'],
+    ['distributor', 'wholesale'], ['wedding planner', 'events'], ['catering', 'events'], ['photographer', 'photo'], ['newsletter', 'mailing'], ['online store', 'shop'],
+    ['bookkeeping', 'accounting'], ['law firm', 'law'], ['recruiter', 'recruitment'], ['landlord', 'rent'],
+    ['sales pipeline', 'sales'], ['b2b', 'sales'], ['realtor', 'realty'], ['real estate', 'realty'], ['travel agency', 'travel'], ['tour operator', 'travel'], ['insurance broker', 'insurance'],
   ] as const) assert.ok(find(q).slice(0, 3).includes(id), `${q}: ${find(q).slice(0, 4).join(', ')}`);
   assert.deepEqual(find('абракадабра зюзя'), []);
   assert.equal(find('').length, list.length);

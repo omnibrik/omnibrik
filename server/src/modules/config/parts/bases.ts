@@ -573,7 +573,9 @@ registerConfigPart<Record<string, BaseDoc>>({
     if (!group) {
       const [{ n }] = await ctx.tx<{ n: number }[]>`select count(*) as n from rows where base_id = ${id} and deleted_at is null`;
       if (n) ctx.warn('loss', tr('База «{name}» уйдёт в корзину вместе со строками: {n}. Через {days} {days|день|дня|дней} она сотрётся', { name, n, days: (await loadRules(ctx.tx)).keep.trash }), `bases.${key}`);
-      await ctx.call('DELETE', `/bases/${id}`);
+      // Базы шаблона ссылаются друг на друга по кругу: по одной их не убрать, поэтому называем все, что уходят.
+      const also = Object.keys(ctx.before).filter((k) => k !== key && !(k in ctx.after)).flatMap((k) => ctx.names.byKey('bases', k)?.id ?? []);
+      await ctx.call('DELETE', `/bases/${id}${also.length ? `?also=${also.join(',')}` : ''}`);
     } else if (group === 'fields') {
       const f = ctx.names.byKey(fieldsOf(id), item);
       if (!f) throw bad(tr('Поля «{item}» нет', { item }));

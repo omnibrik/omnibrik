@@ -8,6 +8,7 @@ import { api, useGet, useSend } from '../../app/api';
 import { useDirectory } from '../../app/session';
 import { Loading, Toggle } from '../../ui/kit';
 import { awayText, MyAway, useAway } from '../people/Away';
+import { dayText } from '../people/data';
 import { MyContacts, MyDevices, MyPassword, MyWays } from '../settings/signin/Mine';
 import { LearningToggle } from '../talk/HowTo';
 import { NOTICE_BLOCKS } from './slots';
@@ -21,6 +22,7 @@ export function Vacation({ mode }: { mode: Mode }) {
     <div className="panel">
       <dl className="me-fields">
         <div><dt>{tr('Отпуск')}</dt><dd>{(data.mine && awayText(data.mine)) ?? <span className="hint">{tr('не назначен')}</span>}</dd></div>
+        {data.mine?.awayLater.map((x) => <div key={x.from}><dt>{tr('Следующий отпуск')}</dt><dd>{tr('с {date} по {date2}', { date: dayText(x.from), date2: dayText(x.until) })}</dd></div>)}
         <div><dt>{tr('Заместитель')}</dt><dd>{d.user(data.mine?.substituteId)?.name ?? <span className="hint">{tr('не выбран')}</span>}</dd></div>
       </dl>
       <p className="hint me-foot">{tr('Отпуск и заместителя отмечает руководитель или отдел кадров.')}</p>

@@ -4,7 +4,9 @@
 import type { FieldDef } from '@crm/shared/fields';
 import { emptyDef, type ProcessDef } from '@crm/shared/process';
 import { NO_BASE, type BaseGrant } from '@crm/shared/rights';
-import { choice, field, must } from '../../../seed/processes.ts';
+import { by, calc, count, is, only, period, report } from '@crm/shared/report-samples';
+import { newSlot, type SlotRules } from '@crm/shared/slots';
+import { all, choice, field, must, when } from '../../../seed/processes.ts';
 import { base } from './kit.ts';
 
 export const def = (d: Partial<ProcessDef>): ProcessDef => ({ ...emptyDef(), ...d });
@@ -30,6 +32,13 @@ export const client = {
   /** Когда снова позвать: дату ставит процесс или человек, по ней приходит напоминание. */
   next: field('cl_next', 'Когда написать', 'date'),
   why: field('cl_why', 'О чём написать', 'text'),
+  /** Последний визит или покупка: дату ставит процесс, по ней зовут тех, кто давно не был. */
+  last: field('cl_last', 'Был последний раз', 'date', { hint: 'Ставит процесс, когда визит прошёл' }),
+  /** Сколько записей впереди. Кто уже записан, того не зовут. Нужна база «Записи». */
+  booked: field('cl_booked', 'Записан вперёд', 'rollup', { linkBaseId: 'bases.visits', via: 'vi_client', op: 'count', where: all(when('vi_status', 'in', ['wait', 'sure'])), hint: 'Сколько визитов ждём. Считается само' }),
+  /** Для врача, мастера, косметолога: видно только тому, кому открыты личные данные. */
+  health: field('cl_health', 'Аллергии и особенности', 'long', { personal: true, hint: 'Лекарства, краска, клей, болезни: всё, о чём нужно помнить во время работы' }),
+  parent: field('cl_parent', 'Кто приводит', 'text', { hint: 'Для ребёнка: с кем говорить по этому телефону' }),
 };
 /** Поле с ключом общего встаёт на его место: goods({ ...good.price, ...must }), так шаблон делает общее поле обязательным. */
 const mix = (first: FieldDef[], more: FieldDef[], last: FieldDef[] = []): FieldDef[] => {
@@ -52,11 +61,44 @@ export const service = {
   minutes: field('sv_minutes', 'Минут', 'number', { hint: 'Сколько длится' }),
   about: field('sv_about', 'Описание', 'long'),
   open: field('sv_open', 'Показывать клиентам', 'bool'),
-  share: field('sv_share', 'Мастеру, %', 'number'),
+  share: field('sv_share', 'Исполнителю, %', 'number', { hint: 'Какую часть суммы получает тот, кто принял. Пусто: ничего не начислят. Проценты считает раздел «Мотивация»? Тогда оставьте пустым, иначе человек получит дважды' }),
   again: field('sv_again', 'Звать снова через, дней', 'number'),
+  prep: field('cn_prep', 'Как подготовиться', 'text', { hint: 'Уйдёт клиенту вместе с напоминанием. Например, не есть 6 часов' }),
+  /** Кого предложат клиенту. Нужны visitTime({ …, serviceWho: ['sv_who'] }) и база «Сотрудники» из CORE. */
+  who: field('sv_who', 'Кто делает', 'link', { linkBaseId: 'bases.staff', hint: 'Пусто: любой, к кому записывают. Нужного человека нет в списке? Откройте его на странице «Сотрудники» и нажмите «Создать карточку»' }),
 };
 export const services = (...more: FieldDef[]): FieldDef[] => mix([service.name, service.price, service.minutes], more, [service.about]);
 export const serviceBase = (list: FieldDef[] = services(), about = 'Что вы делаете и сколько это стоит') => base('Услуги', 'list-checks', about, list);
+
+// ——— Записи ———
+
+export const VISITS = 'bases.visits';
+/** Одна база записей для салона, врача, автосервиса и репетитора: кто, на что, к кому и когда. Своё поле дописывают сверху: visits(time, field('nl_color', …)). */
+export const visit = {
+  name: field('vi_name', 'Кто', 'text', { ...must, hint: 'Имя видно в календаре' }),
+  client: field('vi_client', 'Клиент', 'link', { linkBaseId: CLIENTS, hint: 'По нему придёт напоминание' }),
+  service: field('vi_service', 'Услуга', 'link', { linkBaseId: SERVICES }),
+  /** К кому записывают. Этот сотрудник и отвечает за запись: с правом «Свои» мастер видит только своих клиентов. Нет такого поля: время одно на всех, мастер один. */
+  master: field('vi_master', 'К кому', 'user', { owner: true }),
+  status: field('vi_status', 'Статус', 'list', { initial: { value: 'wait' }, options: [choice('wait', 'Ждём', 'gold'), choice('sure', 'Подтвердил', 'blue'), choice('came', 'Пришёл', 'green'), choice('missed', 'Не пришёл', 'red'), choice('cancel', 'Отменил', 'slate')] }),
+  note: field('vi_note', 'Комментарий', 'long'),
+  /** Отменённая запись время отпускает, а когда она была, должно быть видно. */
+  was: field('vi_was', 'На какое время было', 'datetime', { hint: 'Ставит отмена: само время снова свободно' }),
+  /** Для процента и отчётов: visitRecipes({ sum: true }) пишет сюда сумму визита. */
+  sum: field('vi_sum', 'Сумма', 'money', { hint: 'Ставит процесс «Визит закончен»' }),
+  earned: field('vi_earned', 'Начислено исполнителю', 'money', { hint: 'Ставит процесс «Процент с визита», один раз' }),
+  done: field('vi_done', 'Что сделано', 'long', { personal: true, hint: 'Чтобы помнить к следующему разу' }),
+  files: field('vi_files', 'Фото и файлы', 'file', { personal: true }),
+};
+/**
+ * Время записи: длительность берётся из услуги. visitTime() для одного мастера, visitTime({ by: 'vi_master', roles: ['roles.master'] }), когда мастеров несколько.
+ * serviceWho: ['ключ поля'] ограничит услугу теми, кто её делает.
+ */
+export const visitTime = (rules: Partial<SlotRules> = {}): FieldDef => field('vi_at', 'Время', 'datetime', { slot: { ...newSlot(), step: 30, service: 'vi_service', serviceMinutes: 'sv_minutes', ...rules } });
+export const visits = (time: FieldDef = visitTime(), ...more: FieldDef[]): FieldDef[] => mix([visit.name, visit.client, visit.service, ...(time.slot?.by === visit.master.id ? [visit.master] : []), time, visit.status], more, [visit.note, visit.was]);
+export const visitBase = (list: FieldDef[] = visits(), about = 'Кто, когда и на что записан') => ({
+  ...base('Записи', 'calendar', about, list), views: { kalendar: { name: 'Календарь', type: 'calendar', config: { sort: [], columns: [], dateField: 'vi_at' } }, po_statusam: { name: 'По статусам', type: 'board', config: { sort: [], columns: [], boardField: 'vi_status' } } },
+});
 
 // ——— Товары ———
 
@@ -104,9 +146,14 @@ export const ROLES = {
   owner: { name: 'Управляющий', color: 'gold', about: 'Согласует, видит деньги и всю работу' },
   desk: { name: 'Ресепшен', color: 'blue', about: 'Записывает, встречает и принимает оплату', hireable: true },
   master: { name: 'Мастер', color: 'teal', about: 'Выполняет работу и отмечает, что сделано', hireable: true },
+  doctor: { name: 'Врач', color: 'teal', about: 'Принимает пациентов, пишет, что сделано, и назначает лечение', hireable: true },
+  coach: { name: 'Тренер', color: 'teal', about: 'Ведёт занятия и отмечает, кто пришёл', hireable: true },
+  teacher: { name: 'Преподаватель', color: 'teal', about: 'Ведёт группы: отмечает, кто был, пишет тему и задание', hireable: true },
   maker: { name: 'Специалист', color: 'teal', about: 'Выполняет задачи по проектам', hireable: true },
   accountant: { name: 'Бухгалтер', color: 'green', about: 'Проводит оплаты и следит за счетами', hireable: true },
+  helper: { name: 'Помощник', color: 'teal', about: 'Записывает, напоминает и отвечает клиентам', hireable: true },
   packer: { name: 'Склад', color: 'violet', about: 'Принимает товар, собирает и отправляет', hireable: true },
+  receiver: { name: 'Приёмщик', color: 'blue', about: 'Принимает и выдаёт, договаривается о цене и берёт оплату', hireable: true },
 } as const;
 export type CommonRole = keyof typeof ROLES;
 /** roles('manager', 'owner') или с другим описанием: { ...roles('owner'), master: { ...ROLES.master, about: '…' } }. */
@@ -125,6 +172,7 @@ export const KINDS = {
   quality: { name: 'Контроль качества', icon: 'clipboard-check', color: 'gold', about: 'Проверки и замечания' },
   support: { name: 'Поддержка', icon: 'message-circle', color: 'cyan', about: 'Обращения и ответы на них' },
   work: { name: 'Задачи', icon: 'list-checks', color: 'indigo', about: 'Поручения и напоминания' },
+  jobs: { name: 'Выполнение заказов', icon: 'wrench', color: 'teal', about: 'Выезды, работа и сдача клиенту' },
 } as const;
 export const kinds = (...keys: (keyof typeof KINDS)[]): Record<string, unknown> => Object.fromEntries(keys.map((k) => [k, KINDS[k]]));
 export const CATEGORIES = {
@@ -132,8 +180,45 @@ export const CATEGORIES = {
   service: { name: 'Оплата услуг', kind: 'income' },
   purchases: { name: 'Закупки', kind: 'expense' },
   refunds: { name: 'Возвраты клиентам', kind: 'expense' },
+  materials: { name: 'Материалы', kind: 'expense' },
+  contractors: { name: 'Подрядчики', kind: 'expense' },
+  transport: { name: 'Транспорт', kind: 'expense' },
 } as const;
 export const categories = (...keys: (keyof typeof CATEGORIES)[]): Record<string, unknown> => Object.fromEntries(keys.map((k) => [k, CATEGORIES[k]]));
+
+// ——— Отчёты ———
+
+/** Отчёты по общим базам. Отчёт узнают по названию, поэтому в двух шаблонах одинаково названный отчёт должен совпадать весь: берите его отсюда. */
+export const REPORTS = {
+  paid: {
+    name: 'Оплаты по месяцам', about: 'Сколько денег пришло от клиентов в каждом месяце этого года',
+    config: report('base', PAYMENTS, { view: 'bars', period: period('year', 'pm_paid'), filter: only(is('pm_status', 'eq', 'paid')), groups: [by('pm_paid', 'month')], measures: [calc('sum', 'Пришло', 'sum', 'pm_sum')] }),
+  },
+  debts: {
+    name: 'Кто должен', about: 'Сколько ждёте от каждого клиента и по скольким платежам',
+    config: report('base', PAYMENTS, { view: 'table', period: period('all'), filter: only(is('pm_status', 'in', ['wait', 'late'])), groups: [by('pm_client')], limit: 50, measures: [calc('sum', 'Ждём', 'sum', 'pm_sum'), count('late', 'Просрочено', only(is('pm_status', 'eq', 'late')), 'down')] }),
+  },
+  visits: {
+    name: 'Как проходят записи', about: 'Сколько клиентов пришли, не пришли и отменили за последние 30 дней',
+    config: report('base', VISITS, { view: 'shares', period: period('days30', 'vi_at'), groups: [by('vi_status')], measures: [count('n', 'Записей')] }),
+  },
+  services: {
+    name: 'Какие услуги берут', about: 'На что записываются чаще всего за последние 90 дней',
+    config: report('base', VISITS, { view: 'table', period: period('days90', 'vi_at'), groups: [by('vi_service')], limit: 20, measures: [count('n', 'Записей'), count('came', 'Пришли', only(is('vi_status', 'eq', 'came')))] }),
+  },
+  /** Нужны поля visit.master и visit.sum. */
+  masters: {
+    name: 'Кто сколько принял', about: 'Сколько клиентов принял каждый в этом месяце, на какую сумму и сколько платят в среднем',
+    config: report('base', VISITS, { view: 'rating', compare: 'prev', period: period('month', 'vi_at'), filter: only(is('vi_status', 'eq', 'came')), groups: [by('vi_master')], measures: [calc('sum', 'На сумму', 'sum', 'vi_sum'), count('n', 'Клиентов'), calc('avg', 'В среднем', 'avg', 'vi_sum')] }),
+  },
+  /** Нужно поле client.from. */
+  from: {
+    name: 'Откуда приходят клиенты', about: 'Кто появился за последние 90 дней и откуда о вас узнал: видно, какая реклама работает',
+    config: report('base', CLIENTS, { view: 'shares', period: period('days90'), groups: [by('cl_from')], measures: [count('n', 'Клиентов')] }),
+  },
+} as const;
+/** reports('paid', 'debts') в views({ reports: seen(['owner'], 'paid', 'debts') }): кому из ролей какие отчёты открыты. */
+export const seen = (roles: string[], ...keys: (keyof typeof REPORTS)[]) => keys.map((k) => ({ ...REPORTS[k], roles }));
 
 // ——— Узнавание ———
 
@@ -150,5 +235,6 @@ export const WAS: Record<string, string[]> = {
   cl_address: ['sc_address', 'dc_address'], cl_contact: ['ac_contact'], cl_tax: ['dc_tax'], ag_state: ['ac_status'],
   'bases.goods': ['bases.stock_goods'],
   gd_name: ['sg_name', 'sk_name'], gd_code: ['sg_code', 'sk_code'], gd_price: ['sg_price', 'sk_price'], gd_left: ['sg_stock', 'sk_left'], gd_min: ['sk_min'], gd_need: ['sk_need'], gd_status: ['sg_status'], gd_photo: ['sg_photo'],
-  'roles.owner': ['roles.head'], 'roles.master': ['roles.ws_master'],
+  'bases.rent_things': ['bases.ws_bikes'], rth_name: ['wb_name'], rth_code: ['wb_code'], rth_price: ['wb_price'], rth_status: ['wb_status'],
+  'roles.owner': ['roles.head'], 'roles.master': ['roles.ws_master'], 'roles.receiver': ['roles.ws_desk'],
 };

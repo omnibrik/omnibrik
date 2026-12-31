@@ -15,7 +15,7 @@ const byName = new Map([...SEED_CATEGORIES, { key: null, name: 'Комиссия
 /** Место процессов наполнения в каталоге. Чего здесь нет, то в каталог не попадает: такое же, только проще, есть в библиотеке ../recipes. */
 const SHELF: Record<string, { group: ProcessGroup; gain?: string }> = {
   service_testing: { group: 'quality' }, service_tasks: { group: 'quality', gain: 'Задачи раздают только по проверенным сервисам, а результат каждой кто-то смотрит.' }, digital_sale: { group: 'sales' },
-  payroll: { group: 'people', gain: 'Ведомость не нужно собирать руками: её проверяют руководители и утверждает один человек.' }, advance: { group: 'people' }, hiring: { group: 'people' },
+  payroll: { group: 'people', gain: 'Ведомость не нужно собирать руками: её проверяют руководители и утверждает один человек.' }, advance: { group: 'people' },
   dismissal: { group: 'people' }, promotion: { group: 'people' }, profile_change: { group: 'people' },
 };
 

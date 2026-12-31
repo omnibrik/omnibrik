@@ -71,7 +71,7 @@ registerOperation({
     const b = await boardOf(ctx, q.from, q.to, q.team && teamOf(d, q.team).id);
     const person = (id: string) => refTo(d.users, id) ?? { id, name: '' };
     return {
-      people: b.people.map((p) => ({ id: p.id, name: p.name, team: refTo(d.teams, p.teamId), roles: p.roleIds.flatMap((r) => refTo(d.roles, r)?.name ?? []), away: p.away, cannot: Object.entries(p.cant).map(([x, note]) => ({ day: x, note })), manage: p.manage })),
+      people: b.people.map((p) => ({ id: p.id, name: p.name, team: refTo(d.teams, p.teamId), roles: p.roleIds.flatMap((r) => refTo(d.roles, r)?.name ?? []), away: p.away && { from: p.away.from, until: p.away.until }, cannot: Object.entries(p.cant).map(([x, note]) => ({ day: x, note })), manage: p.manage })),
       shifts: b.shifts.map((s) => toOut(s, d, b.kinds)), warnings: warningsOf(b), gaps: gapsOf(b), kinds: b.kinds.map((k) => ({ id: k.id, name: k.name, from: k.from, to: k.to, rest: k.rest })),
       needs: b.needs.map((n) => ({ name: n.name, role: refTo(d.roles, n.roleId)?.name ?? '', team: refTo(d.teams, n.teamId)?.name ?? null, days: n.days, from: n.from, to: n.to, people: n.people })), days_off: b.off, min_rest: b.rules.minRest, drafts: b.drafts,
       facts: b.facts && b.facts.map((x) => ({ person: person(x.userId), day: x.day, from: x.from, to: x.to, hours: decimalHours(x.minutes), marks: x.marks.map((m) => tr(FACTS[m.kind])) })),

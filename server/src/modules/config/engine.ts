@@ -16,7 +16,8 @@ import { samePeople } from './def-map.ts';
 import { Names } from './names.ts';
 import { configParts, getPart, type ApplyContext, type ConfigPart, type ReadContext } from './registry.ts';
 import { byDependency } from './describe.ts';
-import { upgradeDoc } from './versions.ts';
+import { addExamples, undoExamples } from './examples.ts';
+import { readExamples, upgradeDoc } from './versions.ts';
 
 export type Docs = Record<string, any>;
 
@@ -151,12 +152,16 @@ export interface Result {
   plan: Plan;
   before: Docs;
   after: Docs;
+  /** Строки, которые добавлены и убраны вместе с настройкой: по ним работает откат. */
+  rows: { added: string[]; gone: string[] };
 }
 export interface RunOptions extends PlanOptions {
   /** Откат: что вернуть не вышло, становится предупреждением, а остальное возвращается. */
   soft?: boolean;
   /** Предупреждения, найденные до сравнения. */
   notes?: Warning[];
+  /** Откат: какие примеры строк убрать, а какие вернуть. */
+  rows?: { drop: string[]; back: string[] };
   /** Применяет человек, который давно не подтверждал вход: важные маршруты попросят подтвердить. */
   stale?: boolean;
 }
@@ -323,10 +328,35 @@ async function execute(app: FastifyInstance, tx: Db, userId: string, input: unkn
       }
     }
   };
+  const examples = readExamples(doc.examples);
+  let offered: Plan['examples'];
+  const rows: Result['rows'] = { added: [], gone: [] };
   if (!problems.length) {
     const active = list.filter((p) => touched.has(p.key));
     for (const p of active) await step(p, (ctx) => p.apply(ctx));
     for (const p of active) if (p.finish) await step(p, (ctx) => p.finish!(ctx));
+    if (!problems.length && (examples || o.rows)) {
+      // Базы и права к этому времени уже новые: строки появляются под теми правами, которые человек получит.
+      const [now, me] = [await openNames(tx), (await loadUser(tx, userId))!];
+      const warn: ApplyContext['warn'] = (kind, text, path) => void warnings.push({ kind, text, ...(path ? { path } : {}) });
+      try {
+        if (examples) {
+          const made = await addExamples(tx, me, now, examples, !!o.examples, warn);
+          if (made.list.length) offered = made.list;
+          rows.added.push(...made.ids);
+          changes.push(...made.changes);
+        }
+        if (o.rows) {
+          const undone = await undoExamples(tx, me, now, o.rows, removals.flatMap(([p, path]) => (p.key === 'bases' && path.length === 1 ? path : [])), warn);
+          rows.added.push(...undone.back);
+          rows.gone.push(...undone.gone);
+          changes.push(...undone.changes);
+        }
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        problems.push({ path: 'examples', text: textOf(e) });
+      }
+    }
     // Сначала исчезает то, что ссылается, потом то, на что ссылались.
     const order = new Map(list.map((p, i) => [p.key, { i, keys: p.single ? [] : byDependency(p.key, before[p.key], Object.keys(before[p.key])) }]));
     const rank = ([p, [key]]: [ConfigPart, string[]]) => order.get(p.key)!.i * 1e6 + order.get(p.key)!.keys.indexOf(key);
@@ -350,7 +380,7 @@ async function execute(app: FastifyInstance, tx: Db, userId: string, input: unkn
     if (differ.length || moved) real.set(p.key, moved ? [...keys] : differ);
   }
   const stamp = hash({ userId, parts: doc.parts, remove: doc.remove ?? [], publish: o.publish ?? false, deny: o.deny ?? [], before: cut(before), changes, warnings });
-  return { plan: { stamp, changes, warnings, problems }, before: cut(before, real), after: cut(now, real) };
+  return { plan: { stamp, changes, warnings, problems, ...(offered ? { examples: offered } : {}) }, before: cut(before, real), after: cut(now, real), rows };
 }
 
 /** Проверяет, что путь применения целиком лежит в одной транзакции, и держит других применяющих в очереди. */
@@ -407,8 +437,8 @@ export async function applyConfig(app: FastifyInstance, user: SessionUser, doc: 
     if (r.plan.stamp !== o.stamp) throw conflict('План устарел: систему успели поменять, или документ другой. Сравните заново');
     if (r.plan.problems.length) throw new AppError(422, 'problems', r.plan.problems[0].text);
     if (!r.plan.changes.length) return r;
-    const [h] = await tx<{ id: number }[]>`insert into config_history (user_id, source, label, changes, before, after, undo_of, format, lang)
-      values (${user.id}, ${o.source}, ${o.label ?? ''}, ${JSON.stringify(r.plan.changes)}::text::json, ${JSON.stringify(r.before)}::text::json, ${JSON.stringify(r.after)}::text::json, ${o.undoOf ?? null}, ${CONFIG_VERSION}, ${lang()}) returning id`;
+    const [h] = await tx<{ id: number }[]>`insert into config_history (user_id, source, label, changes, before, after, undo_of, format, examples, examples_gone, lang)
+      values (${user.id}, ${o.source}, ${o.label ?? ''}, ${JSON.stringify(r.plan.changes)}::text::json, ${JSON.stringify(r.before)}::text::json, ${JSON.stringify(r.after)}::text::json, ${o.undoOf ?? null}, ${CONFIG_VERSION}, ${r.rows.added}, ${r.rows.gone}, ${lang()}) returning id`;
     historyId = h.id;
     const names = await openNames(tx);
     copies = await linkCopies(tx, h.id, Object.keys({ ...r.before.bases, ...r.after.bases }).flatMap((key) => names.byKey('bases', key)?.id ?? []));

@@ -25,6 +25,8 @@ const target = z.object({
   /** Только эти разделы документа. */
   parts: z.array(z.string().max(60)).max(100).optional(),
   publish: z.union([z.boolean(), z.array(z.string().max(120)).max(500)]).default(false),
+  /** Добавить примеры строк, которые принёс шаблон или файл. */
+  examples: z.boolean().default(false),
 });
 const STEPS = ['brand', 'currency', 'template', 'people'] as const;
 
@@ -35,11 +37,11 @@ export default async function routes(app: FastifyInstance) {
     const user = need(req, 'settings');
     if (b.undo) {
       const u = await sql.begin((tx) => undoDoc(tx, user, b.undo!));
-      return { doc: u.doc, o: { publish: b.publish, soft: true, notes: u.notes }, source: 'undo', label: u.label, undoOf: b.undo };
+      return { doc: u.doc, o: { publish: b.publish, soft: true, notes: u.notes, rows: u.rows }, source: 'undo', label: u.label, undoOf: b.undo };
     }
     const { doc, notes } = b.templateId ? await loadTemplate(sql, b.templateId) : { doc: upgradeDoc(b.doc), notes: undefined };
     const parts = b.parts ? Object.fromEntries(Object.entries(doc.parts).filter(([k]) => b.parts!.includes(k))) : doc.parts;
-    return { doc: { ...doc, parts }, o: { publish: b.publish, notes }, source: b.templateId ? 'template' : 'file', label: b.templateId ? doc.name! : b.label || (doc.name ?? '') };
+    return { doc: { ...doc, parts }, o: { publish: b.publish, examples: b.examples, notes }, source: b.templateId ? 'template' : 'file', label: b.templateId ? doc.name! : b.label || (doc.name ?? '') };
   }
 
   /** Разделы и объекты, которые этот человек может выгрузить. */
@@ -112,7 +114,7 @@ export default async function routes(app: FastifyInstance) {
     return sql.begin(async (tx) => {
       const [same] = await tx`select 1 from config_templates where lower(name) = lower(${b.name})`;
       if (same) throw conflict('Шаблон с таким названием уже есть');
-      const [t] = await tx<{ id: string }[]>`insert into config_templates (name, about, doc, created_by) values (${b.name}, ${b.about}, ${JSON.stringify({ version: doc.version, parts: doc.parts })}::text::json, ${user.id}) returning id`;
+      const [t] = await tx<{ id: string }[]>`insert into config_templates (name, about, doc, created_by) values (${b.name}, ${b.about}, ${JSON.stringify({ version: doc.version, parts: doc.parts, ...(doc.examples ? { examples: doc.examples } : {}) })}::text::json, ${user.id}) returning id`;
       await audit(tx, { userId: user.id, action: 'create', entity: 'template', entityId: t.id, title: b.name });
       return { id: t.id };
     });

@@ -216,9 +216,10 @@ test('В календаре телефона бронь стоит на всех
 });
 
 test('Сменили часовой пояс: дни брони прежние', async () => {
-  const before = await t.sql<{ d: string; f: string }[]>`select from_day::text as d, free_day::text as f from slot_bookings where from_day is not null and ends_at > now() order by spot, from_day`;
+  // Только брони, которым до конца больше суток: сегодняшняя в Окленде к вечеру уже закончилась.
+  const before = await t.sql<{ d: string; f: string }[]>`select from_day::text as d, free_day::text as f from slot_bookings where from_day is not null and free_day > ${day(2)} order by spot, from_day`;
   await t.sql.begin(async (tx) => moveStays(tx, { ...(await loadWorkdays(tx)), timezone: 'Pacific/Auckland' }));
-  const now = await t.sql<{ d: string; f: string; h: string }[]>`select from_day::text as d, free_day::text as f, to_char(starts_at at time zone 'Pacific/Auckland', 'HH24:MI') as h from slot_bookings where from_day is not null and ends_at > now() order by spot, from_day`;
+  const now = await t.sql<{ d: string; f: string; h: string }[]>`select from_day::text as d, free_day::text as f, to_char(starts_at at time zone 'Pacific/Auckland', 'HH24:MI') as h from slot_bookings where from_day is not null and free_day > ${day(2)} order by spot, from_day`;
   assert.deepEqual(now.map(({ d, f }) => ({ d, f })), before.map((x) => ({ ...x })));
   assert.deepEqual([...new Set(now.map((x) => x.h))], ['00:00']);
   await t.sql.begin(async (tx) => moveStays(tx, await loadWorkdays(tx)));

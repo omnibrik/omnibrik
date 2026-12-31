@@ -134,7 +134,7 @@
     "error": null,
     "data": {
      "sv_url": "https://example.com",
-     "sv_name": "Новый сервис",
+     "sv_title": "Новый сервис",
      "sv_login": true,
      "sv_errors": "Не входит",
      "sv_result": "works",
@@ -191,7 +191,7 @@
      "condition | sv_what | Итог проверки?: Есть ошибки | Роль tester",
      "wait | sv_pause | Ожидание до время | Роль tester",
      "wait | sv_pause | Ожидание закончилось | ",
-     "return_to | sv_again | Заявка возвращена на шаг «Проходит проверку по чек-листу» | ",
+     "return_to | sv_retry | Заявка возвращена на шаг «Проходит проверку по чек-листу» | ",
      "task | sv_check | «Проходит проверку по чек-листу»: выполняет Роль tester | ",
      "done | sv_check | «Проходит проверку по чек-листу»: выполнено | Роль tester",
      "condition | sv_what | Итог проверки?: Работает | Роль tester",

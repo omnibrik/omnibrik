@@ -6,15 +6,16 @@ A **Process** is the order of work drawn as a diagram. Each run of it is a **Req
 
 ## Take a ready one
 
-The quickest way: **Processes**, **Create process**, **From the catalog**. It holds common processes: payment approval, time off request, errand, purchase, overdue payment, review after the job, and everything from the business templates.
+The quickest way: **Processes**, **Create process**, **From the catalog**. It holds common processes: payment approval, time off request, business trip, hiring, supplier invoice, contract, daily checklist, refund, client question, and everything from the business templates.
 
 1. Find a process with a word, such as “vacation”, or open a group. The card says what starts it and what happens step by step.
 2. Check what to use from your system: which table is your clients, which role approves, where the money is recorded. Similar things are already filled in. When it is not certain, the catalog names a similar table and you decide. Nothing fits? Choose “Create” or **Leave empty**. You also see what in your table will get in the way: a required field the process does not fill in, or a field without duplicates.
-3. Press **Create draft**. Only what you chose appears, all at once. You can undo it in the [history](changes.md).
+3. Enter your own numbers if the catalog asks for them: from what amount approval is needed, how many days ahead to remind, what time to send the summary. The usual answer is already there.
+4. Press **Create draft**. Only what you chose appears, all at once. You can undo it in the [history](changes.md).
 
 The draft does nothing. Adjust it, then press **Check**: the button leads to the places left empty. Then **Publish**.
 
-The catalog creates no more roles, tables and categories than you are allowed to create by hand.
+The catalog creates no more roles, tables and categories than you are allowed to create by hand. A new role gets permissions for this process and its tables right away. If you take a role that already works, its permissions stay as they are: open the table to it [yourself](people.md).
 
 ## Build a process
 

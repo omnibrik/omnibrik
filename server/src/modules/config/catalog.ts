@@ -1,7 +1,7 @@
 // Каталог процессов: процессы всех готовых шаблонов и общей библиотеки по одному. Человек отвечает, что из его системы имеется в виду,
 // и получает черновик в конструкторе. Создаёт всё то же сравнение и применение, что и у документа настройки: одной операцией и с правами человека.
 import type { FastifyInstance } from 'fastify';
-import { akin, FRESH, type CatalogAnswers, type CatalogField, type CatalogItem, type CatalogMade, type CatalogNeed, type CatalogOption, type CatalogPlan, type ProcessGroup } from '@crm/shared/config/catalog';
+import { akin, FRESH, type CatalogAnswers, type CatalogAsk, type CatalogField, type CatalogItem, type CatalogMade, type CatalogNeed, type CatalogOption, type CatalogPlan } from '@crm/shared/config/catalog';
 import { CONFIG_VERSION, HIDDEN, isObj, same, type ConfigDoc, type ConfigSource, type Obj, type Plan, type PlanOptions } from '@crm/shared/config/doc';
 import { filterFields, isComputed, type FieldDef, type Filter, type Json } from '@crm/shared/fields';
 import { inEvery, lang, mark, tr } from '@crm/shared/i18n';
@@ -9,7 +9,7 @@ import { mainCurrency } from '@crm/shared/money';
 import type { ProcessDef } from '@crm/shared/process';
 import { companyNames } from '@crm/shared/rights';
 import { trDeep } from '@crm/shared/translate';
-import { allSteps } from '@crm/shared/tree';
+import { allSteps, requestFields } from '@crm/shared/tree';
 import type { SessionUser } from '../../core/access.ts';
 import { bad, missing } from '../../core/errors.ts';
 import type { Db } from '../../db.ts';
@@ -23,7 +23,7 @@ import { getPart } from './registry.ts';
 import { beginning, dutiesOf, story, type StoryWorld } from './story.ts';
 import { SHARED } from './templates/common.ts';
 import { BUILTIN } from './templates/index.ts';
-import { look, plain, run } from './templates/kit.ts';
+import { look, plain, run, work, type Ask, type Shelf } from './templates/kit.ts';
 
 /** Откуда взят процесс: разделы шаблона или книги и чьё каждое поле. */
 interface Source {
@@ -37,6 +37,8 @@ interface Entry {
   item: CatalogItem;
   source: Source;
   proc: Obj & { name: string; about: string; icon: string; kind: string; def: ProcessDef };
+  asks: Record<string, Ask>;
+  hands: Record<string, string[]>;
 }
 
 // ——— Полка ———
@@ -65,7 +67,7 @@ export function shelf(): Map<string, Entry> {
   const put = (make: () => Obj, from: { id: string; name: string } | null, words: (key: string) => string) => {
     const source = sourceOf(make);
     for (const [key, shelfed] of Object.entries(items(make(), 'processes'))) {
-      const { group, gain } = shelfed as { group?: ProcessGroup | null; gain?: string };
+      const { group, gain, asks = {}, hands = {} } = shelfed as Shelf;
       if (!group) continue;
       const proc = items(source.parts, 'processes')[key] as Entry['proc'];
       const known = list.get(key) ?? [...list.values()].find((e) => same(e.proc.def, proc.def));
@@ -76,7 +78,7 @@ export function shelf(): Map<string, Entry> {
       const id = known ? `${from?.id ?? 'book'}_${key}`.replaceAll('-', '_') : key;
       const world = tale(source);
       list.set(id, {
-        source, proc,
+        source, proc, asks: trDeep(asks), hands,
         item: {
           id, group, name: proc.name, about: gain ? tr(gain) : proc.about, icon: proc.icon, start: beginning(proc.def, world), steps: story(proc.def, world), from: from ? [tr(from.name)] : [],
           words: inEvery(() => `${tr(String(shelfed.name))} ${words(key)}`).join(' '),
@@ -94,6 +96,33 @@ export function entryOf(id: string): Entry {
   const e = shelf().get(id);
   if (!e) throw missing('Такого процесса в каталоге нет');
   return e;
+}
+
+// ——— Числа, которые у каждого свои ———
+
+/** Где стоит число: сначала start, шаг или поле формы, дальше путь внутри него. */
+function spot(def: ProcessDef, at: string): { box: Record<string, number | string>; key: string } {
+  const [head, ...path] = at.split('.');
+  let box: unknown = head === 'start' ? def.start : (allSteps(def.steps).find((s) => s.id === head) ?? requestFields(def).find((f) => f.id === head));
+  for (const k of path.slice(0, -1)) box = (box as Obj | undefined)?.[k];
+  const key = path.at(-1)!;
+  if (!['number', 'string'].includes(typeof (box as Obj | undefined)?.[key])) throw new Error(`Каталог: в процессе нет места ${at}`);
+  return { box: box as Record<string, number | string>, key };
+}
+const LIMIT = { number: 3650, money: 999_999_999, time: 0 };
+/** Процесс с ответами человека вместо обычных чисел. */
+function numbered({ proc, asks }: Entry, given: NonNullable<CatalogAnswers['numbers']>): { def: ProcessDef; asks: CatalogAsk[] } {
+  for (const key of Object.keys(given)) if (!Object.hasOwn(asks, key)) throw bad(tr('Процессу «{name}» не нужно «{ref}»', { name: proc.name, ref: key }));
+  const def = structuredClone(proc.def);
+  const list = Object.entries(asks).map(([key, { name, hint = '', at, kind = 'number', min = 0, max = LIMIT[kind] }]): CatalogAsk => {
+    const places = [at].flat().map((x) => spot(def, x));
+    const value = given[key] ?? places[0].box[places[0].key];
+    if (kind === 'time') { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(value))) throw bad(tr('«{name}»: напишите время, например 09:30', { name })); }
+    else if (typeof value !== 'number' || !(value >= min && value <= max) || (kind === 'number' && !Number.isInteger(value))) throw bad(kind === 'money' ? tr('«{name}»: напишите сумму от {min} до {max}', { name, min, max }) : tr('«{name}»: напишите целое число от {min} до {max}', { name, min, max }));
+    for (const x of places) x.box[x.key] = value;
+    return { key, name, hint, kind, value, min, max };
+  });
+  return { def, asks: list };
 }
 
 // ——— Что нужно процессу и что из этого у компании уже есть ———
@@ -286,6 +315,8 @@ function choose(e: Entry, here: Here, a: CatalogAnswers): Choice {
       for (const f of asked) {
         if (fields.get(f) !== FRESH) continue;
         for (const x of namedIn(source, { ...b.fields[f], base: undefined }).fields) if (!wanted.has(x)) { wanted.add(x); grown = true; }
+        // К кому можно записаться, решают роли: без них свободного времени не будет ни у кого.
+        for (const r of namedIn(source, (b.fields[f] as { slot?: unknown }).slot).refs) if (r.startsWith('roles.') && !refs.has(r)) { refs.add(r); grown = true; }
       }
     }
   }
@@ -382,7 +413,8 @@ function build(e: Entry, here: Here, c: Choice, a: CatalogAnswers): Built {
   };
   /** Поле новой или дополненной базы. null: без базы, которой нет, ему нечего показать. */
   const fresh = (f: Field): Field | null => {
-    const { people, ...rest } = f as Field & { people?: unknown };
+    const { people, ...rest } = f as Field & { people?: unknown; slot?: { roles?: string[] } };
+    if (rest.slot?.roles) rest.slot = { ...rest.slot, roles: rest.slot.roles.filter((r) => c.use.get(r)) };
     if (f.type === 'link') {
       const to = linkTo(f);
       if (!to) return null;
@@ -403,9 +435,16 @@ function build(e: Entry, here: Here, c: Choice, a: CatalogAnswers): Built {
     }
     // Без убранного поля не живут формула, показ по условию и вид, которые на него опираются.
     const has = (v: unknown) => namedIn(source, v).fields.every((f) => source.owner.get(f) !== n.key || f in add || (own && c.fields.get(f)));
+    // Число и значение из связанной базы считать не из чего, если там такого поля нет.
+    const seen = (x: Field) => !['lookup', 'rollup'].includes(x.type) || namedIn(source, { ...x, base: undefined }).fields.every((f) => {
+      const at = source.owner.get(f)!;
+      if (at === n.key) return true;
+      const to = linkTo({ base: `bases.${at}` } as Field);
+      return to === FRESH || (!!to && (!!c.fields.get(f) || f in (docs.bases[to] as unknown as Base).fields));
+    });
     for (let again = true; again;) {
       again = false;
-      for (const [f, x] of Object.entries(b.fields)) if (f in add && !has({ ...x, base: undefined })) { delete add[f]; again = true; }
+      for (const [f, x] of Object.entries(b.fields)) if (f in add && !(has({ ...x, base: undefined }) && seen(x))) { delete add[f]; again = true; }
     }
     const patch: Obj = { ...(Object.keys(add).length ? { fields: add } : {}) };
     for (const [f, list] of c.added) if (own && source.owner.get(f) === n.key) patch.fields = { ...(patch.fields as object), [c.fields.get(f)!]: { options: [...own.fields[c.fields.get(f)!].options!, ...list] } };
@@ -424,7 +463,7 @@ function build(e: Entry, here: Here, c: Choice, a: CatalogAnswers): Built {
     const inside = n.part === 'categories' ? (y: Obj) => y.kind === x.kind : undefined;
     put(n.part, at(n), { ...mine(x), ...(x.name ? { name: freeName(String(x.name), taken(n.part, inside), proc.name, n.part === 'roles' ? 60 : 80) } : {}), ...(n.part === 'processes' ? { published: false } : {}) });
     // Новая роль получает ровно то, без чего не сделать своих задач: этот процесс и его базы.
-    if (n.part === 'roles') put('rights', at(n), { processes: { [key]: run('own') }, bases: Object.fromEntries(c.needs.filter((y) => y.part === 'bases' && y.value).map((y) => [y.value === FRESH ? at(y) : y.value, look])) });
+    if (n.part === 'roles') put('rights', at(n), { processes: { [key]: run('own') }, bases: Object.fromEntries(c.needs.filter((y) => y.part === 'bases' && y.value).map((y) => [y.value === FRESH ? at(y) : y.value, e.hands[n.key]?.includes(y.key) ? work : look])) });
   }
 
   // ——— Сам процесс ———
@@ -440,8 +479,15 @@ function build(e: Entry, here: Here, c: Choice, a: CatalogAnswers): Built {
   return { doc: { version: CONFIG_VERSION, name, parts }, key, name, blanks, notes: cautions(e, here, c) };
 }
 /** Чего процесс не знает о выбранной базе. Он пройдёт проверку, а остановится потом, на живой заявке, поэтому об этом говорят заранее. */
-function cautions({ proc }: Entry, here: Here, c: Choice): string[] {
+function cautions({ proc, hands, source }: Entry, here: Here, c: Choice): string[] {
   const out = new Set<string>();
+  // Роль компании права от каталога не получает: о том, чего ей не хватит, говорят словами.
+  for (const [r, bases] of Object.entries(hands)) for (const b of bases) {
+    const own = c.use.get(`roles.${r}`);
+    const to = c.use.get(`bases.${b}`);
+    const g = own && own !== FRESH && to ? (here.docs.rights?.[own]?.bases as Record<string, { edit?: string }> | undefined) : undefined;
+    if (own && own !== FRESH && to && !here.docs.roles[own].admin && (g?.[to]?.edit ?? 'none') !== 'all') out.add(tr('Роли «{role}» откройте правку базы «{base}»: в этом процессе она вписывает туда сама', { role: String(here.docs.roles[own].name), base: source.bases[b].name }));
+  }
   const steps = allSteps(proc.def.steps);
   for (const s of steps) {
     if (s.kind !== 'record' || s.op !== 'create' || !s.baseId) continue;
@@ -465,12 +511,16 @@ function cautions({ proc }: Entry, here: Here, c: Choice): string[] {
 }
 
 /** Вопросы и документ, который остаётся применить. */
-export async function readyFor(db: Db, user: SessionUser, id: string, a: CatalogAnswers): Promise<{ item: CatalogItem; needs: CatalogNeed[] } & Built> {
-  const entry = entryOf(id);
+export async function readyFor(db: Db, user: SessionUser, id: string, a: CatalogAnswers): Promise<{ item: CatalogItem; needs: CatalogNeed[]; asks: CatalogAsk[] } & Built> {
+  const from = entryOf(id);
+  const { def, asks } = numbered(from, a.numbers ?? {});
+  // Со своими числами и рассказ другой: «за 5 дней», а не «за 3».
+  const world = tale(from.source);
+  const entry: Entry = !Object.keys(a.numbers ?? {}).length ? from : { ...from, proc: { ...from.proc, def }, item: { ...from.item, start: beginning(def, world), steps: story(def, world) } };
   const here = await survey(db, user, entry.source.parts);
   const c = choose(entry, here, a);
   const built = build(entry, here, c, a);
-  return { item: entry.item, needs: c.needs.map(({ key: _, ...n }) => n), ...built };
+  return { item: entry.item, needs: c.needs.map(({ key: _, ...n }) => n), asks, ...built };
 }
 /** «Нужно заполнить заново» здесь лишнее: пустые места человек выбрал сам, и они перечислены отдельно. */
 const calm = (plan: Plan, key: string): Plan => ({ ...plan, warnings: plan.warnings.filter((w) => !(w.kind === 'note' && w.path === `processes.${key}`)) });
@@ -478,7 +528,7 @@ const calm = (plan: Plan, key: string): Plan => ({ ...plan, warnings: plan.warni
 export async function planCatalog(app: FastifyInstance, user: SessionUser, id: string, a: CatalogAnswers, o: PlanOptions = {}): Promise<CatalogPlan & { doc: ConfigDoc }> {
   const x = await readyFor(app.sql, user, id, a);
   const { plan } = await planConfig(app, user, x.doc, { ...o, publish: false });
-  return { item: x.item, name: x.name, needs: x.needs, blanks: x.blanks, notes: x.notes, plan: calm(plan, x.key), doc: x.doc };
+  return { item: x.item, name: x.name, needs: x.needs, asks: x.asks, blanks: x.blanks, notes: x.notes, plan: calm(plan, x.key), doc: x.doc };
 }
 /** Всё или ничего. Процесс остаётся черновиком и ничего не делает, пока его не опубликуют. */
 export async function createFromCatalog(app: FastifyInstance, user: SessionUser, id: string, a: CatalogAnswers, o: PlanOptions & { stamp: string; source: ConfigSource; label?: string; stale?: boolean }): Promise<CatalogMade> {

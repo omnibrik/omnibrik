@@ -17,6 +17,8 @@ export interface ConfigDoc {
   parts: Record<string, unknown>;
   /** Что удалить: адреса объектов. Отсутствие объекта в parts ничего не удаляет. */
   remove?: string[];
+  /** Примеры строк: { ключ базы: [{ ключ поля: значение }] }. Появляются, только если человек оставил галочку, и только в базе, где строк ещё нет. */
+  examples?: Record<string, Record<string, unknown>[]>;
 }
 
 export type Obj = Record<string, unknown>;
@@ -49,6 +51,13 @@ export interface Warning {
   text: string;
   path?: string;
 }
+/** Примеры одной базы: их названия человек видит до установки. */
+export interface ExampleList {
+  /** Адрес базы. */
+  base: string;
+  name: string;
+  rows: string[];
+}
 export interface Problem {
   text: string;
   path?: string;
@@ -60,11 +69,15 @@ export interface Plan {
   warnings: Warning[];
   /** Пока они есть, применить нельзя. */
   problems: Problem[];
+  /** Какие примеры строк можно добавить вместе с документом. Нет: примеров нет, или строки в этих базах уже есть. */
+  examples?: ExampleList[];
 }
 
 export interface PlanOptions {
   /** true: опубликовать все процессы, которые в документе отмечены работающими; список адресов: только эти. Без него процессы остаются черновиками. */
   publish?: boolean | string[];
+  /** Добавить примеры строк из документа. Без него план только перечисляет их. */
+  examples?: boolean;
   /** Чего делать нельзя, даже если право есть: так ключ ИИ-агента ограничен сильнее своего владельца. */
   deny?: ('rights' | 'code' | 'loss' | 'remove')[];
 }

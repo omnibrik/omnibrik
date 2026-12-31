@@ -8,7 +8,7 @@ import { createFromCatalog, listCatalog, planCatalog } from './catalog.ts';
 
 const word = z.string().max(120);
 /** Ответы человека. Чего в них нет, подставляется само. */
-export const answers = z.object({ name: z.string().trim().max(120).optional(), use: z.record(word, word).optional(), fields: z.record(word, word).optional() });
+export const answers = z.object({ name: z.string().trim().max(120).optional(), numbers: z.record(word, z.union([z.number(), z.string().max(20)])).optional(), use: z.record(word, word).optional(), fields: z.record(word, word).optional() });
 const id = z.object({ id: z.string().max(120) });
 
 export default async function catalog(app: FastifyInstance) {

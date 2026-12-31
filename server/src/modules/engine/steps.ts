@@ -6,7 +6,7 @@ import { moves, NEEDS_PERSON } from '@crm/shared/ai';
 import { locale, phrase, type Phrase, recall, tr } from '@crm/shared/i18n';
 import { convertMinor, currencyOf, formatMoney, mainCurrency, rescale } from '@crm/shared/money';
 
-import { locate, loopOf, startBaseId } from '@crm/shared/tree';
+import { allSteps, locate, loopOf, startBaseId } from '@crm/shared/tree';
 import { doerStep } from '@crm/shared/values';
 import { textRefs, type Branch, type ConditionStep, type ConvertStep, type MoneyStep, type Operand, type ProcessDef, type RecordStep, type Step, type SubprocessStep, type WaitStep } from '@crm/shared/process';
 import { seeOf } from '@crm/shared/sight';
@@ -318,7 +318,9 @@ async function record(run: Run, step: RecordStep): Promise<Branch | undefined> {
     const names = [...heads].map((id) => people.name(id) ?? '');
     if (names.length) await run.log('record', names.length === 1 ? tr('Отвечает {name}', { name: names[0] }) : tr('Отвечают {list}', { list: names.slice(0, 10).join(', ') + (names.length > 10 ? '…' : '') }), { stepId: step.id });
     if (lost) await run.log('note', tr('Ответственный не назначен: {why}', { why: lost }), { stepId: step.id });
-    if (!from.given!.length) return;
+    // Процесс сам пишет новому ответственному, и своими словами: второе уведомление о том же лишнее, а с названием строки выдало бы и имя клиента.
+    const told = allSteps(run.def.steps).some((x) => x.kind === 'notify' && x.who?.kind === 'ref' && x.who.ref === `step.${step.id}.@owner`);
+    if (told || !from.given!.length) return;
     if (run.row) await keepGiven(run, base.id, from.given!);
     else await tellOwners(run.db, base.id, from.given!);
   };

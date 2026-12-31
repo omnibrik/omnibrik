@@ -107,6 +107,23 @@ const baseBody = z.object({ name, icon: z.string().max(40).optional(), about: z.
 
 /** На эти поля опираются кадры и зарплаты: их можно переименовать, но не удалить и не сменить тип. */
 const SYSTEM: Record<string, string[]> = { staff: ['st_name', 'st_status', 'st_user', 'st_team', 'st_hired', 'st_rate'] };
+/**
+ * Чьё поле не даёт убрать базу. Ссылки баз, которые уходят вместе с ней, не мешают, но только если уйдут они все:
+ * на кого опирается хоть одна из остающихся, тот тоже остаётся, и так по цепочке.
+ */
+async function holdsBase(tx: Db, baseId: string, also: string[]): Promise<{ type: string; name: string; base: string } | null> {
+  const all = [...new Set([baseId, ...also])];
+  const refs = await tx<{ type: string; name: string; from: string; base: string; to: string }[]>`select f.type, f.name, f.base_id as from, b.name as base, x.to from fields f join bases b on b.id = f.base_id,
+    lateral (select f.config ->> 'linkBaseId' as to where f.type = 'link' union select n ->> 'base' from jsonb_array_elements(coalesce(f.config -> 'needs', '[]'::jsonb)) n where f.type in ('rollup', 'lookup')) x
+    where x.to = any(${all}) and x.to <> f.base_id::text and f.archived_at is null and b.archived_at is null order by f.type = 'link' desc, f.id`;
+  const go = new Set(all);
+  for (const b of await tx<{ id: string; key: string | null }[]>`select id, key from bases where id = any(${all})`) if (b.key && SYSTEM[b.key]) go.delete(b.id);
+  for (let was = -1; was !== go.size;) {
+    was = go.size;
+    for (const r of refs) if (go.has(r.to) && !go.has(r.from)) go.delete(r.to);
+  }
+  return go.has(baseId) ? null : (refs.find((r) => r.to === baseId && !go.has(r.from)) ?? null);
+}
 const needFree = (base: { key: string | null }, id: string) => {
   if (base.key && SYSTEM[base.key]?.includes(id)) throw bad('На это поле опираются кадры и зарплаты. Его можно переименовать, но не удалить и не сменить тип');
 };
@@ -647,15 +664,14 @@ export default async function structure(app: FastifyInstance) {
   app.delete('/bases/:id', async (req) => {
     const u = need(req, 'bases');
     const baseId = read(id, req.params).id;
+    // Базы, которые уходят вместе с этой: откат шаблона убирает и «Проекты», и «Оплаты», а они ссылаются друг на друга.
+    const also = read(z.object({ also: z.string().max(20_000).default('') }), req.query).also.split(',').filter((x) => z.guid().safeParse(x).success);
     await sql.begin(async (tx) => {
       const base = await lockBase(tx, baseId);
       if (base.key && SYSTEM[base.key]) throw bad('На эту базу опираются кадры и зарплаты, её нельзя удалить');
-      const [link] = await tx`select f.name, b.name as base from fields f join bases b on b.id = f.base_id
-        where f.type = 'link' and f.config ->> 'linkBaseId' = ${baseId} and f.base_id <> ${baseId} and f.archived_at is null and b.archived_at is null limit 1`;
-      if (link) throw bad(tr('На эту базу ссылается поле «{name}» в базе «{base}». Сначала удалите его', { name: link.name, base: link.base }));
-      const [sum] = await tx`select f.name, b.name as base from fields f join bases b on b.id = f.base_id
-        where f.type in ('rollup', 'lookup') and f.config -> 'needs' @> ${tx.json([{ base: baseId }])} and f.base_id <> ${baseId} and f.archived_at is null and b.archived_at is null limit 1`;
-      if (sum) throw bad(tr('Из этой базы берёт значение поле «{name}» базы «{base}». Сначала удалите его', { name: sum.name, base: sum.base }));
+      const held = await holdsBase(tx, baseId, also);
+      if (held?.type === 'link') throw bad(tr('На эту базу ссылается поле «{name}» в базе «{base}». Сначала удалите его', { name: held.name, base: held.base }));
+      if (held) throw bad(tr('Из этой базы берёт значение поле «{name}» базы «{base}». Сначала удалите его', { name: held.name, base: held.base }));
       await tx`update bases set archived_at = now() where id = ${baseId}`;
       await dropSlots(tx, { baseId });
       await audit(tx, { userId: u.id, action: 'archive', entity: 'base', entityId: baseId, title: base.name });

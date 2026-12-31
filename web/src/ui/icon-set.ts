@@ -1,9 +1,9 @@
 // Значки, которые можно выбрать для базы, раздела, вида процесса и своего блока. Имя хранится в данных.
 import {
-  ArrowLeftRight, Award, BadgeCheck, Banknote, Bell, BookOpen, Bot, Box, Briefcase, Building2, Calculator, Calendar, Camera, Car, ChartColumn, CircleHelp,
+  ArrowLeftRight, Award, BadgeCheck, Banknote, Bell, BookOpen, Bot, Box, Briefcase, Building2, Calculator, Calendar, Camera, Car, ChartColumn, CircleHelp, CircleX,
   ClipboardCheck, Clock, Code, Coins, CreditCard, Database, Eye, FileText, Flag, FolderOpen, Gamepad2, Gift, Globe, GraduationCap, Handshake, Headphones,
   Heart, House, IdCard, Image, Inbox, Key, Landmark, LayoutDashboard, Link as LinkIcon, ListChecks, Lock, Mail, MapPin, Megaphone, MessageCircle, Monitor,
-  Package, PackageOpen, Phone, Plane, Receipt, Repeat, Rocket, Scale, Search, Send, Server, Settings, Shield, ShoppingCart, Smartphone, Star, Store,
+  Package, PackageOpen, Percent, Phone, Plane, Receipt, Repeat, Rocket, RotateCcw, Scale, Scissors, Search, Send, Server, Settings, Shield, ShoppingCart, Smartphone, Star, Stethoscope, Store,
   Table2, Tag, Target, Truck, User, Users, Wallet, Workflow, Wrench, Zap, type LucideIcon,
 } from 'lucide-react';
 import { mark, tr } from '@crm/shared/i18n';
@@ -18,6 +18,7 @@ export const ICONS: Record<string, LucideIcon> = {
   megaphone: Megaphone, bell: Bell, calendar: Calendar, clock: Clock, 'file-text': FileText, 'folder-open': FolderOpen, 'book-open': BookOpen,
   'graduation-cap': GraduationCap, image: Image, camera: Camera, search: Search, eye: Eye, shield: Shield, lock: Lock, settings: Settings, wrench: Wrench,
   house: House, 'map-pin': MapPin, car: Car, plane: Plane, rocket: Rocket, star: Star, award: Award, heart: Heart, flag: Flag,
+  scissors: Scissors, stethoscope: Stethoscope, percent: Percent, 'rotate-ccw': RotateCcw, 'circle-x': CircleX,
 };
 export const iconOf = (name: string): LucideIcon => ICONS[name] ?? CircleHelp;
 
@@ -40,6 +41,6 @@ const DRAWN: Record<string, string> = {
   camera: mark('Камера⟨значок⟩'), search: mark('Лупа⟨значок⟩'), eye: mark('Глаз⟨значок⟩'), shield: mark('Щит⟨значок⟩'), lock: mark('Замок⟨значок⟩'),
   settings: mark('Шестерёнка⟨значок⟩'), wrench: mark('Гаечный ключ⟨значок⟩'), house: mark('Дом⟨значок⟩'), 'map-pin': mark('Точка на карте⟨значок⟩'),
   car: mark('Машина⟨значок⟩'), plane: mark('Самолёт⟨значок⟩'), rocket: mark('Ракета⟨значок⟩'), star: mark('Звезда⟨значок⟩'), award: mark('Медаль⟨значок⟩'),
-  heart: mark('Сердце⟨значок⟩'), flag: mark('Флаг⟨значок⟩'),
+  heart: mark('Сердце⟨значок⟩'), flag: mark('Флаг⟨значок⟩'), scissors: mark('Ножницы⟨значок⟩'), stethoscope: mark('Стетоскоп⟨значок⟩'), percent: mark('Процент⟨значок⟩'), 'rotate-ccw': mark('Стрелка назад⟨значок⟩'), 'circle-x': mark('Крестик⟨значок⟩'),
 };
 export const iconName = (name: string): string => (DRAWN[name] ? tr(DRAWN[name]) : name);

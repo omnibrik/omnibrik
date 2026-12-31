@@ -164,7 +164,7 @@ export async function fill(x: Farm, given: string, o: { small?: boolean } = {}):
   // Заявки: на каждый процесс по одной, чтобы у каждой роли были задачи.
   const starts: [who: Who, process: string, data: Json][] = [
     ...SHARED.map((what, i): [Who, string, Json] => [i % 2 ? 'lead' : 'admin', 'assignment', { as_who: [people.junior.id, people.lead.id, people.admin.id, people.sales.id, people.junior.id][i], as_what: what }]),
-    ['tester', 'service_testing', { sv_name: 'New service', sv_url: 'https://new.example', sv_country: 'de', sv_reward: 1500, sv_note: 'Look closely' }],
+    ['tester', 'service_testing', { sv_title: 'New service', sv_url: 'https://new.example', sv_country: 'de', sv_reward: 1500, sv_note: 'Look closely' }],
     ['tester', 'service_tasks', { jt_service: [rows.services[0]] }],
     ['lead', 'payment', {}],
   ];

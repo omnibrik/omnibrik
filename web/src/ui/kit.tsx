@@ -172,7 +172,7 @@ export function NumberField({
       aria-label={label}
       value={text}
       onChange={(e) => {
-        const clean = e.target.value.replace(/\D/g, '').slice(0, 6);
+        const clean = e.target.value.replace(/\D/g, '').slice(0, Math.max(6, String(max).length));
         setText(clean);
         const n = Number(clean);
         if (clean && n >= min && n <= max) onChange(n);

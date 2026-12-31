@@ -47,7 +47,10 @@ async function cutFor(db: Db, user: SessionUser): Promise<Cut> {
       parts[key] = isObj(part) ? Object.fromEntries(Object.entries(part).filter(keep)) : part;
       if (isObj(part) && Object.keys(parts[key] as Obj).length < Object.keys(part).length) partial = true;
     }
-    return { doc: { ...doc, parts }, partial };
+    // Примеры лежат в базах: кому закрыты базы, тому и они.
+    const { examples, ...rest } = doc;
+    const open = examples && Object.fromEntries(Object.entries(examples).filter(([k]) => isObj(parts.bases) && k in parts.bases));
+    return { doc: { ...rest, parts, ...(open && Object.keys(open).length ? { examples: open } : {}) }, partial };
   };
 }
 

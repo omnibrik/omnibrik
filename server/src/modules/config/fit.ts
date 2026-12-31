@@ -3,6 +3,7 @@
 import { isObj, same, type ConfigDoc, type Obj, type Warning } from '@crm/shared/config/doc';
 import { tr } from '@crm/shared/i18n';
 import type { ProcessDef } from '@crm/shared/process';
+import type { SlotRules } from '@crm/shared/slots';
 import { startBaseId } from '@crm/shared/tree';
 import { loadInbox } from '../../core/channels.ts';
 import { toField } from '../../core/rows.ts';
@@ -98,11 +99,15 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
   const isTaken = (part: string) => (name: string) => [...Object.values(now[part]), ...Object.values(left[part] ?? {})].some((x) => low(x.name) === low(name));
   /** Роль решения → роль системы, которую оно берёт. */
   const roles = new Map<string, string>();
+  /** Роли, которым шаблон открыл бы «Входящие», а человек об этом не просил: он только поставил их в процесс. */
+  const quiet = new Set<string>();
   /** Роль, которую человек сам поставил на это место в процессе. Новых общих прав она от этого не получает: о них его не спрашивали. */
   const chosen = (key: string): string | undefined => {
     const at = bare(lessons.get(`roles.${key}`) ?? '.');
     const [wants, has] = [items(parts, 'rights')[key], now.rights[at]].map((x) => ({ caps: (x?.caps ?? []) as string[], inbox: x?.inbox ?? 'none' }));
-    return at in now.roles && at !== boss && wants.caps.every((c) => has.caps.includes(c)) && ['none', has.inbox].includes(wants.inbox) ? at : undefined;
+    if (!(at in now.roles) || at === boss || !wants.caps.every((c) => has.caps.includes(c))) return undefined;
+    if (!['none', has.inbox].includes(wants.inbox)) quiet.add(at);
+    return at;
   };
   const called = (key: string) => said('roles', key, 'name');
   // Полный доступ по одному совпавшему названию не достаётся никому: роль администратора могли назвать и «Управляющий».
@@ -160,6 +165,8 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
   const options = new Map<string, Map<string, string>>();
   /** Базы, которых до этой установки не было: ни один прежний процесс на них не работает. */
   const born = new Set<string>();
+  /** Ставят второй раз: права и варианты, которые компания с тех пор убрала, не возвращаются. */
+  const again = Object.keys(mine).every((k) => at.has(k)) && Object.keys(items(parts, 'processes')).every((k) => live('processes', k));
   for (const [key, b] of Object.entries(mine)) {
     const to = at.get(key);
     if (!to) {
@@ -188,6 +195,15 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
       options.set(f, m.pairs);
       if (m.add.length) fields[k] = { options: [...(base.fields[k].options ?? []), ...m.add] };
     }
+    // Своё поле, но вариантов прибавилось: их ставят новые процессы. Повторная установка вариантов, которые компания убрала, не возвращает.
+    if (!again) for (const [f, k] of pairs) {
+      const have = base.fields[k].options ?? [];
+      const lack = found.has(f) ? [] : (b.fields[f].options ?? []).filter((o) => !have.some((y) => y.id === o.id));
+      if (!lack.length || base.fields[k].type !== b.fields[f].type) continue;
+      const m = matchOptions(lack, base.fields[k], (id) => said('bases', key, 'fields', f, 'options', id, 'label'));
+      options.set(f, m.pairs);
+      if (m.add.length) fields[k] = { options: [...have, ...m.add] };
+    }
     const busyName = (n: string) => [...Object.values(base.fields), ...Object.values(fields)].some((y) => low(y.name) === low(n));
     for (const { key: f } of rest) {
       if (found.has(f)) continue;
@@ -210,6 +226,8 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
   const local = (x: Obj) => readdressParts(turnOptions(x, options), swap);
 
   // ——— Процессы ———
+  /** Процессы, которые уже работают, но не так, как в этом шаблоне. */
+  const theirs: string[] = [];
   for (const [first, p] of Object.entries(items(parts, 'processes'))) {
     const refs = [...new Set([...JSON.stringify(p.def).matchAll(/"[^"]*?\bbases\.([a-z][a-z0-9_]*)/g)].map((m) => m[1]))];
     const from = startBaseId(p.def as unknown as ProcessDef);
@@ -225,7 +243,7 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
       if (ready.success && same(ready.data[key].def, flows[key].def)) keep('processes', key, { published: p.published });
       else if (p.published && !(await db`select 1 from processes where id = ${names.byKey('processes', key)!.id} and published is not null`).length) {
         notes.push({ kind: 'note', path: `processes.${key}`, text: tr('Процесс «{name}» у вас уже есть, но это черновик, и он отличается от шаблона. Он останется черновиком: проверьте его и опубликуйте сами', { name: String(p.name) }) });
-      }
+      } else theirs.push(flows[key].name as string);
       continue;
     }
     // Под этим ключом в системе может жить чужой процесс.
@@ -244,9 +262,28 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
   const out = local(Object.fromEntries(Object.keys(parts).filter((p) => p in left).map((p) => [p, left[p]])));
 
   // ——— Права ———
-  /** Ставят второй раз: права, которые компания с тех пор убрала, не возвращаются. */
-  const again = Object.keys(mine).every((k) => at.has(k)) && Object.keys(items(parts, 'processes')).every((k) => live('processes', k));
   const fresh = (part: string, k: string) => !live(part, k);
+  // «Записи» у двух шаблонов одни. Салон поставили первым, теперь ставят клинику: к врачам тоже должно быть можно записаться, а «Кто делает» должно работать.
+  const newRole = (address: string) => !live('roles', bare(address));
+  const first = !again || Object.keys(asked).some((k) => newRole(swap.get(`roles.${k}`) ?? `roles.${k}`));
+  if (first) for (const [key, b] of Object.entries(mine)) for (const [f, x] of Object.entries(b.fields)) {
+    const slot = x.slot as SlotRules | undefined;
+    const k = met.get(key)?.get(f);
+    const old = k === undefined ? undefined : (bases[at.get(key)!].fields[k]?.slot as SlotRules | undefined);
+    if (!slot?.by || !old || old.same) continue;
+    if (!old.by) {
+      notes.push({ kind: 'note', path: `bases.${at.get(key)}.fields.${k}`, text: tr('Время в базе «{base}» у вас одно на всех: двое в один час не запишутся, даже к разным людям. Чтобы у каждого была своя очередь, откройте поле «{field}» и выберите, к кому запись', { base: bases[at.get(key)!].name, field: bases[at.get(key)!].fields[k!].name }) });
+      continue;
+    }
+    const more = (list: 'roles' | 'serviceWho') => { const add = (slot[list] ?? []).map((r) => swap.get(r) ?? r).filter((r) => !old[list]?.includes(r) && (!again || (list === 'roles' && newRole(r)))); return add.length && (list === 'serviceWho' || old.roles?.length) ? { [list]: [...(old[list] ?? []), ...add] } : {}; };
+    const next = { ...more('roles'), ...more('serviceWho') };
+    if (!Object.keys(next).length) continue;
+    const parts = (out.bases ??= {}) as Items;
+    const now = (parts[at.get(key)!] ??= {});
+    const fields = (now.fields ??= {}) as Items;
+    fields[k!] = { ...fields[k!], slot: next };
+  }
+  if (first && theirs.length) notes.push({ kind: 'note', path: 'processes', text: tr('Эти процессы у вас уже есть, и работают они не совсем так, как в шаблоне. Они останутся как есть: {list}', { list: theirs.map((name) => tr('«{name}»', { name })).join(', ') }) });
   /**
    * Роль, от которой шаблон что-то скрывает, в чужой базе не видит и того, о чём он не знал: второго телефона, паспорта, долга.
    * Открыть лишнее поле администратор может сам, а увиденное уже не вернуть.
@@ -271,7 +308,10 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
     }
     const caps = [...new Set([...((was.caps ?? []) as string[]), ...((r.caps ?? []) as string[])])];
     if (!again && caps.length > ((was.caps ?? []) as string[]).length) next.caps = caps;
-    if (!again && r.inbox && r.inbox !== 'none' && (was.inbox ?? 'none') === 'none') next.inbox = r.inbox;
+    if (!again && r.inbox && r.inbox !== 'none' && (was.inbox ?? 'none') === 'none') {
+      if (quiet.has(role)) notes.push({ kind: 'note', path: `rights.${role}`, text: tr('Роль «{name}» получит задачи из шаблона, но переписка с клиентами ей не откроется: об этом решаете вы. Открыть «Входящие» можно в правах роли', { name: String(now.roles[role].name) }) });
+      else next.inbox = r.inbox;
+    }
     return Object.keys(next).length ? [[role, next]] : [];
   }));
   if (!Object.keys(out.rights as Obj).length) delete out.rights;
@@ -280,5 +320,8 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
   if (parts.inbox && !(await loadInbox(db)).baseId) out.inbox = readdress(parts.inbox, swap);
   // Пустые разделы в сравнении только мешают.
   for (const part of Object.keys(out)) if (isObj(out[part]) && !Object.keys(out[part] as Obj).length && !getPart(part)?.single) delete out[part];
-  return { doc: { ...given, parts: out }, notes };
+  // Примеры ложатся в ту базу, которую узнали, под её ключами полей и вариантов.
+  const turned = (f: string, v: unknown): unknown => (Array.isArray(v) ? v.map((x) => turned(f, x)) : typeof v === 'string' ? (options.get(f)?.get(v) ?? v) : v);
+  const examples = given.examples && Object.fromEntries(Object.entries(given.examples).map(([key, rows]) => [bare(swap.get(`bases.${key}`) ?? `bases.${key}`), rows.map((row) => Object.fromEntries(Object.entries(row).map(([f, v]) => [swap.get(f) ?? f, turned(f, v)])))]));
+  return { doc: { ...given, parts: out, ...(examples ? { examples } : {}) }, notes };
 }

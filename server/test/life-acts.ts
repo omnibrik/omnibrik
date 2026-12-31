@@ -70,7 +70,7 @@ export const ACTS: Act[] = [
   // Зарплату, увольнения и премии ждут люди: их не откладывают.
   { name: 'срочная задача', share: 7, who: (w) => w.with('finance', 'findir', 'hr', 'lead'), run: (w, p) => busy(w, p, 3, ['payroll', 'dismissal', 'advance', 'reward', 'hiring', 'payment']) },
   { name: 'взять сервис', share: 5, who: (w) => w.with('junior'), run: async (w, p) => { const l = await rows(w, 'services'); return start(w, p, 'service_tasks', { jt_service: [w.rnd.one(l)] }); } },
-  { name: 'новый сервис', share: 1, who: (w) => w.with('tester'), run: (w, p) => start(w, p, 'service_testing', { sv_name: `Сервис ${w.acts}`, sv_country: 'de', sv_reward: '15' }) },
+  { name: 'новый сервис', share: 1, who: (w) => w.with('tester'), run: (w, p) => start(w, p, 'service_testing', { sv_title: `Сервис ${w.acts}`, sv_country: 'de', sv_reward: '15' }) },
   { name: 'поручение', share: 4, who: (w) => w.with('lead', 'tester', 'hr'), run: (w, p) => { const mark = w.mark('do'); return start(w, p, 'assignment', { as_who: w.rnd.one(w.with('junior', 'sales')).id, as_what: `Сделать ${mark}`, as_until: day(w.L.now() + w.rnd.int(4) * 86_400_000) }, mark); } },
   { name: 'новый заказ', share: 5, who: (w) => w.with('sales'), run: (w, p) => {
     const mark = w.mark('ord', [p]);

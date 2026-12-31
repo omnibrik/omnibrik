@@ -94,7 +94,7 @@ function People({ next }: { next: () => void }) {
   const [f, setF] = useState(empty);
   const [made, setMade] = useState<Made[]>([]);
   const lead = useLead(f);
-  const create = useSend(() => api.post<{ login: string; password: string }>('/users', { ...f, lead: lead.on }), { refresh: PEOPLE, onDone: (r) => { setMade([...made, { name: f.name, ...r }]); setF(empty); lead.reset(); } });
+  const create = useSend(() => api.post<{ login: string; password: string }>('/users', { ...f, lead: lead.on, card: true }), { refresh: PEOPLE, onDone: (r) => { setMade([...made, { name: f.name, ...r }]); setF(empty); lead.reset(); } });
   const error = (k: string) => create.error?.fields[k] && <small className="form-error" role="alert">{create.error.fields[k]}</small>;
   if (!data) return <Loading />;
   // Каждому свой кусок с адресом: его можно переслать целиком.

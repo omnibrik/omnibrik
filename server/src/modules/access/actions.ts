@@ -8,18 +8,24 @@ import { bad, conflict, forbidden } from '../../core/errors.ts';
 import { notify } from '../../core/events.ts';
 import { sealSecret } from '../../core/security.ts';
 import type { Db } from '../../db.ts';
+import { awayToday, changeAway } from './away.ts';
 import type { Actor } from './limits.ts';
 import { changeUser, createUser, setStatus, type Status } from './staff.ts';
 
-async function starter(tx: Db, ctx: ActionContext): Promise<Actor> {
+async function author(tx: Db, ctx: ActionContext): Promise<Actor> {
   if (!ctx.starterId) throw bad('Заявку запустил не сотрудник, поэтому не ясно, чьи права проверять. Запустите процесс вручную');
   const user = await loadUser(tx, ctx.starterId);
   if (!user) throw bad('Сотрудник, который запустил заявку, больше не работает. Запустите её заново от другого имени');
+  return user;
+}
+async function starter(tx: Db, ctx: ActionContext): Promise<Actor> {
+  const user = await author(tx, ctx);
   if (!can(user.access, 'users')) throw forbidden('У того, кто запустил заявку, нет права управлять сотрудниками');
   return user;
 }
 
 const USER: FieldDef = live({ id: 'userId', name: 'Сотрудник', type: 'user', required: true });
+const DAYS: FieldDef[] = live([{ id: 'from', name: 'Первый день', type: 'date', required: true }, { id: 'until', name: 'Последний день', type: 'date', required: true }]);
 const TEAM: FieldDef = live({ id: 'teamId', name: 'Команда', type: 'team' });
 
 function status(id: string, name: string, about: string, to: Status) {
@@ -64,6 +70,26 @@ export function registerUserActions(): void {
     id: 'user.move', name: tr('Перевести в другую команду'), about: tr('Меняет команду сотрудника и в карточке, и в правах'), cap: 'users', inputs: [USER, { ...TEAM, required: true }], outputs: [],
     run: async (tx, inputs, ctx) => {
       await changeUser(tx, await starter(tx, ctx), String(inputs.userId), { teamId: String(inputs.teamId) }, { requestId: ctx.requestId });
+      return {};
+    },
+  });
+  // Отпуск просит сам сотрудник, а не кадры, поэтому здесь права не те, что у остальных: себе, своей команде или всем, если есть право на сотрудников.
+  registerAction({
+    id: 'user.away', name: tr('Отметить отпуск'), cap: 'users',
+    about: tr('Отмечает дни, в которые сотрудника не будет: отпуск, отгул, болезнь. Новые задачи и диалоги получает заместитель, а график смен и запись на время эти дни обходят. Другие отпуска этого человека остаются. Ставьте шаг после согласования: себе отпуск отмечает сам автор заявки, другому его руководитель или отдел кадров'),
+    inputs: [USER, ...DAYS, { id: 'substituteId', name: tr('Заместитель'), type: 'user', hint: tr('Пусто: остаётся тот, кто указан в профиле') }],
+    outputs: [{ id: 'marked', name: tr('отпуск отмечен'), type: 'bool' }],
+    run: async (tx, inputs, ctx) => {
+      const until = String(inputs.until);
+      await changeAway(tx, await author(tx, ctx), String(inputs.userId), { how: 'add', from: String(inputs.from), until, second: inputs.substituteId ? String(inputs.substituteId) : undefined }, { requestId: ctx.requestId });
+      return { marked: until >= (await awayToday(tx)) };
+    },
+  });
+  registerAction({
+    id: 'user.back', name: tr('Отменить отпуск'), cap: 'users',
+    about: tr('В эти дни сотрудник всё-таки работает: они уходят из его отпуска, а остальные остаются. Заместитель узнает сам'), inputs: [USER, ...DAYS], outputs: [],
+    run: async (tx, inputs, ctx) => {
+      await changeAway(tx, await author(tx, ctx), String(inputs.userId), { how: 'cancel', from: String(inputs.from), until: String(inputs.until) }, { requestId: ctx.requestId });
       return {};
     },
   });

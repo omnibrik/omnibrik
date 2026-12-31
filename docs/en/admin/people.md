@@ -63,6 +63,8 @@ Good to know:
 
 People set their own time off and substitute in their account; a manager can do it for them. While someone is away, the substitute gets their new tasks and conversations with clients. No substitute? The conversations become shared, so that a client does not wait in silence.
 
+Need an approval first? Take **Time off request** from the [process catalog](processes.md): once approved, the time off records itself. To cancel it, set the status in the “Time off and absences” table to “Canceled”, the **Time off canceled** process takes it from there.
+
 ## The employee’s account
 
 **Settings**, **My account**. Here you decide which tabs and blocks employees see about themselves, which **Profile fields** they change on their own and which only after approval. A role may have differences of its own.

@@ -86,7 +86,9 @@ export function PlanView({ target, action, onApplied, onCancel, nothing }: { tar
   const { data: own, isLoading: looking } = useGet<ProcessItem[]>(target.templateId ? '/processes' : null);
   const [picked, setPublish] = useState<boolean | null>(null);
   const publish = picked ?? (!!target.templateId && own?.length === 0);
-  const [at, body] = target.copy ? ['/copy', target.copy] : ['/config', { ...target, publish }];
+  const [examples, setExamples] = useState(true);
+  const brings = !!target.templateId || !!target.doc;
+  const [at, body] = target.copy ? ['/copy', target.copy] : ['/config', { ...target, publish, ...(brings ? { examples } : {}) }];
   const plan = useQuery<Plan, ApiFail>({
     queryKey: ['/config/plan', JSON.stringify(body)], queryFn: () => api.post<Plan>(`${at}/plan`, body), enabled: !looking, staleTime: Infinity, gcTime: 0, retry: false, refetchOnWindowFocus: false,
     placeholderData: (old) => old,
@@ -129,6 +131,12 @@ export function PlanView({ target, action, onApplied, onCancel, nothing }: { tar
         <p className="hint">{nothing ?? tr('Менять нечего: система уже такая.')}</p>
       )}
       {asks && <Toggle on={publish} onChange={setPublish}>{tr('Сразу включить процессы. Иначе они останутся черновиками, и вы опубликуете их сами')}</Toggle>}
+      {!!plan.data.examples?.length && (
+        <div className="cfg-examples">
+          <Toggle on={examples} onChange={setExamples}>{tr('Добавить примеры, их можно поправить или удалить')}</Toggle>
+          <ul className="cfg-lines">{plan.data.examples.map((x) => <li key={x.base}><b>{x.name}</b>: {x.rows.join(', ')}</li>)}</ul>
+        </div>
+      )}
       <div className="row wrap cfg-buttons">
         {changes.length > 0 && <button type="button" className="btn primary" disabled={busy || problems.length > 0} onClick={() => apply.mutate(undefined, { onError: (e) => e.status === 409 && void plan.refetch() })}>{apply.isPending ? tr('Применяем…') : action}</button>}
         {onCancel && <button type="button" className="btn" disabled={apply.isPending} onClick={onCancel}>{tr('Отмена')}</button>}
