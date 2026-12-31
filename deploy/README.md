@@ -9,7 +9,7 @@ Everything that puts the CRM on a server and changes its version lives here. For
 You need a clean Ubuntu 24.04 with an x86_64 processor, at least 2 GB of memory and a domain that points to this server.
 
 ```sh
-curl -fLO https://github.com/omnibrik/omnibrik/releases/download/v1.3.0/crm-1.3.0.tar
+curl -fLO https://github.com/omnibrik/omnibrik-crm/releases/download/v1.3.0/crm-1.3.0.tar
 tar -xf crm-1.3.0.tar install.sh
 sudo bash install.sh crm-1.3.0.tar
 sudo crm new main crm.example.com

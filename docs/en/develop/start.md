@@ -9,8 +9,8 @@ The interface texts and comments in the code are written in Russian, and English
 You need [Node.js 26](https://nodejs.org) and git. The project starts PostgreSQL itself.
 
 ```sh
-git clone https://github.com/omnibrik/omnibrik.git
-cd omnibrik
+git clone https://github.com/omnibrik/omnibrik-crm.git
+cd omnibrik-crm
 npm ci
 npm run db
 npm run server

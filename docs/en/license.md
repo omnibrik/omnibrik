@@ -19,7 +19,7 @@ Your settings, tables and data are not covered by the license, they are only you
 - Run the CRM yourself and let other companies or people work in it over a network, for a fee or for free.
 - Remove or hide the license and the names of the authors.
 
-Would you like to host the CRM for your own clients? Write to us with the [“Partnership” form](https://github.com/omnibrik/omnibrik/issues/new?template=partner.yml).
+Would you like to host the CRM for your own clients? Write to us with the [“Partnership” form](https://github.com/omnibrik/omnibrik-crm/issues/new?template=partner.yml).
 
 ## Is it open source?
 

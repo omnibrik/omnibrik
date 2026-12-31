@@ -16,8 +16,8 @@
 Нужен [Docker](https://docs.docker.com/get-started/get-docker/) с командой `docker compose` и около 2 ГБ свободной памяти. На Windows и macOS сначала запустите Docker Desktop.
 
 ```sh
-git clone https://github.com/omnibrik/omnibrik.git
-cd omnibrik
+git clone https://github.com/omnibrik/omnibrik-crm.git
+cd omnibrik-crm
 docker compose up
 ```
 
@@ -46,8 +46,8 @@ docker compose exec crm cat /data/admin.txt
 Нужны [Node.js 26](https://nodejs.org) и git. PostgreSQL ставить не надо: команда `npm run db` запускает свой, внутри папки проекта.
 
 ```sh
-git clone https://github.com/omnibrik/omnibrik.git
-cd omnibrik
+git clone https://github.com/omnibrik/omnibrik-crm.git
+cd omnibrik-crm
 npm ci
 npm run db
 npm run build
@@ -79,4 +79,4 @@ npm start
 - `Нет базы данных. Сначала запустите: npm run db`: сервер запущен раньше базы.
 - `База создана более новой версией CRM`: программа старее ваших данных. Возьмите ту версию, что работала последней, или восстановите копию.
 - Страница открывается, а войти нельзя: проверьте, что открываете тот же адрес, что записан в `CRM_URL`.
-- Не помогло? [Напишите](https://github.com/omnibrik/omnibrik/issues), приложите вывод команды и сотрите из него пароли.
+- Не помогло? [Напишите](https://github.com/omnibrik/omnibrik-crm/issues), приложите вывод команды и сотрите из него пароли.

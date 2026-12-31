@@ -1,11 +1,11 @@
 # Copyright and license
 
 Omnibrik CRM
-Copyright (C) 2026 the Omnibrik authors
+Copyright (C) 2026 the Omnibrik CRM authors
 
 This software is licensed under the Elastic License 2.0, and you may use it only as that license allows. The full text is in the file [LICENSE](LICENSE).
 
-The licensor is the owner of the Omnibrik project: the person or company in control of the GitHub organization [omnibrik](https://github.com/omnibrik).
+The licensor is the owner of the Omnibrik CRM project: the person or company in control of the GitHub organization [omnibrik](https://github.com/omnibrik).
 
 ## Additional permissions
 
@@ -36,7 +36,7 @@ This permission does not extend to modifications of the Software itself or to co
 
 ## Hosting the Software for others
 
-Running the Software yourself and giving other companies or people access to it over a network as a service, for a fee or for free, needs a written agreement with the licensor. To ask for one, open the form [Partnership](https://github.com/omnibrik/omnibrik/issues/new?template=partner.yml).
+Running the Software yourself and giving other companies or people access to it over a network as a service, for a fee or for free, needs a written agreement with the licensor. To ask for one, open the form [Partnership](https://github.com/omnibrik/omnibrik-crm/issues/new?template=partner.yml).
 
 ## Third-party components
 

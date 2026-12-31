@@ -9,7 +9,7 @@
 Нужна чистая Ubuntu 24.04 с процессором x86_64, от 2 ГБ памяти и домен, который указывает на этот сервер.
 
 ```sh
-curl -fLO https://github.com/omnibrik/omnibrik/releases/download/v1.3.0/crm-1.3.0.tar
+curl -fLO https://github.com/omnibrik/omnibrik-crm/releases/download/v1.3.0/crm-1.3.0.tar
 tar -xf crm-1.3.0.tar install.sh
 sudo bash install.sh crm-1.3.0.tar
 sudo crm new main crm.example.com

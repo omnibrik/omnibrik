@@ -6,7 +6,7 @@ Thank you for wanting to help. You do not have to write code: a clear descriptio
 
 ## Report a bug or suggest an idea
 
-Open an [issue](https://github.com/omnibrik/omnibrik/issues) and choose a form. For a bug, say what you did, what you expected and what happened. Remove client names, phones, passwords and keys from screenshots and logs. Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+Open an [issue](https://github.com/omnibrik/omnibrik-crm/issues) and choose a form. For a bug, say what you did, what you expected and what happened. Remove client names, phones, passwords and keys from screenshots and logs. Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 
 ## Send a change
 
@@ -48,7 +48,7 @@ Forgot the line? `git commit --amend -s` for the last commit, `git rebase --sign
 
 ## Сообщить об ошибке или предложить идею
 
-Откройте [обращение](https://github.com/omnibrik/omnibrik/issues) и выберите форму. Об ошибке напишите, что вы сделали, чего ждали и что вышло. Сотрите со снимков и из вывода имена клиентов, телефоны, пароли и ключи. Об уязвимости пишите закрыто, см. [SECURITY.md](SECURITY.md).
+Откройте [обращение](https://github.com/omnibrik/omnibrik-crm/issues) и выберите форму. Об ошибке напишите, что вы сделали, чего ждали и что вышло. Сотрите со снимков и из вывода имена клиентов, телефоны, пароли и ключи. Об уязвимости пишите закрыто, см. [SECURITY.md](SECURITY.md).
 
 ## Прислать правку
 

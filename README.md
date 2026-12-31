@@ -14,7 +14,7 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-Omnibrik is a system for running a company that you set up yourself: tables, processes, roles, finance, documents and conversations with clients. It runs on your own server, and AI agents can work in it with exactly the permissions you give them.
+**Omnibrik CRM** is a self-hosted CRM and process builder that you set up yourself: tables, processes, roles, finance, documents and conversations with clients. It runs on your own server, and AI agents can work in it with exactly the permissions you give them.
 
 ![A process in the builder: steps, branches and settings on the right](docs/img/en-builder.png)
 
@@ -31,8 +31,8 @@ Omnibrik is a system for running a company that you set up yourself: tables, pro
 You need [Docker](https://docs.docker.com/get-started/get-docker/):
 
 ```sh
-git clone https://github.com/omnibrik/omnibrik.git
-cd omnibrik
+git clone https://github.com/omnibrik/omnibrik-crm.git
+cd omnibrik-crm
 CRM_LANG=en docker compose up
 ```
 
@@ -85,4 +85,4 @@ Ideas, bug reports and changes are welcome: [CONTRIBUTING.md](CONTRIBUTING.md). 
 
 ## License
 
-[Elastic License 2.0](LICENSE). Anyone may install the CRM for their own company and change it, for free and with any number of people. Only the owner of the project and its [partners](https://github.com/omnibrik/omnibrik/issues/new?template=partner.yml) may offer it to others as an online service. Modules and programs that talk to the CRM through its open interfaces may have any license. More in the [summary in plain words](docs/en/license.md) and in [NOTICE.md](NOTICE.md).
+[Elastic License 2.0](LICENSE). Anyone may install the CRM for their own company and change it, for free and with any number of people. Only the owner of the project and its [partners](https://github.com/omnibrik/omnibrik-crm/issues/new?template=partner.yml) may offer it to others as an online service. Modules and programs that talk to the CRM through its open interfaces may have any license. More in the [summary in plain words](docs/en/license.md) and in [NOTICE.md](NOTICE.md).

@@ -19,7 +19,7 @@ CRM распространяется по лицензии [Elastic License 2.0]
 - Держать CRM у себя и давать другим компаниям или людям работать в ней по сети, за деньги или бесплатно.
 - Убирать или прятать лицензию и указание на авторов.
 
-Хотите размещать CRM для своих клиентов? Напишите через форму [«Партнёрство»](https://github.com/omnibrik/omnibrik/issues/new?template=partner.yml).
+Хотите размещать CRM для своих клиентов? Напишите через форму [«Партнёрство»](https://github.com/omnibrik/omnibrik-crm/issues/new?template=partner.yml).
 
 ## Это open source?
 

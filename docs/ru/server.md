@@ -12,14 +12,14 @@
 ## Поставить
 
 ```sh
-curl -fLO https://github.com/omnibrik/omnibrik/releases/download/v1.3.0/crm-1.3.0.tar
+curl -fLO https://github.com/omnibrik/omnibrik-crm/releases/download/v1.3.0/crm-1.3.0.tar
 tar -xf crm-1.3.0.tar install.sh
 sudo bash install.sh crm-1.3.0.tar
 sudo crm new main crm.example.com
 sudo crm check
 ```
 
-1. Первая строка скачивает файл выпуска. Он же лежит на [странице выпусков](https://github.com/omnibrik/omnibrik/releases).
+1. Первая строка скачивает файл выпуска. Он же лежит на [странице выпусков](https://github.com/omnibrik/omnibrik-crm/releases).
 2. Вторая достаёт из него сценарий установки. Пока вы его не запустили, его самого никто не проверил, поэтому берите файл только там, где его выложил автор. Сверьте и сумму: `sha256sum crm-1.3.0.tar` покажет то же, что написано рядом с файлом на странице выпуска.
 3. Сценарий сверяет подпись выпуска и ставит всё нужное. Что-то прервалось? Запустите его ещё раз, он доделает остальное.
 4. `crm new` заводит компанию и печатает адрес, логин и временный пароль. `main` это её имя на сервере, можно выбрать своё.

@@ -16,8 +16,8 @@ Which way to choose depends on what you need the system for.
 You need [Docker](https://docs.docker.com/get-started/get-docker/) with the `docker compose` command and about 2 GB of free memory. On Windows and macOS start Docker Desktop first.
 
 ```sh
-git clone https://github.com/omnibrik/omnibrik.git
-cd omnibrik
+git clone https://github.com/omnibrik/omnibrik-crm.git
+cd omnibrik-crm
 CRM_LANG=en docker compose up
 ```
 
@@ -42,8 +42,8 @@ The system is visible only from this computer. To open it to people, read [Docke
 You need [Node.js 26](https://nodejs.org) and git. There is no need to install PostgreSQL: `npm run db` starts one of its own inside the project folder.
 
 ```sh
-git clone https://github.com/omnibrik/omnibrik.git
-cd omnibrik
+git clone https://github.com/omnibrik/omnibrik-crm.git
+cd omnibrik-crm
 npm ci
 npm run db
 npm run build
@@ -75,4 +75,4 @@ Type the commands from this help in PowerShell or Git Bash. In PowerShell a vari
 - `No database yet. Start it first: npm run db`: the server was started before the database.
 - `The database was created by a newer version of the CRM`: the program is older than your data. Take the version that worked last, or restore a backup.
 - The page opens but you cannot sign in: check that you open the same address as in `CRM_URL`.
-- Still no luck? [Write to us](https://github.com/omnibrik/omnibrik/issues), attach the output and remove passwords from it.
+- Still no luck? [Write to us](https://github.com/omnibrik/omnibrik-crm/issues), attach the output and remove passwords from it.

@@ -7,8 +7,8 @@
 Нужны [Node.js 26](https://nodejs.org) и git. PostgreSQL проект запускает сам.
 
 ```sh
-git clone https://github.com/omnibrik/omnibrik.git
-cd omnibrik
+git clone https://github.com/omnibrik/omnibrik-crm.git
+cd omnibrik-crm
 npm ci
 npm run db
 npm run server

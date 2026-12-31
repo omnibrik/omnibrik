@@ -12,14 +12,14 @@ One script turns a clean server into a working CRM. It brings the database, the 
 ## Install
 
 ```sh
-curl -fLO https://github.com/omnibrik/omnibrik/releases/download/v1.3.0/crm-1.3.0.tar
+curl -fLO https://github.com/omnibrik/omnibrik-crm/releases/download/v1.3.0/crm-1.3.0.tar
 tar -xf crm-1.3.0.tar install.sh
 sudo bash install.sh crm-1.3.0.tar
 sudo crm new main crm.example.com
 sudo crm check
 ```
 
-1. The first line downloads the release file. It is also on the [releases page](https://github.com/omnibrik/omnibrik/releases).
+1. The first line downloads the release file. It is also on the [releases page](https://github.com/omnibrik/omnibrik-crm/releases).
 2. The second one takes the installer out of it. Until you run it, nothing has checked the installer itself, so take the file only from the place where its author published it. Compare the checksum too: `sha256sum crm-1.3.0.tar` shows the same as is written next to the file on the release page.
 3. The script checks the signature of the release and installs everything it needs. Was it interrupted? Run it again, it will finish the rest.
 4. `crm new` creates the company and prints the address, the login and a temporary password. `main` is its name on the server, you can choose your own.
