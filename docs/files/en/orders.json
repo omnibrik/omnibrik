@@ -1,0 +1,218 @@
+{
+  "version": 1,
+  "name": "Orders from an online shop",
+  "about": "Accepts paid orders from an online shop and writes them to the “Orders” table.",
+  "parts": {
+    "kinds": {
+      "shop": {
+        "name": "Sales",
+        "icon": "cart",
+        "color": "blue",
+        "about": "Orders and deals"
+      }
+    },
+    "bases": {
+      "shop_orders": {
+        "name": "Orders",
+        "icon": "cart",
+        "about": "What was ordered, by whom and for how much",
+        "title": "no",
+        "fields": {
+          "no": {
+            "name": "Number",
+            "type": "text",
+            "required": true,
+            "unique": true
+          },
+          "client": {
+            "name": "Client",
+            "type": "text"
+          },
+          "phone": {
+            "name": "Phone",
+            "type": "phone"
+          },
+          "mail": {
+            "name": "Email",
+            "type": "email"
+          },
+          "goods": {
+            "name": "Items",
+            "type": "long"
+          },
+          "sum": {
+            "name": "Amount",
+            "type": "money"
+          },
+          "status": {
+            "name": "Status",
+            "type": "list",
+            "options": [
+              {
+                "id": "new",
+                "label": "New",
+                "color": "blue"
+              },
+              {
+                "id": "pack",
+                "label": "Packing",
+                "color": "gold"
+              },
+              {
+                "id": "sent",
+                "label": "Sent",
+                "color": "green"
+              }
+            ],
+            "default": "new"
+          }
+        }
+      }
+    },
+    "processes": {
+      "shop_order": {
+        "name": "Order from the shop",
+        "about": "Starts by itself when the shop reports a paid order",
+        "icon": "cart",
+        "kind": "kinds.shop",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "webhook",
+            "take": [
+              {
+                "field": "so_no",
+                "path": "order.number"
+              },
+              {
+                "field": "so_who",
+                "path": "order.customer.first_name"
+              },
+              {
+                "field": "so_who",
+                "path": "order.customer.last_name"
+              },
+              {
+                "field": "so_phone",
+                "path": "order.customer.phone"
+              },
+              {
+                "field": "so_mail",
+                "path": "order.customer.email"
+              },
+              {
+                "field": "so_goods",
+                "path": "order.items.*.name"
+              },
+              {
+                "field": "so_sum",
+                "path": "order.total",
+                "as": "minor"
+              }
+            ],
+            "accept": [
+              {
+                "path": "type",
+                "op": "eq",
+                "value": "order.paid"
+              }
+            ],
+            "once": "order.number"
+          },
+          "form": [
+            {
+              "id": "so_no",
+              "name": "Number",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "so_who",
+              "name": "Client",
+              "type": "text"
+            },
+            {
+              "id": "so_phone",
+              "name": "Phone",
+              "type": "phone"
+            },
+            {
+              "id": "so_mail",
+              "name": "Email",
+              "type": "email"
+            },
+            {
+              "id": "so_goods",
+              "name": "Items",
+              "type": "long"
+            },
+            {
+              "id": "so_sum",
+              "name": "Amount",
+              "type": "money"
+            }
+          ],
+          "title": "Order {{data.so_no}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "so_add",
+              "kind": "record",
+              "op": "create",
+              "baseId": "bases.shop_orders",
+              "target": "source",
+              "filter": {
+                "match": "all",
+                "items": []
+              },
+              "set": [
+                {
+                  "fieldId": "no",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_no"
+                  }
+                },
+                {
+                  "fieldId": "client",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_who"
+                  }
+                },
+                {
+                  "fieldId": "phone",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_phone"
+                  }
+                },
+                {
+                  "fieldId": "mail",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_mail"
+                  }
+                },
+                {
+                  "fieldId": "goods",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_goods"
+                  }
+                },
+                {
+                  "fieldId": "sum",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_sum"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

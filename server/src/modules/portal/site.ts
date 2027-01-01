@@ -79,7 +79,7 @@ const linkOf = (v: Visitor) => `site:${v.id}`;
 
 async function thread(sql: Sql, s: PortalSettings, v: Visitor, away: boolean): Promise<SiteReply['messages']> {
   const list = (await sql<Line[]>`select m.id, m.incoming, k.address, m.user_id, m.text, m.at, m.external_id, m.status, x.value as sealed from client_messages m join contacts k on k.id = m.contact_id left join portal_sealed x on x.message_id = m.id
-    where k.channel = 'site' and k.address = ${v.id} and m.kind = 'text' and (m.incoming or m.status in ('sent', 'delivered', 'read')) order by m.at desc, m.id desc limit 100`).toReversed();
+    where k.channel = 'site' and k.address = ${v.id} and m.kind = 'text' and m.removed_at is null and (m.incoming or m.status in ('sent', 'delivered', 'read')) order by m.at desc, m.id desc limit 100`).toReversed();
   if (!away) await sql.begin((tx) => markRead(tx, 'site', list));
   return toMessages(sql, s, list, { mine: (m) => m.incoming, who: () => '', open: true });
 }
@@ -87,7 +87,8 @@ async function thread(sql: Sql, s: PortalSettings, v: Visitor, away: boolean): P
 export default async function site(app: FastifyInstance) {
   const { sql } = app;
   registerChannel({
-    id: 'site', name: mark('Сайт'), icon: 'globe', address: 'id', limits: LIMITS,
+    id: 'site', name: mark('Сайт'), icon: 'globe', address: 'id', limits: LIMITS, page: '/settings/portal', acts: { edit: 0, remove: 0 }, act: async () => {},
+    state: async (db) => ((await loadPortal(db)).site.chat ? { tone: 'ok', text: tr('Чат включён') } : { tone: 'off', text: tr('Чат выключен') }),
     async send(m) {
       const [v] = await sql`select 1 from site_visitors where id::text = ${m.address}`;
       if (!v) throw new ChannelError(tr('Посетитель давно не заходил, и ответ прочитать негде'), { fatal: true });
@@ -181,7 +182,7 @@ export default async function site(app: FastifyInstance) {
     const { s } = await chat(req);
     const { id } = read(z.object({ id: z.guid('Не найдено') }), req.params);
     const v = await visitorOf(sql, req, s);
-    const [mine] = v ? await sql`select 1 from client_files x join client_messages m on m.id = x.message_id join contacts k on k.id = m.contact_id where x.file_id = ${id} and k.channel = 'site' and k.address = ${v.id} and (m.incoming or m.status in ('sent', 'delivered', 'read'))` : [];
+    const [mine] = v ? await sql`select 1 from client_files x join client_messages m on m.id = x.message_id join contacts k on k.id = m.contact_id where x.file_id = ${id} and k.channel = 'site' and k.address = ${v.id} and m.removed_at is null and (m.incoming or m.status in ('sent', 'delivered', 'read'))` : [];
     if (!mine) throw missing('Файла нет или он вам недоступен');
     return giveFile(sql, reply, id);
   });

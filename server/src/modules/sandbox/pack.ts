@@ -167,6 +167,8 @@ async function withoutBroken(tx: Db, u: SessionUser, names: Names, live: Docs, n
   return { ...doc, commissionRules: paid };
 }
 
+/** Таблицы, куда всё время пишет обычная работа. */
+const BUSY: Record<string, string> = { bases: 'bases', mailboxes: 'mailboxes', channels: 'channel_accounts' };
 /** Всё одним снимком: пока копия создаётся, люди продолжают работать. */
 export async function pack(sql: Sql, u: SessionUser, o: CopyOptions): Promise<{ pack: Pack; live: Docs }> {
   return (await sql.begin('isolation level repeatable read', async (tx) => keepPeople(async () => {
@@ -182,8 +184,8 @@ export async function pack(sql: Sql, u: SessionUser, o: CopyOptions): Promise<{ 
     for (const p of configParts()) {
       if (p.single) continue;
       const list = names.live(p.key);
-      // Таблиц, куда всё время пишет обычная работа, раздел не называет, но номера баз и ящиков нужны.
-      for (const tab of new Set([...(p.tables ?? []), ...(['bases', 'mailboxes'].includes(p.key) ? [p.key] : [])])) for (const x of list) if (list.filter((y) => y.name === x.name).length === 1) ids.push({ tab, name: x.name, id: x.id, key: x.key });
+      // Таблиц из BUSY раздел не называет, но номера баз, ящиков и подключений нужны.
+      for (const tab of new Set([...(p.tables ?? []), ...(p.key in BUSY ? [BUSY[p.key]] : [])])) for (const x of list) if (list.filter((y) => y.name === x.name).length === 1) ids.push({ tab, name: x.name, id: x.id, key: x.key });
     }
     const world = await defWorld(tx, names, 'doc', (id) => id);
     const working: Pack['working'] = {};

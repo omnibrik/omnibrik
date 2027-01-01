@@ -151,6 +151,7 @@ sudo crm new main crm.example.com --from /root/main.tar.gz   # на новом
 | `CRM_INNER_HOSTS` | Адреса своей сети, куда можно обращаться процессам и ИИ |
 | `CRM_OFFICE` | Путь к LibreOffice: PDF из своих шаблонов Word |
 | `CRM_TELEGRAM_API` | Свой сервер Bot API, если до Телеграма не достучаться |
+| `CRM_MESSENGERS` | `official`, чтобы разрешить только [официальные подключения мессенджеров](admin/messengers.md) |
 | `CRM_CLIENT_STARTS`, `CRM_ROBOT_STARTS`, `CRM_BOT_FORMS` | Сколько заявок за час система создаст сама: защита от чужих роботов |
 
 ## Как понять, что всё в порядке

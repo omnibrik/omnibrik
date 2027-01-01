@@ -3,7 +3,7 @@ import { Plus } from 'lucide-react';
 import { Link } from 'wouter';
 import { tr } from '@crm/shared/i18n';
 import { textRefs, type MessageStep, type Start } from '@crm/shared/process';
-import type { InboxSettings } from '@crm/shared/talk';
+import { templateText, type InboxSettings, type ReadyTemplate } from '@crm/shared/talk';
 import { useGet } from '../../app/api';
 import { useCan, useDirectory } from '../../app/session';
 import { Chips, Field, Radios, Segmented, Select, TextField, Toggle } from '../../ui/kit';
@@ -12,11 +12,34 @@ import { RevealField } from '../processes/builder/RevealField';
 import { RefField, RefTags, TemplateField, ValueMenu } from '../processes/builder/values';
 import { newField } from '../processes/model/edit';
 import { useStore } from '../processes/store';
-import { useChannels } from './ClientChat';
+import { useChannels } from './channels';
 import { Words } from './Settings';
 
 /** База клиентов из настроек «Входящих». */
 export const useClientBase = (): string | null => useGet<InboxSettings>('/inbox/settings').data?.baseId ?? null;
+
+/** Канал с окном ответа примет первое и позднее сообщение только одобренным шаблоном: его выбирают заранее. */
+function TemplateReserve({ step, set }: { step: MessageStep; set: (p: Partial<MessageStep>, key?: string) => void }) {
+  const { data } = useGet<ReadyTemplate[]>('/inbox/templates/ready');
+  const own = step.template;
+  if (!own && !data?.length) return null;
+  const key = (x: { channel: string; id: string }) => `${x.channel} ${x.id}`;
+  const t = data?.find((x) => own && key(x) === key(own));
+  const pick = (x: ReadyTemplate) => set({ template: { channel: x.channel, id: x.id, values: x.fields.map(() => '') } });
+  return (
+    <Field q={tr('Если обычный текст не примут?')} hint={tr('Когда клиент ещё не писал или молчит дольше суток, WhatsApp принимает только одобренный шаблон')}>
+      <Toggle on={!!own} onChange={(on) => (on && data?.length ? pick(data[0]) : set({ template: undefined }))}>{tr('Отправить одобренный шаблон')}</Toggle>
+      {own && data && (
+        <>
+          <Select label={tr('Шаблон')} value={t ? key(t) : null} placeholder={tr('Шаблона больше нет, выберите другой')} options={data.map((x) => ({ value: key(x), label: `${x.channelName}: ${x.name}, ${x.lang}` }))} onChange={(v) => { const x = data.find((y) => key(y) === v); if (x) pick(x); }} />
+          {t?.fields.map((name, i) => <div key={`${t.id}:${i}`} className="input-field"><span>{name}</span><TemplateField label={name} rows={1} value={own.values[i] ?? ''} onChange={(v) => set({ template: { ...own, values: t.fields.map((_, n) => (n === i ? v : (own.values[n] ?? ''))) } }, `template:${i}`)} /></div>)}
+          {t && <p className="template-look">{templateText(t.text, t.fields.map((f, i) => own.values[i]?.trim() || `[${f}]`))}</p>}
+          <p className="hint">{tr('Файлы вместе с шаблоном не уходят, а скрытые значения остаются точками.')}</p>
+        </>
+      )}
+    </Field>
+  );
+}
 
 export function MessageForm({ step }: { step: MessageStep }) {
   const patch = useStore((s) => s.patchStep);
@@ -46,6 +69,7 @@ export function MessageForm({ step }: { step: MessageStep }) {
           <button type="button" className="add"><Plus size={15} /> {tr('Приложить файл из заявки')}</button>
         </ValueMenu>
       </Field>
+      <TemplateReserve step={step} set={set} />
       <RevealField q={tr('Отправить клиенту целиком')} value={step.reveal ?? []} only={textRefs(step.text)} onChange={(reveal) => set({ reveal })}
         hint={tr('Без отметки клиент получит точки вместо значения. Выдача один раз отметится в истории заявки, а в переписке значение останется скрытым')} />
       <Field q={tr('Ждать ответа?')}>

@@ -1,6 +1,7 @@
 // Шаг «Ждать ответа сервиса»: адрес для ответа, приём и проверка ответа, срок.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { holds, isDyn, needsValue, parseNumber, type Json, type RowData } from '@crm/shared/fields';
+import { holds, isDyn, needsValue, type Json, type RowData } from '@crm/shared/fields';
+import { sameKind } from '@crm/shared/hook';
 import { tr } from '@crm/shared/i18n';
 import type { AnswerStep } from '@crm/shared/process';
 import { locate } from '@crm/shared/tree';
@@ -35,17 +36,12 @@ export async function answerUrls(db: Db, requestId: string, state: State, stepId
 }
 
 const plain = (v: Json | undefined): Json | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? JSON.stringify(v) : v);
-/** Сервисы присылают одно и то же то числом, то текстом: «100», 100 и 100.0 здесь равны. */
 function fits(run: Run, step: AnswerStep, body: Json): boolean {
   return step.accept.every((x) => {
     const got = plain(pickPath(body, x.path));
     if (!needsValue(x.op)) return holds(x.op, got, undefined);
     const wish = isDyn(x.value) ? run.values.human(x.value.ref) : x.value;
-    const want = x.op === 'in' && typeof wish === 'string' ? wish.split(/[;,]/).map((v) => v.trim()) : wish;
-    const [a, b] = [got, want].map((v) => (typeof v === 'string' ? (parseNumber(v) ?? v) : v));
-    if (typeof a === 'number' && typeof b === 'number') return holds(x.op, a, b);
-    const text = (v: Json | undefined) => (typeof v === 'number' || typeof v === 'boolean' ? String(v) : v);
-    return holds(x.op, Array.isArray(got) ? got : text(got), Array.isArray(want) ? want.map((v) => String(v)) : text(want));
+    return sameKind(x.op, got, x.op === 'in' && typeof wish === 'string' ? wish.split(/[;,]/).map((v) => v.trim()) : wish);
   });
 }
 

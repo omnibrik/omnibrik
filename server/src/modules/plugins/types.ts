@@ -92,8 +92,10 @@ ${list.map(operation).join('\n')}
   interface ButtonInput { button: string; kind: 'row' | 'request' | 'form'; id: string | null; baseId?: string; values?: Record<string, any> }
   interface PageInput { panel: string; kind: 'row' | 'request' | 'section'; id: string | null; baseId?: string; data?: any }
   interface HookInput { hook: string; method: string; query: Record<string, string>; headers: Record<string, string>; body: any; raw: string }
-  /** ${note(tr('Канал отправляет сообщение клиенту. Верните { externalId }.'))} */
+  /** ${note(tr('Канал отправляет сообщение клиенту. Верните { externalId }. Судьба станет известна позже: { later: минут }. Писали первыми по телефону: ещё { address, label }.'))} */
   interface SendInput { channel: string; id: string; address: string; account: string; name: string; text: string; files: { id: string; name: string; mime: string; size: number }[]; replyTo: string | null; last: { externalId: string; meta: Record<string, any> } | null }
+  /** ${note(tr('Функция act канала: правка, удаление, отклик, «прочитано», «печатает». message это номер сообщения в канале, у «печатает» его нет. text: новый текст или отклик, пусто значит снять.'))} */
+  interface ActInput { channel: string; act: 'edit' | 'remove' | 'react' | 'read' | 'typing'; id: string; message: string | null; incoming: boolean; address: string; account: string; text: string }
   type PageTone = 'good' | 'bad' | 'warn';
   /** ${note(tr('run: функция из actions этой панели, data придёт ей во входе.'))} */
   interface PageButton { label: string; run: string; data?: unknown; confirm?: string; main?: boolean }

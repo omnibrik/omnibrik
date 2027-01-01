@@ -5,7 +5,7 @@ import { isEmpty } from '@crm/shared/fields';
 import { clientShow } from '@crm/shared/sight';
 import { phrase, tr, type Phrase } from '@crm/shared/i18n';
 import { allSteps, loopOf } from '@crm/shared/tree';
-import { queueMessage } from '../../core/channels.ts';
+import { queueMessage, templateContact } from '../../core/channels.ts';
 import { nowhere, Nowhere } from '../../core/errors.ts';
 import type { Db } from '../../db.ts';
 import { loadDef } from '../engine/defs.ts';
@@ -74,10 +74,13 @@ export async function sentLate(run: Run, token: Token): Promise<void> {
   await settled(run, token, m && m.status !== 'failed' ? null : (m?.error ?? tr('диалог удалён')));
 }
 
+/** Рассылка: строка прохода «Для каждой строки» или одна из заявок, запущенных сразу по многим строкам. */
+const toMany = (run: Run): boolean => !!run.row || !!run.state.many;
 /** Кому пишет шаг: клиенту заявки, клиенту текущей строки прохода или тому, кого выбрали в поле. */
 async function dialogOf(run: Run, step: MessageStep): Promise<string | null> {
+  const how = { many: toMany(run), robot: true, ...(step.template ? { template: step.template.channel } : {}) };
   if (!step.to) {
-    const own = await dialogForRequest(run.db, run.id, run.row ? { dialogId: null, rowId: run.row.rowId, many: true, send: true } : { dialogId: run.dialogId, rowId: run.rowId, send: true });
+    const own = await dialogForRequest(run.db, run.id, run.row ? { dialogId: null, rowId: run.row.rowId, many: true, send: true, how } : { dialogId: run.dialogId, rowId: run.rowId, send: true, how });
     if (own && !run.row) run.dialogId ??= own;
     return own;
   }
@@ -86,13 +89,23 @@ async function dialogOf(run: Run, step: MessageStep): Promise<string | null> {
   if (typeof rowId !== 'string' || !rowId) throw nowhere(tr('Писать некуда: в поле «{name}» никто не выбран', { name: field?.name ?? step.to }));
   // Переписка с клиентом остаётся и после удаления строки, но писать ему уже незачем.
   if (!(await run.db`select 1 from rows where id = ${rowId} and deleted_at is null`).length) throw nowhere('Писать некуда: строка клиента удалена');
-  const dialogId = await dialogForRow(run.db, rowId, { requestId: run.id, send: true });
+  const dialogId = await dialogForRow(run.db, rowId, { requestId: run.id, send: true, how });
   // Своего клиента у заявки ещё нет: им становится тот, кому она написала. Тогда переписка видна в самой заявке.
   if (dialogId && !run.row && !run.dialogId && (!run.rowId || run.rowId === rowId)) {
     run.dialogId = dialogId;
     await run.db`update requests set dialog_id = ${dialogId} where id = ${run.id}`;
   }
   return dialogId;
+}
+
+/** Обычный текст уже не примут: вместо него уйдёт одобренный шаблон. null: шаблон не понадобился. */
+async function reserve(run: Run, t: NonNullable<MessageStep['template']>, dialogId: string): Promise<{ contactId: string; template: { id: string; values: string[] } } | null> {
+  const contactId = await templateContact(run.db, dialogId, run.id, { many: toMany(run), robot: true }, t.channel);
+  if (!contactId) return null;
+  const values: string[] = [];
+  // Скрытое остаётся точками: шаблон хранится в переписке целиком, и настоящее значение увидели бы все.
+  for (const v of t.values) values.push((await run.values.fillOpen(v, [])).shown);
+  return { contactId, template: { id: t.id, values } };
 }
 
 export const messageStep = (run: Run, token: Token, step: MessageStep): Promise<void> => trySend(run, token, step, () => write(run, token, step));
@@ -104,15 +117,17 @@ async function write(run: Run, token: Token, step: MessageStep): Promise<void> {
   // Внутри «Для каждой строки» письмо уходит клиенту этой строки, а не тому, с кем связана вся заявка.
   const dialogId = await dialogOf(run, step);
   if (!dialogId) throw nowhere('Писать некуда: клиент ещё не писал, а в его строке нет адреса, на который можно написать первым');
-  const { id } = await queueMessage(run.db, { dialogId, text, files, userId: null, requestId: run.id, stepId: step.id, sealed: full !== text ? full : null });
-  for (const g of given) if (g.id) await handOut(run.db, run.id, { sealedId: g.id, field: g.name, way: 'message', messageId: id }) && await run.log('handout', tr('«{field}» выдано клиенту в сообщении', { field: g.name }), { stepId: step.id });
+  const template = step.template && (await reserve(run, step.template, dialogId));
+  const { id } = await queueMessage(run.db, { dialogId, ...(template ? { text: '', ...template } : { text, files, sealed: full !== text ? full : null }), userId: null, requestId: run.id, stepId: step.id, many: toMany(run) });
+  for (const g of template ? [] : given) if (g.id) await handOut(run.db, run.id, { sealedId: g.id, field: g.name, way: 'message', messageId: id }) && await run.log('handout', tr('«{field}» выдано клиенту в сообщении', { field: g.name }), { stepId: step.id });
   run.steps[step.id] = { messageId: id, ...(step.branches ? { sent: true } : {}), ...(step.wait ? { replied: false } : {}) };
   if (run.row) {
     // Строка обработана, когда сообщение дошло до канала: иначе в отчёте рассылки не видно, кому не дошло.
     token.wait = 'sent';
     return;
   }
-  await run.log('message', tr('Клиенту отправлено: {text}', { text: text || tr('файл') }), { stepId: step.id });
+  const [{ said }] = template ? await run.db<{ said: string }[]>`select text as said from client_messages where id = ${id}` : [{ said: text }];
+  await run.log('message', tr('Клиенту отправлено: {text}', { text: said || tr('файл') }), { stepId: step.id });
   if (!step.wait) return sending(run, token, step);
   token.wait = 'reply';
   // Время базы: по нему сравнивается, что клиент написал уже после вопроса.

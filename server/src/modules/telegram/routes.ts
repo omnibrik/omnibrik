@@ -16,7 +16,7 @@ import { inside } from '../../core/inside.ts';
 import { byAlphabet, inLang } from '../../core/lang.ts';
 import { needOutside } from '../../core/outside.ts';
 import { read } from '../../core/read.ts';
-import { newToken, sameHash, sealSecret, shortId, tokenHash } from '../../core/security.ts';
+import { sameHash, sealSecret, shortId, tokenHash } from '../../core/security.ts';
 import type { Db } from '../../db.ts';
 import { needFresh } from '../auth/session.ts';
 import { published } from '../engine/defs.ts';
@@ -24,8 +24,9 @@ import { atomic } from '../engine/run.ts';
 import { botWorks, listBots, loadBot, loadTelegram, tokenOf, type Bot } from './bots.ts';
 import { closedHere, plainStep } from './gist.ts';
 import { freeName, listGroups, usedBy, type Group } from './groups.ts';
+import { hookUrl, openHook } from './hook.ts';
 import { commonCommands } from './menu.ts';
-import { callApi, TelegramError, UPDATES, type TgUpdate } from './net.ts';
+import { callApi, TelegramError, type TgUpdate } from './net.ts';
 import { listPeople } from './people.ts';
 import { later } from './queue.ts';
 import { dropReader, takeUpdate } from './updates.ts';
@@ -215,21 +216,14 @@ export default async function routes(app: FastifyInstance) {
     needOutside();
     if (mode === 'hook' && !hooks()) throw bad('Веб-хук работает, только если CRM открыта по https. Пока бот сам спрашивает новые сообщения, ничего настраивать не нужно');
   };
-  const hookUrl = (id: string) => new URL(`/api/telegram/hook/${id}`, config.publicUrl).href;
-  /** Сначала запоминаем, потом говорим Телеграму: первое сообщение может прийти раньше, чем он нам ответит. */
   async function setMode(id: string, mode: Bot['mode']): Promise<void> {
     needMode(mode);
     const bot = await loadBot(sql, id);
-    const value = tokenOf(bot);
-    const secret = newToken();
     const set = (m: Bot['mode'], hash: Buffer | null) => sql`update telegram_bots set mode = ${m}, hook_hash = ${hash}, lease = null, lease_until = null, next_poll_at = now() where id = ${id}`;
     try {
-      if (mode === 'hook') {
-        await set('hook', tokenHash(secret));
-        dropReader(id);
-        await callApi(value, 'setWebhook', { url: hookUrl(id), secret_token: secret, allowed_updates: UPDATES, max_connections: 10 });
-      } else {
-        await callApi(value, 'deleteWebhook');
+      if (mode === 'hook') await openHook(sql, bot);
+      else {
+        await callApi(tokenOf(bot), 'deleteWebhook');
         await set('poll', null);
       }
     } catch (e) {

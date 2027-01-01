@@ -15,6 +15,37 @@
 
 A start on a date waits for its day. A contract was entered five days before it ends, and the reminder is set for two weeks before? Such a record is normally skipped. Turn on **Don’t skip late records**, and the request starts right away.
 
+### From another service
+
+An online shop, a form on your website or a payment system writes to the address of the process by itself. You don’t have to know what is inside its messages.
+
+1. Choose **From another service**, copy the address and paste it into the settings of the service. There it is usually called a webhook or a Webhook URL.
+2. Press **Catch a sample** and make a test order in the service. The CRM waits for half an hour, and the process doesn’t have to be published for this. If you have an example from the service’s help, press **Paste an example**.
+3. Press **Choose what goes where**. On the left is everything that arrived, with examples. On the right choose a form field, **Do not take** or a new field. The CRM matches similar ones by itself: **Match for me**.
+4. At the bottom of the same window is **What the result is**: the request filled in from this message.
+
+What else you can choose in the window:
+
+- There are several values, for example the items of an order. Take **All, separated by commas**, **First**, **Last**, **Add them all up** or **Count how many there are**.
+- **A separate request for each item**: one message with a list starts as many requests as there are items in it. A message with more than 100 is not accepted, and the log says so.
+- Is there a list inside a list, for example the items of each of several orders? Choose the inner one: a request starts for every item and gets the number of its own order. An empty place in the list doesn’t shift the other lines.
+- The first and the last name came separately? Put both into the same text field, and they are joined with a space.
+- The service sends amounts in cents: 1099 instead of 10.99. Turn on **The amount is in the smallest units: 1099 is 10.99**.
+- A number like 1,299: thousands or a fraction? The CRM reads an amount of money as one thousand two hundred ninety-nine. For an ordinary number it shows a warning, and you choose whether it’s thousands or a fraction.
+- A date like 03/04/2026: say what comes first, the day or the month.
+- Does the form have a “Link to table” field? For **Where to take records from** choose a list, and the CRM adds a table record for every item. To avoid duplicates, choose the field that finds an existing record.
+
+The other questions of the start:
+
+- **Which messages to take?** For example, only those where `status` equals `paid`. The CRM skips the rest and marks them in the log.
+- **Did the same thing arrive twice?** Services send a message again if the answer is late. Turn on **Do not start a second request** and show where the order number is. If a message has no number, the request still starts, and the log and the history say that it wasn’t checked for a repeat.
+- **Check the sender?** You need the secret the service showed next to the address. The CRM understands an HMAC signature, a signature together with the time, Standard Webhooks and a simple secret word. It suggests the way from the sample message. A Standard Webhooks secret starts with `whsec_`: copy all of it, the CRM won’t save a cut one.
+- **Does the service check the address?** Some services open the address first and wait for an answer. While the CRM waits for a sample message, it answers by itself; after that you need **Reply to the check**.
+
+The **Message log** window shows the latest messages: accepted, skipped or not accepted, and why. Fixed the settings? Open the message and press **Retry**. A double click doesn’t start a second request. If a message is not accepted, the editors of the process get a notification. The log is kept as long as **Sent webhooks** in **Server and storage**.
+
+The values themselves are visible to those who can see all requests of the process. Passwords, keys and card numbers are hidden from everyone.
+
 ## People
 
 - **Task**: an employee does something and fills in a form.

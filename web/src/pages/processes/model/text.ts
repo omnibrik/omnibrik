@@ -411,7 +411,7 @@ export function startParts(ctx: Ctx): Part[] {
     case 'link':
       return [{ text: tr('Человек открывает ссылку и заполняет форму') }];
     case 'webhook':
-      return [{ text: tr('Другой сервис присылает данные') }];
+      return [{ text: start.accept?.length ? tr('Другой сервис присылает данные, подходит не каждое сообщение') : tr('Другой сервис присылает данные') }];
     case 'mail': {
       const when = filterText(ctx, start.filter, (id) => MAIL_VALUES.find((f) => f.id === id));
       const text = start.on === 'first' ? tr('Человек впервые написал на почту') : tr('Пришло письмо');

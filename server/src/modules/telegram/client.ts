@@ -8,8 +8,10 @@ import { mark, tr } from '@crm/shared/i18n';
 import type { FormField } from '@crm/shared/process';
 import type { BotMenuItem } from '@crm/shared/telegram';
 import { config } from '../../config.ts';
+import { keepsNames } from '../../core/accounts.ts';
 import { nthTime } from '../../core/bus.ts';
-import { ChannelError, receive, registerChannel, type Outgoing, type OutgoingFile, type Sent } from '../../core/channels.ts';
+import { receiveAct, type Act } from '../../core/channel-acts.ts';
+import { ChannelError, outOfTime, receive, registerChannel, timeFor, type Outgoing, type OutgoingFile, type Sent } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { AppError } from '../../core/errors.ts';
 import { inLang } from '../../core/lang.ts';
@@ -141,6 +143,11 @@ export async function clientMessage(t: Talk, m: TgMessage): Promise<void> {
     });
   });
 }
+/** Клиент исправил своё сообщение. Старое, которого в переписке нет, пропускаем. */
+export async function clientEdited(sql: Sql, bot: Bot, m: TgMessage): Promise<void> {
+  if (!m.from || m.from.is_bot) return;
+  await atomic(sql, async (tx) => void (await receiveAct(tx, { channel: 'telegram', account: bot.id, address: String(m.from!.id), kind: 'edit', externalId: String(m.message_id), text: m.text ?? m.caption ?? '', ...(m.edit_date ? { at: new Date(m.edit_date * 1000) } : {}) })));
+}
 /** Наше сообщение могло уйти частями, а в переписке у него один номер. */
 async function quoted(db: Sql | Parameters<typeof receive>[0], botId: string, tgId: number, messageId: number): Promise<string> {
   const [x] = await db<{ external_id: string | null }[]>`select m.external_id from telegram_parts p join client_messages m on m.id = p.message_id join contacts c on c.id = m.contact_id
@@ -170,16 +177,53 @@ async function explain(sql: Sql, bot: Bot, m: Outgoing, e: TelegramError): Promi
   if (e.unsure) return new ChannelError(tr('Связь прервалась во время отправки, и неизвестно, дошло ли сообщение. Проверьте и нажмите «Повторить»'), { fatal: true });
   return new ChannelError(e.code === 403 ? tr('Клиент остановил бота, и написать ему сюда нельзя') : e.message, { fatal: e.code === 400 || e.code === 403 });
 }
-async function fileForm(chat: number, key: 'photo' | 'document', f: OutgoingFile): Promise<FormData> {
+async function fileForm(chat: number, key: 'photo' | 'voice' | 'document', f: OutgoingFile): Promise<FormData> {
   const form = new FormData();
   form.set('chat_id', String(chat));
   form.set(key, await new Response(Readable.toWeb(f.open()) as unknown as ReadableStream<Uint8Array> as never).blob().then((b) => new Blob([b], { type: f.mime })), f.name);
   return form;
 }
 
+/**
+ * Правка: editMessageText, своё сообщение бот правит без срока. Удаление: deleteMessage, не позже 48 часов. Отклик: setMessageReaction, один на сообщение.
+ * Откликов клиента боту не присылают: message_reaction приходит только администратору чата. https://core.telegram.org/bots/api#available-methods
+ */
+async function change(sql: Sql, a: Act): Promise<void> {
+  const bot = await findBot(sql, /^[0-9a-f-]{36}$/.test(a.account) ? a.account : null);
+  if (!bot?.secret) throw new ChannelError(tr('Бота, через которого шла переписка, больше нет'), { fatal: true });
+  const chat = Number(a.address);
+  const way = wayOf(bot, a.address);
+  const call = async (method: string, params: Record<string, unknown>) => {
+    if (a.kind !== 'typing') await sleep(pace(bot.id, chat));
+    try {
+      await send(sql, way, method, { chat_id: chat, ...params });
+    } catch (e) {
+      if (!(e instanceof TelegramError)) throw e;
+      // Повтор того, что уже сделано: у клиента всё как надо.
+      if (/message is not modified|message to delete not found/i.test(e.message)) return;
+      throw new ChannelError(e.message, e.retryAfter !== null ? { retryAfter: e.retryAfter } : { fatal: e.code === 400 || e.code === 403 });
+    }
+  };
+  if (a.kind === 'typing') return call('sendChatAction', { action: 'typing' });
+  const id = Number(a.externalId);
+  if (a.kind === 'edit') return call('editMessageText', { message_id: id, text: a.text, link_preview_options: { is_disabled: true } });
+  if (a.kind === 'react') return call('setMessageReaction', { message_id: id, reaction: a.text ? [{ type: 'emoji', emoji: a.text }] : [] });
+  // Текст и файлы уходили отдельными сообщениями: исчезнуть должны все.
+  const parts = (await sql<{ external_id: string }[]>`select external_id from telegram_parts where message_id = ${a.messageId}`).map((x) => Number(x.external_id));
+  for (const x of parts.length ? parts : [id]) await call('deleteMessage', { message_id: x });
+}
+
+const VOICE = ['audio/ogg', 'audio/mp4'];
+keepsNames('telegram', 'telegram_bots');
 export function openChannel(sql: Sql): void {
   registerChannel({
-    id: 'telegram', name: mark('Телеграм'), icon: 'send', address: 'id', limits: { text: MAX_TEXT, files: 10, fileSize: MAX_OUT },
+    id: 'telegram', name: mark('Телеграм'), icon: 'send', address: 'id', limits: { text: MAX_TEXT, files: 10, fileSize: MAX_OUT }, page: '/settings/telegram', voice: VOICE,
+    acts: { edit: 0, remove: 48 * 60, react: 0, typing: 0 }, act: (a) => change(sql, a),
+    async state(db) {
+      const [x] = await db<{ n: number; bad: number; error: string | null }[]>`select count(*) as n, count(*) filter (where status = 'error') as bad, max(error) filter (where status = 'error') as error from telegram_bots where archived_at is null and kind = 'client'`;
+      if (!x.n) return { tone: 'off', text: tr('Бота для клиентов ещё нет') };
+      return x.bad ? { tone: 'bad', text: x.error ?? tr('Не работает') } : { tone: 'ok', text: tr('Подключено: {n} {n|бот|бота|ботов}', { n: x.n }) };
+    },
     async send(m): Promise<Sent> {
       const bot = await findBot(sql, /^[0-9a-f-]{36}$/.test(m.account) ? m.account : null);
       if (!bot?.secret) throw new ChannelError(tr('Бота, через которого шла переписка, больше нет'), { fatal: true });
@@ -189,6 +233,8 @@ export function openChannel(sql: Sql): void {
       const put = async (part: number, work: () => Promise<{ message_id: number }>) => {
         if (done.has(part)) return;
         await sleep(pace(bot.id, chat));
+        // Начатое не обрываем: Телеграм мог уже принять его. А новую часть не начинаем, её отправит повтор.
+        if (m.signal?.aborted) throw outOfTime();
         const id = String((await work()).message_id);
         // Коды входа и согласия идут мимо переписки: сообщения с таким id в ней нет, и досылать по частям нечего.
         await sql`insert into telegram_parts (message_id, part, external_id) select id, ${part}, ${id} from client_messages where id = ${m.id}`;
@@ -197,16 +243,19 @@ export function openChannel(sql: Sql): void {
       try {
         if (m.text) await put(0, () => send(sql, way, 'sendMessage', postParams(chat, { text: m.text, replyTo: Number(m.replyTo) || null })));
         for (const [i, f] of m.files.entries()) {
+          const slow = { ...way, seconds: timeFor([f]) / 1000 };
           await put(i + 1, async () => {
-            if (PHOTO.includes(f.mime) && f.size <= MAX_PHOTO) {
+            // Голосовое: https://core.telegram.org/bots/api#sendvoice, OGG с OPUS или M4A.
+            const kind = PHOTO.includes(f.mime) && f.size <= MAX_PHOTO ? (['sendPhoto', 'photo'] as const) : VOICE.includes(f.mime) ? (['sendVoice', 'voice'] as const) : null;
+            if (kind) {
               try {
-                return await send(sql, way, 'sendPhoto', await fileForm(chat, 'photo', f));
+                return await send(sql, slow, kind[0], await fileForm(chat, kind[1], f));
               } catch (e) {
-                // Слишком вытянутую картинку Телеграм как фото не берёт, а файлом берёт.
+                // Слишком вытянутую картинку или чужой вид звука Телеграм так не берёт, а файлом берёт.
                 if (!(e instanceof TelegramError) || e.code !== 400) throw e;
               }
             }
-            return send(sql, way, 'sendDocument', await fileForm(chat, 'document', f));
+            return send(sql, slow, 'sendDocument', await fileForm(chat, 'document', f));
           });
         }
       } catch (e) {

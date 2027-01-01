@@ -39,6 +39,7 @@ export function settingsTabs(access: Access): SettingsTab[] {
     { group: 'access', path: '/settings/secrets', name: mark('Секреты'), show: settings, words: mark('ключ пароль пароли токен') },
     { group: 'access', path: '/settings/guard', name: mark('Кто что открывал'), show: can(access, 'audit'), words: mark('просмотры защита пределы утечка') },
     { group: 'access', path: '/settings/audit', name: mark('Журнал'), show: can(access, 'audit'), words: mark('история действия изменения') },
+    { group: 'talk', path: '/settings/channels', name: mark('Каналы'), show: settings, words: mark('мессенджер номер аккаунт подключить ватсап whatsapp instagram телефон клиенты пишут рассылка запрещена писать первым остановить отправку') },
     { group: 'talk', path: '/settings/mail', name: mark('Почта'), show: settings, words: mark('письма ящик рассылка отписка отписаться автоответчик') },
     { group: 'talk', path: '/settings/telegram', name: mark('Телеграм'), show: can(access, 'telegram'), words: mark('бот боты уведомления группа чат меню бота утвердить с телефона сколько заявок') },
     { group: 'talk', path: '/settings/portal', name: mark('Кабинет клиента и сайт'), show: settings, words: mark('личный кабинет клиент вход по коду чат на сайте виджет форма на сайт запись на время') },

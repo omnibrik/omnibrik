@@ -27,7 +27,7 @@ export function TalkPanel({ requestId }: { requestId: string }) {
         {shown === 'client' && c?.dialogId && <Link href={`/inbox/${c.dialogId}`} className="link">{tr('Открыть во «Входящих»')}</Link>}
       </header>
       {shown === 'talk' ? <Discussion kind="requests" id={requestId} /> : (
-        <ClientChat id={`request:${requestId}`} url={`/inbox/request/${requestId}`} target={{ requestId }} contacts={c!.contacts} messages={c!.messages} replyVia={c!.replyVia} first={c!.first} canWrite={c!.canWrite}
+        <ClientChat id={`request:${requestId}`} url={`/inbox/request/${requestId}`} target={{ requestId }} dialogId={c!.dialogId} contacts={c!.contacts} messages={c!.messages} replyVia={c!.replyVia} first={c!.canWrite ? c!.first : []} canWrite={c!.canWrite}
           why={c!.canWrite ? undefined : tr('Писать клиенту могут те, кто работает с заявкой.')} empty={c!.first.length ? tr('Клиент ещё не писал. Можно написать первым: адрес взят из его строки.') : tr('По этой заявке переписки ещё не было.')} />
       )}
     </section>

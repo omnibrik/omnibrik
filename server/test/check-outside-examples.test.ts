@@ -79,7 +79,7 @@ test('пустой ввод и лишнее поле: ошибка называ�
   for (const op of listOperations()) {
     const known = key.call(op.id, { ...op.example, лишнее: 1 }, op.own && op.kind !== 'read' ? {} : { 'dry-run': 'true' });
     const extra = await known;
-    if (/^channels\.(receive|status)$/.test(op.id)) assert.match(extra.body.error.message, /вызывает только модуль/);
+    if (/^channels\.(receive|status|change|address)$/.test(op.id)) assert.match(extra.body.error.message, /вызывает только модуль/);
     else if (extra.status !== 400 || !/лишнее: Такого поля у операции нет/.test(extra.body.error.message)) wrong.push(`${op.id}, лишнее поле: ${JSON.stringify(extra.body)}`);
     if (Object.keys(op.example ?? {}).length === 0 || (op.own && op.kind !== 'read')) continue;
     const empty = await key.call(op.id, {}, { 'dry-run': 'true' });

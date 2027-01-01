@@ -41,7 +41,11 @@ export interface StartOptions {
   later?: boolean;
   /** Заявку начинает ответ ИИ, который сотрудник ещё не подтвердил. */
   ai?: boolean;
+  /** Одна из многих заявок, начатых разом: в канал «по одному» её сообщения не уйдут. */
+  many?: boolean;
   how?: string;
+  /** Что ещё записать в историю сразу после начала: например, какое значение не удалось взять из сообщения сервиса. */
+  notes?: string[];
 }
 
 export async function startRequest(db: Db, p: Published, o: StartOptions): Promise<Run> {
@@ -51,7 +55,7 @@ export async function startRequest(db: Db, p: Published, o: StartOptions): Promi
   const early = /\breq\.no\b/.test(JSON.stringify(form));
   const row = {
     process_id: p.id, version: p.version, title: p.name, starter_id: o.starterId, team_id: o.teamId, row_id: o.rowId ?? null,
-    parent_id: o.parent?.id ?? null, parent_step: o.parent?.step ?? null, parent_item: o.parent?.row ?? null, depth: o.depth ?? 0, state: db.json({ ...newState(), ...(o.ai ? { ai: ['start'] } : {}) } as never), dialog_id: o.dialogId ?? null, steps: db.json((o.client ? { '@client': o.client } : {}) as never),
+    parent_id: o.parent?.id ?? null, parent_step: o.parent?.step ?? null, parent_item: o.parent?.row ?? null, depth: o.depth ?? 0, state: db.json({ ...newState(), ...(o.ai ? { ai: ['start'] } : {}), ...(o.many ? { many: true } : {}) } as never), dialog_id: o.dialogId ?? null, steps: db.json((o.client ? { '@client': o.client } : {}) as never),
   };
   // До номера заявку отличает номер транзакции со знаком минус: снаружи его никто не увидит.
   const [{ id }] = early
@@ -65,6 +69,7 @@ export async function startRequest(db: Db, p: Published, o: StartOptions): Promi
   await run.values.prepare(title);
   run.title = ((await run.values.fill(title)) || p.name).slice(0, 300);
   await run.log('start', o.how ?? (o.parent ? tr('Заявка создана другой заявкой') : tr('Заявка создана')));
+  for (const text of o.notes ?? []) await run.log('note', text);
   run.begin();
   if (o.later) {
     await run.save();

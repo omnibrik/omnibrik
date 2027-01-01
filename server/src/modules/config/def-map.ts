@@ -6,7 +6,8 @@ import { MINE } from '@crm/shared/choose';
 import { isGroup, kindOf, type Condition, type FieldDef, type Filter, type Json, type PeopleRule } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { mainCurrency, toMajor, toMinor } from '@crm/shared/money';
-import { type Executor, type FormField, type Guide, type Operand, type ProcessDef, type Step } from '@crm/shared/process';
+import { secretKey } from '@crm/shared/hook';
+import { type Executor, type FormField, type Guide, type HookStart, type Operand, type ProcessDef, type Step } from '@crm/shared/process';
 import { sameSlot, type SlotRules, type StayRules } from '@crm/shared/slots';
 import type { FieldSight, Viewer } from '@crm/shared/sight';
 import { allSteps, filterBaseId, requestFields, startBaseId, withBranches } from '@crm/shared/tree';
@@ -238,7 +239,7 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
       case 'notify':
         return { ...s, who: who(s.who), text: text(s.text) };
       case 'message':
-        return { ...s, ...(s.to ? { to: ref(s.to) } : {}), text: text(s.text), ...(s.reveal ? { reveal: s.reveal.map(ref) } : {}), files: s.files.map(ref), reply: s.reply && field(s.reply) };
+        return { ...s, ...(s.to ? { to: ref(s.to) } : {}), text: text(s.text), ...(s.template ? { template: { ...s.template, values: s.template.values.map(text) } } : {}), ...(s.reveal ? { reveal: s.reveal.map(ref) } : {}), files: s.files.map(ref), reply: s.reply && field(s.reply) };
       case 'mail':
         return { ...s, mailboxId: object('mailboxes', s.mailboxId), to: operand(s.to), subject: text(s.subject), text: text(s.text), ...(s.reveal ? { reveal: s.reveal.map(ref) } : {}), files: s.files.map(ref) };
       case 'paper':
@@ -266,14 +267,23 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
         return plain(s) as Step;
     }
   };
+  /** «Из другого сервиса»: в новых строках базы поля названы ключами. Пути и условия принадлежат чужому сервису и не меняются. */
+  const hook = (s: HookStart): HookStart => ({
+    ...s, ...(s.accept ? { accept: s.accept.map((x) => (w.side === 'doc' && x.value !== undefined && secretKey(x.path.split('.').at(-1)!) ? { ...x, value: HIDDEN } : x)) } : {}),
+    ...(s.take ? { take: s.take.map((t) => {
+      const base = t.rows && forms.get(t.field)?.linkBaseId;
+      return base ? { ...t, rows: { set: t.rows!.set.map((x) => ({ ...x, field: w.field(base, x.field) })), ...(t.rows!.key ? { key: w.field(base, t.rows!.key) } : {}) } } : t;
+    }) } : {}),
+  });
   const start = def.start.kind === 'row' ? { ...def.start, baseId: object('bases', def.start.baseId), filter: filter(def.start.filter, def.start.baseId) } : def.start.kind === 'client' ? { ...def.start, baseId: object('bases', def.start.baseId) }
     : def.start.kind === 'mail' ? { ...def.start, mailboxId: object('mailboxes', def.start.mailboxId), filter: filter(def.start.filter), baseId: object('bases', def.start.baseId) }
-    : def.start.kind === 'date' ? { ...def.start, baseId: object('bases', def.start.baseId), field: named(def.start.baseId, def.start.field), filter: filter(def.start.filter, def.start.baseId) } : def.start;
+    : def.start.kind === 'date' ? { ...def.start, baseId: object('bases', def.start.baseId), field: named(def.start.baseId, def.start.field), filter: filter(def.start.filter, def.start.baseId) } : def.start.kind === 'webhook' ? hook(def.start) : def.start;
   const out: ProcessDef = {
     ...def, start, form: def.form.map(field), title: text(def.title), steps: def.steps.map(step), ...(def.guide ? { guide: guide(def.guide) } : {}),
     teams: def.teams && def.teams.map((t) => object('teams', t)).filter((t) => t !== HIDDEN),
   };
-  return w.side === 'doc' ? (noIds(out) as ProcessDef) : out;
+  // Пути и условия чужого сервиса не называют ни наших людей, ни строк, а номер в них бывает такого же вида.
+  return w.side === 'doc' ? { ...(noIds(out) as ProcessDef), ...(start.kind === 'webhook' ? { start } : {}) } : out;
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;

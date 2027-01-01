@@ -1,0 +1,105 @@
+// Одно сообщение переписки с клиентом: текст, файлы, судьба отправки, отклики и то, что с ним можно сделать.
+import { Check, CheckCheck, Clock, MoreHorizontal, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, TriangleAlert } from 'lucide-react';
+import { DropdownMenu } from 'radix-ui';
+import { useState } from 'react';
+import { mark, tr } from '@crm/shared/i18n';
+import { CLIENT_STATUS, USUAL_REACTIONS, type ClientMessage } from '@crm/shared/talk';
+import { api, useSend } from '../../app/api';
+import { useDirectory } from '../../app/session';
+import { Dialog } from '../../ui/kit';
+import { LetterButton, LetterHead } from '../settings/mail/Letter';
+import { useChannels } from './channels';
+import { clock, FileList, hour, MessageText, seconds } from './parts';
+
+const STATUS_ICON = { received: null, queued: Clock, sending: Clock, sent: Check, delivered: CheckCheck, read: CheckCheck, failed: TriangleAlert };
+const WAITS = { edit: mark('Исправляем у клиента…'), remove: mark('Удаляем у клиента…'), react: mark('Ставим отклик…') };
+const FAILED = { edit: mark('Исправить не получилось: {error}'), remove: mark('Удалить не получилось: {error}'), react: mark('Отклик не поставился: {error}') };
+const REFRESH = { refresh: ['/inbox'] };
+
+function Edit({ m, onClose }: { m: ClientMessage; onClose: () => void }) {
+  const [text, setText] = useState(m.text);
+  const save = useSend(() => api.patch(`/inbox/messages/${m.id}`, { text }), { ...REFRESH, onDone: onClose });
+  return (
+    <form className="talk-edit" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
+      <textarea className="input" rows={3} autoFocus aria-label={tr('Новый текст для клиента')} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }} />
+      <div className="row wrap">
+        <button type="submit" className="btn small" disabled={save.isPending || !text.trim() || text === m.text}>{tr('Исправить у клиента')}</button>
+        <button type="button" className="btn small" onClick={onClose}>{tr('Отмена')}</button>
+      </div>
+    </form>
+  );
+}
+
+function Actions({ m, emojis, onEdit }: { m: ClientMessage; emojis: string[]; onEdit: () => void }) {
+  const [asking, setAsking] = useState(false);
+  // То, что ещё не ушло, исчезает только у нас, поэтому и переспрашивать не о чем.
+  const gone = m.status !== 'queued' && m.status !== 'failed';
+  const drop = useSend(() => api.del(`/inbox/messages/${m.id}`), { ...REFRESH, onDone: () => setAsking(false) });
+  const react = useSend((emoji: string | null) => api.put(`/inbox/messages/${m.id}/reaction`, { emoji }), REFRESH);
+  return (
+    <>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild><button type="button" className="icon-btn" aria-label={tr('Ещё действия')}><MoreHorizontal size={16} /></button></DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className="menu" align="end" sideOffset={4} collisionPadding={8}>
+            {m.may.includes('react') && <DropdownMenu.Group className="chat-emojis" aria-label={tr('Отклик, его увидит клиент')}>{emojis.map((e) => <DropdownMenu.Item key={e} className="menu-item" aria-label={m.reactions.ours === e ? tr('Снять отклик {emoji}', { emoji: e }) : tr('Отклик {emoji}', { emoji: e })} data-on={m.reactions.ours === e || undefined} onSelect={() => react.mutate(m.reactions.ours === e ? null : e)}>{e}</DropdownMenu.Item>)}</DropdownMenu.Group>}
+            {m.may.includes('edit') && <DropdownMenu.Item className="menu-item" onSelect={onEdit}>{tr('Исправить')}</DropdownMenu.Item>}
+            {m.may.includes('remove') && <DropdownMenu.Item className="menu-item" onSelect={() => (gone ? setAsking(true) : drop.mutate())}>{gone ? tr('Удалить у клиента') : m.status === 'queued' ? tr('Отменить отправку') : tr('Не отправлять')}</DropdownMenu.Item>}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+      <Dialog open={asking} onOpenChange={setAsking} title={tr('Удалить сообщение у клиента?')} about={tr('Вернуть его будет нельзя. У вас в переписке оно останется с отметкой, что удалено.')}>
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={() => setAsking(false)}>{tr('Отмена')}</button>
+          <button type="button" className="btn danger" disabled={drop.isPending} onClick={() => drop.mutate()}>{tr('Удалить у клиента')}</button>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+export function Bubble({ m, many, onReply, onFind }: { m: ClientMessage; /** Каналов несколько: подписываем каждое сообщение. */ many: boolean; onReply?: () => void; /** Перейти к сообщению, на которое отвечали. */ onFind?: (id: string) => void }) {
+  const d = useDirectory();
+  const channels = useChannels();
+  const [editing, setEditing] = useState(false);
+  const again = useSend(() => api.post(`/inbox/messages/${m.id}/retry`), REFRESH);
+  const I = STATUS_ICON[m.status];
+  const { call } = m;
+  const CallIcon = call?.missed ? PhoneMissed : m.incoming ? PhoneIncoming : PhoneOutgoing;
+  const failed = m.status === 'failed' && !m.removed;
+  return (
+    <article className="chat-item" id={`c-${m.id}`} data-out={!m.incoming || undefined} data-failed={failed || undefined} data-removed={m.removed || undefined}>
+      {m.replyTo && <blockquote>{onFind ? <button type="button" title={tr('Перейти к этому сообщению')} onClick={() => onFind(m.replyTo!.id)}>{m.replyTo.text || tr('Сообщение без текста')}</button> : m.replyTo.text || tr('Сообщение без текста')}</blockquote>}
+      {call && (
+        <p className="chat-call" data-missed={call.missed || undefined}>
+          <CallIcon size={16} /> {call.missed ? tr('Пропущенный звонок') : m.incoming ? tr('Входящий звонок') : tr('Исходящий звонок')}{call.seconds > 0 && `, ${seconds(call.seconds)}`}
+          {call.userIds.length > 0 && <small>{call.userIds.map((id) => d.user(id)?.name).filter(Boolean).join(', ')}</small>}
+        </p>
+      )}
+      {call?.recording && <audio controls preload="none" src={`/api/files/${call.recording}`} aria-label={tr('Запись разговора')} />}
+      {m.removed && <p className="chat-removed">{m.incoming ? tr('Сообщение удалено') : m.status === 'failed' ? tr('Не отправлено: отправку отменили') : tr('Удалено у клиента')}</p>}
+      {m.mail && <LetterHead mail={m.mail} />}
+      {editing ? <Edit m={m} onClose={() => setEditing(false)} /> : m.text && <MessageText text={m.text} />}
+      <FileList files={m.files} />
+      {m.mail?.full && <LetterButton id={m.id} />}
+      {(m.reactions.client || m.reactions.ours) && (
+        <p className="chat-reacts">
+          {m.reactions.client && <span role="img" title={tr('Отклик клиента')} aria-label={`${tr('Отклик клиента')}: ${m.reactions.client}`}>{m.reactions.client}</span>}
+          {m.reactions.ours && <span role="img" data-ours title={tr('Ваш отклик')} aria-label={`${tr('Ваш отклик')}: ${m.reactions.ours}`}>{m.reactions.ours}</span>}
+        </p>
+      )}
+      <footer>
+        {many && <span>{channels.name(m.channel)}</span>}
+        {!m.incoming && <span>{m.userId ? d.user(m.userId)?.name : call ? '' : tr('Процесс')}</span>}
+        <time dateTime={m.at} title={clock(m.at)}>{hour(m.at)}</time>
+        {m.editedAt && !m.removed && <small title={clock(m.editedAt)}>{tr('изменено')}</small>}
+        {I && !call && !m.removed && <span className="chat-status" data-status={m.status}><I size={14} aria-hidden="true" /> {tr(CLIENT_STATUS[m.status])}</span>}
+        {onReply && !call && !m.removed && <button type="button" className="link" onClick={onReply}>{tr('Ответить')}</button>}
+        {m.may.length > 0 && !editing && <span className="chat-more"><Actions m={m} emojis={channels.find(m.channel)?.reactions ?? USUAL_REACTIONS} onEdit={() => setEditing(true)} /></span>}
+      </footer>
+      {m.act && (m.act.error === null ? <p className="hint" role="status">{tr(WAITS[m.act.kind])}</p> : <p className="form-error" role="alert">{tr(FAILED[m.act.kind], { error: m.act.error })}</p>)}
+      {m.error && !m.removed && <p className="form-error" role={failed ? 'alert' : undefined}>{failed ? m.error : tr('{error}. Попробуем ещё раз сами', { error: m.error })}</p>}
+      {failed && <button type="button" className="btn small" disabled={again.isPending} onClick={() => again.mutate()}><RotateCcw size={14} /> {tr('Повторить')}</button>}
+    </article>
+  );
+}

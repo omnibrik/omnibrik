@@ -2,6 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { lang, told, tr } from '@crm/shared/i18n';
+import type { HookSign } from '@crm/shared/process';
 import { zoneName } from '@crm/shared/zone';
 import { companiesOf } from '@crm/shared/rights';
 import { read } from '../../core/read.ts';
@@ -11,8 +12,10 @@ import { audit, emit } from '../../core/events.ts';
 import { refreshLang } from '../../core/lang.ts';
 import { sealSecret } from '../../core/security.ts';
 import { asJson, type Db } from '../../db.ts';
+import { badKey } from '../engine/hook/sign.ts';
 import { instant, loadWorkdays, nextDate } from '../engine/time.ts';
 import { auditSql } from '../finance/journal.ts';
+import { addressCover, HIDDEN_NAME } from '../guard/address.ts';
 
 const day = z.iso.date('Укажите дату');
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Укажите время');
@@ -78,6 +81,11 @@ export default async function settings(app: FastifyInstance) {
       const [old] = await tx`select 1 from secrets where name = ${b.name} for update`;
       if (old && !b.replace) throw conflict('Секрет с таким именем уже есть. Откройте его и замените значение');
       if (!old && b.replace) throw missing('Такого секрета нет');
+      // Процесс уже проверяет этим секретом подпись, и неверно скопированный секрет превратился бы в короткий ключ, который легко подобрать.
+      const ways = await tx<{ way: HookSign['way'] }[]>`select distinct d.start -> 'sign' ->> 'way' as way from processes p left join process_versions v on v.process_id = p.id and v.version = p.published, lateral (values (p.draft -> 'start'), (v.def -> 'start')) d(start)
+        where p.archived_at is null and d.start ->> 'kind' = 'webhook' and d.start -> 'sign' ->> 'secret' = ${b.name}`;
+      const wrong = ways.map((x) => badKey(x.way, b.value)).find((x) => x !== null);
+      if (wrong) throw bad(told(wrong), { value: told(wrong) });
       await tx`insert into secrets (name, value, created_by) values (${b.name}, ${sealed}, ${u.id}) on conflict (name) do update set value = excluded.value, created_by = excluded.created_by, created_at = now()`;
       await audit(tx, { userId: u.id, action: old ? 'change' : 'create', entity: 'secret', entityId: b.name, title: b.name });
       await emit(tx, 'push', { userIds: 'all', topic: 'processes' });
@@ -109,14 +117,17 @@ export default async function settings(app: FastifyInstance) {
     }), req.query);
     const { timezone } = await loadWorkdays(sql);
     const words = q.search && `%${q.search.replace(/[\\%_]/g, '\\$&')}%`;
+    // Диалог безымянного клиента назван его телефоном. Закрытый телефон не открывают ни сама запись, ни поиск по его части.
+    const cover = await addressCover(sql);
+    const veil = <T>(a: { entity: string }, x: T): T => (a.entity === 'dialog' && typeof x === 'string' ? (cover.name(x) as T) : x);
     const list = await sql`select a.id, a.at, a.user_id, a.action, a.entity, a.entity_id, a.title, a.phrase, a.data from audit_log a where ${auditSql(sql, companiesOf(u.access, ['audit']))}
       ${q.userId ? sql`and a.user_id = ${q.userId}` : sql``} ${q.action ? sql`and a.action = ${q.action}` : sql``}
       ${q.entity ? sql`and a.entity = ${q.entity}` : sql``} ${q.entityId ? sql`and a.entity_id = ${q.entityId}` : sql``}
-      ${words ? sql`and (a.titles ->> ${lang()} ilike ${words} or a.title ilike ${words})` : sql``}
+      ${words ? sql`and (a.titles ->> ${lang()} ilike ${words} or a.title ilike ${words}) ${cover.any ? sql`and (a.entity <> 'dialog' or a.title !~ ${HIDDEN_NAME})` : sql``}` : sql``}
       ${q.from ? sql`and a.at >= ${instant(q.from, '00:00', timezone)}` : sql``} ${q.to ? sql`and a.at < ${instant(nextDate(q.to), '00:00', timezone)}` : sql``}
       ${q.before ? sql`and a.id < ${q.before}` : sql``} order by a.id desc limit ${q.limit + 1}`;
     return {
-      items: list.slice(0, q.limit).map((a) => ({ id: a.id, at: a.at, userId: a.user_id, action: a.action, entity: a.entity, entityId: a.entity_id, title: a.phrase ? told(a.phrase) : a.title, data: a.data })),
+      items: list.slice(0, q.limit).map((a) => ({ id: a.id, at: a.at, userId: a.user_id, action: a.action, entity: a.entity, entityId: a.entity_id, title: veil(a as never, a.phrase ? told(a.phrase) : a.title), data: a.entity === 'dialog' && a.data ? Object.fromEntries(Object.entries(a.data).map(([k, v]) => [k, k === 'from' ? veil(a as never, v) : v])) : a.data })),
       more: list.length > q.limit,
     };
   });

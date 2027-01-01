@@ -43,6 +43,7 @@ export const CLIENT_VALUES: FieldDef[] = live([
   { id: 'client.name', name: 'Имя клиента в канале', type: 'text' },
   { id: 'client.channel', name: 'Канал', type: 'text' },
   { id: 'client.address', name: 'Адрес клиента в канале', type: 'text' },
+  { id: 'client.phone', name: 'Телефон клиента, если канал его назвал', type: 'phone' },
   { id: 'client.files', name: 'Файлы клиента', type: 'file' },
 ]);
 /** Есть у компании всегда, остальные реквизиты компания описывает сама. */

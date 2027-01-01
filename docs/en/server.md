@@ -151,6 +151,7 @@ Almost everything is set up in the CRM itself. The environment only holds what b
 | `CRM_INNER_HOSTS` | Addresses on your own network that processes and AI may reach |
 | `CRM_OFFICE` | The path to LibreOffice: PDF from your own Word templates |
 | `CRM_TELEGRAM_API` | Your own Bot API server if Telegram cannot be reached |
+| `CRM_MESSENGERS` | `official` to allow only [official messenger connections](admin/messengers.md) |
 | `CRM_CLIENT_STARTS`, `CRM_ROBOT_STARTS`, `CRM_BOT_FORMS` | How many requests per hour the system creates by itself: protection against other people’s robots |
 
 ## How to tell that everything is fine

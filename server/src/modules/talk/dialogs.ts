@@ -5,17 +5,19 @@ import { tr } from '@crm/shared/i18n';
 import type { MailMark } from '@crm/shared/mail';
 import type { PhoneRule } from '@crm/shared/phones';
 import { emptyDef, textRefs } from '@crm/shared/process';
-import { inboxScope, reachOf, upOf } from '@crm/shared/rights';
-import { type ClientMessage, type ClientRow, type ContactView, type DialogCard, type InboxSettings } from '@crm/shared/talk';
+import { inboxScope, isAdmin, reachOf, upOf } from '@crm/shared/rights';
+import { type ActKind, type ClientMessage, type ClientRow, type ContactView, type DialogCard, type FirstWay, type InboxSettings } from '@crm/shared/talk';
 import type { SessionUser } from '../../core/access.ts';
+import { chooseDoor, doorSql, isClosed, isShut, lostKeys, opensTo, writerOf, type Account } from '../../core/accounts.ts';
+import { actInTime } from '../../core/channel-acts.ts';
+import { refusal, type How, type Place } from '../../core/channel-rules.ts';
 import { findRows, firstChannels, getChannel, loadInbox, plainAddress, type Channel } from '../../core/channels.ts';
-import { bad, forbidden, missing } from '../../core/errors.ts';
+import { bad, forbidden, missing, nowhere } from '../../core/errors.ts';
 import { loadPhoneRule } from '../../core/phones.ts';
 import type { Db, Fragment } from '../../db.ts';
 import { labelsFor, openBase, openRow, pick, titleOf } from '../bases/common.ts';
 import { fileSeers } from '../bases/files.ts';
-import type { AddressCover } from '../guard/address.ts';
-import { boxSql } from '../mail/boxes.ts';
+import { addressCover, addressLike, type AddressCover } from '../guard/address.ts';
 import { requestSight } from '../engine/read.ts';
 import { loadWorkdays } from '../engine/time.ts';
 import { Values } from '../engine/values.ts';
@@ -30,13 +32,13 @@ export const PAGE = 60;
 export function dialogsSql(db: Db, u: SessionUser): { where: Fragment } {
   const scope = inboxScope(u.access);
   if (scope === 'none') return { where: db`false` as unknown as Fragment };
-  // Почтовый ящик бывает открыт не всем, даже если «Входящие» человек видит целиком.
-  const box = boxSql(db, u.access);
-  if (scope === 'all') return box;
+  // Почтовый ящик или номер бывает открыт не всем, даже если «Входящие» человек видит целиком.
+  const door = doorSql(db, u.access);
+  if (scope === 'all') return door;
   const reach = scope === 'team' ? reachOf(u.access) : [];
   return {
     where: db`((d.assignee_id = ${u.id} or (d.assignee_id is null and (d.team_id is null or d.team_id = any(${upOf(u.access)}::uuid[])))
-      or d.team_id = any(${reach}::uuid[]) or exists (select 1 from users x where x.id = d.assignee_id and x.team_id = any(${reach}::uuid[]))) and ${box.where})` as unknown as Fragment,
+      or d.team_id = any(${reach}::uuid[]) or exists (select 1 from users x where x.id = d.assignee_id and x.team_id = any(${reach}::uuid[]))) and ${door.where})` as unknown as Fragment,
   };
 }
 /** Тема письма и отметки о нём. Остальное лежит в самом письме: GET /mail/letters/:id. */
@@ -63,28 +65,105 @@ export async function openDialog(db: Db, u: SessionUser, id: string, lock = fals
   if (!d) throw missing('Такого диалога нет, или его ведёт другой сотрудник');
   return d;
 }
-export const toCard = (d: DialogRow, channels: string[], cover: AddressCover): DialogCard => ({
+type Card = Omit<DialogCard, 'unread' | 'marked' | 'failed' | 'until'>;
+export const toCard = (d: DialogRow, channels: string[], cover: AddressCover): Card => ({
   id: d.id, no: d.no, name: cover.name(d.name), channels, assigneeId: d.assignee_id, teamId: d.team_id, closed: d.status === 'closed', waitingSince: d.waiting_since?.toISOString() ?? null,
   lastAt: d.last_at.toISOString(), lastText: d.last_text, lastOut: d.last_out,
 });
 
-export async function contactsOf(db: Db, dialogId: string): Promise<ContactView[]> {
-  const list = await db`select id, channel, address, name from contacts where dialog_id = ${dialogId} order by last_in_at desc nulls last, created_at`;
-  return list.map((c) => ({ id: c.id, channel: c.channel, address: c.address, name: c.name, sends: !!getChannel(c.channel)?.send }));
+/** Адреса клиента и можно ли сюда сейчас написать. how: кто собирается писать. */
+export async function contactsOf(db: Db, dialogId: string, how: How = {}): Promise<ContactView[]> {
+  const list = await db<(Place & { id: string; address: string; name: string; label: string; phone: string | null; account_name: string | null; paused: boolean })[]>`select c.id, c.channel, c.account, c.address, c.name, c.label, c.phone, c.last_in_at, c.until, a.name as account_name
+    from contacts c left join channel_accounts a on a.channel = c.channel and a.account = c.account where c.dialog_id = ${dialogId} order by c.last_in_at desc nulls last, c.created_at`;
+  const out: ContactView[] = [];
+  for (const c of list) {
+    const sends = !!getChannel(c.channel)?.send;
+    const no = sends ? await refusal(db, c, how) : null;
+    out.push({ id: c.id, channel: c.channel, address: c.address, name: c.name, label: c.label, phone: c.phone ?? '', account: c.account_name ?? '', sends, until: c.until?.toISOString() ?? null, closed: no?.text ?? null, template: !!no?.template });
+  }
+  return out;
 }
 
-/** requestId: только сообщения этой заявки. Остальная переписка с клиентом тому, кто видит лишь заявку, не открывается. */
-export async function messagesOf(db: Db, dialogId: string, o: { requestId?: string; before?: string } = {}): Promise<{ messages: ClientMessage[]; more: boolean }> {
-  const list = await db`select m.*, c.channel, q.incoming as quoted_in, q.text as quoted_text from client_messages m join contacts c on c.id = m.contact_id left join client_messages q on q.id = m.reply_to
-    where m.dialog_id = ${dialogId} ${o.requestId ? db`and m.request_id = ${o.requestId}` : db``} ${o.before ? db`and (m.at, m.id) < (select at, id from client_messages where id = ${o.before})` : db``}
-    order by m.at desc, m.id desc limit ${PAGE + 1}`;
-  const page = list.slice(0, PAGE).reverse();
+interface Written {
+  incoming: boolean;
+  kind: 'text' | 'call';
+  text: string;
+  status: string;
+  at: Date;
+  user_id: string | null;
+  external_id: string | null;
+  removed_at: Date | null;
+  channel: string;
+  assignee_id: string | null;
+  meta: Record<string, unknown>;
+}
+/** Что сотруднику можно сделать с сообщением. Свои слова правит только автор, лишнее убирает и тот, кто ведёт диалог, если писал процесс. */
+export function mayWith(u: SessionUser, m: Written): ActKind[] {
+  if (m.kind !== 'text' || m.removed_at) return [];
+  const channel = getChannel(m.channel);
+  if (m.incoming) return m.external_id && actInTime(channel, 'react', m.at) ? ['react'] : [];
+  const own = m.user_id === u.id || (!!m.user_id && isAdmin(u.access));
+  const clears = own || (!m.user_id && (m.assignee_id === u.id || isAdmin(u.access)));
+  const here = !['queued', 'sending', 'failed'].includes(m.status);
+  return [
+    ...(own && here && m.external_id && m.text && !m.meta.template && actInTime(channel, 'edit', m.at) ? ['edit' as const] : []),
+    // То, что ещё не ушло или уже не уйдёт, убирается у себя: каналу знать об этом незачем.
+    ...(clears && (['queued', 'failed'].includes(m.status) || (here && m.external_id && actInTime(channel, 'remove', m.at))) ? ['remove' as const] : []),
+  ];
+}
+
+/** Столько сообщений можно открыть за раз, когда идём к давнему. Дальше открывается только место вокруг него. */
+const FAR = 1000;
+/** Сколько сообщений от before (или от конца) до сообщения to, вместе с ним. */
+async function reach(db: Db, dialogId: string, to: string, before: string | undefined): Promise<number> {
+  const [r] = await db<{ n: number }[]>`select count(m.id)::int as n from client_messages x join client_messages m on m.dialog_id = x.dialog_id and (m.at, m.id) >= (x.at, x.id) ${before ? db`and (m.at, m.id) < (select at, id from client_messages where id = ${before})` : db``} where x.id = ${to} and x.dialog_id = ${dialogId}`;
+  return r.n;
+}
+/** Перед найденным сообщением показываем ещё немного: иначе не понять, о чём речь. */
+const LEAD = 15;
+export interface MessagesPage {
+  messages: ClientMessage[];
+  /** Раньше есть ещё. */
+  more: boolean;
+  /** Это давнее место переписки: между ним и концом есть сообщения, которых здесь нет. */
+  newer?: boolean;
+}
+interface MessagesAsk {
+  /** Только сообщения этой заявки. Остальная переписка с клиентом тому, кто видит лишь заявку, не открывается. */
+  requestId?: string;
+  before?: string;
+  /** Те, что были сразу после этого. */
+  after?: string;
+  /** Дойти до этого сообщения. */
+  to?: string;
+  /** Писать клиенту этот человек не может, менять сообщения тоже. */
+  locked?: boolean;
+}
+export async function messagesOf(db: Db, u: SessionUser, dialogId: string, o: MessagesAsk = {}): Promise<MessagesPage> {
+  const n = o.to ? await reach(db, dialogId, o.to, o.before) : 0;
+  if (o.to && n + LEAD > FAR) {
+    const [then, since] = [await pageOf(db, u, dialogId, { ...o, before: o.to, to: undefined }, LEAD), await pageOf(db, u, dialogId, { ...o, before: undefined, to: undefined, after: o.to }, PAGE - LEAD, true)];
+    return { messages: [...then.messages, ...since.messages], more: then.more, newer: since.more };
+  }
+  if (!o.after) return pageOf(db, u, dialogId, o, Math.max(PAGE, n && n + LEAD));
+  const page = await pageOf(db, u, dialogId, o, PAGE);
+  return { messages: page.messages, more: true, newer: page.more };
+}
+/** Одна страница по порядку. own: вместе с самим сообщением after. more: в эту сторону есть ещё. */
+async function pageOf(db: Db, u: SessionUser, dialogId: string, o: MessagesAsk, size: number, own = false): Promise<{ messages: ClientMessage[]; more: boolean }> {
+  const after = o.after ? db`and (m.at, m.id) ${own ? db`>=` : db`>`} (select at, id from client_messages where id = ${o.after})` : db``;
+  const list = await db`select m.*, c.channel, d.assignee_id, q.incoming as quoted_in, q.text as quoted_text, a.kind as act_kind, a.status as act_status, a.error as act_error from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id left join client_messages q on q.id = m.reply_to
+      left join lateral (select kind, status, error from client_acts where message_id = m.id and kind <> 'read' and status <> 'done' order by id desc limit 1) a on true
+    where m.dialog_id = ${dialogId} ${o.requestId ? db`and m.request_id = ${o.requestId}` : db``} ${o.before ? db`and (m.at, m.id) < (select at, id from client_messages where id = ${o.before})` : db``} ${after}
+    order by ${o.after ? db`m.at, m.id` : db`m.at desc, m.id desc`} limit ${size + 1}`;
+  const page = o.after ? list.slice(0, size) : list.slice(0, size).reverse();
   const files = await filesOf(db, 'client_files', page.map((m) => m.id));
   return {
-    more: list.length > PAGE,
+    more: list.length > size,
     messages: page.map((m) => ({
       id: m.id, contactId: m.contact_id, channel: m.channel, incoming: m.incoming, kind: m.kind, text: m.text, files: (files.get(m.id) ?? []).filter((f) => f.id !== m.call?.recording), call: m.call, userId: m.user_id,
-      requestId: m.request_id, replyTo: m.reply_to ? { id: m.reply_to, incoming: m.quoted_in, text: String(m.quoted_text).slice(0, 200) } : null, status: m.status, error: m.error, at: m.at.toISOString(), ...markOf(m as never),
+      requestId: m.request_id, replyTo: m.reply_to ? { id: m.reply_to, incoming: m.quoted_in, text: String(m.quoted_text).slice(0, 200) } : null, status: m.status, error: m.error, at: m.at.toISOString(),
+      editedAt: m.edited_at?.toISOString() ?? null, removed: !!m.removed_at, reactions: { client: m.react_in, ours: m.react_out }, act: m.act_kind ? { kind: m.act_kind, error: m.act_status === 'failed' ? (m.act_error ?? '') : null } : null, may: o.locked ? [] : mayWith(u, m as never), ...markOf(m as never),
     })),
   };
 }
@@ -100,12 +179,14 @@ export async function rowOf(db: Db, u: SessionUser, rowId: string | null): Promi
 }
 
 /** Похожие строки, которые сотрудник и так видит. */
-export async function similarRows(db: Db, u: SessionUser, contacts: ContactView[]): Promise<{ id: string; title: string }[]> {
+export async function similarRows(db: Db, u: SessionUser, contacts: Pick<ContactView, 'channel' | 'address' | 'phone'>[]): Promise<{ id: string; title: string }[]> {
   const settings = await loadInbox(db);
   const ids = new Set<string>();
   for (const c of contacts) {
     const kind = getChannel(c.channel)?.address;
     if (kind && kind !== 'id') for (const id of await findRows(db, settings, { [kind]: c.address })) ids.add(id);
+    // Телефон назвал сам канал, но таких строк две: выбирает человек.
+    if (c.phone && kind !== 'phone') for (const id of await findRows(db, settings, { phone: c.phone })) ids.add(id);
   }
   const out: { id: string; title: string }[] = [];
   for (const id of ids) {
@@ -125,90 +206,133 @@ export async function newRow(db: Db, u: SessionUser, d: DialogRow, contacts: Con
     if (id && value && s.writable.has(id) && !(id in data)) data[id] = value;
   };
   const of = (kind: string) => contacts.find((c) => getChannel(c.channel)?.address === kind)?.address;
-  put(settings.phoneField, of('phone'));
+  put(settings.phoneField, of('phone') ?? (contacts.find((c) => c.phone)?.phone || undefined));
   put(settings.emailField, of('email'));
   put(settings.nickField, of('nick'));
   const title = s.fields.find((f) => f.id === s.base.titleField) ?? s.fields.find((f) => f.type === 'text');
-  if (title?.type === 'text' || title?.type === 'long') put(title.id, d.name);
+  // Безымянный диалог называется телефоном или почтой. Если они скрыты, в поле имени их увидели бы целиком.
+  if ((title?.type === 'text' || title?.type === 'long') && (await addressCover(db)).name(d.name) === d.name) put(title.id, d.name);
   return { baseId: s.base.id, data };
 }
 
 // ——— Заявка и её диалог ———
 
-interface FirstAddress {
-  channel: string;
-  address: string;
+interface FirstAddress extends FirstWay {
   fieldId: string;
+  /** Как показать адрес, если в канале он внутренний номер. */
+  label: string;
 }
-/** Куда можно написать первым по строке клиента. */
+/** Куда можно написать первым по строке клиента. У канала с внутренними номерами адрес пока телефон или ник: настоящий он вернёт сам. */
 function firstAddresses(channels: Channel[], settings: Pick<InboxSettings, 'baseId' | 'phoneField' | 'emailField' | 'nickField'>, baseId: string, data: RowData, rule: PhoneRule | null): FirstAddress[] {
   if (baseId !== settings.baseId) return [];
-  const fields = { phone: settings.phoneField, email: settings.emailField, nick: settings.nickField, id: null };
+  const fields = { phone: settings.phoneField, email: settings.emailField, nick: settings.nickField };
   return channels.flatMap((c) => {
-    const fieldId = fields[c.address];
+    const kind = c.address === 'id' ? c.firstBy : c.address;
+    const fieldId = kind ? fields[kind] : null;
     const raw = fieldId ? data[fieldId] : undefined;
-    return fieldId && !isEmpty(raw) ? [{ channel: c.id, address: plainAddress(c.address, String(raw), rule, true), fieldId }] : [];
+    if (!kind || !fieldId || isEmpty(raw)) return [];
+    const plain = plainAddress(kind, String(raw), rule, true);
+    if (!plain) return [];
+    const inner = c.address === 'id';
+    return [{ channel: c.id, address: inner ? `${kind}:${plain}` : plain, account: '', accountName: '', template: c.replyHours !== undefined, fieldId, label: !inner ? '' : kind === 'nick' ? `@${plain}` : plain }];
   });
+}
+/** Есть ли у подключения всё, без чего канал не работает. Файл настройки приносит его без ключей. */
+export const isFilled = (c: Channel | undefined, a: Pick<Account, 'secret'>): boolean => (!!a.secret && !lostKeys(a)) || !c?.connect?.fields.some((f) => f.secret && f.required);
+/** Диалог, который уже есть. shared: его читают и те, кому закрытое подключение не открыто. */
+interface Known {
+  dialogId: string;
+  shared?: boolean;
+}
+/** Каждый номер, с которого этот человек может написать первым, отдельной строкой. Свои ящики почта выбирает сама. */
+async function throughAccounts(db: Db, list: FirstAddress[], u: SessionUser, known: Known | null): Promise<FirstAddress[]> {
+  const rows = list.length ? await db<Account[]>`select a.* from channel_accounts a where archived_at is null and paused_at is null and channel = any(${[...new Set(list.map((x) => x.channel))]})
+    and not exists (select 1 from contacts c where c.dialog_id = ${known?.dialogId ?? null} and c.channel = a.channel and c.account = a.account) order by created_at` : [];
+  return list.flatMap((x) => {
+    const c = getChannel(x.channel)!;
+    if (!c.connect && !c.oneByOne) return known ? [] : [x];
+    return rows.filter((a) => a.channel === x.channel && opensTo(a, u.access) && (!c.oneByOne || a.first) && isFilled(c, a) && !(known?.shared && isClosed(a))).map((a) => ({ ...x, account: a.account, accountName: a.name }));
+  });
+}
+/** С какого подключения начнёт процесс: команды заявки, а нет такого, открытого всем. */
+async function accountFor(db: Db, channel: string, o: { userId: string | null; requestId: string | null }): Promise<string> {
+  const c = getChannel(channel)!;
+  if (c.account) return c.account(db, o);
+  const list = await db<Account[]>`select * from channel_accounts where archived_at is null and channel = ${channel} order by created_at`;
+  if (!list.length) return '';
+  const [r] = o.requestId ? await db<{ team_id: string | null }[]>`select team_id from requests where id = ${o.requestId}` : [];
+  const found = chooseDoor(list.filter((a) => isFilled(c, a)), await writerOf(db, { userId: o.userId, teamId: r?.team_id ?? null }));
+  if (!found) throw nowhere(tr('Ни одно подключение канала «{name}» вам не открыто', { name: tr(c.name) }));
+  return found.account;
 }
 async function contactFields(db: Db, baseId: string): Promise<Pick<InboxSettings, 'baseId' | 'phoneField' | 'emailField' | 'nickField'>> {
   const fields = await db<{ id: string; type: string }[]>`select id, type from fields where base_id = ${baseId} and type in ('phone', 'email') and archived_at is null order by position, created_at`;
   const first = (type: string) => fields.find((f) => f.type === type)?.id ?? null;
   return { baseId, phoneField: first('phone'), emailField: first('email'), nickField: null };
 }
-/** Без сотрудника адрес ищет процесс, с сотрудником: экран, где он пишет клиенту сам. */
-export async function firstFor(db: Db, rowId: string | null, u?: SessionUser): Promise<FirstAddress[]> {
+/** Без сотрудника адрес ищет процесс, с сотрудником: экран, где он пишет клиенту сам. known: диалог уже есть, и предложить стоит только другие наши номера. */
+export async function firstFor(db: Db, rowId: string | null, u?: SessionUser, known: Known | null = null, template?: string): Promise<FirstAddress[]> {
   if (!rowId) return [];
   const [r] = await db<{ base_id: string; data: RowData }[]>`select base_id, data from rows where id = ${rowId} and deleted_at is null`;
   if (!r) return [];
   const settings = await loadInbox(db);
   // Процесс пишет и тому, кто записан не в базе клиентов, а в своей: подписчику, участнику рассылки. Адрес берётся из поля с почтой или телефоном.
   const place = u || r.base_id === settings.baseId ? settings : await contactFields(db, r.base_id);
-  const list = firstAddresses(await firstChannels(db), place, r.base_id, r.data, await loadPhoneRule(db));
+  const list = firstAddresses(await firstChannels(db, { robot: !u || !!u.key, plain: !u, template }), place, r.base_id, r.data, await loadPhoneRule(db));
   if (!u || !list.length) return list;
   // Закрытое от сотрудника поле не показываем и писать на него не предлагаем. Если у телефона скрыта только часть, писать можно, а номера он не увидит.
   const s = await openRow(db, u, rowId, 'view').catch(() => null);
-  return s ? list.filter((x) => s.fields.some((f) => f.id === x.fieldId)) : [];
+  return s ? throughAccounts(db, list.filter((x) => s.fields.some((f) => f.id === x.fieldId)), u, known) : [];
 }
 
-/** Есть ли в этих диалогах кому отправить. Клиент мог только звонить, а написать в ответ на звонок нельзя. */
-async function sendable(db: Db, ids: string[]): Promise<Set<string>> {
-  const list = ids.length ? await db<{ dialog_id: string; channel: string }[]>`select dialog_id, channel from contacts where dialog_id = any(${ids}::uuid[])` : [];
-  return new Set(list.filter((c) => getChannel(c.channel)?.send).map((c) => c.dialog_id));
+/** Есть ли в этих диалогах кому отправить. Клиент мог только звонить, а рассылку примет не каждый канал. */
+async function sendable(db: Db, ids: string[], how: How): Promise<Set<string>> {
+  const list = ids.length ? await db<(Place & { dialog_id: string })[]>`select id, dialog_id, channel, account, last_in_at, until from contacts where dialog_id = any(${ids}::uuid[])` : [];
+  const out = new Set<string>();
+  for (const c of list) if (!out.has(c.dialog_id) && !(await refusal(db, c, how))) out.add(c.dialog_id);
+  return out;
 }
 interface Wanted {
-  first?: { channel: string; address: string };
   userId?: string | null;
   requestId?: string | null;
   /** Диалог нужен, чтобы написать. Если в прежнем писать некуда, к нему добавляется адрес из строки. */
   send?: boolean;
+  /** Кто и как пишет: рассылка и процесс не во всякий канал попадут. */
+  how?: How;
 }
 /** Диалог клиента этой строки: прежний или новый по адресу из неё. null: писать некуда. */
 export async function dialogForRow(tx: Db, rowId: string, o: Wanted): Promise<string | null> {
   const all = await tx<{ id: string }[]>`select id from dialogs where row_id = ${rowId} order by last_at desc`;
-  const open = o.send ? await sendable(tx, all.map((d) => d.id)) : null;
+  const open = o.send ? await sendable(tx, all.map((d) => d.id), o.how ?? {}) : null;
   const known = open ? all.find((d) => open.has(d.id)) : all[0];
   if (known) return known.id;
-  const list = await firstFor(tx, rowId);
-  const to = o.first ? list.find((x) => x.channel === o.first!.channel && x.address === o.first!.address) : list[0];
+  const [to] = await firstFor(tx, rowId, undefined, null, typeof o.how?.template === 'string' ? o.how.template : undefined);
   if (!to) return all[0]?.id ?? null;
-  const account = (await getChannel(to.channel)?.account?.(tx, { userId: o.userId ?? null, requestId: o.requestId ?? null })) ?? '';
+  return (await openAddress(tx, rowId, to, { userId: o.userId ?? null, requestId: o.requestId ?? null, into: all[0]?.id ?? null })).dialogId;
+}
+/** Адрес из строки клиента становится адресом диалога. into: диалог этого клиента, который уже есть. */
+export async function openAddress(tx: Db, rowId: string, to: FirstAddress, o: { userId: string | null; requestId: string | null; into: string | null }): Promise<{ dialogId: string; contactId: string }> {
+  const account = to.account || (await accountFor(tx, to.channel, o));
   await tx`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([to.channel, account, to.address])}, 1))`;
-  const [contact] = await tx<{ dialog_id: string }[]>`select dialog_id from contacts where channel = ${to.channel} and account = ${account} and address = ${to.address}`;
+  // Клиент мог писать сам: тогда у него в канале уже есть свой внутренний номер, а телефон канал назвал.
+  const [contact] = await tx<{ id: string; dialog_id: string }[]>`select id, dialog_id from contacts where channel = ${to.channel} and account = ${account} and (address = ${to.address} or phone = ${to.address.startsWith('phone:') ? to.address.slice(6) : null}) order by address = ${to.address} desc, last_in_at desc nulls last limit 1`;
   if (contact) {
     await tx`update dialogs set row_id = coalesce(row_id, ${rowId}) where id = ${contact.dialog_id}`;
-    return contact.dialog_id;
+    return { dialogId: contact.dialog_id, contactId: contact.id };
   }
-  const [d] = all.length ? all : await tx<{ id: string }[]>`insert into dialogs (name, row_id, assignee_id, assigned_at) values (${to.address}, ${rowId}, ${o.userId ?? null}, ${o.userId ? tx`now()` : null}) returning id`;
-  await tx`insert into contacts (dialog_id, channel, account, address) values (${d.id}, ${to.channel}, ${account}, ${to.address})`;
-  return d.id;
+  // Подключение открыто не всем: его переписка не должна оказаться в общем диалоге этого клиента.
+  const apart = await isShut(tx, to.channel, account);
+  const [d] = o.into && !apart ? [{ id: o.into }] : await tx<{ id: string }[]>`insert into dialogs (name, row_id, assignee_id, assigned_at) values (${to.label || to.address}, ${rowId}, ${o.userId}, ${o.userId ? tx`now()` : null}) returning id`;
+  const [c] = await tx<{ id: string }[]>`insert into contacts (dialog_id, channel, account, address, label, apart) values (${d.id}, ${to.channel}, ${account}, ${to.address}, ${to.label}, ${apart}) returning id`;
+  return { dialogId: d.id, contactId: c.id };
 }
 /** Диалог заявки. Если его ещё не было, находит диалог клиента или начинает новый по адресу из строки. null: писать некуда. */
 export async function dialogForRequest(tx: Db, requestId: string, o: Omit<Wanted, 'requestId'> & { dialogId: string | null; rowId: string | null; /** Заявка пишет многим клиентам: её собственным этот диалог не становится. */ many?: boolean }): Promise<string | null> {
-  if (o.dialogId && (!o.send || (await sendable(tx, [o.dialogId])).size)) return o.dialogId;
+  if (o.dialogId && (!o.send || (await sendable(tx, [o.dialogId], o.how ?? {})).size)) return o.dialogId;
   // Заявка началась со звонка: клиента показывает сам диалог.
   const rowId = (o.dialogId && (await tx<{ row_id: string | null }[]>`select row_id from dialogs where id = ${o.dialogId}`)[0]?.row_id) || o.rowId;
   if (!rowId) return o.dialogId;
-  const dialogId = await dialogForRow(tx, rowId, { ...(o.first ? { first: o.first } : {}), userId: o.userId ?? null, requestId, send: o.send });
+  const dialogId = await dialogForRow(tx, rowId, { userId: o.userId ?? null, requestId, send: o.send, how: o.how });
   if (!dialogId) return o.dialogId;
   if (!o.many && !o.dialogId) await tx`update requests set dialog_id = ${dialogId} where id = ${requestId}`;
   return dialogId;
@@ -216,8 +340,15 @@ export async function dialogForRequest(tx: Db, requestId: string, o: Omit<Wanted
 
 // ——— Заготовки ———
 
-/** Подставляет в заготовку значения глазами сотрудника. Скрытое от него поле клиенту не уйдёт. */
-export async function fillTemplate(db: Db, u: SessionUser, d: { name: string; row_id: string | null }, text: string): Promise<string> {
+/** Клиент ещё не представился, и диалог назван его телефоном, ником или номером в канале. Обращаться так к человеку нельзя, а телефон бывает и скрыт. */
+async function nameless(db: Db, d: { id?: string; name: string }): Promise<boolean> {
+  const name = d.name.trim();
+  if (!name || addressLike(name) || (await addressCover(db)).name(name) !== name) return true;
+  const known = d.id ? await db<{ address: string; label: string; phone: string | null }[]>`select address, label, phone from contacts where dialog_id = ${d.id}` : [];
+  return known.some((c) => [c.address, c.label, c.phone].includes(name));
+}
+/** Подставляет в заготовку значения глазами сотрудника. Скрытое от него поле клиенту не уйдёт. gaps: сотрудник ещё увидит текст, и вместо неизвестного имени в нём остаётся место. */
+export async function fillTemplate(db: Db, u: SessionUser, d: { id?: string; name: string; row_id: string | null }, text: string, gaps = false): Promise<string> {
   const refs = textRefs(text);
   const needsRow = refs.some((r) => r.startsWith('client.'));
   if (needsRow && !d.row_id) throw bad('В заготовке есть данные клиента, а диалог с его строкой ещё не связан. Сначала свяжите');
@@ -232,6 +363,11 @@ export async function fillTemplate(db: Db, u: SessionUser, d: { name: string; ro
   }
   const values = new Values({ db, def: emptyDef(), no: null, starterId: u.id, teamId: u.teamId, createdAt: new Date(), rowId: d.row_id, data: {}, steps: {}, me: { id: u.id, teamId: u.teamId }, workdays: await loadWorkdays(db) });
   const out = new Map([['name', d.name], ['me', u.name]]);
+  if (refs.includes('name') && (await nameless(db, d))) {
+    if (!gaps) throw bad('Как зовут клиента, неизвестно, а в заготовке стоит его имя. Вставьте заготовку в ответ и впишите обращение сами');
+    // Фигурные скобки не дадут отправить такой текст, пока в нём не вписано обращение.
+    out.set('name', `{{${tr('имя клиента')}}}`);
+  }
   for (const [ref, field] of fields) out.set(ref, await values.text({ field, value: s!.row.data[field.id], data: s!.row.data }));
   for (const ref of refs) if (!out.get(ref)) throw bad(tr('Заготовка не заполнена до конца: у клиента пусто поле «{name}»', { name: fields.get(ref)?.name ?? ref }));
   return text.replace(/\{\{([^{}]+)\}\}/g, (_, ref: string) => out.get(ref.trim()) ?? '');

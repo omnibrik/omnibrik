@@ -15,6 +15,7 @@ const Setup = part(() => import('../me/Setup'), 'Setup');
 const Api = part(() => import('./api'), 'default');
 const Audit = part(() => import('./Audit'), 'Audit');
 const OpenChats = part(() => import('./Chats'), 'OpenChats');
+const Channels = part(() => import('./channels'), 'default');
 const Choices = part(() => import('./Choices'), 'Choices');
 const Config = part(() => import('./config'), 'default');
 const Connections = part(() => import('./connections'), 'default');
@@ -64,6 +65,7 @@ export default function Page() {
       {can(access, 'audit') && <Route path="/settings/audit">{page(tr('Журнал'), tr('Кто, что и когда сделал. Изменить или удалить запись нельзя'), <Audit />)}</Route>}
       {can(access, 'audit') && <Route path="/settings/guard">{page(tr('Кто что открывал'), tr('Просмотры строк, открытые секреты, пределы и необычная активность. Просмотр этой страницы тоже записывается'), <Guard />)}</Route>}
       {settings && <Route path="/settings/server">{page(tr('Сервер и хранение'), tr('Всё ли в порядке, сколько хранить накопленное и о чём предупреждать'), <Server />)}</Route>}
+      {settings && <Route path="/settings/channels">{page(tr('Каналы'), tr('Номера и аккаунты, на которые пишут клиенты, и кто из сотрудников через них отвечает'), <Channels />)}</Route>}
       {settings && <Route path="/settings/mail">{page(tr('Почта'), tr('Ящики для писем клиентам и сотрудникам, рассылки и отписка'), <Mail />)}</Route>}
       {can(access, 'telegram') && <Route path="/settings/telegram">{page(tr('Телеграм'), tr('Боты для сотрудников и клиентов, группы и что в них писать'), <Telegram />)}</Route>}
       {settings && <Route path="/settings/portal/*?">{page(tr('Кабинет клиента и сайт'), tr('Где клиент видит свои заявки и пишет вам. Пока вы это не включите, снаружи не открывается ничего'), <Portal />)}</Route>}

@@ -27,7 +27,8 @@ import { atomic, Run } from './run.ts';
 import { seenData, Sight } from './sight.ts';
 import { loadWorkdays } from './time.ts';
 import { Values, type Typed } from './values.ts';
-import { byName, startRequest } from './start.ts';
+import hookDoor from './hook/come.ts';
+import { startRequest } from './start.ts';
 import { completeTask, decideTask, formValues, outerForm, settleForm, type Doer } from './tasks.ts';
 
 /** Не больше max обращений в минуту с одного адреса или по одной ссылке, сколько бы процессов сервера ни работало. */
@@ -40,7 +41,7 @@ const MAX_FILES = 20;
 /** Форму по общей ссылке заполняют многие сразу, поэтому двадцать файлов там считаются на одного посетителя, а это предел на всю форму. */
 const MAX_SHARED = 300;
 const token = z.string().regex(/^[\w-]{20,100}$/);
-const tokenOf = (req: FastifyRequest) => {
+export const tokenOf = (req: FastifyRequest) => {
   const t = token.safeParse((req.params as { token?: string }).token);
   if (!t.success) throw missing('Ссылка не работает. Проверьте, что скопировали её целиком');
   return t.data;
@@ -278,14 +279,7 @@ export default async function publicRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.post('/hook/:token', open(120, 120, 'hook'), async (req) => {
-    const link = tokenOf(req);
-    const p = await openLink(sql, link, 'webhook');
-    const body = req.body as unknown;
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) throw bad('Пришлите JSON с полями формы');
-    await atomic(sql, (tx) => startRequest(tx, p, { data: byName(p.def, body as Record<string, unknown>), strict: true, doer: { link }, starterId: null, teamId: linkTeam(p), how: tr('Заявка создана другим сервисом') }));
-    return { ok: true };
-  });
+  await app.register(hookDoor);
 
   // Подпись считается от тела ровно в том виде, в каком его прислали, поэтому здесь тело не разбирается заранее.
   await app.register(async (own) => {

@@ -5,6 +5,7 @@ import type { FieldDef, Json } from './fields.ts';
 import { lang, mark, type Lang } from './i18n.ts';
 import type { HookEvent, Level } from './operations.ts';
 import type { ScheduleStart } from './process.ts';
+import type { ActKind } from './talk.ts';
 
 /**
  * Версия договора с модулями. Растёт, только когда старый файл пришлось бы читать иначе; новое необязательное свойство её не меняет.
@@ -111,6 +112,15 @@ export interface PluginChannel {
   first: boolean;
   /** Нет значения: канал только принимает. */
   send?: Handler;
+  /** Дальше то же, что у встроенных каналов: server/src/core/channels.ts, Channel. */
+  note?: Words;
+  oneByOne: boolean;
+  firstBy?: 'phone' | 'nick';
+  replyHours?: number;
+  acts?: Partial<Record<ActKind, number>>;
+  reactions?: string[];
+  voice?: string[];
+  act?: Handler;
 }
 /** Панель в карточке строки или заявки либо страница для раздела меню. */
 export interface PluginPanel {
@@ -209,7 +219,7 @@ export function hostsOf(f: Pick<PluginFile, 'hosts' | 'service' | 'mcp' | 'panel
 
 export const EVERY_HANDLER = (f: PluginFile): Handler[] => [
   ...f.steps.map((x) => x.run), ...f.events.map((x) => x.run), ...f.schedule.map((x) => x.run), ...f.buttons.map((x) => x.run), ...f.hooks.map((x) => x.run),
-  ...f.channels.flatMap((x) => (x.send ? [x.send] : [])), ...(f.check ? [f.check] : []),
+  ...f.channels.flatMap((x) => [...(x.send ? [x.send] : []), ...(x.act ? [x.act] : [])]), ...(f.check ? [f.check] : []),
 ];
 
 // ——— Готовые блоки страницы модуля ———

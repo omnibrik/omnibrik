@@ -22,6 +22,7 @@ import { forReader, neverSeen } from '../engine/sight.ts';
 import { closedNow } from '../guard/erase.ts';
 import { codeChanges, codeIssues, pinCalculators, tryCode } from './code.ts';
 import { testBody, testHttp } from './http-test.ts';
+import { rightsOf } from './rights.ts';
 import { readDef, readHttpStep } from './schema.ts';
 import { loadWorld } from './world.ts';
 
@@ -51,15 +52,6 @@ const name = z.string().trim().min(1, 'Напишите название').max(1
 const about = z.string().trim().max(2000);
 const icon = z.string().max(40);
 const updated = (tx: Db) => emit(tx, 'push', { userIds: 'all', topic: 'processes' });
-
-/** Права сотрудника на процесс. Свой процесс можно менять, даже если на вид процессов права нет. */
-function rightsOf(u: SessionUser, p: Pick<Row, 'id' | 'kind_id' | 'created_by' | 'live'>): ProcessGrant & { sees: boolean } {
-  const g = processGrant(u.access, p.id, p.kind_id);
-  const mine = p.created_by === u.id && can(u.access, 'processes');
-  // Роль может следить только за отдельными шагами: их заявки отдаёт движок.
-  const watched = !!p.live && allSteps(p.live.steps).some((s) => 'watchers' in s && s.watchers.some((r) => u.roleIds.includes(r)));
-  return { ...g, edit: g.edit || mine, sees: g.watch !== 'none' || watched };
-}
 
 /** Тем, кто только следит, настройки запросов в сервисы и код не нужны: в них бывают ключи и правила компании. */
 const withoutHttp = (steps: Step[]): Step[] =>
@@ -190,7 +182,7 @@ export default async function processes(app: FastifyInstance) {
           where p.archived_at is null and p.id <> ${id} and v.def::text like ${`%"processId": "${id}"%`} order by p.name`
       : [];
     const shown = r.edit ? p.draft : forReader(u, { id: p.id, kindId: p.kind_id }, p.live!);
-    return { ...item, def: r.edit ? shown : { ...shown, steps: withoutHttp(shown.steps) }, rev: p.draft_rev, ownerIds: r.edit ? p.owner_ids : null, authorId: r.edit ? p.created_by : null, usedBy: usedBy.map((x) => x.name) };
+    return { ...item, def: r.edit ? shown : { ...shown, ...(shown.start.kind === 'webhook' ? { start: { kind: 'webhook' as const } } : {}), steps: withoutHttp(shown.steps) }, rev: p.draft_rev, ownerIds: r.edit ? p.owner_ids : null, authorId: r.edit ? p.created_by : null, usedBy: usedBy.map((x) => x.name) };
   });
 
   app.patch('/processes/:id', async (req) => {

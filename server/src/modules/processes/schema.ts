@@ -4,6 +4,7 @@ import { CODE_BYTES } from '@crm/shared/calculator';
 import { FIELD_TYPES, MAX_MASK, OPS, PICKS, type Filter, type Json } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import type { AiStep, Branch, CodeStep, FormField, Guide, HttpStep, Operand, ProcessDef, Step, ToolStep } from '@crm/shared/process';
+import { LIST_WAYS, READ_WAYS } from '@crm/shared/hook';
 import { SHIFT_EMPTY } from '@crm/shared/shifts';
 import { LATER, OPEN_BY, SHOW_IDS, VIEWER, type FieldSight, type Viewer } from '@crm/shared/sight';
 import { allSteps, branchesOf } from '@crm/shared/tree';
@@ -123,7 +124,7 @@ const step: z.ZodType<Step> = z.lazy(() => z.discriminatedUnion('kind', [
   }),
   z.object({ ...common, kind: z.literal('notify'), who, text }),
   z.object({
-    ...common, kind: z.literal('message'), to: ref.nullable().optional(), text, reveal: z.array(ref).max(20).optional(), files: z.array(ref).max(20).default([]), wait: z.boolean().default(false), reply: field.nullable().default(null), due: due.nullable().default(null),
+    ...common, kind: z.literal('message'), to: ref.nullable().optional(), text, template: z.object({ channel: z.string().max(200), id: z.string().max(300), values: z.array(z.string().max(1000)).max(30).default([]) }).nullable().optional(), reveal: z.array(ref).max(20).optional(), files: z.array(ref).max(20).default([]), wait: z.boolean().default(false), reply: field.nullable().default(null), due: due.nullable().default(null),
     branches: branches.optional(),
   }),
   z.object({ ...common, kind: z.literal('mail'), mailboxId: id.nullable().default(null), to: operand.nullable(), subject: z.string().max(1000), text: z.string().max(50_000), reveal: z.array(ref).max(20).optional(), files: z.array(ref).max(20).default([]), bulk: z.boolean().optional(), branches: branches.optional() }),
@@ -173,6 +174,35 @@ export function readCodeStep(value: unknown): CodeStep {
   return parsed.data;
 }
 
+const path = z.string().trim().min(1, 'Не выбрано, откуда взять значение').max(500);
+/** В черновике путь ещё не выбран: об этом скажет проверка перед публикацией. */
+const draftPath = z.string().trim().max(500);
+const readWay = {
+  list: z.enum(LIST_WAYS).optional().describe('Что взять из списка: first первое, last последнее, join всё через запятую, count сколько их, sum сумму. Нет значения: в текст через запятую, иначе первое'),
+  as: z.enum(READ_WAYS).optional().describe('minor: сумма в самых мелких единицах валюты, 1099 это 10,99; dmy или mdy: день или месяц стоит первым в дате 03/04/2026; point или comma: дробь в числе отделяет точка или запятая. Без point и comma сумма «1,299» читается как тысяча двести девяносто девять, а число как дробь'),
+};
+const secretName = z.string().trim().max(300);
+/** Старт «Из другого сервиса». Разбор пробного сообщения проверяет им же настройку, которую ещё не сохранили. */
+export const hookStart = z.object({
+  kind: z.literal('webhook'),
+  take: z.array(z.object({
+    field: id, path, ...readWay, rows: z.object({
+      set: z.array(z.object({ field: id.describe('Ключ поля базы'), path: draftPath, ...readWay })).max(50).describe('Что записать в новую строку: [{ field: ключ поля базы, path: "items.*.name" }]'),
+      key: id.optional().describe('Ключ поля базы, по которому узнать уже имеющуюся строку и взять её вместо новой'),
+    }).optional().describe('Только для поля типа link: на каждый элемент списка path завести строку связанной базы, в поле попадут все эти строки'),
+  })).max(200).optional(),
+  each: path.optional(), once: draftPath.optional(),
+  accept: z.array(z.object({ path: draftPath, op: z.enum(keys(OPS)), value: json.optional() })).max(20).optional(),
+  sign: z.discriminatedUnion('way', [
+    z.object({ way: z.literal('hmac'), secret: secretName, header: short, algo: z.enum(['sha256', 'sha512', 'sha1']).default('sha256'), time: short.optional(), over: short.optional() }),
+    z.object({ way: z.literal('timed'), secret: secretName, header: short }),
+    z.object({ way: z.literal('standard'), secret: secretName }),
+    z.object({ way: z.literal('word'), secret: secretName, in: z.enum(['header', 'query', 'body']).default('header'), name: short }),
+  ]).nullable().optional(),
+  check: z.object({ echo: short.nullable().default(null), word: z.object({ name: short, secret: secretName }).nullable().optional() }).nullable().optional(),
+});
+export const hookForm = z.array(field).max(100);
+
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const start = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('button') }),
@@ -186,7 +216,7 @@ const start = z.discriminatedUnion('kind', [
     time: time.nullable(), yearly: z.boolean().optional(), missed: z.boolean().optional(), filter,
   }),
   z.object({ kind: z.literal('link') }),
-  z.object({ kind: z.literal('webhook') }),
+  hookStart,
   z.object({ kind: z.literal('client'), channels: z.array(z.string().max(40)).max(50).default([]), words: z.array(z.string().max(100)).max(50).default([]), on: z.enum(['first', 'any']).default('first'), baseId: id.nullable().default(null) }),
   z.object({ kind: z.literal('mail'), mailboxId: id.nullable().default(null), filter: filter.default({ match: 'all', items: [] }), on: z.enum(['first', 'any', 'each']).default('any'), robots: z.boolean().default(false), baseId: id.nullable().default(null) }),
 ]);

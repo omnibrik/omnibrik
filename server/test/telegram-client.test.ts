@@ -2,11 +2,13 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { FormField, ProcessDef, Step } from '@crm/shared/process';
+import type { ChannelView } from '@crm/shared/talk';
 import type { GroupView, TelegramPage } from '@crm/shared/telegram';
 import { config } from '../src/config.ts';
 import { forgetClients } from '../src/modules/telegram/client.ts';
 import { telegramReadTick } from '../src/modules/telegram/updates.ts';
 import { calm, connect, link, ok, Phone, publishDef, telegram, testApp, type Client, type FakeBot, type Telegram, type TestApp } from './telegram-kit.ts';
+import { upload } from './talk-kit.ts';
 
 let t: TestApp;
 let tg: Telegram;
@@ -179,6 +181,27 @@ test('переписка: сообщение во «Входящих», отве
   const [failed] = await t.sql`select status, error from client_messages where dialog_id = ${d.id} and text = 'Ещё здесь?'`;
   assert.equal(failed.status, 'failed');
   assert.match(failed.error, /остановил бота/);
+});
+
+test('записанное голосовое уходит голосовым, а то, что так не берут, файлом', async () => {
+  const c = new Phone(shop, 701, { first_name: 'Зоя' });
+  c.say('Можно голосом?');
+  await wait();
+  const [d] = await t.sql`select dialog_id as id from contacts where address = '701'`;
+  assert.deepEqual((await ok<ChannelView[]>(t.admin.get('/inbox/channels'))).find((x) => x.id === 'telegram')?.voice, ['audio/ogg', 'audio/mp4']);
+  const sent = async (mime: string): Promise<string[]> => {
+    const from = shop.calls.length;
+    await ok(t.admin.post(`/inbox/${d.id}/messages`, { files: [await upload(t, t.admin, 'Голосовое.ogg', mime)] }));
+    await wait();
+    return shop.calls.slice(from).map((x) => x.method).filter((x) => x.startsWith('send') && x !== 'sendChatAction');
+  };
+  assert.deepEqual(await sent('audio/ogg'), ['sendVoice']);
+  assert.deepEqual(await sent('audio/mp4'), ['sendVoice']);
+  assert.deepEqual(await sent('audio/wav'), ['sendDocument']);
+  // У человека голосовые закрыты: https://core.telegram.org/bots/api#sendvoice отвечает отказом, запись доходит файлом.
+  shop.refuse.push({ method: 'sendVoice', code: 400, description: 'Bad Request: VOICE_MESSAGES_FORBIDDEN' });
+  assert.deepEqual(await sent('audio/ogg'), ['sendVoice', 'sendDocument']);
+  assert.equal((await t.sql`select 1 from client_messages where dialog_id = ${d.id} and status = 'failed'`).length, 0);
 });
 
 test('клиент запускает только процесс по ссылке и получает текст, заданный в процессе', async () => {

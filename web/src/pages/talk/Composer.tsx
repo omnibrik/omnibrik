@@ -1,49 +1,32 @@
-// Поле ввода сообщения: файлы, картинка из буфера, подсказка имён, черновик. Общее для обсуждения и ответа клиенту.
-import { Paperclip, Send, X } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+// Поле ввода сообщения: файлы, картинка из буфера, голосовое, подсказка имён и заготовок, черновик. Общее для обсуждения и ответа клиенту.
+import { Mic, Paperclip, Send, Square, X } from 'lucide-react';
+import { useEffect, useImperativeHandle, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { locale, tr } from '@crm/shared/i18n';
-import type { Mention } from '@crm/shared/talk';
+import { findReplies, replyLook, type Mention, type ReplyTemplate } from '@crm/shared/talk';
 import { api, useOnce } from '../../app/api';
-import { useMe } from '../../app/session';
 import { IconButton } from '../../ui/kit';
+import { isTouch } from '../../ui/media';
 import { say } from '../../ui/toast';
+import { useDraft, type Attached, type Saved } from './drafts';
+import { sendsNow, useHabits } from './habits';
+import { seconds } from './parts';
+import { useRecorder } from './recorder';
 
-interface Attached {
-  id: string;
-  name: string;
-}
-interface Saved {
-  text: string;
-  files: Attached[];
-}
 export interface Draft extends Saved {
   mentions: { kind: Mention['kind']; id: string }[];
 }
 export interface ComposerHandle {
   insert: (text: string) => void;
+  attach: (files: File[]) => void;
+  focus: () => void;
 }
 
 const EMPTY: Saved = { text: '', files: [] };
-/** Черновик лежит в браузере под именем сотрудника: переход на другую страницу и обрыв связи его не теряют. */
-function useDraft(key: string): [Saved, (next: Saved) => void] {
-  const name = `crm-talk:${useMe().id}:${key}`;
-  const [value, setValue] = useState<Saved>(() => {
-    try {
-      return { ...EMPTY, ...JSON.parse(localStorage.getItem(name) ?? '{}') };
-    } catch {
-      return EMPTY;
-    }
-  });
-  return [value, (next) => {
-    setValue(next);
-    if (next.text || next.files.length) localStorage.setItem(name, JSON.stringify(next));
-    else localStorage.removeItem(name);
-  }];
-}
-
 const AT = /(?:^|[^\p{L}\p{N}_])@([\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,40}|)$/u;
+/** Заготовку зовёт «/» в начале строки. Посреди фразы это обычный знак: «и/или», «10/12». */
+const SLASH = /(?:^|\n)\/([^\n/]{0,60})$/;
 
-export function Composer({ draftKey, label, placeholder, button, main, onSend, people, onAsk, above, tools, maxFiles = 20, disabled, ref }: {
+export function Composer({ draftKey, label, placeholder, button, main, onSend, onType, people, onAsk, replies, onReply, voice, above, tools, maxFiles = 20, disabled, ref }: {
   draftKey: string;
   label: string;
   placeholder: string;
@@ -52,23 +35,35 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, p
   main?: boolean;
   /** Отклонено: текст остаётся в поле. */
   onSend: (d: Draft) => Promise<unknown>;
+  /** Человек меняет текст: собеседник увидит «печатает». */
+  onType?: () => void;
   people?: Mention[];
   /** Человек начал набирать @: пора загрузить имена. */
   onAsk?: () => void;
+  /** Заготовки: их ищут, набрав «/» в начале строки. */
+  replies?: ReplyTemplate[];
+  /** Текст заготовки с подставленными значениями. */
+  onReply?: (id: string) => Promise<string>;
+  /** Какой звук примут как голосовое. Нет списка: записывать некуда. */
+  voice?: string[];
   above?: ReactNode;
   tools?: ReactNode;
   maxFiles?: number;
   disabled?: boolean;
   ref?: Ref<ComposerHandle>;
 }) {
-  const [draft, setDraft] = useDraft(draftKey);
+  const [draft, saveDraft] = useDraft(draftKey);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(0);
   const [query, setQuery] = useState<string | null>(null);
+  const [slash, setSlash] = useState<string | null>(null);
+  const habits = useHabits();
   const [cursor, setCursor] = useState(0);
   const picked = useRef<Draft['mentions']>([]);
   const latest = useRef(draft);
   latest.current = draft;
+  // Со страницы могли уйти, пока файл загружается: экрана уже нет, а черновик всё равно дополняется по порядку.
+  const setDraft = (next: Saved) => { latest.current = next; saveDraft(next); };
   const box = useRef<HTMLTextAreaElement>(null);
   const pickFile = useRef<HTMLInputElement>(null);
 
@@ -85,17 +80,20 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, p
       const next = old.trim() ? `${old.trimEnd()}\n${text}` : text;
       put(next, next.length);
     },
+    attach: (files) => void upload(files),
+    focus: () => box.current?.focus(),
   }));
 
   const low = query?.toLowerCase() ?? '';
   const shown = query === null ? [] : (people ?? []).filter((p) => p.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(low)) || p.name.toLowerCase().startsWith(low)).slice(0, 8);
   const look = () => {
-    const el = box.current;
-    if (!people && !onAsk) return;
-    const found = el && AT.exec(el.value.slice(0, el.selectionStart));
-    if (found) onAsk?.();
-    setQuery(found ? found[1] : null);
+    const before = box.current?.value.slice(0, box.current.selectionStart) ?? '';
+    if (replies?.length) setSlash(SLASH.exec(before)?.[1] ?? null);
     setCursor(0);
+    if (!people && !onAsk) return;
+    const name = AT.exec(before);
+    if (name) onAsk?.();
+    setQuery(name ? name[1] : null);
   };
   useEffect(() => setCursor(0), [people]);
   const choose = (p: Mention) => {
@@ -104,6 +102,25 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, p
     picked.current.push({ kind: p.kind, id: p.id });
     put(`${draft.text.slice(0, start)}@${p.name} ${draft.text.slice(el.selectionStart)}`, start + p.name.length + 2);
     setQuery(null);
+  };
+  const found = slash === null || !onReply ? [] : findReplies(replies ?? [], slash).slice(0, 8);
+  const [filling, setFilling] = useState(false);
+  const takeReply = async (t: ReplyTemplate) => {
+    if (filling || slash === null) return;
+    const [asked, end] = [`/${slash}`, box.current!.selectionStart];
+    setSlash(null);
+    setFilling(true);
+    try {
+      const text = await onReply!(t.id);
+      // Пока сервер подставлял значения, человек мог печатать дальше: меняем только набранное после «/».
+      const now = latest.current.text;
+      const at = now.slice(end - asked.length, end) === asked ? end - asked.length : now.lastIndexOf(asked);
+      if (at < 0) put(`${now}${text}`, now.length + text.length);
+      else put(`${now.slice(0, at)}${text}${now.slice(at + asked.length)}`, at + text.length);
+    } catch (e) {
+      say((e as Error).message);
+    }
+    setFilling(false);
   };
 
   const upload = async (files: File[]) => {
@@ -115,7 +132,7 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, p
         const form = new FormData();
         form.append('file', file);
         const saved = await api.post<Attached>('/files', form);
-        setDraft({ ...latest.current, files: [...latest.current.files, { id: saved.id, name: saved.name }] });
+        setDraft({ ...latest.current, files: [...latest.current.files, { id: saved.id, name: saved.name, mime: saved.mime }] });
       } catch (e) {
         say((e as Error).message);
       }
@@ -129,7 +146,14 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, p
     void upload(files.map((f, i) => (f.name && f.name !== 'image.png' ? f : new File([f], `${tr('Снимок⟨экрана⟩')} ${new Date().toLocaleTimeString(locale()).replaceAll(':', '-')}${i ? ` ${i}` : ''}.png`, { type: f.type }))));
   };
 
-  const ready = !disabled && !busy && !loading && (!!draft.text.trim() || draft.files.length > 0);
+  const drop = (e: DragEvent) => {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    void upload([...e.dataTransfer.files]);
+  };
+  const record = useRecorder(maxFiles > 0 ? voice : undefined, async (f) => { await upload([f]); box.current?.focus(); });
+
+  const ready = !disabled && !busy && !loading && record.state === 'off' && (!!draft.text.trim() || draft.files.length > 0);
   const send = useOnce(async () => {
     if (!ready) return;
     setBusy(true);
@@ -144,7 +168,15 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, p
     setBusy(false);
   });
   const onKey = (e: KeyboardEvent) => {
-    if (shown.length) {
+    if (found.length) {
+      if (e.key === 'ArrowDown') setCursor((cursor + 1) % found.length);
+      else if (e.key === 'ArrowUp') setCursor((cursor + found.length - 1) % found.length);
+      else if ((e.key === 'Enter' && !e.ctrlKey && !e.metaKey) || e.key === 'Tab') void takeReply(found[cursor] ?? found[0]);
+      else if (e.key === 'Escape') setSlash(null);
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (shown.length) {
       if (e.key === 'ArrowDown') setCursor((cursor + 1) % shown.length);
       else if (e.key === 'ArrowUp') setCursor((cursor + shown.length - 1) % shown.length);
       else if (e.key === 'Enter' || e.key === 'Tab') choose(shown[cursor]);
@@ -152,13 +184,13 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, p
       else return;
       e.preventDefault();
       e.stopPropagation();
-    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    } else if (sendsNow(e, habits?.enter)) {
       e.preventDefault();
       void send();
     }
   };
   return (
-    <form className="talk-form" data-kept onSubmit={(e: FormEvent) => { e.preventDefault(); void send(); }}>
+    <form className="talk-form" data-kept onSubmit={(e: FormEvent) => { e.preventDefault(); void send(); }} onDrop={drop} onDragOver={(e) => { if (maxFiles > 0 && e.dataTransfer.types.includes('Files')) e.preventDefault(); }}>
       {above}
       {shown.length > 0 && (
         <div className="menu talk-names" role="listbox" aria-label={tr('Кого упомянуть')}>
@@ -169,30 +201,47 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, p
           ))}
         </div>
       )}
+      {found.length > 0 && (
+        <div className="menu talk-names talk-replies" role="listbox" aria-label={tr('Заготовки')}>
+          {found.map((t, i) => (
+            <button key={t.id} type="button" role="option" aria-selected={i === cursor} className="menu-item" data-highlighted={i === cursor || undefined} onMouseDown={(e) => { e.preventDefault(); void takeReply(t); }}>
+              <span>{t.name}<small className="chat-preview">{replyLook(t.text)}</small></span>
+            </button>
+          ))}
+        </div>
+      )}
       {!!query && people && !shown.length && !people.some((p) => low.startsWith(p.name.toLowerCase())) && <p className="hint" role="status">{tr('Среди тех, кому это открыто, такого имени нет')}</p>}
-      <textarea ref={box} className="input" rows={2} aria-label={label} placeholder={placeholder} value={draft.text} disabled={disabled} onPaste={paste} onKeyDown={onKey} onClick={look} onBlur={() => setQuery(null)}
-        onChange={(e) => { setDraft({ ...draft, text: e.target.value }); look(); }} />
+      <textarea ref={box} className="input" rows={2} aria-label={label} placeholder={placeholder} value={draft.text} disabled={disabled} onPaste={paste} onKeyDown={onKey} onClick={look} onBlur={() => { setQuery(null); setSlash(null); }}
+        onChange={(e) => { setDraft({ ...draft, text: e.target.value }); look(); if (e.target.value.trim()) onType?.(); }} />
       {(draft.files.length > 0 || loading > 0) && (
         <div className="files">
           {draft.files.map((f) => (
-            <span key={f.id} className="file">
-              <Paperclip size={14} /><span>{f.name}</span>
+            <span key={f.id} className="file" data-look={f.mime?.startsWith('image/') || f.mime?.startsWith('audio/') || undefined}>
+              {f.mime?.startsWith('image/') ? <img src={`/api/files/${f.id}`} alt="" /> : f.mime?.startsWith('audio/') ? <audio controls preload="metadata" src={`/api/files/${f.id}`} aria-label={f.name} /> : <Paperclip size={14} />}
+              {!f.mime?.startsWith('audio/') && <span>{f.name}</span>}
               <button type="button" aria-label={tr('Убрать файл «{name}»', { name: f.name })} onClick={() => setDraft({ ...draft, files: draft.files.filter((x) => x.id !== f.id) })}><X size={14} /></button>
             </span>
           ))}
           {loading > 0 && <span className="hint" role="status">{tr('Загружаем файл…')}</span>}
         </div>
       )}
-      <div className="talk-tools">
+      {record.state === 'on' || record.state === 'making' ? (
+        <div className="talk-record" role="group" aria-label={tr('Запись голосового')}>
+          <i aria-hidden="true" /><span role="timer">{record.state === 'on' ? seconds(record.seconds) : tr('Готовим запись…')}</span>
+          <button type="button" className="btn" disabled={record.state !== 'on'} onClick={() => record.stop(false)}>{tr('Отмена')}</button>
+          <button type="button" className="btn primary" autoFocus disabled={record.state !== 'on'} onClick={() => record.stop(true)}><Square size={13} fill="currentColor" /> {tr('Готово')}</button>
+        </div>
+      ) : <div className="talk-tools">
         {maxFiles > 0 && (
           <>
             <IconButton label={tr('Приложить файл')} side="top" disabled={disabled} onClick={() => pickFile.current?.click()}><Paperclip size={18} /></IconButton>
             <input ref={pickFile} type="file" multiple hidden onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
           </>
         )}
+        {record.can && <IconButton label={tr('Записать голосовое')} side="top" disabled={disabled || record.state !== 'off' || draft.files.length >= maxFiles} onClick={record.start}><Mic size={18} /></IconButton>}
         {tools}
-        <button type="submit" className={main ? 'btn primary' : 'btn'} disabled={!ready} title="Ctrl + Enter"><Send size={15} /> {busy ? tr('Отправляем…') : button}</button>
-      </div>
+        <button type="submit" className={main ? 'btn primary' : 'btn'} disabled={!ready} title={isTouch() ? undefined : habits?.enter === 'enter' ? 'Enter' : 'Ctrl + Enter'}><Send size={15} /> <span>{busy ? tr('Отправляем…') : button}</span></button>
+      </div>}
     </form>
   );
 }

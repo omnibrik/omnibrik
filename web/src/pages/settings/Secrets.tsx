@@ -12,10 +12,11 @@ interface Secret {
 }
 const FRESH = ['/secrets', '/directory'];
 
-function SecretDialog({ secret, onClose }: { secret: Secret | null; onClose: () => void }) {
+/** onSaved: секрет понадобился на другом экране, и имя нового ставят туда сразу. */
+export function SecretDialog({ secret, onClose, onSaved }: { secret: Secret | null; onClose: () => void; onSaved?: (name: string) => void }) {
   const [name, setName] = useState(secret?.name ?? '');
   const [value, setValue] = useState('');
-  const save = useSend(() => api.post('/secrets', { name, value, replace: !!secret }), { refresh: FRESH, done: tr('Секрет сохранён'), onDone: onClose });
+  const save = useSend(() => api.post('/secrets', { name, value, replace: !!secret }), { refresh: FRESH, done: tr('Секрет сохранён'), onDone: () => { onSaved?.(name.trim()); onClose(); } });
   const remove = useSend(() => api.post('/secrets/delete', { name }), { refresh: FRESH, done: tr('Секрет удалён'), onDone: onClose });
   const error = (k: string) => save.error?.fields[k] && <small className="form-error" role="alert">{save.error.fields[k]}</small>;
   return (

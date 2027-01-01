@@ -10,11 +10,14 @@ import { MAX_IN, openFile, TelegramError, type TgMessage } from './net.ts';
 export function fileOf(m: TgMessage): { id: string; size: number; name: string; mime: string } | null {
   const photo = m.photo?.toSorted((a, b) => b.width - a.width)[0];
   if (photo) return { id: photo.file_id, size: photo.file_size ?? 0, name: tr('Фото.jpg'), mime: 'image/jpeg' };
-  const f = m.document ?? m.video ?? m.audio ?? m.voice;
+  const f = m.document ?? m.video ?? m.video_note ?? m.audio ?? m.voice;
   if (!f) return null;
-  const name = f.file_name || (m.video ? tr('Видео.mp4') : m.voice ? tr('Голосовое.ogg') : m.audio ? tr('Аудио.mp3') : tr('Файл'));
-  return { id: f.file_id, size: f.file_size ?? 0, name, mime: f.mime_type ?? (m.video ? 'video/mp4' : m.voice ? 'audio/ogg' : m.audio ? 'audio/mpeg' : 'application/octet-stream') };
+  const film = m.video ?? m.video_note;
+  const name = f.file_name || (film ? tr('Видео.mp4') : m.voice ? tr('Голосовое.ogg') : m.audio ? tr('Аудио.mp3') : tr('Файл'));
+  return { id: f.file_id, size: f.file_size ?? 0, name, mime: f.mime_type ?? (film ? 'video/mp4' : m.voice ? 'audio/ogg' : m.audio ? 'audio/mpeg' : 'application/octet-stream') };
 }
+/** Место, которым поделился клиент: ссылка на открытую карту. */
+export const mapLink = (p: { latitude: number; longitude: number }): string => `https://www.openstreetmap.org/?mlat=${p.latitude}&mlon=${p.longitude}#map=16/${p.latitude}/${p.longitude}`;
 /** Размер в сообщении назвал отправитель, поэтому он считается и по ходу скачивания. */
 async function* limited(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
   let size = 0;

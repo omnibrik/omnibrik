@@ -134,10 +134,10 @@ async function build(db: Db, hook: HookRow, e: EventRow): Promise<Record<string,
     };
   }
   if (e.event === 'message.received') {
-    const [m] = await db`select m.kind, m.text, m.call, m.request_id, c.channel, c.name, c.address from client_messages m join contacts c on c.id = m.contact_id where m.id = ${id}`;
+    const [m] = await db`select m.kind, m.text, m.call, m.request_id, c.channel, c.name, c.address, c.label, coalesce(c.phone, '') as phone from client_messages m join contacts c on c.id = m.contact_id where m.id = ${id}`;
     if (!m) return null;
-    const cover = await addressCover(db);
-    return { id, dialog: e.data.dialog, url: link(`/inbox/${e.data.dialog}`), ...(details ? { kind: m.kind, channel: m.channel, name: cover.name(m.name), address: cover.address(m.channel, m.address), text: m.text, request: m.request_id, ...(m.call ? { call: { state: m.call.state, seconds: m.call.seconds, missed: m.call.missed } } : {}) } : {}) };
+    const seen = (await addressCover(db)).contact({ channel: m.channel, address: m.address, name: m.name, label: m.label, phone: m.phone });
+    return { id, dialog: e.data.dialog, url: link(`/inbox/${e.data.dialog}`), ...(details ? { kind: m.kind, channel: m.channel, name: seen.name, address: seen.label || seen.address, phone: seen.phone || null, text: m.text, request: m.request_id, ...(m.call ? { call: { state: m.call.state, seconds: m.call.seconds, missed: m.call.missed } } : {}) } : {}) };
   }
   const [u] = await db`select u.name, u.kind, t.name as team from users u left join teams t on t.id = u.team_id where u.id = ${id}`;
   // Агенты это не люди: о них не сообщаем.

@@ -18,6 +18,7 @@ import guard from './guard/index.ts';
 import health from './health/index.ts';
 import mail from './mail/index.ts';
 import knowledge from './knowledge/index.ts';
+import meta from './meta/index.ts';
 import motivation from './motivation/index.ts';
 import papers from './papers/index.ts';
 import plugins from './plugins/index.ts';
@@ -31,4 +32,4 @@ import telegram from './telegram/index.ts';
 import views from './views/index.ts';
 import watch from './watch/index.ts';
 
-export const modules: ((app: FastifyInstance) => Promise<void>)[] = [health, auth, brand, grants, choices, access, bases, guard, processes, connections, engine, calculators, finance, motivation, talk, company, knowledge, mail, telegram, papers, portal, views, cabinet, shifts, watch, api, agent, config, sandbox, system, plugins];
+export const modules: ((app: FastifyInstance) => Promise<void>)[] = [health, auth, brand, grants, choices, access, bases, guard, processes, connections, engine, calculators, finance, motivation, talk, company, knowledge, mail, telegram, meta, papers, portal, views, cabinet, shifts, watch, api, agent, config, sandbox, system, plugins];

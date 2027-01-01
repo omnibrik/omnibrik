@@ -3,7 +3,9 @@ import { useMemo, useRef } from 'react';
 import { lang, tr } from '@crm/shared/i18n';
 import { isAway } from '../pages/settings/signin/idle';
 import { askProof, proofs, turned } from '../pages/settings/signin/ask';
+import { ringClient } from '../pages/talk/bell';
 import { showCall } from '../pages/talk/call';
+import { hideTyping, showTyping } from '../pages/talk/typing';
 import { say } from '../ui/toast';
 import { landed } from '../ui/unsaved';
 import { gone } from './gone';
@@ -162,7 +164,15 @@ function onLive(topic: string) {
   if (name === 'news') void refresh('/news', '/talk/news', '/company/unread');
   if (name === 'company') void refresh('/company/people', '/company/me', '/settings/company');
   if (name === 'knowledge') void refresh('/knowledge');
-  if (name === 'inbox') void refresh('/inbox');
+  if (name === 'inbox') {
+    if (id) hideTyping(id);
+    void refresh('/inbox');
+  }
+  // Я прочитал: меняются число в меню и список, а сама переписка та же.
+  if (name === 'seen') void refresh('/inbox?', '/inbox/unread');
+  if (name === 'client') ringClient(id);
+  if (name === 'typing') showTyping(id);
+  if (name === 'channels') void refresh('/channels', '/inbox');
   if (name === 'telegram') void refresh('/telegram', '/signin');
   if (name === 'call') {
     showCall(id);
@@ -172,6 +182,7 @@ function onLive(topic: string) {
   if (name === 'request') void refresh(`/requests/${id}`, `/company/card?link=/requests/${id}`);
   // Вместе с процессами и правами меняется меню: «Мои процессы».
   if (name === 'processes') void refresh('/processes', '/directory', '/me');
+  if (name === 'hook') void refresh(`/processes/${id}/hook`);
   if (name === 'modules') void refresh('/modules', '/actions');
   if (name === 'watch') void refresh('/watch');
   if (name === 'system') void refresh('/system');

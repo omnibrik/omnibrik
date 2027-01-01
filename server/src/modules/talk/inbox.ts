@@ -8,27 +8,32 @@ import { textRefs } from '@crm/shared/process';
 import { can, inboxScope } from '@crm/shared/rights';
 import type { StartReply } from '@crm/shared/runtime';
 import { phoneFrom } from '@crm/shared/phones';
-import { emptyInbox, type DialogDetail, type InboxList, type InboxSettings, type ReplyTemplate, type RequestClient } from '@crm/shared/talk';
+import { emptyInbox, type DialogDetail, type InboxFilters, type InboxList, type InboxSettings, type LinkedBase, type ReplyTemplate, type RequestClient, type RowContact } from '@crm/shared/talk';
 import { startBaseId } from '@crm/shared/tree';
 import { read } from '../../core/read.ts';
 import { loadUser, me, need, needInbox, type SessionUser } from '../../core/access.ts';
+import { openAccounts } from '../../core/accounts.ts';
 import { listChannels, loadInbox, mergeDialogs, queueMessage, replyContact, retryMessage } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { bad, conflict, forbidden, missing } from '../../core/errors.ts';
 import { audit, emit, notify } from '../../core/events.ts';
+import { movePlaces } from '../../core/merge.ts';
 import { loadPhoneRule } from '../../core/phones.ts';
 import { createRow, loadFields } from '../../core/rows.ts';
-import type { Db } from '../../db.ts';
+import type { Db, Fragment } from '../../db.ts';
 import { attachFiles, checkRefs, countUnique, needWritable, openBase, openRow } from '../bases/common.ts';
+import { mergePair } from '../bases/doubles.ts';
 import { mayUseFiles } from '../bases/files.ts';
 import { published } from '../engine/defs.ts';
 import { openStart } from '../engine/drafts.ts';
 import { requestSight, seesSql } from '../engine/read.ts';
 import { atomic } from '../engine/run.ts';
 import { startRequest } from '../engine/start.ts';
-import { addressCover } from '../guard/address.ts';
-import { contactsOf, dialogForRequest, dialogForRow, dialogsSql, fillTemplate, firstFor, messagesOf, newRow, openDialog, PAGE, rowOf, seesMessage, similarRows, toCard, type DialogRow } from './dialogs.ts';
+import { addressCover, HIDDEN_NAME } from '../guard/address.ts';
+import { contactsOf, dialogForRequest, dialogsSql, fillTemplate, firstFor, messagesOf, newRow, openAddress, openDialog, PAGE, rowOf, seesMessage, similarRows, toCard, type DialogRow } from './dialogs.ts';
 import { clientValues, teamCrowd } from './events.ts';
+import { addNote, linkedOf, notesOf, twinsOf } from './notes.ts';
+import { extrasOf, freshSql, markSeen, NOTHING, seenAll } from './unread.ts';
 
 const uuid = z.guid('Не найдено');
 const one = z.object({ id: uuid });
@@ -36,6 +41,8 @@ const outgoing = z.object({
   text: z.string().max(100_000).default(''), files: z.array(uuid).max(20).default([]), contactId: uuid.nullish(), replyTo: uuid.nullish(), templateId: uuid.nullish(),
   /** Только для почты. Без темы ответ продолжит прежнюю. */
   subject: z.string().max(300).nullish(),
+  /** Одобренный сервисом шаблон вместо текста: GET /inbox/templates. */
+  template: z.object({ id: z.string().min(1).max(200), values: z.array(z.string().max(1000)).max(30).default([]) }).nullish(),
 });
 const values = z.record(z.string().max(60), z.json());
 const rule = z.object({
@@ -49,25 +56,37 @@ const settingsBody = z.object({
 });
 const template = z.object({ name: z.string().trim().min(1, 'Напишите название').max(100), text: z.string().trim().min(1, 'Напишите текст').max(10_000) });
 
+/** Кусок сообщения вокруг найденного слова. */
+function around(text: string, word: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const at = flat.toLowerCase().indexOf(word.toLowerCase());
+  const from = Math.max(0, at - 30);
+  return `${from ? '…' : ''}${flat.slice(from, from + 140)}`;
+}
 const changed = (tx: Db, id: string) => emit(tx, 'push', { userIds: 'all', topic: `inbox:${id}` });
 
 export default async function inbox(app: FastifyInstance) {
   const { sql } = app;
 
   async function detail(db: Db, u: SessionUser, d: DialogRow): Promise<DialogDetail> {
-    const contacts = await contactsOf(db, d.id);
+    const how = { robot: !!u.key };
+    const contacts = await contactsOf(db, d.id, how);
     const cover = await addressCover(db);
     const row = await rowOf(db, u, d.row_id);
     const fresh = row ? null : await newRow(db, u, d, contacts);
-    const requests = await db`select r.id, r.no, r.title, r.status from requests r where r.dialog_id = ${d.id} and ${(await seesSql(db, u)).where} order by r.created_at desc limit 50`;
+    // Заявки клиента, а не только те, что начались из этой переписки.
+    const requests = await db`select r.id, r.no, r.title, r.status from requests r where (r.dialog_id = ${d.id} or r.row_id = ${d.row_id}) and ${(await seesSql(db, u)).where} order by r.created_at desc limit 50`;
+    const { newFrom, ...extra } = (await extrasOf(db, u, [d.id])).get(d.id) ?? NOTHING;
     return {
-      ...toCard(d, [...new Set(contacts.map((c) => c.channel))], cover), contacts: contacts.map((c) => ({ ...c, address: cover.address(c.channel, c.address), name: cover.name(c.name) })), ...(await messagesOf(db, d.id)), row, similar: row ? [] : await similarRows(db, u, contacts),
-      requests: requests.map((r) => ({ id: r.id, no: r.no, title: r.title, status: r.status })), replyVia: await replyContact(db, d.id), newRow: fresh && { ...fresh, data: coverData(await loadFields(db, fresh.baseId), fresh.data) },
+      ...toCard(d, [...new Set(contacts.map((c) => c.channel))], cover), ...extra, newFrom, notes: await notesOf(db, d.id), twins: await twinsOf(db, u, d, cover), contacts: contacts.map(cover.contact), ...(await messagesOf(db, u, d.id)), row, similar: row ? [] : await similarRows(db, u, contacts),
+      requests: requests.map((r) => ({ id: r.id, no: r.no, title: r.title, status: r.status })), replyVia: await replyContact(db, d.id, null, how), newRow: fresh && { ...fresh, data: coverData(await loadFields(db, fresh.baseId), fresh.data) },
     };
   }
   /** Общая часть ответа клиенту: заготовка, проверка файлов, очередь. */
   async function send(tx: Db, u: SessionUser, d: DialogRow, b: z.infer<typeof outgoing>, requestId: string | null) {
     let { text } = b;
+    // Текст шаблона собирает сама очередь: другого текста вместе с ним сервис не примет.
+    if (b.template) return queueMessage(tx, { dialogId: d.id, contactId: b.contactId, text: '', userId: u.id, robot: !!u.key, requestId, template: b.template });
     if (b.templateId) {
       const [t] = await tx<{ text: string }[]>`select text from reply_templates where id = ${b.templateId} and archived_at is null`;
       if (!t) throw missing('Такой заготовки больше нет');
@@ -75,27 +94,60 @@ export default async function inbox(app: FastifyInstance) {
     } else if (textRefs(text).length) throw bad('В тексте осталась незаполненная подстановка в фигурных скобках. Замените её словами');
     if (b.files.length && (await mayUseFiles(tx, u, b.files)) < new Set(b.files).size) throw bad('Один из файлов вам недоступен, загрузите его заново');
     const subject = oneLine(b.subject ?? '');
-    return queueMessage(tx, { dialogId: d.id, contactId: b.contactId, text, files: b.files, replyTo: b.replyTo, userId: u.id, requestId, ...(subject ? { meta: { mail: { subject } } } : {}) });
+    return queueMessage(tx, { dialogId: d.id, contactId: b.contactId, text, files: b.files, replyTo: b.replyTo, userId: u.id, robot: !!u.key, requestId, ...(subject ? { meta: { mail: { subject } } } : {}) });
   }
 
   // ——— Список и диалог ———
 
   app.get('/inbox', async (req): Promise<InboxList> => {
     const u = needInbox(req);
-    const q = read(z.object({ tab: z.enum(['waiting', 'mine', 'all', 'closed']).default('all'), search: z.string().trim().max(200).default(''), offset: z.coerce.number().int().min(0).default(0) }), req.query);
+    const flag = z.enum(['0', '1']).default('0').transform((x) => x === '1');
+    const q = read(z.object({
+      tab: z.enum(['waiting', 'mine', 'all', 'closed', 'any']).default('all'), search: z.string().trim().max(200).default(''), offset: z.coerce.number().int().min(0).default(0),
+      channel: z.string().max(200).optional(), account: z.string().max(200).optional(), assignee: z.union([z.literal('none'), uuid]).optional(), unread: flag, failed: flag,
+    }), req.query);
     const { where } = dialogsSql(sql, u);
     const like = `%${q.search.replace(/[\\%_]/g, '\\$&')}%`;
     const cover = await addressCover(sql);
     // Адрес с точками ищется только целиком. Именем диалога может быть сам адрес, поэтому и такое имя тоже.
     const phone = phoneFrom(q.search, await loadPhoneRule(sql));
-    const byAddress = cover.any ? sql`c.address in (${q.search.toLowerCase()}, ${phone || q.search})` : sql`c.address ilike ${like}`;
-    const byName = cover.any ? sql`(d.name ilike ${like} and d.name !~ '^\\+?[0-9 ()-]{7,}$' and d.name !~ '^\\S+@\\S+$')` : sql`d.name ilike ${like}`;
-    const list = await sql<(DialogRow & { channels: string[] })[]>`select d.*, array(select distinct c.channel from contacts c where c.dialog_id = d.id) as channels from dialogs d where ${where}
-      ${q.tab === 'waiting' ? sql`and d.status = 'open' and d.waiting_since is not null` : q.tab === 'mine' ? sql`and d.assignee_id = ${u.id} and d.status = 'open'` : q.tab === 'closed' ? sql`and d.status = 'closed'` : sql`and d.status = 'open'`}
-      ${q.search ? sql`and (${byName} or exists (select 1 from contacts c where c.dialog_id = d.id and (${byAddress} or c.name ilike ${like})) or exists (select 1 from client_messages m where m.dialog_id = d.id and (m.text ilike ${like} or m.meta -> 'mail' ->> 'subject' ilike ${like})))` : sql``}
+    const byAddress = cover.any ? sql`c.address in (${q.search.toLowerCase()}, ${phone || q.search}) or c.phone = ${phone || null}` : sql`c.address ilike ${like} or c.label ilike ${like} or c.phone ilike ${phone ? `%${phone}%` : like}`;
+    const safe = (column: Fragment) => (cover.any ? sql`(${column} ilike ${like} and ${column} !~ ${HIDDEN_NAME})` : sql`${column} ilike ${like}`);
+    const { join, fresh } = freshSql(sql, u);
+    const list = await sql<(DialogRow & { channels: string[] })[]>`select d.*, array(select distinct c.channel from contacts c where c.dialog_id = d.id) as channels from dialogs d ${join} where ${where}
+      ${q.tab === 'waiting' ? sql`and d.status = 'open' and d.waiting_since is not null` : q.tab === 'mine' ? sql`and d.assignee_id = ${u.id} and d.status = 'open'` : q.tab === 'closed' ? sql`and d.status = 'closed'` : q.tab === 'any' ? sql`` : sql`and d.status = 'open'`}
+      ${q.channel ? sql`and exists (select 1 from contacts c where c.dialog_id = d.id and c.channel = ${q.channel} ${q.account === undefined ? sql`` : sql`and c.account = ${q.account}`})` : sql``}
+      ${q.assignee === 'none' ? sql`and d.assignee_id is null` : q.assignee ? sql`and d.assignee_id = ${q.assignee}` : sql``} ${q.unread ? sql`and ${fresh}` : sql``}
+      ${q.failed ? sql`and exists (select 1 from client_messages m where m.dialog_id = d.id and m.status = 'failed' and m.removed_at is null)` : sql``}
+      ${q.search ? sql`and (${safe(sql`d.name`)} or exists (select 1 from contacts c where c.dialog_id = d.id and (${byAddress} or ${safe(sql`c.name`)} or ${safe(sql`c.label`)})) or exists (select 1 from client_messages m where m.dialog_id = d.id and (m.text ilike ${like} or m.meta -> 'mail' ->> 'subject' ilike ${like})))` : sql``}
       order by ${q.tab === 'waiting' ? sql`d.waiting_since` : sql`d.last_at desc`}, d.id limit ${PAGE + 1} offset ${q.offset}`;
     const [{ waiting }] = await sql<{ waiting: number }[]>`select count(*) as waiting from dialogs d where ${where} and d.status = 'open' and d.waiting_since is not null`;
-    return { items: list.slice(0, PAGE).map((d) => toCard(d, d.channels, cover)), waiting, more: list.length > PAGE };
+    const page = list.slice(0, PAGE);
+    const extras = await extrasOf(sql, u, page.map((d) => d.id));
+    // Слово нашлось в самой переписке: показываем, где, и открываем диалог сразу на этом месте.
+    const hits = q.search ? await sql<{ dialog_id: string; id: string; text: string }[]>`select distinct on (dialog_id) dialog_id, id, text from client_messages where dialog_id = any(${page.map((d) => d.id)}::uuid[]) and removed_at is null and text ilike ${like} order by dialog_id, at desc, id desc` : [];
+    const hit = new Map(hits.map((h) => [h.dialog_id, { id: h.id, text: around(h.text, q.search) }]));
+    return {
+      waiting, more: list.length > PAGE,
+      items: page.map((d) => {
+        const { newFrom: _, ...extra } = extras.get(d.id) ?? NOTHING;
+        return { ...toCard(d, d.channels, cover), ...extra, ...(q.search ? { hit: hit.get(d.id) ?? null } : {}) };
+      }),
+    };
+  });
+  app.get('/inbox/filters', async (req): Promise<InboxFilters> => {
+    const u = needInbox(req);
+    const { where } = dialogsSql(sql, u);
+    const used = await sql<{ channel: string; account: string }[]>`select distinct channel, account from contacts`;
+    const names = await openAccounts(sql, u.access);
+    const people = await sql<{ id: string }[]>`select distinct d.assignee_id as id from dialogs d where d.assignee_id is not null and ${where}`;
+    return {
+      people: people.map((x) => x.id),
+      channels: listChannels().filter((c) => used.some((x) => x.channel === c.id)).map((c) => {
+        const accounts = names.filter((n) => n.channel === c.id && used.some((x) => x.channel === c.id && x.account === n.account)).map(({ account, name }) => ({ account, name }));
+        return { id: c.id, name: c.name, icon: c.icon, accounts: accounts.length > 1 ? accounts : [] };
+      }),
+    };
   });
   app.get('/inbox/channels', async (req) => {
     me(req);
@@ -108,7 +160,15 @@ export default async function inbox(app: FastifyInstance) {
   app.get('/inbox/:id/messages', async (req) => {
     const u = needInbox(req);
     const d = await openDialog(sql, u, read(one, req.params).id);
-    return messagesOf(sql, d.id, read(z.object({ before: uuid }), req.query));
+    const q = read(z.object({ before: uuid.optional(), /** То, что было сразу после этого сообщения. */ after: uuid.optional(), /** Дойти до этого сообщения: давняя цитата, найденное слово. */ to: uuid.optional() }), req.query);
+    if (!q.before && !q.to && !q.after) throw bad('Укажите, какие сообщения нужны: before, after или to');
+    if (q.after && (q.before || q.to)) throw bad('Укажите что-то одно: after или before и to');
+    return messagesOf(sql, u, d.id, q);
+  });
+  app.get('/inbox/:id/linked', async (req): Promise<LinkedBase[]> => {
+    const u = needInbox(req);
+    const d = await openDialog(sql, u, read(one, req.params).id);
+    return d.row_id ? linkedOf(sql, u, d.row_id) : [];
   });
 
   // ——— Ответ ———
@@ -121,6 +181,7 @@ export default async function inbox(app: FastifyInstance) {
       const sent = await send(tx, u, d, b, null);
       // Кто ответил на ничей диалог, тот его и ведёт.
       if (!d.assignee_id) await tx`update dialogs set assignee_id = ${u.id}, assigned_at = now() where id = ${d.id}`;
+      if (!u.key) await seenAll(tx, u.id, d.id);
       return sent;
     });
   });
@@ -132,7 +193,7 @@ export default async function inbox(app: FastifyInstance) {
       const sees = m && (await seesMessage(tx, u, m));
       if (!sees) throw missing('Такого сообщения нет');
       if (!sees.dialog && !sees.works) throw forbidden();
-      await retryMessage(tx, id);
+      await retryMessage(tx, id, { robot: !!u.key });
     });
     return { ok: true };
   });
@@ -152,10 +213,10 @@ export default async function inbox(app: FastifyInstance) {
     });
     return { ok: true };
   });
-  /** Передать сотруднику, команде или вернуть в общие. */
+  /** Передать сотруднику, команде или вернуть в общие. note: заметка тому, кто возьмёт, клиент её не увидит. */
   app.post('/inbox/:id/pass', async (req) => {
     const u = needInbox(req);
-    const b = read(z.object({ userId: uuid.nullable().default(null), teamId: uuid.nullable().default(null) }), req.body);
+    const b = read(z.object({ userId: uuid.nullable().default(null), teamId: uuid.nullable().default(null), note: z.string().trim().max(2000, 'Заметка слишком длинная').default('') }), req.body);
     await atomic(sql, async (tx) => {
       const d = await openDialog(tx, u, read(one, req.params).id, true);
       if (b.userId) {
@@ -166,8 +227,14 @@ export default async function inbox(app: FastifyInstance) {
       const [team] = b.teamId ? await tx<{ name: string }[]>`select name from teams where id = ${b.teamId} and archived_at is null` : [];
       if (b.teamId && !team) throw bad('Такой команды нет', { teamId: 'Выберите команду' });
       await tx`update dialogs set assignee_id = ${b.userId}, team_id = ${b.teamId}, assigned_at = ${b.userId ? tx`now()` : null} where id = ${d.id}`;
+      if (b.note) await addNote(tx, { dialogId: d.id, userId: u.id, toUserId: b.userId, toTeamId: b.teamId, text: b.note });
       const name = (await addressCover(tx)).name(d.name);
-      if (b.userId && b.userId !== u.id) await notify(tx, [b.userId], phrase('{who} передаёт вам диалог: {name}', { who: u.name, name }), `/inbox/${d.id}`, 'client');
+      const note = b.note.replace(/\s+/g, ' ').slice(0, 300);
+      if (b.userId && b.userId !== u.id) {
+        // Диалог мог быть уже прочитан раньше, а теперь отвечать на него этому человеку.
+        await markSeen(tx, b.userId, d.id, null);
+        await notify(tx, [b.userId], note ? phrase('{who} передаёт вам диалог: {name}. «{note}»', { who: u.name, name, note }) : phrase('{who} передаёт вам диалог: {name}', { who: u.name, name }), `/inbox/${d.id}`, 'client');
+      }
       // Клиент ждёт, а команда о нём ещё не знает: ей диалог сам на глаза не попадётся.
       if (!b.userId && b.teamId && b.teamId !== d.team_id && d.waiting_since)
         await notify(tx, (await teamCrowd(tx, d.id, b.teamId)).filter((id) => id !== u.id), phrase('{who} передаёт команде «{team}» диалог: {name}', { who: u.name, team: team!.name, name }), `/inbox/${d.id}`, 'client');
@@ -227,13 +294,18 @@ export default async function inbox(app: FastifyInstance) {
     });
     return { ok: true };
   });
-  /** Один человек писал с разных адресов: диалог dialogId вливается в этот. */
+  /** Один человек писал с разных адресов: диалог dialogId вливается в этот. rows: и карточки клиентов тоже, если они разные. */
   app.post('/inbox/:id/merge', async (req) => {
     const u = needInbox(req);
     const { id } = read(one, req.params);
-    const { dialogId } = read(z.object({ dialogId: uuid }), req.body);
+    const { dialogId, rows } = read(z.object({ dialogId: uuid, rows: z.boolean().default(false) }), req.body);
     await atomic(sql, async (tx) => {
       const [into, from] = [await openDialog(tx, u, id), await openDialog(tx, u, dialogId)];
+      if (rows && into.row_id && from.row_id && into.row_id !== from.row_id) {
+        // Остаётся карточка этого диалога, пустые поля дополняются из второй. Вернуть её можно из корзины базы.
+        const { merge } = await mergePair(tx, u, into.row_id, from.row_id);
+        await movePlaces(tx, [{ merge, from: from.row_id, to: into.row_id }]);
+      }
       await mergeDialogs(tx, from.id, into.id);
       await audit(tx, { userId: u.id, action: 'merge', entity: 'dialog', entityId: into.id, title: into.name, data: { from: from.name } });
     });
@@ -249,12 +321,13 @@ export default async function inbox(app: FastifyInstance) {
       const c = contacts.find((x) => x.id === contactId);
       if (!c) throw missing('Такого адреса в диалоге нет');
       if (contacts.length < 2) throw bad('В диалоге один адрес, отделять нечего');
-      const [n] = await tx<{ id: string }[]>`insert into dialogs (name, assignee_id, assigned_at, team_id, last_at, last_text, last_out)
-        select ${c.name || c.address}, ${d.assignee_id}, now(), ${d.team_id}, coalesce(max(at), now()), coalesce((array_agg(left(text, 200) order by at desc))[1], ''), coalesce((array_agg(not incoming order by at desc))[1], false)
+      const [n] = await tx<{ id: string }[]>`insert into dialogs (name, assignee_id, assigned_at, team_id, last_at, last_text, last_out, in_at)
+        select ${c.name || c.label || c.address}, ${d.assignee_id}, now(), ${d.team_id}, coalesce(max(at), now()), coalesce((array_agg(left(text, 200) order by at desc))[1], ''), coalesce((array_agg(not incoming order by at desc))[1], false), max(created_at) filter (where incoming)
         from client_messages where contact_id = ${contactId} returning id`;
+      await tx`insert into dialog_reads (dialog_id, user_id, seen_at) select ${n.id}, user_id, seen_at from dialog_reads where dialog_id = ${d.id}`;
       await tx`update contacts set dialog_id = ${n.id}, apart = true where id = ${contactId}`;
       await tx`update client_messages set dialog_id = ${n.id}, request_id = null where contact_id = ${contactId}`;
-      await audit(tx, { userId: u.id, action: 'split', entity: 'dialog', entityId: n.id, title: c.name || c.address });
+      await audit(tx, { userId: u.id, action: 'split', entity: 'dialog', entityId: n.id, title: c.name || c.label || c.address });
       await changed(tx, d.id);
       return { id: n.id };
     });
@@ -271,7 +344,7 @@ export default async function inbox(app: FastifyInstance) {
     const p = await openStart(sql, u, b.processId, rowId);
     if (b.teamId && b.teamId !== u.teamId && !(await sql`select 1 from teams where id = ${b.teamId} and archived_at is null`).length) throw bad('Такой команды нет', { teamId: 'Выберите команду' });
     const run = await atomic(sql, async (tx) => {
-      const [m] = await tx`select m.*, c.channel, c.account, c.address, c.name as contact_name from client_messages m join contacts c on c.id = m.contact_id where m.dialog_id = ${d.id} and m.incoming and m.kind = 'text' order by m.at desc limit 1`;
+      const [m] = await tx`select m.*, c.channel, c.account, c.address, c.phone, c.name as contact_name from client_messages m join contacts c on c.id = m.contact_id where m.dialog_id = ${d.id} and m.incoming and m.kind = 'text' order by m.at desc limit 1`;
       const run = await startRequest(tx, p, {
         data: b.data, strict: true, doer: { user: u }, starterId: u.id, teamId: b.teamId ?? u.teamId ?? p.def.teams?.[0] ?? null, actorId: u.id, rowId, dialogId: d.id, client: m ? await clientValues(tx, m as never) : undefined,
         how: tr('Заявка создана из переписки с клиентом'),
@@ -302,25 +375,35 @@ export default async function inbox(app: FastifyInstance) {
     const { id } = read(one, req.params);
     const { writes, r, d } = await clientOf(sql, u, id);
     const cover = await addressCover(sql);
-    const first = d ? [] : (await firstFor(sql, r.row_id, u)).map(({ channel, address }) => ({ channel, address: cover.address(channel, address) }));
+    const first = (await firstFor(sql, r.row_id, u, d && { dialogId: d.id, shared: true })).map(({ channel, address, label, account, accountName, template }) => ({ channel, address: label ? cover.name(label) : cover.address(channel, address), account, accountName, template }));
+    const how = { robot: !!u.key };
     if (!d) return { available: first.length > 0, dialogId: null, name: '', contacts: [], messages: [], first, replyVia: null, canWrite: writes };
-    const { messages } = await messagesOf(sql, d.id, d.seen ? {} : { requestId: id });
-    const contacts = await contactsOf(sql, d.id);
+    const { messages } = await messagesOf(sql, u, d.id, { ...(d.seen ? {} : { requestId: id }), locked: !writes && !d.seen });
+    const contacts = await contactsOf(sql, d.id, how);
     // Телефон и почта могут быть скрыты от того, кто видит только заявку: ему хватает имени и канала.
-    if (!d.seen) return { available: true, dialogId: null, name: cover.name(contacts.find((c) => c.name)?.name ?? ''), contacts: contacts.map((c) => ({ ...c, address: '' })), messages, first, replyVia: await replyContact(sql, d.id, id), canWrite: writes };
-    return { available: true, dialogId: d.id, name: cover.name(d.name), contacts: contacts.map((c) => ({ ...c, address: cover.address(c.channel, c.address), name: cover.name(c.name) })), messages, first, replyVia: await replyContact(sql, d.id, id), canWrite: true };
+    if (!d.seen) return { available: true, dialogId: null, name: cover.name(contacts.find((c) => c.name)?.name ?? ''), contacts: contacts.map((c) => ({ ...c, address: '', name: cover.name(c.name), label: '', phone: '' })), messages, first, replyVia: await replyContact(sql, d.id, id, how), canWrite: writes };
+    return { available: true, dialogId: d.id, name: cover.name(d.name), contacts: contacts.map(cover.contact), messages, first, replyVia: await replyContact(sql, d.id, id, how), canWrite: true };
   });
   app.post('/inbox/request/:id', async (req) => {
     const u = me(req);
     const { id } = read(one, req.params);
-    const b = read(outgoing.extend({ first: z.object({ channel: z.string().max(40), address: z.string().max(500) }).optional() }), req.body);
+    const b = read(outgoing.extend({ first: z.object({ channel: z.string().max(200), address: z.string().max(500), account: z.string().max(200).default('') }).optional() }), req.body);
     return atomic(sql, async (tx) => {
       const { writes, r, d } = await clientOf(tx, u, id);
       if (!writes && !d?.seen) throw forbidden('Писать клиенту могут те, кто работает с заявкой');
       const cover = await addressCover(tx);
-      const first = b.first && !d ? (await firstFor(tx, r.row_id, u)).find((x) => x.channel === b.first!.channel && [x.address, cover.address(x.channel, x.address)].includes(b.first!.address)) : undefined;
+      // Диалог у клиента уже есть, а нашего номера среди его адресов нет: значит, пишем первыми с этого номера.
+      const ways = b.first && (!d || b.first.account) ? await firstFor(tx, r.row_id, u, d && { dialogId: d.id, shared: true }) : [];
+      const first = ways.find((x) => x.channel === b.first!.channel && x.account === b.first!.account && [x.address, x.label, cover.name(x.label), cover.address(x.channel, x.address)].includes(b.first!.address));
       if (!d && b.first && !first) throw bad('Этого адреса нет в строке клиента');
-      const dialogId = await dialogForRequest(tx, id, { dialogId: r.dialog_id ?? null, rowId: r.row_id, first: first ?? b.first, userId: inboxScope(u.access) === 'none' ? null : u.id });
+      const userId = inboxScope(u.access) === 'none' ? null : u.id;
+      if (first) {
+        const at = await openAddress(tx, r.row_id!, first, { userId, requestId: id, into: d?.id ?? null });
+        if (!r.dialog_id) await tx`update requests set dialog_id = ${at.dialogId} where id = ${id}`;
+        const [own] = await tx<DialogRow[]>`select * from dialogs where id = ${at.dialogId} for update`;
+        return send(tx, u, own, { ...b, contactId: at.contactId }, id);
+      }
+      const dialogId = await dialogForRequest(tx, id, { dialogId: r.dialog_id ?? null, rowId: r.row_id, userId });
       if (!dialogId) throw bad('Писать некуда: клиент ещё не писал, а в его строке нет адреса, на который можно написать первым');
       const [fresh] = await tx<DialogRow[]>`select * from dialogs where id = ${dialogId} for update`;
       return send(tx, u, fresh, b, id);
@@ -330,28 +413,31 @@ export default async function inbox(app: FastifyInstance) {
   // ——— Написать из карточки строки ———
 
   /** Какими каналами можно написать клиенту этой строки. Самого адреса в ответе нет: он может быть скрыт. */
-  app.get('/rows/:id/contact', async (req): Promise<{ channels: { id: string; name: string; icon: string }[]; dialogId: string | null }> => {
+  app.get('/rows/:id/contact', async (req): Promise<RowContact> => {
     const u = me(req);
     const { id } = read(one, req.params);
     const s = await openRow(sql, u, id, 'view');
     if (inboxScope(u.access) === 'none') return { channels: [], dialogId: null };
     const [d] = await sql<{ id: string }[]>`select d.id from dialogs d where d.row_id = ${s.row.id} and ${dialogsSql(sql, u).where} order by d.last_at desc limit 1`;
-    const first = d ? [] : await firstFor(sql, s.row.id, u);
-    return { channels: listChannels().filter((c) => first.some((x) => x.channel === c.id)).map((c) => ({ id: c.id, name: c.name, icon: c.icon })), dialogId: d?.id ?? null };
+    const first = await firstFor(sql, s.row.id, u, d ? { dialogId: d.id } : null);
+    return { channels: listChannels().flatMap((c) => first.filter((x) => x.channel === c.id).map((x) => ({ id: c.id, name: c.name, icon: c.icon, account: x.account, accountName: x.accountName, template: x.template }))), dialogId: d?.id ?? null };
   });
   app.post('/rows/:id/contact', async (req) => {
     const u = needInbox(req);
     const { id } = read(one, req.params);
-    const b = read(z.object({ channel: z.string().max(40), text: z.string().trim().min(1, 'Напишите сообщение').max(100_000) }), req.body);
+    const b = read(z.object({ channel: z.string().max(200), account: z.string().max(200).default(''), text: z.string().trim().max(100_000).default(''), template: outgoing.shape.template }), req.body);
+    if (!b.text && !b.template) throw bad('Напишите сообщение', { text: 'Напишите сообщение' });
     return atomic(sql, async (tx) => {
       const s = await openRow(tx, u, id, 'view');
-      const first = (await firstFor(tx, s.row.id, u)).find((x) => x.channel === b.channel);
+      // Диалог ведёт другой сотрудник: openDialog ниже откажет, и второй диалог с тем же клиентом не появится.
+      const [old] = await tx<{ id: string; seen: boolean }[]>`select d.id, ${dialogsSql(tx, u).where} as seen from dialogs d where d.row_id = ${s.row.id} order by seen desc, d.last_at desc limit 1`;
+      const ways = (await firstFor(tx, s.row.id, u, old?.seen && b.account ? { dialogId: old.id } : null)).filter((x) => x.channel === b.channel);
+      const first = ways.find((x) => x.account === b.account) ?? (b.account ? undefined : ways[0]);
       if (!first) throw bad('Написать этим каналом не получится: в строке нет подходящего адреса');
-      const dialogId = await dialogForRow(tx, s.row.id, { first, userId: u.id });
-      if (!dialogId) throw bad('Писать некуда: в строке клиента нет адреса, на который можно написать первым');
-      const d = await openDialog(tx, u, dialogId, true);
-      await send(tx, u, d, { ...outgoing.parse({ text: b.text }) }, null);
-      return { dialogId };
+      const at = await openAddress(tx, s.row.id, first, { userId: u.id, requestId: null, into: old?.id ?? null });
+      const d = await openDialog(tx, u, at.dialogId, true);
+      await send(tx, u, d, outgoing.parse({ text: b.text, template: b.template, contactId: at.contactId }), null);
+      return { dialogId: d.id };
     });
   });
 
@@ -360,11 +446,11 @@ export default async function inbox(app: FastifyInstance) {
   /** Карточка звонка: её видит тот, кому звонят, и тот, кому открыт диалог. */
   app.get('/inbox/calls/:id', async (req) => {
     const u = me(req);
-    const [m] = await sql`select m.id, m.dialog_id, m.call, m.incoming, c.id as contact_id, c.channel, c.address, d.name, d.row_id, ${dialogsSql(sql, u).where} as seen from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id where m.id = ${read(one, req.params).id} and m.kind = 'call'`;
+    const [m] = await sql`select m.id, m.dialog_id, m.call, m.incoming, c.id as contact_id, c.channel, c.address, c.phone, d.name, d.row_id, ${dialogsSql(sql, u).where} as seen from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id where m.id = ${read(one, req.params).id} and m.kind = 'call'`;
     if (!m || (!m.seen && !m.call.userIds.includes(u.id))) throw missing('Такого звонка нет');
     const row = await rowOf(sql, u, m.row_id);
     // Номер можно подделать, поэтому найденная по нему строка только подсказка, пока канал его не подтвердил.
-    const similar = row ? [] : await similarRows(sql, u, [{ id: m.contact_id, channel: m.channel, address: m.address, name: '', sends: false }]);
+    const similar = row ? [] : await similarRows(sql, u, [{ channel: m.channel, address: m.address, phone: m.phone ?? '' }]);
     const cover = await addressCover(sql);
     return { id: m.id, dialogId: m.seen ? m.dialog_id : null, name: cover.name(m.name), address: cover.address(m.channel, m.address), incoming: m.incoming, call: m.call, row, similar };
   });
@@ -382,10 +468,10 @@ export default async function inbox(app: FastifyInstance) {
     const b = read(z.object({ dialogId: uuid.optional(), requestId: uuid.optional() }), req.body);
     const [t] = await sql<{ text: string }[]>`select text from reply_templates where id = ${id} and archived_at is null`;
     if (!t) throw missing('Такой заготовки больше нет');
-    if (b.dialogId) return { text: await fillTemplate(sql, u, await openDialog(sql, u, b.dialogId), t.text) };
+    if (b.dialogId) return { text: await fillTemplate(sql, u, await openDialog(sql, u, b.dialogId), t.text, true) };
     if (!b.requestId) throw bad('Укажите диалог или заявку');
     const { r, d } = await clientOf(sql, u, b.requestId);
-    return { text: await fillTemplate(sql, u, d ?? { name: '', row_id: r.row_id }, t.text) };
+    return { text: await fillTemplate(sql, u, d ?? { name: '', row_id: r.row_id }, t.text, true) };
   });
   const checkText = async (db: Db, text: string) => {
     const { baseId } = await loadInbox(db);

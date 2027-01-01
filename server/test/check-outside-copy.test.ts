@@ -26,12 +26,13 @@ before(async () => {
   network.isInternal = (ip) => ip !== '127.0.0.1' && real.isInternal(ip);
   bot = await agent(t, t.admin, { extras: ['personal', 'secrets'], full: { ask: [], trust: true, until: null } });
   await buildCompany(t, bot);
-  const { ai: _ai, connections: _c, mailboxes: _m, mail: _s, signin: _i, menu: _menu, ...parts } = FULL.parts;
-  await config({ parts: { ...parts, roles: { kladovshchik: { name: 'Кладовщик' }, buhgalter: { name: 'Бухгалтер' } }, rights: { kladovshchik: { bases: { sklad: { view: 'all', create: true, edit: 'all' } } }, buhgalter: { caps: ['finance_view'], bases: { klienty: { view: 'all' } } } }, webhooks: { sait: { url: `${out.url}/hook` } }, updates: { source: `${out.url}/versions.json` } } });
+  const { ai: _ai, connections: _c, mailboxes: _m, mail: _s, signin: _i, menu: _menu, channels: _n, ...parts } = FULL.parts;
+  // Правила канала модуля приходят раньше самого модуля: и сюда, и потом в копию.
+  await config({ parts: { ...parts, channels: { chat: { channel: 'test.outside:chat', name: 'Чат модуля', first: true, firstDaily: 5 } }, roles: { kladovshchik: { name: 'Кладовщик' }, buhgalter: { name: 'Бухгалтер' } }, rights: { kladovshchik: { bases: { sklad: { view: 'all', create: true, edit: 'all' } } }, buhgalter: { caps: ['finance_view'], bases: { klienty: { view: 'all' } } } }, webhooks: { sait: { url: `${out.url}/hook` } }, updates: { source: `${out.url}/versions.json` } } });
   for (const [name, role] of [['Олег', 'Кладовщик'], ['Нина', 'Бухгалтер']]) await bot.ok('write', { operation: 'people.create', input: { name, roles: [role], skip_process: true } });
   // Модуль, который по кнопке и по событию ходит наружу.
   const f = file({
-    id: 'test.outside', service: { url: out.url }, rights: [right('bases', 'read')], buttons: [{ id: 'go', name: 'Наружу', place: 'row', run: { url: '/module' } }], events: [{ on: 'row.created', run: { url: '/event' } }],
+    id: 'test.outside', service: { url: out.url }, rights: [right('bases', 'read')], channels: [{ id: 'chat', name: 'Чат', address: 'id', oneByOne: true }], buttons: [{ id: 'go', name: 'Наружу', place: 'row', run: { url: '/module' } }], events: [{ on: 'row.created', run: { url: '/event' } }],
   });
   const p = await ok(t.admin.post('/modules/preview', { file: f }));
   await ok(t.admin.post('/modules', { file: f, stamp: p.stamp, consent: true }));
@@ -45,6 +46,10 @@ after(async () => { Object.assign(network, real); await t.close(); await out.clo
 
 test('в копии поменяли процесс, роль, базу и меню, три роли видят своё, в рабочей системе всё прежнее', { timeout: 90_000 }, async () => {
   const { people } = await ok(a.get('/copy/inside'));
+  await a.enter();
+  const chat = (await ok(a.get('/channels'))).accounts.find((x: any) => x.channel === 'test.outside:chat');
+  assert.deepEqual([chat?.name, chat?.first, chat?.firstDaily], ['Чат модуля', true, 5], 'правила канала модуля дошли до копии');
+  await a.leave();
   const one = (role: string) => { const x = people.find((p: any) => p.roles.includes(role)); assert.ok(x, JSON.stringify(people)); return x.id as string; };
   await a.enter();
   // То же, что делает администратор на экранах, но одним документом.

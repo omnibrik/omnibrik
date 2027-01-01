@@ -7,7 +7,7 @@ import { phrase, tr, trIn } from '@crm/shared/i18n';
 import { oneAddress } from '@crm/shared/mail';
 import type { ConsentContact, ConsentState, ConsentView } from '@crm/shared/papers';
 import { config } from '../../config.ts';
-import { getChannel, queueMessage, sendVia } from '../../core/channels.ts';
+import { codeRefusal, getChannel, queueMessage, sendVia } from '../../core/channels.ts';
 import { getSender, issueCode, readySenders, takeCode } from '../../core/codes.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { AppError, bad, conflict, missing } from '../../core/errors.ts';
@@ -17,6 +17,7 @@ import { queueSystemMail } from '../../core/mailer.ts';
 import { newToken } from '../../core/security.ts';
 import type { Db, Sql } from '../../db.ts';
 import { filesDir } from '../bases/files.ts';
+import { addressCover } from '../guard/address.ts';
 import type { DocRecord } from './make.ts';
 
 export type Way = 'sms' | 'email' | 'chat';
@@ -75,7 +76,8 @@ export async function chatContact(db: Db, dialogId: string | null): Promise<Cont
   if (!dialogId) return null;
   for (const c of await db<{ id: string; channel: string; address: string }[]>`select id, channel, address from contacts where dialog_id = ${dialogId} order by last_in_at desc nulls last, created_at desc`) {
     const channel = getChannel(c.channel);
-    if (!channel?.send || channel.address === 'phone') continue;
+    // Через канал «по одному» код не отправить, а без кода согласие не доказать. Отправка стоит или срок ответа вышел: код не дойдёт, и предложить стоит другой способ.
+    if (!channel?.send || channel.address === 'phone' || channel.oneByOne || (channel.address !== 'email' && (await codeRefusal(db, c.id)) !== null)) continue;
     if (channel.address !== 'email') return { way: 'chat', address: c.id, covered: false };
     if ((await openWays(db)).includes('email')) return { way: 'email', address: c.address, covered: false };
   }
@@ -85,10 +87,13 @@ const cover = (way: Way, address: string) => String(coverValue({ type: way === '
 /** Контакт словами. full: целиком, если он не из скрытого поля. */
 export async function contactText(db: Db, c: Pick<ConsentRecord, 'way' | 'address' | 'covered'>, full = false): Promise<string> {
   if (c.way !== 'chat') return full && !c.covered ? c.address : cover(c.way, c.address);
-  const [k] = await db<{ channel: string; name: string; address: string }[]>`select channel, name, address from contacts where id = ${c.address}`;
-  if (!k) return tr('чат удалён');
+  const [row] = await db<{ channel: string; name: string; label: string; address: string; phone: string }[]>`select channel, name, label, address, coalesce(phone, '') as phone from contacts where id = ${c.address}`;
+  if (!row) return tr('чат удалён');
+  // Телефон, скрытый в карточке клиента, скрыт и здесь.
+  const k = (await addressCover(db)).contact(row);
+  const address = k.label || k.address;
   const channel = getChannel(k.channel);
-  return [channel ? tr(channel.name) : k.channel, k.name, full && k.address !== k.name ? k.address : ''].filter(Boolean).join(', ');
+  return [channel ? tr(channel.name) : k.channel, k.name, full && address !== k.name ? address : ''].filter(Boolean).join(', ');
 }
 /** Почта, телефоны и чат, которые уже есть в строке или заявке. */
 export async function contactsOf(db: Db, fields: FieldDef[], data: Record<string, unknown>, dialogId: string | null): Promise<(ConsentContact & { contact: () => Promise<Contact> })[]> {
@@ -166,7 +171,8 @@ const notNow = () => conflict('Ответить на этот документ �
 export async function sendConsentCode(sql: Sql, token: string): Promise<void> {
   const { c, d, live } = await findConsent(sql, token);
   if (!live) throw notNow();
-
+  // До того, как потрачена попытка: код в этот чат сейчас не попадёт, а человек ждал бы его зря.
+  if (c.way === 'chat' && (await codeRefusal(sql, c.address)) !== null) throw conflict('Прислать код в этот чат сейчас нельзя. Напишите туда любое сообщение и попросите код ещё раз. Не помогло: попросите ссылку, для которой код придёт на почту или телефон');
   const most = await choiceOf(sql, 'consentCodes');
   const [mine] = await sql`update document_consents set sent = sent + 1, sent_at = now() where id = ${c.id} and state = 'open' and sent < ${most} and (sent_at is null or sent_at < now() - interval '1 minute') returning id`;
   if (!mine) throw new AppError(429, 'wait', c.sent >= most ? 'Код присылали слишком много раз. Попросите новую ссылку' : 'Код уже отправлен. Новый можно попросить через минуту');

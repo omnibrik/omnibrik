@@ -1,4 +1,12 @@
 // Документ настройки, в котором заполнен каждый раздел: по нему видно, что выгрузка, загрузка на пустую систему и откат ничего не теряют. Дополняет компанию из check-outside-world.ts.
+import { registerChannel } from '../src/core/channels.ts';
+
+// Подключения заводят у мессенджеров, а в самой системе их подключают отдельные модули: здесь за них поддельный.
+registerChannel({
+  id: 'messenger', name: 'Мессенджер', icon: 'message-circle', address: 'id', first: true, firstBy: 'phone', oneByOne: true, limits: { text: 4000, files: 10, fileSize: 1_000_000 }, send: async () => ({}),
+  connect: { fields: [{ id: 'server', name: 'Адрес сервера', required: true, server: true }, { id: 'token', name: 'Ключ', secret: true, required: true }] },
+});
+
 export const FULL = {
   version: 1,
   parts: {
@@ -15,6 +23,7 @@ export const FULL = {
     connections: { sklad: { name: 'Учёт товара', about: 'Остатки', url: 'https://mcp.example.com/mcp', auth: 'none', tools: [{ name: 'find', changes: false }] } },
     ai: { enabled: false, provider: 'other', url: 'https://ai.example.com/v1', model: 'model-1', limit: 20, priceIn: 1, priceOut: 2 },
     mailboxes: { info: { name: 'Почта продаж', address: 'info@example.com', sender: 'Продажи', smtp: { host: 'smtp.example.com', port: 465, tls: 'ssl' }, imap: { host: 'imap.example.com', port: 993, tls: 'ssl' }, roles: ['roles.menedzher'], teams: ['teams.prodazhi'], hourly: 40 } },
+    channels: { nomer: { channel: 'messenger', name: 'Номер продаж', data: { server: 'https://chat.example.com' }, roles: ['roles.menedzher'], teams: ['teams.prodazhi'], first: true, firstDaily: 7, robots: true, perMinute: 15, reads: 'open' } },
     mail: { system: 'mailboxes.info', details: true },
     telegramBots: { rabota: { name: 'Рабочий бот', kind: 'staff', team: 'teams.prodazhi', menu: [{ kind: 'tasks', name: 'Мои задачи', command: 'tasks' }, { kind: 'report', name: 'Отчёт', report: 'reports.prodazhi_mes', roles: ['roles.menedzher'] }] }, klient: { name: 'Бот клиентов', kind: 'client', greeting: 'Здравствуйте!' } },
     telegramGroups: { dezhurnye: { name: 'Дежурные', bot: 'telegramBots.rabota', rules: [{ process: null, events: ['late', 'stuck'] }] } },

@@ -356,6 +356,7 @@ export class Friendly {
       }
       if ('filter' in shape.props) out.filter = filter(out.filter, `${path}.filter`, kind === 'wait' ? (out.baseId ?? startBase) : out.baseId);
       if (kind === 'message' && out.to) out.to = ref(String(isObj(out.to) ? (out.to.ref ?? '') : out.to), `${path}.to`);
+      if (kind === 'message' && isObj(out.template) && Array.isArray(out.template.values)) out.template = { ...out.template, values: out.template.values.map((x, i) => text(x, `${path}.template.values[${i}]`)) };
       for (const k of ['amount', 'currency', 'from', 'to']) if (k in shape.props && out[k] !== undefined && kind !== 'message') out[k] = operand(out[k], `${path}.${k}`);
       if (isObj(out.due) && typeof out.due.ref === 'string') out.due = { ref: ref(out.due.ref, `${path}.due`) };
       if (typeof out.until === 'string') out.until = ref(out.until, `${path}.until`);

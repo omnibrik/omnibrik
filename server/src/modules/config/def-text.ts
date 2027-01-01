@@ -1,7 +1,7 @@
 // Что поменялось в процессе, по шагам и без технических слов.
 import { same, type Obj } from '@crm/shared/config/doc';
 import { live, tr } from '@crm/shared/i18n';
-import type { DateStart, Executor, ProcessDef, ScheduleStart, Start, Step } from '@crm/shared/process';
+import type { DateStart, Executor, HookStart, ProcessDef, ScheduleStart, Start, Step } from '@crm/shared/process';
 import { ruled, tellSight, viewerName } from '@crm/shared/sight';
 import { allSteps, branchesOf } from '@crm/shared/tree';
 import { doerStep } from '@crm/shared/values';
@@ -111,9 +111,12 @@ function sightLines(a: ProcessDef, b: ProcessDef, name: Name): string[] {
   return [...now.values()].filter((f) => !same(f.see, was.get(f.id)?.see)).map((f) => (f.see ? tr('Кому видно «{name}». {rule}', { name: f.name, rule: tellSight(f.see, (who) => viewerName(who, b, names)) }) : tr('«{name}» снова видят все, кому открыта заявка', { name: f.name })));
 }
 
+const HOOK_PROPS: [keyof HookStart, string][] = live([['take', 'что в какое поле положить'], ['each', 'по какому списку заводить несколько заявок'], ['accept', 'какие сообщения брать'], ['once', 'защита от повторов'], ['sign', 'проверка отправителя'], ['check', 'ответ на проверку адреса']]);
+const hookChanges = (a: HookStart, b: HookStart): string[] => HOOK_PROPS.filter(([k]) => !same(a[k] ?? null, b[k] ?? null)).map(([, t]) => t);
+
 export function defLines(a: ProcessDef, b: ProcessDef, name: Name): string[] {
   const out: string[] = [];
-  if (!same(a.start, b.start)) out.push(startText(a.start, name) === startText(b.start, name) ? tr('Другие условия запуска') : tr('Запуск: {start} → {start2}', { start: startText(a.start, name), start2: startText(b.start, name) }));
+  if (!same(a.start, b.start)) out.push(a.start.kind === 'webhook' && b.start.kind === 'webhook' ? tr('Сообщения сервиса, изменится: {list}', { list: hookChanges(a.start, b.start).join(', ') || tr('порядок настроек') }) : startText(a.start, name) === startText(b.start, name) ? tr('Другие условия запуска') : tr('Запуск: {start} → {start2}', { start: startText(a.start, name), start2: startText(b.start, name) }));
   const [x, y] = [a.form.map((f) => f.id), b.form.map((f) => f.id)];
   const added = b.form.filter((f) => !x.includes(f.id)).map((f) => tr('«{name}»', { name: f.name }));
   const gone = a.form.filter((f) => !y.includes(f.id)).map((f) => tr('«{name}»', { name: f.name }));

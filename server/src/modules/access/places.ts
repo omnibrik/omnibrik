@@ -9,6 +9,7 @@ import type { Db } from '../../db.ts';
 export async function placesOf(db: Db, roleId: string): Promise<string[]> {
   const list = await db<{ kind: string; name: string }[]>`
     select 'box' as kind, name from mailboxes where archived_at is null and ${roleId} = any(role_ids)
+    union all select 'channel', name from channel_accounts where archived_at is null and ${roleId} = any(role_ids)
     union all select 'bot', name from telegram_bots where archived_at is null and strpos(menu::text, ${roleId}) > 0
     union all select 'section', name from kb_sections where archived_at is null and (readers -> 'roles' ? ${roleId} or writers -> 'roles' ? ${roleId})
     union all select distinct 'must', a.draft_title from kb_musts m join kb_articles a on a.id = m.article_id and a.archived_at is null where m.role_id = ${roleId}
@@ -26,6 +27,7 @@ export async function placesOf(db: Db, roleId: string): Promise<string[]> {
 const placeText = (kind: string, name: string): string => {
   switch (kind) {
     case 'box': return tr('почтовый ящик «{name}»', { name });
+    case 'channel': return tr('подключение «{name}» в «Каналах»', { name });
     case 'bot': return tr('меню бота «{name}»', { name });
     case 'section': return tr('раздел базы знаний «{name}»', { name });
     case 'must': return tr('обязательное чтение «{name}»', { name });
@@ -50,6 +52,7 @@ export async function teamPlaces(db: Db, teamId: string): Promise<string[]> {
   const named = db`strpos(v.def::text, ${teamId}) > 0 and v.def @? ${`$.**.team ? (@ == ${JSON.stringify(teamId)})`}::jsonpath`;
   const list = await db<{ kind: string; name: string }[]>`
     select 'box' as kind, name from mailboxes where archived_at is null and ${teamId} = any(team_ids)
+    union all select 'channel', name from channel_accounts where archived_at is null and ${teamId} = any(team_ids)
     union all select 'team-bot', name from telegram_bots where archived_at is null and team_id = ${teamId}
     union all select 'section', name from kb_sections where archived_at is null and (readers -> 'teams' ? ${teamId} or writers -> 'teams' ? ${teamId})
     union all select 'slot', f.name from fields f join bases b on b.id = f.base_id and b.archived_at is null where f.archived_at is null and f.config -> 'slot' ->> 'team' = ${teamId}

@@ -4,7 +4,8 @@ import type { Json, RowData } from '@crm/shared/fields';
 import { mark, quoted, tr } from '@crm/shared/i18n';
 import { say, type CatalogItem, type PluginCard, type PluginFile, type PluginItem, type Preview, type RemovePlan, type RunView } from '@crm/shared/plugin';
 import { config } from '../../config.ts';
-import { getChannel, receive, setStatus } from '../../core/channels.ts';
+import { receiveAct } from '../../core/channel-acts.ts';
+import { changeAddress, getChannel, receive, setStatus } from '../../core/channels.ts';
 import { bad, conflict, forbidden, missing } from '../../core/errors.ts';
 import { registerOperation, registerScope, type OperationContext } from '../../core/operations.ts';
 import { findBase, findProcess, findUser, time, toOutput, toStored } from '../api/names.ts';
@@ -29,7 +30,7 @@ const files = z.array(z.guid()).max(10).default([]).describe('id файлов, �
 registerOperation({
   id: 'channels.receive', title: mark('Передать сообщение из канала модуля'), about: mark('Только для модуля, который принёс этот канал. Клиент написал или позвонил: сообщение попадёт в общие «Входящие», найдёт диалог и заявку. Повтор с тем же id ничего не записывает, а звонок дополняет.'), scope: CHANNELS, kind: 'write', words: mark('мессенджер входящее телефония webhook'),
   input: z.object({
-    channel, address: text(500).min(1).describe('Адрес клиента в канале: телефон, почта, ник или id чата'), id: text(500).min(1).describe('Номер сообщения в канале, у одного сообщения всегда один и тот же'), name: text(200).default('').describe('Имя клиента'), text: text(50_000).default('').describe('Текст'), files,
+    channel, address: text(500).min(1).describe('Адрес клиента в канале: телефон, почта, ник или id чата'), id: text(500).min(1).describe('Номер сообщения в канале, у одного сообщения всегда один и тот же'), label: text(200).default('').describe('Как показать адрес, если он внутренний номер: телефон или ник'), until: z.iso.datetime({ offset: true }).optional().describe('До какого времени сервис примет обычный ответ'), name: text(200).default('').describe('Имя клиента'), text: text(50_000).default('').describe('Текст'), files,
     account: text(200).default('').describe('Через какой наш номер или бот пришло, если их несколько'), at: z.iso.datetime({ offset: true }).optional().describe('Когда написано. По умолчанию сейчас'), replyTo: z.array(text(500)).max(20).default([]).describe('На какие наши сообщения отвечает: их номера в канале'),
     outgoing: z.boolean().default(false).describe('true: писали мы, но мимо CRM, например с телефона'), auto: z.boolean().default(false).describe('true: автоответ или рассылка, процессы не запускает'),
     confirmed: z.strictObject({ phone: text(50).optional(), email: text(300).optional() }).optional().describe('Телефон и почта, которые подтвердил сам канал: по ним диалоги одного человека сводятся'), meta: z.record(text(60), z.unknown()).default({}).describe('Пригодится каналу для ответа: вернётся вместе с ним в last.meta'),
@@ -44,15 +45,32 @@ registerOperation({
     const userIds = [];
     for (const who of q.call?.to ?? []) userIds.push((await findUser(ctx, who)).id);
     const call = q.call && { state: q.call.state, ...(q.call.seconds === undefined ? {} : { seconds: q.call.seconds }), ...(q.call.missed === undefined ? {} : { missed: q.call.missed }), ...(q.call.recording ? { recording: q.call.recording } : {}), ...(userIds.length ? { userIds } : {}) };
-    const r = await receive(ctx.sql, { channel: id, account: q.account, address: q.address, name: q.name, text: q.text, files: q.files, externalId: q.id, at: q.at, replyTo: q.replyTo, out: q.outgoing, auto: q.auto, confirmed: q.confirmed, meta: q.meta as Record<string, Json>, ...(call ? { call } : {}) });
+    const r = await receive(ctx.sql, { channel: id, account: q.account, address: q.address, label: q.label, name: q.name, text: q.text, files: q.files, externalId: q.id, at: q.at, until: q.until, replyTo: q.replyTo, out: q.outgoing, auto: q.auto, confirmed: q.confirmed, meta: q.meta as Record<string, Json>, ...(call ? { call } : {}) });
     return { id: r.messageId, dialog: r.dialogId, url: `${config.publicUrl}/inbox/${r.dialogId}`, repeated: r.repeated };
   },
 });
 registerOperation({
   id: 'channels.status', title: mark('Сообщить судьбу сообщения'), about: mark('Только для модуля, который принёс этот канал. Сообщение, которое мы отправили, доставлено, прочитано или не дошло.'), scope: CHANNELS, kind: 'write',
-  input: z.object({ channel, id: text(500).min(1).describe('Номер сообщения в канале, который модуль вернул при отправке'), status: z.enum(['sent', 'delivered', 'read', 'failed']).describe('sent ушло, delivered доставлено, read прочитано, failed не дошло'), error: text(500).default('').describe('Почему не дошло') }),
+  input: z.object({ channel, id: text(500).optional().describe('Номер сообщения в канале, который модуль вернул при отправке'), message: z.guid().optional().describe('Или id сообщения CRM: он пришёл в send. С ним id запомнится как номер в канале'), before: z.boolean().default(false).describe('То же случилось и со всеми прежними сообщениями этому клиенту'), status: z.enum(['sent', 'delivered', 'read', 'failed']).describe('sent ушло, delivered доставлено, read прочитано, failed не дошло'), error: text(500).default('').describe('Почему не дошло'),
+    part: z.boolean().default(false).describe('Речь об одной части сообщения, например об одном файле из двух. failed тогда действует и после «доставлено»: остальные части могли дойти раньше') }),
   example: { channel: 'chat', id: 'm-1002', status: 'read' }, output: z.object({ found: z.boolean().describe('Такое сообщение есть') }),
-  run: async (q, ctx) => ({ found: await setStatus(ctx.sql, { channel: ownChannel(ctx, q.channel), externalId: q.id, status: q.status, error: q.error || undefined }) }),
+  run: async (q, ctx) => ({ found: await setStatus(ctx.sql, { channel: ownChannel(ctx, q.channel), id: q.message, externalId: q.id, status: q.status, error: q.error || undefined, before: q.before, part: q.part }) }),
+});
+const account = text(200).default('').describe('Через какой наш номер или бот, если их несколько');
+registerOperation({
+  id: 'channels.change', title: mark('Передать, что клиент сделал с сообщением'), about: mark('Только для модуля, который принёс этот канал. Клиент исправил или удалил сообщение, поставил отклик или печатает. Повтор ничего не меняет.'), scope: CHANNELS, kind: 'write', words: mark('правка удаление реакция печатает edited deleted reaction typing'),
+  input: z.object({
+    channel, account, address: text(500).min(1).describe('Адрес клиента в канале'), kind: z.enum(['edit', 'remove', 'react', 'typing']).describe('edit исправил, remove удалил, react поставил отклик, typing печатает'), id: text(500).optional().describe('Номер сообщения в канале. Не нужен для typing'),
+    text: text(50_000).default('').describe('Новый текст или отклик. Пустой отклик: сняли'), at: z.iso.datetime({ offset: true }).optional().describe('Когда. По умолчанию сейчас'), outgoing: z.boolean().default(false).describe('true: сделали мы, но мимо CRM, например с телефона'), wipe: z.boolean().default(false).describe('Сообщение исчезло по таймеру сервиса: стереть его и в CRM'),
+  }),
+  example: { channel: 'chat', address: '@client', kind: 'edit', id: 'm-1001', text: 'Здравствуйте!' }, output: z.object({ found: z.boolean().describe('Такое сообщение есть') }),
+  run: async (q, ctx) => ({ found: await receiveAct(ctx.sql, { channel: ownChannel(ctx, q.channel), account: q.account, address: q.address, kind: q.kind, externalId: q.id, text: q.text, at: q.at, out: q.outgoing, wipe: q.wipe }) }),
+});
+registerOperation({
+  id: 'channels.address', title: mark('Сообщить новый адрес клиента'), about: mark('Только для модуля, который принёс этот канал. У клиента сменился внутренний номер или стал известен настоящий вместо phone:… и nick:…. Переписка остаётся той же, а если по новому адресу она уже есть, сходится в одну.'), scope: CHANNELS, kind: 'write',
+  input: z.object({ channel, account, from: text(500).min(1).describe('Прежний адрес'), to: text(500).min(1).describe('Новый адрес'), label: text(200).default('').describe('Как показать новый адрес'), name: text(200).default('').describe('Имя клиента'), phone: text(50).optional().describe('Телефон, который подтвердил сервис') }),
+  example: { channel: 'chat', from: 'phone:12025550123', to: '1001', label: '@client' }, output: z.object({ found: z.boolean().describe('Прежний адрес был') }),
+  run: async (q, ctx) => ({ found: await changeAddress(ctx.sql, { channel: ownChannel(ctx, q.channel), account: q.account, from: q.from, to: q.to, label: q.label, name: q.name, phone: q.phone }) }),
 });
 
 // ——— Управление модулями ———

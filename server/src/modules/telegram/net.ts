@@ -18,6 +18,9 @@ export interface TgChat {
   id: number;
   type: 'private' | 'group' | 'supergroup' | 'channel';
   title?: string;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
 }
 interface TgFile {
   file_id: string;
@@ -29,11 +32,12 @@ export interface TgMessage {
   message_id: number;
   /** 0: сообщение слишком старое, и его текста у нас нет. */
   date: number;
+  edit_date?: number;
   chat: TgChat;
   from?: TgUser;
   text?: string;
   caption?: string;
-  contact?: { phone_number: string; user_id?: number };
+  contact?: { phone_number: string; user_id?: number; first_name?: string; last_name?: string };
   document?: TgFile;
   photo?: (TgFile & { width: number })[];
   video?: TgFile;
@@ -41,15 +45,45 @@ export interface TgMessage {
   audio?: TgFile;
   reply_to_message?: { message_id: number };
   migrate_to_chat_id?: number;
+  video_note?: TgFile;
+  sticker?: { emoji?: string };
+  location?: { latitude: number; longitude: number };
+  venue?: { title: string; address: string };
+  /** Сообщение из переписки аккаунта компании, а не самого бота. */
+  business_connection_id?: string;
+  /** Его отправил бот от имени аккаунта, то есть мы сами. */
+  sender_business_bot?: TgUser;
+  /** Написал не человек сейчас, а сам Телеграм: приветствие, «мы закрыты», отложенное сообщение. */
+  is_from_offline?: boolean;
+}
+/** Что владелец аккаунта разрешил боту: https://core.telegram.org/bots/api#businessbotrights */
+export interface TgRights {
+  can_reply?: boolean;
+  can_read_messages?: boolean;
+  can_delete_sent_messages?: boolean;
+  can_delete_all_messages?: boolean;
+}
+export interface TgConnection {
+  id: string;
+  user: TgUser;
+  is_enabled: boolean;
+  rights?: TgRights;
 }
 export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
+  /** Человек исправил то, что писал раньше. */
+  edited_message?: TgMessage;
   callback_query?: { id: string; from: TgUser; message?: TgMessage; data?: string };
   my_chat_member?: { chat: TgChat; from: TgUser; new_chat_member: { status: string } };
+  /** Обычный аккаунт подключил бота, отключил его или сменил ему права: business.ts. */
+  business_connection?: TgConnection;
+  business_message?: TgMessage;
+  edited_business_message?: TgMessage;
+  deleted_business_messages?: { business_connection_id: string; chat: TgChat; message_ids: number[] };
 }
 /** Без этого списка Телеграм прислал бы и то, что здесь никому не нужно. */
-export const UPDATES = ['message', 'callback_query', 'my_chat_member'];
+export const UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'business_connection', 'business_message', 'edited_business_message', 'deleted_business_messages'];
 /** Больше бот скачать не может: https://core.telegram.org/bots/api#getfile */
 export const MAX_IN = 20 * 1024 * 1024;
 export const MAX_OUT = 50 * 1024 * 1024;
@@ -96,7 +130,7 @@ const codeOf = (e: unknown): string => {
 
 export async function callApi<T = unknown>(token: string, method: string, params: Record<string, unknown> | FormData = {}, o: { seconds?: number; signal?: AbortSignal } = {}): Promise<T> {
   const form = params instanceof FormData;
-  const late = AbortSignal.timeout((o.seconds ?? 30) * 1000);
+  const late = AbortSignal.timeout(Math.ceil((o.seconds ?? 30) * 1000));
   let status = 0;
   let text = '';
   try {
@@ -185,12 +219,14 @@ export interface Way {
   to: string;
   title?: string;
   requestId?: string | null;
+  /** Сколько ждать ответа. Файлу по медленной связи обычных 30 секунд мало. */
+  seconds?: number;
 }
 /** Единственная дверь для сообщений. В пробной копии вместо отправки остаётся запись. */
 export const send = (db: Db, w: Way, method: string, params: Record<string, unknown> | FormData, body?: string): Promise<{ message_id: number }> =>
   outside(db, { kind: 'telegram', to: w.to, title: w.title ?? tr('Сообщение в Телеграм'), body: body ?? String(params instanceof FormData ? (params.get('caption') ?? '') : (params.text ?? '')), requestId: w.requestId ?? null }, async () => {
     try {
-      return await callApi<{ message_id: number }>(w.token(), method, params);
+      return await callApi<{ message_id: number }>(w.token(), method, params, { seconds: w.seconds });
     } catch (e) {
       if (e instanceof TelegramError && e.retryAfter !== null) rest(w.botId, e.retryAfter);
       throw e;

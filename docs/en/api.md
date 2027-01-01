@@ -112,6 +112,54 @@ export function genuine(headers, raw, secret) {
 - The order is not promised: events are sent at the same time, and one that failed arrives later than the next ones. `timestamp` tells which happened first.
 - The delivery log and the **Retry** button are on the same page. Was your program down for a long time? One button above the log sends everything that has not arrived.
 
+## Receive messages from another service
+
+An online shop, a form on your website, a payment system, a delivery company: almost every service can send a webhook, that is, write to your address when something happens. The CRM accepts such messages with a process that starts **From another service**. No programming is needed: the CRM shows what arrived, and you choose with the mouse what goes into which field. The recipe [Orders from an online shop](recipes/orders.md) goes through it step by step, and all the questions of the start are described in [From another service](admin/steps.md#from-another-service).
+
+The address of a process looks like this: `https://your-crm/api/hook/…`. The last part is random, it tells the CRM which process the message is for.
+
+| What | How |
+|---|---|
+| Method | `POST`. The CRM answers `GET` and `HEAD` when **Reply to the check** is on or while it waits for a sample message |
+| Body | `application/json`, `application/x-www-form-urlencoded`, `multipart/form-data` without files: files are skipped |
+| Size | Up to 4 MB |
+| How often | Up to 120 messages a minute per process address, then the answer is 429 |
+
+If you write your own program and don’t want to map anything, send simple JSON. Its keys are the names of the form fields:
+
+```
+POST /api/hook/…
+{ "Name": "Anna", "Phone": "+1 202 555 0123" }
+```
+
+This is how any process works while nobody has chosen what goes where.
+
+What the CRM answers:
+
+| Code | What it means |
+|---|---|
+| 200 | The message was read. A message skipped by a condition and a repeat get 200 too, so that the service doesn’t send them again |
+| 400 | The message doesn’t fit: it is written with an error or a required field is empty. The reason is in the answer and in the log |
+| 401 | The signature or the secret word doesn’t match |
+| 404 | There is no such address: the link was replaced or the process was unpublished |
+| 413 | The message is too big |
+| 429 | Too often |
+
+Paths to values, if you set things up with a file or through an AI agent:
+
+| Path | What it is |
+|---|---|
+| `customer.phone` | A value in a nested object |
+| `items.0.name` | The name of the first item |
+| `items.*.name` | The names of all items |
+| `orders.*.items` in “A separate request for each item” | All items of all orders. The path `orders.*.number` then takes the number of the order the item is in |
+| `answers.[name=email].value` | The answer to the question with this name, wherever it stands |
+| `@headers.x-topic` | A request header |
+| `@query.source` | A value from the address after “?” |
+| `@body` | The whole message |
+
+A dot inside a key is written with a backslash: `user\.name`.
+
 ## A promise
 
 Operations under `/api/v1` are not renamed, and their fields do not change their meaning. New optional fields may appear, so do not break on unknown ones.

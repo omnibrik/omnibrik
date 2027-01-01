@@ -57,7 +57,7 @@ const SPREAD = 1500;
 const WIDE = ['rows', 'processes', 'reports', 'sections', 'finance', 'motivation', 'papers', 'calculators', 'connections', 'rates', 'brand', 'news', 'company', 'cabinet', 'knowledge', 'telegram', 'shifts'];
 
 /** Разговор ждать не должен. Остальное уходит пачками четыре раза в секунду: так сотня правок не превращается в сотню отправок каждому. */
-const TALK = ['talk', 'chats', 'inbox', 'call'];
+const TALK = ['talk', 'chats', 'inbox', 'call', 'client', 'seen'];
 const together = (at: number): number => Math.ceil(at / 250) * 250;
 
 /** alive: какие из этих сеансов ещё действуют. */

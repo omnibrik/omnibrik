@@ -10,6 +10,7 @@ import type { TemplateInfo } from '@crm/shared/config/doc';
 import { later, mark, tr } from '@crm/shared/i18n';
 import type { DeliveryView } from '@crm/shared/operations';
 import { isCovered, type Json } from '@crm/shared/fields';
+import type { RowContact } from '@crm/shared/talk';
 import { calcDefaults } from '@crm/shared/calculator';
 import { config } from '../../../config.ts';
 import { bad, conflict, forbidden, missing } from '../../../core/errors.ts';
@@ -19,7 +20,7 @@ import { seeTemplate } from '../../config/templates.ts';
 import { choose, findBase, findField, findProcess, humanValues, ref, refSchema, time, toStored, valuesInput, valuesOutput, whoIs, type Named } from '../names.ts';
 import { templatesFound } from './catalog.ts';
 import { fromStrangers } from './strangers.ts';
-import { addFile } from './talk.ts';
+import { addFile, messageTemplate } from './talk.ts';
 
 registerScope({
   id: 'system', name: mark('Обслуживание'), about: mark('Логотип, корзина, шаблоны, ссылки и версии процессов, неудачные отправки, пределы просмотров'), levels: ['none', 'read', 'write', 'remove'],
@@ -50,7 +51,7 @@ registerOperation({
 /** Что можно вернуть из архива: таблица, маршрут и чем это важно. */
 const BINS = {
   bases: { name: mark('Базы'), url: '/bases' }, fields: { name: mark('Поля баз'), url: '/fields' }, processes: { name: mark('Процессы'), url: '/processes' }, reports: { name: mark('Отчёты'), url: '/reports' }, sections: { name: mark('Разделы меню'), url: '/sections' },
-  kb_sections: { name: mark('Разделы базы знаний'), url: '/knowledge/sections' }, mailboxes: { name: mark('Почтовые ящики'), url: '/mail/boxes', effect: 'send' },
+  kb_sections: { name: mark('Разделы базы знаний'), url: '/knowledge/sections' }, mailboxes: { name: mark('Почтовые ящики'), url: '/mail/boxes', effect: 'send' }, channel_accounts: { name: mark('Подключения каналов'), url: '/channels/accounts', effect: 'send' },
   calculators: { name: mark('Калькуляторы'), url: '/calculators' }, papers: { name: mark('Шаблоны документов'), url: '/papers' }, teams: { name: mark('Отделы и команды'), url: '/teams' }, connections: { name: mark('Подключённые сервисы'), url: '/connections', effect: 'send' }, webhooks: { name: mark('Веб-хуки'), url: '/webhooks', effect: 'send' },
   accounts: { name: mark('Счета'), url: '/finance/accounts' }, categories: { name: mark('Статьи'), url: '/finance/categories' }, projects: { name: mark('Проекты'), url: '/finance/projects' }, companies: { name: mark('Наши компании'), url: '/finance/companies' },
   deductions: { name: mark('Удержания и взносы'), url: '/finance/deductions', effect: 'money' }, pay_schemes: { name: mark('Схемы оплаты'), url: '/finance/pay-schemes' }, rate_sets: { name: mark('Наборы курсов'), url: '/finance/rate-sets' }, rate_sources: { name: mark('Свои источники курсов'), url: '/finance/rate-sources' },
@@ -261,10 +262,14 @@ registerOperation({
   },
 });
 registerOperation({
-  id: 'dialogs.merge', title: mark('Соединить два диалога'), about: mark('Один человек писал с разных адресов: переписка второго диалога переходит в первый. Разделить обратно можно, отделив адрес.'), scope: 'inbox', kind: 'write', words: mark('объединить дубли клиента склеить merge dialogs'),
-  input: z.object({ dialog: dialog.describe('Диалог, который останется'), from: z.guid().describe('Диалог, который вольётся в него') }), example: { dialog: '0199f1c0-0000-7000-8000-000000000000', from: '0199f1c0-0000-7000-8000-000000000001' }, output: done, trace: (out, q) => ({ dialog: out.id, from: q.from }), back: () => tr('Разделить: write dialogs.split с адресом из dialogs.get'),
+  id: 'dialogs.merge', title: mark('Соединить два диалога'), about: mark('Один человек писал с разных адресов: переписка второго диалога переходит в первый. Разделить обратно можно, отделив адрес. С cards объединяются и карточки клиентов: остаётся карточка первого, пустые поля дополняются из второй, а сама она уходит в корзину базы.'), scope: 'inbox', kind: 'write', words: mark('объединить дубли клиента склеить merge dialogs'),
+  input: z.object({ dialog: dialog.describe('Диалог, который останется'), from: z.guid().describe('Диалог, который вольётся в него'), cards: z.boolean().default(false).describe('Объединить и строки клиентов, если они разные. Нужно право менять и удалять обе') }), example: { dialog: '0199f1c0-0000-7000-8000-000000000000', from: '0199f1c0-0000-7000-8000-000000000001' }, output: done, trace: (out, q) => ({ dialog: out.id, from: q.from }), back: () => tr('Разделить: write dialogs.split с адресом из dialogs.get'),
   run: async (q, ctx) => {
-    await ctx.call('POST', `/inbox/${q.dialog}/merge`, { dialogId: q.from });
+    if (q.cards) {
+      const [{ base }] = await ctx.sql<{ base: string | null }[]>`select value ->> 'baseId' as base from settings where key = 'inbox' union all select null limit 1`;
+      if (base) ctx.need('bases', base, 'remove');
+    }
+    await ctx.call('POST', `/inbox/${q.dialog}/merge`, { dialogId: q.from, rows: q.cards });
     return { id: q.dialog };
   },
 });
@@ -288,14 +293,19 @@ registerOperation({
 });
 registerOperation({
   id: 'messages.start', title: mark('Написать клиенту первым'), about: mark('Начинает диалог с клиентом из строки базы: по телефону или почте, которые в ней записаны. Уходит настоящему человеку. Без channel ответ перечислит подходящие каналы.'), scope: 'inbox', kind: 'write', effect: 'clients', words: mark('новое сообщение клиенту из базы ватсап телеграм письмо first message whatsapp telegram email'),
-  input: z.object({ row: z.guid().describe('id строки клиента'), channel: z.string().max(40).optional().describe('Канал, id'), text: z.string().trim().min(1).max(100_000).describe('Текст') }), example: { row: '0199f1c0-0000-7000-8000-000000000000', channel: 'whatsapp', text: 'Здравствуйте! Ваш заказ готов.' },
+  input: z.object({ row: z.guid().describe('id строки клиента'), channel: z.string().max(200).optional().describe('Канал, id'), account: z.string().max(200).optional().describe('С какого нашего номера: название. Нужно, если их у канала несколько'), text: z.string().trim().max(100_000).default('').describe('Текст'), template: messageTemplate.optional() }), example: { row: '0199f1c0-0000-7000-8000-000000000000', channel: 'whatsapp', text: 'Здравствуйте! Ваш заказ готов.' },
   output: z.object({ dialog: z.string().describe('id диалога') }), trace: (out, q) => ({ dialog: out.dialog, row: q.row }),
   run: async (q, ctx) => {
-    const c = await ctx.call<{ channels: { id: string; name: string }[]; dialogId: string | null }>('GET', `/rows/${q.row}/contact`);
-    if (c.dialogId) throw conflict(tr('С этим клиентом уже есть диалог {id}: пишите в него через messages.send', { id: c.dialogId }));
+    if (!q.text === !q.template) throw bad(tr('Укажите что-то одно: text или template'));
+    const c = await ctx.call<RowContact>('GET', `/rows/${q.row}/contact`);
+    if (c.dialogId && !c.channels.some((x) => x.id === q.channel)) throw conflict(tr('С этим клиентом уже есть диалог {id}: пишите в него через messages.send', { id: c.dialogId }));
     if (!c.channels.length) throw conflict(tr('Написать некуда: в строке нет телефона или почты, до которых достаёт подключённый канал'));
-    if (!q.channel) throw bad(tr('Укажите channel. Подходят: {list}', { list: c.channels.map((x) => `${x.id} (${x.name})`).join(', ') }));
-    return { dialog: (await ctx.call<{ dialogId: string }>('POST', `/rows/${q.row}/contact`, { channel: q.channel, text: q.text })).dialogId };
+    if (!q.channel) throw bad(tr('Укажите channel. Подходят: {list}', { list: [...new Set(c.channels.map((x) => `${x.id} (${x.name})`))].join(', ') }));
+    if (!c.channels.some((x) => x.id === q.channel)) throw bad(tr('Через «{name}» первым написать нельзя. Подходят: {list}', { name: q.channel, list: [...new Set(c.channels.map((x) => `${x.id} (${x.name})`))].join(', ') }));
+    const ours = c.channels.filter((x) => x.id === q.channel && x.accountName);
+    if (ours.length > 1 && !q.account) throw bad(tr('Укажите account. Подходят: {list}', { list: ours.map((x) => x.accountName).join(', ') }));
+    const from = q.account ? choose(ours.map((x) => ({ id: x.account, name: x.accountName })), q.account, tr('Подключения «{name}» нет', { name: q.account })) : ours[0] && { id: ours[0].account };
+    return { dialog: (await ctx.call<{ dialogId: string }>('POST', `/rows/${q.row}/contact`, { channel: q.channel, account: from?.id ?? '', text: q.text, template: q.template })).dialogId };
   },
 });
 registerOperation({

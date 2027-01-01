@@ -26,6 +26,7 @@ const host = z.string().trim().toLowerCase().max(200).refine(isHost, 'Нужно
 /** Адрес базы или процесса модуля либо id настройки, в которой их выбирают. */
 const object = z.string().max(100);
 
+const minutes = z.number().int().min(0).max(525_600);
 const handler: z.ZodType<Handler> = z.union([
   z.strictObject({ fn: fnName.describe('Функция, которую экспортирует code') }),
   z.strictObject({ url: z.string().max(500).regex(/^\/[^\s]*$/, 'Путь на сервере разработчика, начинается с /').describe('Путь от service.url: туда уйдёт подписанный запрос') }),
@@ -69,7 +70,11 @@ const shape = z.strictObject({
   hooks: z.array(z.strictObject({ id: local, name: words(100), run: handler, answer: z.boolean().default(false).describe('true: чужой сервис ждёт то, что вернёт функция') })).max(20).default([]).describe('Адреса для входящих запросов'),
   channels: z.array(z.strictObject({
     id: local, name: words(60), icon: z.string().max(40).default('message-circle'), address: z.enum(['phone', 'email', 'nick', 'id']), text: z.number().int().min(1).max(50_000).default(4000), files: z.number().int().min(0).max(10).default(0), first: z.boolean().default(false), send: handler.optional(),
-  })).max(10).default([]).describe('Каналы переписки. Входящее модуль передаёт операцией channels.receive'),
+    note: words(60).optional().describe('Пометка рядом с названием: «неофициально»'), oneByOne: z.boolean().default(false).describe('Канал пишет с обычного аккаунта компании. Рассылок через него не будет, процессам нужно разрешение администратора, писать первыми можно тоже только с разрешения'),
+    firstBy: z.enum(['phone', 'nick']).optional().describe('Для address: "id". По чему начать переписку: адрес придёт как phone:12025550123 или nick:anna, настоящий верните в address'), replyHours: z.number().int().min(1).max(720).optional().describe('Сколько часов после слов клиента сервис принимает ответ'),
+    acts: z.strictObject({ edit: minutes, remove: minutes, react: minutes, read: minutes, typing: minutes }).partial().optional().describe('Что умеет act и сколько минут после отправки: 0 без срока. edit правка, remove удаление у клиента, react отклик, read «прочитано», typing «печатает»'),
+    reactions: z.array(z.string().min(1).max(20)).max(100).optional().describe('Отклики, которые принимает сервис'), voice: z.array(z.enum(['audio/ogg', 'audio/mp4', 'audio/wav'])).min(1).max(3).optional().describe('Какой звук сервис примет как голосовое, лучшее первым: audio/ogg это OPUS, один канал'), act: handler.optional().describe('Функция для acts'),
+  }).refine((x) => !x.acts || !!x.act, 'Для acts нужна функция act')).max(10).default([]).describe('Каналы переписки. Входящее модуль передаёт операцией channels.receive'),
   panels: z.array(z.strictObject({
     id: local, name: words(80), place: z.enum(['row', 'request', 'section']), bases, processes,
     view: z.union([z.strictObject({ blocks: fnName.describe('Функция возвращает { blocks: […] }') }), z.strictObject({ html: local.describe('Имя страницы из pages') }), z.strictObject({ url: z.string().max(500).describe('Адрес страницы разработчика: https://… или путь от service.url') })]),

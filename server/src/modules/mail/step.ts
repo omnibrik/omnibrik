@@ -3,13 +3,14 @@ import { tr } from '@crm/shared/i18n';
 import { escapeMarks, marksToText, oneAddress, oneLine } from '@crm/shared/mail';
 import type { MailStep } from '@crm/shared/process';
 import { clientShow } from '@crm/shared/sight';
+import { isClosed } from '../../core/accounts.ts';
 import { loadInbox, queueMessage } from '../../core/channels.ts';
 import { AppError, bad, nowhere } from '../../core/errors.ts';
 import type { Db } from '../../db.ts';
 import type { Run, Token } from '../engine/run.ts';
 import { handedRows, handOut } from '../guard/handout.ts';
 import { missed, sending, trySend } from '../talk/step.ts';
-import { isClosed, loadBox, pickBox, type Mailbox } from './boxes.ts';
+import { loadBox, pickBox, type Mailbox } from './boxes.ts';
 import { offByBox, personOf } from './optout.ts';
 import { MAX_FILES_SIZE } from './send.ts';
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { tr } from '@crm/shared/i18n';
 import type { MenuEntry } from '@crm/shared/menu';
+import { useInboxUnread } from '../pages/talk/unread';
 import { canGoBack } from '../ui/back';
 import { Icon } from '../ui/kit';
 import { BrandMark } from './brand';
@@ -16,7 +17,8 @@ export function TabBar({ bar, unread, open, onMenu, onNotices }: { bar: MenuEntr
   const [path] = useLocation();
   const at = (p: string) => (p === '/' ? path === '/' : path === p || path.startsWith(`${p}/`));
   const best = open ? null : bar.filter((e) => e.path && at(e.path.split('?')[0])).sort((a, b) => b.path!.length - a.path!.length)[0];
-  const inside = (e: MenuEntry) => <><span className="tab-icon"><Icon name={e.icon} size={22} />{e.id === 'notices' && unread > 0 && <b>{unread > 99 ? '99+' : unread}</b>}</span><small>{short(e)}</small></>;
+  const dialogs = useInboxUnread(bar.some((e) => e.path === '/inbox'));
+  const inside = (e: MenuEntry) => { const n = e.id === 'notices' ? unread : e.path === '/inbox' ? dialogs : 0; return <><span className="tab-icon"><Icon name={e.icon} size={22} />{n > 0 && <b>{n > 99 ? '99+' : n}</b>}</span><small>{short(e)}</small></>; };
   return (
     <nav className="tabbar" aria-label={tr('Главные разделы')}>
       {bar.map((e) => (e.path

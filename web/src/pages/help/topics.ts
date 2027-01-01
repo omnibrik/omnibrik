@@ -20,6 +20,7 @@ const TOPICS: [RegExp, string][] = [
   [/^\/welcome$/, 'admin/first-day'],
   [/^\/settings\/choices/, 'admin/rules'],
   [/^\/settings\/(signin|secrets|guard|audit)/, 'admin/security'],
+  [/^\/settings\/channels/, 'admin/messengers'],
   [/^\/settings\/(mail|telegram|portal)/, 'admin/channels'],
   [/^\/settings\/api/, 'api'],
   [/^\/settings\/agents/, 'agents'],

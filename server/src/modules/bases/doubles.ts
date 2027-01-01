@@ -80,7 +80,7 @@ const mayMerge = (u: SessionUser, s: Sight, r: RowRecord) => inScope(u.access, s
 const loadRows = async (db: Db, ids: string[]) => new Map((ids.length ? await db`select * from rows where id = any(${ids}::uuid[]) and deleted_at is null` : []).map((r) => [r.id as string, toRow(r)]));
 
 /** Права и значения одной пары. Поля, которые сотруднику не видны или закрыты для правки, он не выбирает: они сохраняются сами. */
-async function mergePair(tx: Db, u: SessionUser, mainId: string, otherId: string, o: { take?: Record<string, Take>; owner?: Take; versions?: Record<string, number> } = {}): Promise<{ row: RowRecord; merge: string; no: number; s: Sight }> {
+export async function mergePair(tx: Db, u: SessionUser, mainId: string, otherId: string, o: { take?: Record<string, Take>; owner?: Take; versions?: Record<string, number> } = {}): Promise<{ row: RowRecord; merge: string; no: number; s: Sight }> {
   if (mainId === otherId) throw bad('Это одна и та же строка');
   const [main, other] = await lockPair(tx, mainId, otherId);
   if (main.deletedAt || other.deletedAt) throw conflict('Одну из этих строк уже объединили или удалили. Обновите страницу');

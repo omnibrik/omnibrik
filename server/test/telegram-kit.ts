@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { MyTelegram } from '@crm/shared/telegram';
 import { config } from '../src/config.ts';
 import { channelsIdle } from '../src/core/channels.ts';
-import { forgetPace, type TgMessage, type TgUpdate, type TgUser } from '../src/modules/telegram/net.ts';
+import { forgetPace, type TgConnection, type TgMessage, type TgUpdate, type TgUser } from '../src/modules/telegram/net.ts';
 import { queueIdle } from '../src/modules/telegram/queue.ts';
 import { updatesIdle } from '../src/modules/telegram/updates.ts';
 import type { Client, TestApp } from './helpers.ts';
@@ -34,12 +34,17 @@ export class FakeBot {
   calls: Call[] = [];
   /** Ждут, пока их прочитают. */
   waiting: TgUpdate[] = [];
-  hook: { url: string; secret: string } | null = null;
+  hook: { url: string; secret: string; updates?: string[] } | null = null;
   refuse: Refusal[] = [];
+  /** Сколько миллисекунд думать над ответом на этот запрос. */
+  slow: Record<string, number> = {};
   /** Сколько чтений идёт сейчас и сколько шло одновременно больше всего. */
   reading = 0;
   most = 0;
   dead = false;
+  /** Secretary Mode и аккаунты, к которым подключили бота. */
+  secretary = false;
+  business = new Map<string, TgConnection>();
   private n = 1000;
   private message = 500;
   private wake: (() => void)[] = [];
@@ -104,10 +109,12 @@ export async function telegram(): Promise<Telegram> {
       const [r] = bot.refuse.splice(no, 1);
       return r.hang ? req.socket.destroy() : fail(r.code, r.description, r.parameters);
     }
+    if (bot.slow[rest]) await new Promise((ok) => setTimeout(ok, bot.slow[rest]));
     switch (rest) {
-      case 'getMe': return done({ id: bot.id, is_bot: true, first_name: `Бот ${bot.username}`, username: bot.username, can_join_groups: true });
-      case 'getWebhookInfo': return done({ url: bot.hook?.url ?? '', pending_update_count: bot.waiting.length });
-      case 'setWebhook': bot.hook = { url: params.url, secret: params.secret_token }; bot.tick(); return done(true);
+      case 'getMe': return done({ id: bot.id, is_bot: true, first_name: `Бот ${bot.username}`, username: bot.username, can_join_groups: true, can_connect_to_business: bot.secretary });
+      case 'getBusinessConnection': return bot.business.has(params.business_connection_id) ? done(bot.business.get(params.business_connection_id)) : fail(400, 'Bad Request: business connection not found');
+      case 'getWebhookInfo': return done({ url: bot.hook?.url ?? '', pending_update_count: bot.waiting.length, allowed_updates: bot.hook?.updates });
+      case 'setWebhook': bot.hook = { url: params.url, secret: params.secret_token, updates: params.allowed_updates }; bot.tick(); return done(true);
       case 'deleteWebhook': bot.hook = null; return done(true);
       case 'getUpdates': {
         if (bot.hook) return fail(409, "Conflict: can't use getUpdates method while webhook is active");
@@ -120,6 +127,8 @@ export async function telegram(): Promise<Telegram> {
       case 'sendMessage': if (!params.text) return fail(400, 'Bad Request: message text is empty'); // дальше как у остальных
       // eslint-disable-next-line no-fallthrough
       case 'sendPhoto':
+      case 'sendVoice':
+      case 'sendVideo':
       case 'sendDocument': return done({ message_id: bot.nextMessage(), date: 1, chat: { id: Number(params.chat_id), type: Number(params.chat_id) < 0 ? 'group' : 'private' }, text: params.text });
       default: return done(true);
     }

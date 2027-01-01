@@ -262,6 +262,16 @@ export function authorIssues(def: ProcessDef, world: PublishWorld): Issue[] {
     if (box && !box.mine) add('start', tr('Ящик «{name}» открыт другим ролям и командам, читать его письма вам нельзя', { name: box.name }));
   }
   if (startBase) needView('start', startBase);
+  if (def.start.kind === 'webhook') {
+    if (def.start.sign || def.start.check?.word) needCap('start', 'settings', tr('секреты для других сервисов настраивает тот, кто управляет настройками системы'));
+    for (const t of def.start.take ?? []) {
+      const baseId = t.rows && def.form.find((f) => f.id === t.field)?.linkBaseId;
+      if (!baseId) continue;
+      if (!baseGrant(access, baseId).create) add('start', tr('Нужно право добавлять строки в базу «{base}»', { base: world.baseName(baseId) }));
+      if (t.rows!.key) needView('start', baseId);
+      readonly('start', baseId, t.rows!.set.map((x) => x.field));
+    }
+  }
   mentions('start', { start: def.start, title: def.title, form: def.form.map((f) => f.default) });
 
   const working = new Map(codeSteps(world.live).map((s) => [s.id, codeMark(s)]));
@@ -440,6 +450,7 @@ function linkIssues(def: ProcessDef, world: PublishWorld): Issue[] {
     for (const r of s.kind === 'task' || s.kind === 'message' || s.kind === 'mail' ? (s.reveal ?? []) : []) if (!isCovered(values.get(r)) && !seeOf(values.get(r))) out.push({ stepId: s.id, text: tr('Скрытого значения, которое шаг показывает снаружи, больше нет. Выберите его заново') });
     if (s.kind === 'task' && s.reveal?.length && s.who?.kind !== 'external') out.push({ stepId: s.id, text: tr('Показать скрытое на странице можно только человеку по ссылке. Сотрудник открывает его своей кнопкой в выданной строке') });
     if (s.kind === 'message') for (const r of textRefs(s.text)) if (dotted(r) && !s.reveal?.includes(r)) out.push({ stepId: s.id, warn: true, text: tr('Клиент получит «{name}» с точками вместо значения. Чтобы отправить его целиком, отметьте это в шаге', { name: values.get(r)!.name }) });
+    if (s.kind === 'message') for (const r of new Set(s.template?.values.flatMap(textRefs))) if (dotted(r)) out.push({ stepId: s.id, warn: true, text: tr('В одобренном шаблоне «{name}» будет с точками: скрытые значения можно отправить целиком только обычным текстом', { name: values.get(r)!.name }) });
     if (s.kind === 'mail') {
       for (const r of textRefs(s.text)) if (dotted(r) && !s.reveal?.includes(r)) out.push({ stepId: s.id, warn: true, text: tr('Получатель увидит «{name}» с точками вместо значения. Чтобы отправить его целиком, отметьте это в шаге', { name: values.get(r)!.name }) });
       for (const r of textRefs(s.subject)) if (isCovered(values.get(r))) out.push({ stepId: s.id, warn: true, text: tr('В теме письма «{name}» будет с точками: скрытые значения можно отправить целиком только в тексте', { name: values.get(r)!.name }) });
@@ -514,7 +525,7 @@ function linkIssues(def: ProcessDef, world: PublishWorld): Issue[] {
       else if (there && !there.some((f) => ['phone', 'email'].includes(typeOf(f)))) out.push({ stepId: s.id, warn: true, text: tr('В базе «{base}» нет ни телефона, ни почты: написать её строке получится, только если клиент уже писал сам', { base: world.baseName(to!.linkBaseId!) }) });
       if (s.wait && s.reply && !['text', 'long', 'file'].includes(s.reply.type)) out.push({ stepId: s.id, text: tr('Ответ клиента можно записать только в текст или файл') });
       for (const r of s.files) if (values.has(r) && values.get(r)!.type !== 'file') out.push({ stepId: s.id, text: tr('Приложить к сообщению можно только поле с файлом') });
-      for (const r of textRefs(s.text)) if (values.get(r)?.personal) out.push({ stepId: s.id, warn: true, text: tr('Клиент увидит личные данные: «{name}»', { name: values.get(r)!.name }) });
+      for (const r of new Set([s.text, ...(s.template?.values ?? [])].flatMap(textRefs))) if (values.get(r)?.personal) out.push({ stepId: s.id, warn: true, text: tr('Клиент увидит личные данные: «{name}»', { name: values.get(r)!.name }) });
     }
     if (s.kind === 'subprocess' && s.processId) {
       for (const f of world.form(s.processId) ?? []) {

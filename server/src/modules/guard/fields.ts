@@ -99,7 +99,7 @@ export default async function newFields(app: FastifyInstance) {
     const [p] = await sql<{ kind_id: string; created_by: string | null }[]>`select kind_id, created_by from processes where id = ${id}`;
     if (!p) throw missing('Такого процесса нет');
     if (!(can(u.access, 'processes') || processGrant(u.access, id, p.kind_id).edit || p.created_by === u.id)) throw forbidden('Менять этот процесс вам нельзя');
-    return { ...(await sightWorld(sql, id, fields.split(',').filter((x) => /^[\w-]+$/.test(x)))), sends: { mail: config.sandbox || (await sendersFor(sql, u.access)).length > 0, talk: config.sandbox || (await firstChannels(sql)).length > 0 } };
+    return { ...(await sightWorld(sql, id, fields.split(',').filter((x) => /^[\w-]+$/.test(x)))), sends: { mail: config.sandbox || (await sendersFor(sql, u.access)).length > 0, talk: config.sandbox || (await firstChannels(sql, { robot: true, plain: true })).length > 0 } };
   });
 }
 

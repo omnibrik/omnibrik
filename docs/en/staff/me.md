@@ -42,6 +42,8 @@ The **Shift schedule** section shows your shifts on the **My shifts** tab. There
 
 Choose what you want to hear about. You cannot switch off messages about sign-ins, passwords and permissions: they protect you. Notifications can also come by email and Telegram if the company has connected them.
 
+The **Client messages** block turns on the sound and the on-screen notification for new client messages. More: [Talking to clients](clients.md#sound-notifications-and-keys).
+
 ## Sign-in and security
 
 Change your password, set up the second step, see your devices and sign out on those that are not yours. Keep the backup codes away from the phone: they let you in if you lose it.

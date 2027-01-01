@@ -13,6 +13,8 @@ import { needGuidesForRow, withLearning } from '../talk/learning.ts';
 import { published } from './defs.ts';
 import drafts, { blockedTasks, dropStartDraft, openStart, resumeByRow, stuckRequests } from './drafts.ts';
 import { closeEach, eachTick, stopRows } from './each.ts';
+import { hookTick } from './hook/log.ts';
+import hookRoutes from './hook/routes.ts';
 import { httpIdle, httpTick } from './http.ts';
 import { needFresh } from '../auth/session.ts';
 import { revealValue, type Hidden } from '../guard/views.ts';
@@ -38,17 +40,19 @@ export default async function engine(app: FastifyInstance) {
   everySecond(httpTick);
   everySecond(codeTick);
   everySecond(eachTick);
+  everySecond(hookTick);
   app.addHook('onClose', closeEach);
   app.addHook('onClose', httpIdle);
   app.addHook('onClose', closeCode);
   await app.register(publicRoutes);
+  await app.register(hookRoutes);
   await app.register(drafts);
   await app.register(pickRoutes);
 
   // ——— Запуск ———
 
   /** Запуск сотрудником: права, команда и форма проверяются одинаково для одной строки и для многих. */
-  const launch = async (u: SessionUser, id: string, b: { data: z.output<typeof data>; rowId?: string | null; teamId?: string | null }): Promise<Run> => {
+  const launch = async (u: SessionUser, id: string, b: { data: z.output<typeof data>; rowId?: string | null; teamId?: string | null }, many = false): Promise<Run> => {
     const p = await openStart(sql, u, id, b.rowId);
     const grant = processGrant(u.access, p.id, p.kindId);
     const { teams } = p.def;
@@ -64,7 +68,7 @@ export default async function engine(app: FastifyInstance) {
       const fresh = await published(tx, id, true);
       if (!fresh) throw missing('Процесс больше не опубликован');
       await dropStartDraft(tx, u.id, id, b.rowId);
-      return startRequest(tx, fresh, { data: b.data, strict: true, doer: { user: u }, starterId: u.id, teamId, actorId: u.id, rowId: b.rowId });
+      return startRequest(tx, fresh, { data: b.data, strict: true, doer: { user: u }, starterId: u.id, teamId, actorId: u.id, rowId: b.rowId, many });
     });
   };
   app.post('/processes/:id/start', async (req): Promise<StartReply> => {
@@ -84,9 +88,10 @@ export default async function engine(app: FastifyInstance) {
     const { id } = read(one, req.params);
     const b = read(z.object({ rowIds: z.array(uuid).min(1, 'Выберите строки').max(100, 'За один раз не больше 100 строк'), data, teamId: uuid.nullish(), own: z.string().max(80).optional() }), req.body);
     const out: StartManyReply = { done: [], failed: [] };
-    for (const rowId of new Set(b.rowIds)) {
+    const rows = new Set(b.rowIds);
+    for (const rowId of rows) {
       try {
-        const run = await launch(u, id, { data: b.own ? { ...b.data, [b.own]: [rowId] } : b.data, rowId, teamId: b.teamId });
+        const run = await launch(u, id, { data: b.own ? { ...b.data, [b.own]: [rowId] } : b.data, rowId, teamId: b.teamId }, rows.size > 1);
         out.done.push({ rowId, requestId: run.id, no: run.no });
       } catch (e) {
         if (!(e instanceof AppError)) throw e;

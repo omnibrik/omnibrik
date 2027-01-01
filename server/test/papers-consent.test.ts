@@ -143,3 +143,31 @@ test('заявка ждёт ответа: согласие, отказ, срок
   assert.equal((await ok<ConsentPage>(c.get(`/agree/${gone.link}`))).state, 'closed');
   assert.ok(!sent.includes('gone@example.com'));
 });
+
+test('код в чат: пока туда нельзя писать, попытка не тратится и человеку говорят, что сделать, а код уходит один раз', async () => {
+  const got: string[] = [];
+  const fakes = await import('../src/core/channels.ts');
+  fakes.registerChannel({ id: 'chat-x', name: 'Чат', icon: 'send', address: 'id', limits: { text: 1000, files: 0, fileSize: 1 }, send: async (m) => { got.push(m.text); return { externalId: `x-${got.length}` }; } });
+  try {
+    const r = await t.sql.begin((tx) => fakes.receive(tx, { channel: 'chat-x', address: 'c-9', name: 'Клиент', externalId: 'c-9', text: 'Жду договор' }));
+    const [c] = await t.sql<{ id: string }[]>`select id from contacts where dialog_id = ${r.dialogId}`;
+    const { link } = await asked({ address: 'Client@Example.com' });
+    await t.sql`update document_consents set way = 'chat', address = ${c.id} where token = ${link}`;
+    const b = client();
+    const tries = async () => (await t.sql`select sent, sent_at from document_consents where token = ${link}`)[0];
+    await t.sql`update contacts set until = now() - interval '1 minute' where id = ${c.id}`;
+    const no = await b.post(`/agree/${link}/code`);
+    assert.equal(no.status, 409);
+    assert.match(no.body.error.message, /сейчас нельзя\. Напишите туда любое сообщение/);
+    assert.deepEqual([got, await tries()], [[], { sent: 0, sent_at: null }]);
+    // Клиент написал, и срок ответа открылся.
+    await t.sql`update contacts set until = null where id = ${c.id}`;
+    await ok(b.post(`/agree/${link}/code`));
+    assert.equal((await b.post(`/agree/${link}/code`)).status, 429);
+    assert.equal(got.length, 1);
+    assert.equal((await t.sql`select 1 from client_messages where text like '%Код для согласия%'`).length, 0, 'в переписке кода нет');
+    await ok(b.post(`/agree/${link}`, { agree: true, code: /\d{6}/.exec(got[0])![0] }));
+  } finally {
+    fakes.removeChannel('chat-x');
+  }
+});

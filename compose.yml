@@ -38,6 +38,8 @@ services:
       CRM_CLIENT_STARTS: ${CRM_CLIENT_STARTS:-30}
       CRM_ROBOT_STARTS: ${CRM_ROBOT_STARTS:-300}
       CRM_BOT_FORMS: ${CRM_BOT_FORMS:-300}
+      # official: только те подключения мессенджеров, которые разрешают сами сервисы. Пусто: любые.
+      CRM_MESSENGERS: ${CRM_MESSENGERS:-}
       # Язык новой системы: ru или en. Потом его меняют в «Настройках».
       CRM_LANG: ${CRM_LANG:-ru}
       # full: сразу поставить готовую компанию с ролями и процессами. Пусто: выбрать в мастере первого запуска.

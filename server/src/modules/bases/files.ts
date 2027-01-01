@@ -24,7 +24,7 @@ import { openBase } from './common.ts';
 
 export const filesDir = () => resolve(config.dataDir, 'files');
 /** Открываются прямо в браузере. SVG сюда нельзя: внутри может быть код. */
-const INLINE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'application/pdf', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/mp4'];
+const INLINE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'application/pdf', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/mp4', 'audio/aac', 'audio/webm'];
 
 interface Saved { id: string; name: string; size: number; mime: string }
 /** Сохраняет загруженный файл под случайным именем. Подходит и для людей без входа в CRM (userId: null). */

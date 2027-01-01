@@ -507,7 +507,7 @@ async function subprocess(run: Run, token: Token, step: SubprocessStep): Promise
   const rowId = each ? run.row!.rowId : wants && wants === startBaseId(run.def) ? run.rowId : null;
   const child = await startRequest(run.db, p, {
     data, strict: true, starterId: run.starterId, teamId: run.teamId, actorId: run.actorId, depth: run.depth + 1, rowId, ...(each ? {} : { dialogId: run.dialogId, client: run.steps['@client'] }),
-    parent: { id: run.id, step: step.id, wait: step.wait, row: run.row?.id }, later: true, ai: run.unsure(step.id),
+    parent: { id: run.id, step: step.id, wait: step.wait, row: run.row?.id }, later: true, ai: run.unsure(step.id), many: !!run.row || run.state.many,
   });
   run.steps[step.id] = { requestId: child.id, status: 'active' };
   await run.log('subprocess', tr('Запущена заявка № {no} «{title}»', { no: child.no, title: child.title }), { stepId: step.id, data: { requestId: child.id } });

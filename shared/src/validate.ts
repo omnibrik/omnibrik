@@ -2,10 +2,10 @@
 import { codeProblem, type CalculatorDef } from './calculator.ts';
 import { limitsPeople, MINE, refsIn } from './choose.ts';
 import { exprError, exprRefs } from './expr.ts';
-import { conditionReady, isComputed, isDyn, isEmpty, isGathered, isGroup, kindOf, needsValue, ownerFieldOf, showLoop, type FieldDef, type Filter, type Json } from './fields.ts';
+import { conditionReady, isComputed, isDyn, isEmpty, isGathered, isGroup, kindOf, needsValue, ownerFieldOf, showLoop, type FieldDef, type FieldType, type Filter, type Json } from './fields.ts';
 import { explore, mayBeNobody } from './flow.ts';
 import { tr } from './i18n.ts';
-import { textRefs, type ActionInfo, type ApprovalStep, type DateStart, type EachStep, type Executor, type FormField, type MailStep, type MessageStep, type Operand, type ProcessDef, type RecordStep, type Ref, type ScheduleStart, type Step, type WaitStep } from './process.ts';
+import { textRefs, type ActionInfo, type ApprovalStep, type DateStart, type EachStep, type Executor, type FormField, type HookSign, type HookStart, type MailStep, type MessageStep, type Operand, type ProcessDef, type RecordStep, type Ref, type ScheduleStart, type Step, type WaitStep } from './process.ts';
 import { AI_FIELDS, aiRefs, MAX_TALK, type MoveWorld } from './ai.ts';
 import { oneAddress } from './mail.ts';
 import type { PaperInfo } from './papers.ts';
@@ -34,6 +34,8 @@ export interface World extends MoveWorld {
   category: (id: string) => boolean;
   account: (id: string) => boolean;
   secret: (name: string) => boolean;
+  /** Секрет есть, но этому способу подписи не подходит: что с ним не так. Знает только сервер. */
+  badSecret?: (name: string, way: HookSign['way']) => string | null;
   action: (id: string) => ActionInfo | undefined;
   currency?: (code: string) => boolean;
   rateSet?: (id: string) => boolean;
@@ -58,6 +60,9 @@ export interface World extends MoveWorld {
   /** Разрешил ли администратор передать личное или скрытое поле наружу. target: 'ai' или id сервиса. */
   mayGive?: (target: string, ref: Ref) => boolean;
 }
+
+/** Что можно взять из сообщения другого сервиса. Сотрудников, строк и файлов компании он не знает. */
+export const HOOK_TYPES: FieldType[] = ['text', 'long', 'number', 'money', 'currency', 'date', 'datetime', 'bool', 'list', 'multi', 'phone', 'email', 'url', 'secret'];
 
 export const MAX_LOOP = 10_000;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -584,12 +589,15 @@ export function validate(def: ProcessDef, world: World): Issue[] {
       case 'message':
         if (!s.text.trim() && !s.files.length) add(s.id, tr('Пустое сообщение клиенту'));
         checkText(s.id, s.text);
+        if (s.template && !s.template.id) add(s.id, tr('Не выбран шаблон на случай, когда обычный текст не примут'));
+        else if (s.template?.values.some((v) => !v.trim())) add(s.id, tr('Шаблон не заполнен до конца: впишите, что подставить в каждое место'));
+        s.template?.values.forEach((v) => checkText(s.id, v));
         s.files.forEach((r) => checkRef(s.id, r));
         if (s.wait && !s.reply?.name.trim()) add(s.id, tr('Не указано, как назвать ответ клиента'));
         if (s.to === '') add(s.id, tr('Не выбрано, кому написать'));
         else checkRef(s.id, s.to);
         checkSent(s);
-        if (world.talkReady === false && writesFirst(def, s) && ready(s)) add(s.id, tr('Написать клиенту первым пока нечем, поэтому заявки пойдут по ветке «Не вышло». Почту и другие каналы подключает администратор в «Настройках»'), true);
+        if (world.talkReady === false && !s.template && writesFirst(def, s) && ready(s)) add(s.id, tr('Написать клиенту первым пока нечем, поэтому заявки пойдут по ветке «Не вышло». Почту и другие каналы подключает администратор в «Настройках»'), true);
         break;
       case 'mail': {
         checkOperand(s.id, s.to, tr('кому отправить письмо'));
@@ -694,6 +702,7 @@ export function validate(def: ProcessDef, world: World): Issue[] {
   }
   if (def.start.kind === 'date') checkDateStart(def.start);
   if (def.start.kind === 'schedule') checkSchedule(def.start);
+  if (def.start.kind === 'webhook') checkHook(def.start);
   if ((def.start.kind === 'client' || def.start.kind === 'mail') && def.start.baseId && !startBase) add('start', tr('Выбранной базы клиентов больше нет'));
   if (def.start.kind === 'mail') {
     checkFilter('start', def.start.filter);
@@ -715,6 +724,44 @@ export function validate(def: ProcessDef, world: World): Issue[] {
   if (!def.steps.length) add('start', tr('В процессе ещё нет ни одного шага'));
   checkList(def.steps, true);
   return out;
+
+  /** «Из другого сервиса»: куда класть присланное, какие сообщения брать и как их проверять. */
+  function checkHook(s: HookStart) {
+    for (const t of s.take ?? []) {
+      const f = def.form.find((x) => x.id === t.field);
+      if (!f) add('start', tr('Значение «{path}» некуда положить: такого поля в форме нет', { path: t.path }));
+      else if (f.type === 'link') {
+        const fields = f.linkBaseId ? world.base(f.linkBaseId) : undefined;
+        const set = t.rows?.set ?? [];
+        if (!set.length) add('start', tr('Поле «{name}»: выберите, что записать в новые строки базы', { name: f.name }));
+        else if (!fields) add('start', tr('База поля «{name}» удалена', { name: f.name }));
+        else {
+          if (set.some((x) => !fields.some((y) => y.id === x.field && HOOK_TYPES.includes(y.type)))) add('start', tr('Поле «{name}»: в новую строку записывается поле базы, которого уже нет или которое нельзя взять из сообщения', { name: f.name }));
+          if (set.some((x) => !x.path)) add('start', tr('Поле «{name}»: для поля новой строки не выбрано, откуда взять значение', { name: f.name }));
+          if (t.rows!.key && !set.some((x) => x.field === t.rows!.key)) add('start', tr('Поле «{name}»: чтобы узнать прежнюю строку, это же поле нужно взять из сообщения', { name: f.name }));
+        }
+      } else if (t.rows || f.pick || !HOOK_TYPES.includes(f.type)) add('start', tr('Поле «{name}» нельзя заполнить из сообщения другого сервиса', { name: f.name }));
+    }
+    if (s.take?.length) for (const f of def.form) if (f.required && !f.default && HOOK_TYPES.includes(f.type) && !f.pick && !s.take.some((t) => t.field === f.id)) add('start', tr('Обязательное поле «{name}» из сообщения не берётся: без него заявка не начнётся', { name: f.name }), true);
+    for (const x of s.accept ?? []) if (!x.path.trim() || (needsValue(x.op) && isEmpty(x.value))) add('start', tr('Не дописано, какие сообщения брать'));
+    if (s.once === '') add('start', tr('Не выбран номер, по которому узнаётся повтор сообщения'));
+    if (s.sign) {
+      if (!s.sign.secret) add('start', tr('Не выбран секрет, по которому проверяется отправитель'));
+      else if (!world.secret(s.sign.secret)) add('start', tr('Секрета «{secret}» нет в настройках', { secret: s.sign.secret }));
+      else {
+        const wrong = world.badSecret?.(s.sign.secret, s.sign.way);
+        if (wrong) add('start', wrong);
+      }
+      const names = s.sign.way === 'word' ? [s.sign.in === 'header' ? s.sign.name : 'x'] : s.sign.way === 'standard' ? [] : [s.sign.header, ...(s.sign.way === 'hmac' && s.sign.time ? [s.sign.time] : [])];
+      if (names.some((x) => !/^[\w-]+$/.test(x.trim())) || (s.sign.way === 'word' && !s.sign.name.trim())) add('start', s.sign.way === 'word' ? tr('Не указано, где приходит секретное слово') : tr('Не указано, в каком заголовке приходит подпись'));
+      if (s.sign.way === 'hmac' && s.sign.over && !s.sign.over.includes('{body}')) add('start', tr('В подписанной строке должно быть само сообщение: {body}'));
+      if (s.sign.way === 'hmac' && s.sign.over?.includes('{time}') && !s.sign.time) add('start', tr('В подписанной строке есть время. Укажите заголовок, в котором оно приходит'));
+    }
+    if (s.check?.word) {
+      if (!s.check.word.name.trim() || !s.check.word.secret) add('start', tr('Не указано слово, которое сервис пришлёт вместе с проверкой адреса'));
+      else if (!world.secret(s.check.word.secret)) add('start', tr('Секрета «{secret}» нет в настройках', { secret: s.check.word.secret }));
+    }
+  }
 
   function checkRefusal(s: ApprovalStep) {
     if (s.branches!.length !== 2) return add(s.id, tr('У подтверждения с веткой «Отказ» должно быть две ветки: «Подтверждено» и «Отказ»'));

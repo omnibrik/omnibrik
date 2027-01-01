@@ -1,11 +1,12 @@
 // Общие части сообщений: текст со ссылками, файлы, время.
 import { FileText } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { locale, tr } from '@crm/shared/i18n';
 import { articleOf, pageLink } from '@crm/shared/knowledge';
 import { findMentions, type Mention, type TalkFile } from '@crm/shared/talk';
 import { SafeLink } from './SafeLink';
+import { isPicture, usePictures, Viewer } from './Viewer';
 
 export const clock = (at: string): string => {
   const d = new Date(at);
@@ -13,6 +14,14 @@ export const clock = (at: string): string => {
   const today = d.toDateString() === now.toDateString();
   return d.toLocaleString(locale(), { hour: '2-digit', minute: '2-digit', ...(today ? {} : { day: 'numeric', month: 'short' }), ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
 };
+export const hour = (at: string): string => new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+/** День над сообщениями: «Сегодня», «Вчера», «12 марта». */
+export function dayName(at: string): string {
+  const [d, now] = [new Date(at), new Date()];
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const ago = Math.round((day(now) - day(d)) / 86_400_000);
+  return ago === 0 ? tr('Сегодня') : ago === 1 ? tr('Вчера') : d.toLocaleDateString(locale(), { day: 'numeric', month: 'long', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
 export const seconds = (n: number): string => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 
 const URLS = /https?:\/\/[^\s<>"«»]+[^\s<>"«».,;:!?)\]]/g;
@@ -44,17 +53,30 @@ export function MessageText({ text, mentions = [] }: { text: string; mentions?: 
 }
 
 const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024)).toLocaleString(locale())} KB` : `${(n / 1024 / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`);
-const PICTURE = /^image\/(png|jpeg|gif|webp|avif)$/;
+const SOUND = /^audio\/(mpeg|ogg|wav|mp4|aac|webm)$/;
+const FILM = /^video\/(mp4|webm)$/;
+
+const FileLink = ({ f }: { f: TalkFile }) => <a href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" className="file"><FileText size={15} /><span>{f.name}</span><small>{size(f.size)}</small></a>;
+/** Проигрыватель. Старый браузер играет не всякий звук и видео: тогда остаётся ссылка, чтобы скачать. */
+function Play({ f }: { f: TalkFile }) {
+  const [mute, setMute] = useState(false);
+  const url = `/api/files/${f.id}`;
+  if (mute) return <FileLink f={f} />;
+  if (SOUND.test(f.mime)) return <audio controls preload="none" src={url} aria-label={f.name} onError={() => setMute(true)} />;
+  // #t: айфон показывает первый кадр, а не чёрное поле.
+  return <video controls playsInline preload="metadata" src={`${url}#t=0.1`} aria-label={f.name} onError={() => setMute(true)} />;
+}
 export function FileList({ files }: { files: TalkFile[] }) {
+  const pictures = usePictures(files.filter(isPicture));
+  const [open, setOpen] = useState<string | null>(null);
   if (!files.length) return null;
   return (
     <div className="talk-files">
       {files.map((f) => {
-        const url = `/api/files/${f.id}`;
-        if (PICTURE.test(f.mime)) return <a key={f.id} href={url} target="_blank" rel="noreferrer" className="talk-picture"><img src={url} alt={f.name} loading="lazy" /></a>;
-        if (/^audio\/(mpeg|ogg|wav|mp4)$/.test(f.mime)) return <audio key={f.id} controls preload="none" src={url} aria-label={f.name} />;
-        return <a key={f.id} href={url} target="_blank" rel="noreferrer" className="file"><FileText size={15} /><span>{f.name}</span><small>{size(f.size)}</small></a>;
+        if (isPicture(f)) return <button key={f.id} type="button" className="talk-picture" aria-label={tr('Открыть картинку «{name}»', { name: f.name })} onClick={() => setOpen(f.id)}><img src={`/api/files/${f.id}`} alt={f.name} loading="lazy" /></button>;
+        return SOUND.test(f.mime) || FILM.test(f.mime) ? <Play key={f.id} f={f} /> : <FileLink key={f.id} f={f} />;
       })}
+      {open && <Viewer list={pictures} id={open} onShow={setOpen} onClose={() => setOpen(null)} />}
     </div>
   );
 }

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { NO_BASE } from '@crm/shared/rights';
+import { USUAL_VOICE, type ChannelView } from '@crm/shared/talk';
 import { newAuthor, signFile } from '../src/modules/plugins/sign.ts';
 import { checkUpdates } from '../src/modules/plugins/updates.ts';
 import { makeBase } from './bricks-kit.ts';
@@ -129,4 +130,17 @@ test('правила в документе настройки: выгрузка,
   await ok(t.admin.post('/config/apply', { doc, stamp: plan.stamp }));
   const { rules: now } = await ok(t.admin.get('/modules'));
   assert.deepEqual([now.limits.rate, now.updates], [50, 'offer']);
+});
+
+test('канал модуля называет вид голосового, а не назвал, остаётся обычный', async () => {
+  const send = { fn: 'send' };
+  const chat = (id: string, more: object = {}) => ({ id, name: id, address: 'id', files: 1, send, ...more });
+  const code = 'export async function send() { return { id: "1" } }';
+  await put(t, file({ id: 'test.voices', code, channels: [chat('wavy', { voice: ['audio/wav'] }), chat('plain')] }));
+  const list = await ok<ChannelView[]>(t.admin.get('/inbox/channels'));
+  const voice = (id: string) => list.find((c) => c.id === `test.voices:${id}`)?.voice;
+  assert.deepEqual(voice('wavy'), ['audio/wav']);
+  assert.deepEqual(voice('plain'), USUAL_VOICE);
+  const wrong = file({ id: 'test.voices2', code, channels: [chat('wavy', { voice: ['audio/midi'] })] });
+  assert.equal((await t.admin.post('/modules/preview', { file: wrong })).status, 400);
 });

@@ -354,7 +354,7 @@ export function untranslated(x: unknown, out: string[] = []): string[] {
   return out;
 }
 /** Без того, что человек ввёл сам: слов в кавычках и слов из наших же образцов. */
-const unquoted = (text: string) => [...WORDS, 'Проверяющий', 'Судья', 'Запасной'].filter((x) => RUSSIAN.test(x)).reduce((s, x) => s.replaceAll(x, ''), text.replace(/«[^»]*»|“[^”]*”|"[^"]*"|'[^']*'/g, ''));
+const unquoted = (text: string) => [...WORDS, 'Проверяющий', 'Судья', 'Запасной'].filter((x) => RUSSIAN.test(x)).reduce((s, x) => s.replaceAll(x, ''), text.replace(/«[^»]*»|“[^”]*”|"[^"]*"|'[^']*'|Сотрудник \d+/g, ''));
 
 export interface Range {
   shoot: (s: Shot, how: string) => Promise<Answer | null>;

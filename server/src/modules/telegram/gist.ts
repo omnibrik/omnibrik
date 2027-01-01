@@ -66,7 +66,7 @@ export async function safeFill(values: Values, text: string, all: boolean, { ful
     const asked = ref.startsWith('data.') && ref.split('.').length === 2;
     const own = asked ? fields : t.field ? [t.field] : [];
     const allowed = !t.field || !(ref.startsWith('data.') || seeOf(t.field)) || full(t.field);
-    const seen = ref !== 'client.address' && !isSecretRef(t.value) && allowed && open(t.field, own, [], asked && personal ? full : null) && (await openLink(values.s.db, t.field!));
+    const seen = ref !== 'client.address' && ref !== 'client.phone' && !isSecretRef(t.value) && allowed && open(t.field, own, [], asked && personal ? full : null) && (await openLink(values.s.db, t.field!));
     out.set(ref, isEmpty(t.value) ? '' : seen ? await values.text(bare(t)) : DOTS);
   }
   return fillText(text, (ref) => out.get(ref) ?? '').trim();

@@ -6,6 +6,7 @@ import { Link, useLocation, useSearch } from 'wouter';
 import { tr } from '@crm/shared/i18n';
 import type { MenuEntry } from '@crm/shared/menu';
 import { useCompanyUnread } from '../pages/company/data';
+import { useInboxUnread } from '../pages/talk/unread';
 import { Icon } from '../ui/kit';
 import { part } from '../ui/part';
 import { visitProcess } from './visit';
@@ -31,7 +32,7 @@ export function Nav({ menu, compact, still }: { menu: MenuEntry[]; compact?: boo
   const [creating, setCreating] = useState(false);
   const [folded, setFolded] = useState<Record<string, boolean>>(() => (still ? {} : saved()));
   const flat = menu.flatMap((e) => e.items ?? [e]);
-  const unread = useCompanyUnread(!still && flat.some((e) => e.path === '/company'));
+  const counts: Record<string, number> = { '/company': useCompanyUnread(!still && flat.some((e) => e.path === '/company')), '/inbox': useInboxUnread(!still && flat.some((e) => e.path === '/inbox')) };
   const at = (p: string) => (p === '/' ? path === '/' : path === p || path.startsWith(`${p}/`) || (!!search && `${path}?${search}` === p));
   // Подсвечивается самый точный пункт: «Заказы», а не «Базы» над ним.
   const best = flat.filter((e) => e.path && at(e.path)).sort((a, b) => b.path!.length - a.path!.length)[0];
@@ -48,7 +49,8 @@ export function Nav({ menu, compact, still }: { menu: MenuEntry[]; compact?: boo
     setStarting(e.start!);
   };
   const one = (e: MenuEntry) => {
-    const inside = <><Icon name={e.icon} size={18} /><span>{e.name}</span>{e.fresh && <Fresh />}{e.path === '/company' && unread > 0 && <b className="nav-count">{unread > 99 ? '99+' : unread}</b>}</>;
+    const unread = (e.path && counts[e.path]) || 0;
+    const inside = <><Icon name={e.icon} size={18} /><span>{e.name}</span>{e.fresh && <Fresh />}{unread > 0 && <b className="nav-count">{unread > 99 ? '99+' : unread}</b>}</>;
     // Названия процессов длинные и в строке обрезаются.
     const title = compact || e.path?.includes('?') ? e.name : undefined;
     if (e.external) return <a key={e.id} className="nav-item" href={e.external} target="_blank" rel="noopener noreferrer" title={title}>{inside}<ExternalLink size={13} className="nav-out" aria-hidden="true" /></a>;

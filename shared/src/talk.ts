@@ -158,16 +158,184 @@ export const CLIENT_STATUS: Record<ClientStatus, string> = {
 };
 /** Каким способом канал называет человека. По телефону и почте клиент находится в базе. */
 export type AddressKind = 'phone' | 'email' | 'nick' | 'id';
+/** Что можно сделать с сообщением после отправки: исправить, удалить у клиента, поставить отклик. read и typing относятся ко всему диалогу. */
+export type ActKind = 'edit' | 'remove' | 'react' | 'read' | 'typing';
+/** Отклики, если сервис не ограничил их своим списком. */
+export const USUAL_REACTIONS = ['👍', '❤', '🔥', '👏', '🙏', '😢'];
+/** Голосовое, если канал не назвал своего вида: играет в любом браузере и почтовой программе. */
+export const USUAL_VOICE = ['audio/mp4', 'audio/wav'];
 export interface ChannelView {
   id: string;
   name: string;
+  /** Сколько стоит написать, одной фразой. Нет: сервис денег не берёт. */
+  price?: string;
   icon: string;
+  /** Пометка рядом с названием, например «неофициально». */
+  note?: string;
   /** В канал можно писать. */
   sends: boolean;
   /** Можно написать первым, пока клиент ещё не писал. */
   first: boolean;
   address: AddressKind;
   limits: { text: number; files: number; fileSize: number };
+  /** Только личные сообщения: рассылок здесь нет. */
+  oneByOne: boolean;
+  /** Что канал умеет после отправки. Число: сколько минут это возможно, 0: без срока. */
+  acts: Partial<Record<ActKind, number>>;
+  reactions: string[];
+  /** Сколько часов после слов клиента можно отвечать обычным текстом. null: всегда. */
+  replyHours: number | null;
+  /** Какой звук канал примет как голосовое, лучшее первым. Пусто: звук сюда не отправить. */
+  voice: string[];
+}
+/** Сообщение, которое сервис одобрил заранее: им пишут первыми и после окна ответа. */
+export interface MessageTemplate {
+  id: string;
+  name: string;
+  lang: string;
+  /** Текст с местами {{1}}, {{2}}. */
+  text: string;
+  /** Как назвать каждое место: столько же, сколько мест. */
+  fields: string[];
+}
+/** GET /api/inbox/templates/ready: шаблоны всех подключений, открытых сотруднику. Один шаблон у нескольких номеров назван один раз. */
+export interface ReadyTemplate extends MessageTemplate {
+  channel: string;
+  channelName: string;
+}
+/** Места шаблона, в которые вписали значения. */
+export const templateText = (text: string, values: string[]): string => text.replace(/\{\{\s*(\d{1,2})\s*\}\}/g, (all, n: string) => values[Number(n) - 1] ?? all);
+
+// ——— Подключения каналов: номера и аккаунты компании ———
+
+/** Что вписывает человек, когда подключает номер. Секрет назад не показывается никогда. */
+export interface ConnectField {
+  id: string;
+  name: string;
+  hint?: string;
+  secret?: boolean;
+  required?: boolean;
+  /** Адрес сервера, на который уходят ключи. Сменился: ключи нужно вписать заново. */
+  server?: boolean;
+  /** Как выглядит верное значение: регулярное выражение на всю строку. */
+  pattern?: string;
+  /** Что сказать, если вписали другое: «Здесь только цифры». */
+  wrong?: string;
+  /** Выбирают из списка, а не вписывают. Список отдаёт сам канал: Channel.connect.options. */
+  options?: { value: string; label: string }[];
+}
+/** Шаг инструкции: что сделать у сервиса и что вписать здесь. Её видит человек в окне подключения, а ИИ-агент в messengers.list. */
+export interface GuideStep {
+  title: string;
+  /** Абзацы. */
+  text: string[];
+  /** Куда перейти. */
+  link?: { name: string; url: string };
+  /** Что скопировать отсюда и вставить в кабинете сервиса. */
+  copy?: { name: string; value: string }[];
+  /** Какие поля заполняют на этом шаге: id из fields. */
+  fields?: string[];
+}
+/** Что известно о подключении: сам номер, срок ключа, когда пришло последнее сообщение. */
+export interface AccountFact {
+  name: string;
+  text: string;
+  tone?: 'warn' | 'bad';
+}
+/** Аккаунт просится сам: его владелец начал подключение у сервиса. Пока администратор не подтвердил, что он свой, сообщения не берутся. */
+export interface AccountAsk {
+  id: string;
+  channel: string;
+  name: string;
+  text: string;
+}
+/** Кому открыто подключение и как через него пишут. */
+export interface AccountRules {
+  roleIds: string[];
+  teamIds: string[];
+  /** Сотрудники могут писать первыми. */
+  first: boolean;
+  /** Скольким новым людям за сутки. */
+  firstDaily: number;
+  /** Могут отвечать процессы, ИИ-агенты и программы. */
+  robots: boolean;
+  /** Больше сообщений за минуту: отправка встаёт на паузу. */
+  perMinute: number;
+  /** Когда клиент видит «прочитано»: ему ответили или диалог открыли. */
+  reads: 'answer' | 'open';
+}
+export const usualRules = (): AccountRules => ({ roleIds: [], teamIds: [], first: false, firstDaily: 20, robots: false, perMinute: 20, reads: 'answer' });
+export interface AccountView extends AccountRules {
+  /** null: подключение ведёт модуль, и правил для него ещё не задавали. */
+  id: string | null;
+  channel: string;
+  account: string;
+  name: string;
+  data: Record<string, string>;
+  /** Какие ключи уже вписаны. Самих ключей здесь нет. */
+  secrets: string[];
+  status: 'new' | 'ok' | 'error';
+  error: string | null;
+  checkedAt: string | null;
+  /** Почему отправка остановлена. null: работает. */
+  paused: string | null;
+  /** Сколько сообщений ждут отправки. */
+  waiting: number;
+  facts: AccountFact[];
+}
+/** Подключение, которое отключили: переписка осталась, и его можно вернуть. */
+export interface GoneAccount {
+  id: string;
+  channel: string;
+  name: string;
+  /** Когда отключили. */
+  at: string;
+}
+/** Способ подключить мессенджер: официальный, бот, обычный аккаунт. */
+export interface WayView {
+  id: string;
+  name: string;
+  official: boolean;
+  /** Чем этот способ отличается от остальных. */
+  lines: string[];
+  /** Канал этого способа. null: в CRM его ещё нет. */
+  channel: string | null;
+  /** ready: можно подключить, soon: ещё не готово, off: владелец сервера оставил только официальные. */
+  state: 'ready' | 'soon' | 'off';
+  /** Настраивают на другой странице. null: прямо здесь. */
+  page: string | null;
+  /** Работает ли то, что настроено на другой странице. */
+  status: ChannelState | null;
+}
+export interface ChannelState {
+  tone: 'ok' | 'warn' | 'bad' | 'off';
+  text: string;
+}
+export interface MessengerView {
+  id: string;
+  name: string;
+  icon: string;
+  ways: WayView[];
+}
+/** GET /api/channels */
+export interface ChannelsPage {
+  /** Все мессенджеры и способы, в том числе те, которых ещё нет. */
+  messengers: MessengerView[];
+  /** Кто просится подключиться. */
+  asks: AccountAsk[];
+  channels: (ChannelView & {
+    fields: ConnectField[];
+    guide: GuideStep[];
+    /** Подключения заводят прямо здесь. */
+    connects: boolean;
+    /** Связь можно проверить кнопкой. */
+    checks: boolean;
+    /** Канал настраивают на другой странице. */
+    page: string | null;
+  })[];
+  accounts: AccountView[];
+  /** Отключённые, последние сверху. */
+  gone: GoneAccount[];
 }
 
 export interface Call {
@@ -196,6 +364,15 @@ export interface ClientMessage {
   status: ClientStatus;
   error: string | null;
   at: string;
+  editedAt: string | null;
+  /** Удалено у клиента: им самим или нами. */
+  removed: boolean;
+  /** Отклики: клиента и наш. */
+  reactions: { client: string | null; ours: string | null };
+  /** Правка, удаление или отклик ещё не дошли до клиента. error: и уже не дойдут. */
+  act: { kind: Exclude<ActKind, 'read' | 'typing'>; error: string | null } | null;
+  /** Что с этим сообщением можно сделать мне. */
+  may: ActKind[];
   /** Только у писем: тема и отметки. */
   mail?: MailMark;
 }
@@ -204,8 +381,20 @@ export interface ContactView {
   channel: string;
   address: string;
   name: string;
+  /** Как показать адрес, если сам он внутренний номер канала. */
+  label: string;
+  /** Телефон, который назвал канал. */
+  phone: string;
+  /** Через какой наш номер или аккаунт пишет клиент. Пусто: он в канале один. */
+  account: string;
   /** Через этот адрес можно ответить. */
   sends: boolean;
+  /** До какого времени канал принимает обычный ответ. null: срока нет. */
+  until: string | null;
+  /** Почему сюда сейчас нельзя написать. null: можно. */
+  closed: string | null;
+  /** Окно ответа закрыто, но сервис примет одобренный шаблон. */
+  template: boolean;
 }
 export interface DialogCard {
   id: string;
@@ -220,6 +409,63 @@ export interface DialogCard {
   lastText: string;
   /** Последними писали мы. */
   lastOut: boolean;
+  /** Сколько сообщений клиента я ещё не видел. Только в моих и свободных диалогах: чужие ведёт коллега. */
+  unread: number;
+  /** Оставлен непрочитанным вручную, или мне его только что передали. */
+  marked: boolean;
+  /** Есть сообщение, которое не ушло. */
+  failed: boolean;
+  /** До какого времени клиент, который ждёт, примет обычный ответ. null: срока нет или никто не ждёт. */
+  until: string | null;
+  /** Поиск нашёл слово в переписке: последнее такое сообщение. */
+  hit?: { id: string; text: string } | null;
+}
+export type InboxTab = 'waiting' | 'mine' | 'all' | 'closed' | 'any';
+/** GET /api/inbox/filters: из чего выбирать в отборе. Только то, что сотруднику открыто. */
+export interface InboxFilters {
+  /** accounts: наши номера и ящики. Названы, только если их у канала несколько. */
+  channels: { id: string; name: string; icon: string; accounts: { account: string; name: string }[] }[];
+  /** Кто ведёт хоть один открытый мне диалог. */
+  people: string[];
+}
+/** GET /api/inbox/unread: сколько диалогов с новыми сообщениями, число у пункта меню. */
+export interface InboxUnread {
+  unread: number;
+}
+/** GET /api/inbox/mine: привычки сотрудника. Чего он не выбирал, решают «Правила» компании. */
+export interface InboxHabits {
+  /** Чем отправляется ответ. Вторая клавиша начинает новую строку. */
+  enter: 'ctrl' | 'enter';
+  sound: boolean;
+  popup: boolean;
+}
+/** GET /api/inbox/alerts/:id: что показать в уведомлении браузера. */
+export interface ClientAlert {
+  dialogId: string;
+  name: string;
+  text: string;
+  channel: string;
+}
+/** Заметка коллеге при передаче диалога. Клиент её не видит. */
+export interface DialogNote {
+  id: string;
+  userId: string;
+  toUserId: string | null;
+  toTeamId: string | null;
+  text: string;
+  at: string;
+}
+/** GET /api/inbox/:id/linked: строки других баз, которые ссылаются на этого клиента, например его сделки. */
+export interface LinkedBase {
+  baseId: string;
+  name: string;
+  icon: string;
+  /** Поле, в котором строка ссылается на клиента. */
+  field: string;
+  /** Можно добавить новую. */
+  create: boolean;
+  rows: { id: string; title: string; status: { text: string; color: string } | null }[];
+  more: boolean;
 }
 /** GET /api/inbox */
 export interface InboxList {
@@ -251,6 +497,12 @@ export interface DialogDetail extends DialogCard {
   replyVia: string | null;
   /** Значения для новой строки клиента: имя и адреса. null: создавать строки нельзя. */
   newRow: { baseId: string; data: RowData } | null;
+  /** Первое сообщение, которого я ещё не видел: над ним стоит черта «Новые». */
+  newFrom: string | null;
+  /** Заметки коллег, по порядку. */
+  notes: DialogNote[];
+  /** Другие диалоги этого же клиента. joins: их можно объединить с этим. */
+  twins: { id: string; name: string; channels: string[]; lastAt: string; joins: boolean }[];
 }
 /** GET /api/inbox/request/:id: вкладка «Клиент» в заявке. */
 export interface RequestClient {
@@ -261,10 +513,25 @@ export interface RequestClient {
   name: string;
   contacts: ContactView[];
   messages: ClientMessage[];
-  /** Адреса из строки клиента, если диалога ещё нет. */
-  first: { channel: string; address: string }[];
+  /** Чем написать первым по строке клиента. Диалог уже есть: только те наши номера, с которых ему ещё не писали. */
+  first: FirstWay[];
   replyVia: string | null;
   canWrite: boolean;
+}
+/** Чем написать первым. account: через какое из наших подключений, пусто: канал выберет сам. */
+export interface FirstWay {
+  channel: string;
+  address: string;
+  account: string;
+  accountName: string;
+  /** Первым сервис примет только одобренный шаблон. */
+  template: boolean;
+}
+/** GET /api/rows/:id/contact: чем написать клиенту первым прямо из его карточки. Самого адреса здесь нет, он может быть скрыт. */
+export interface RowContact {
+  channels: { id: string; name: string; icon: string; account: string; accountName: string; template: boolean }[];
+  /** Диалог, который уже есть и открыт сотруднику. */
+  dialogId: string | null;
 }
 export interface ReplyTemplate {
   id: string;
@@ -274,6 +541,17 @@ export interface ReplyTemplate {
 }
 /** Заготовка в списке, из которого её выбирают: имя клиента и прочее система подставит, когда заготовку вставят. */
 export const replyLook = (text: string): string => text.replace(/\{\{[^{}]+\}\}/g, '…');
+/** Заготовки, где есть все набранные слова. Сначала те, чьё название с них начинается, потом с ними в названии, потом в тексте. */
+export function findReplies<T extends Pick<ReplyTemplate, 'name' | 'text'>>(list: T[], typed: string): T[] {
+  const plain = (s: string) => s.toLowerCase().replaceAll('ё', 'е');
+  const words = plain(typed).split(/\s+/).filter(Boolean);
+  const rank = (t: T): number => {
+    const [name, text] = [plain(t.name), plain(replyLook(t.text))];
+    if (!words.every((w) => name.includes(w) || text.includes(w))) return -1;
+    return name.startsWith(words.join(' ')) ? 0 : words.every((w) => name.includes(w)) ? 1 : 2;
+  };
+  return list.map((t) => ({ t, n: rank(t) })).filter((x) => x.n >= 0).sort((a, b) => a.n - b.n).map((x) => x.t);
+}
 
 /** Откуда брать адреса клиентов и кому доставаться новым диалогам. */
 export interface InboxSettings {

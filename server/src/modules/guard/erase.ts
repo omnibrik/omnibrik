@@ -92,6 +92,9 @@ async function eraseIn(db: Db, r: Closed, ids: Set<string>, outer: string[] = []
   await rewrite(db, 'notifications', ['text', 'phrase'], db`(link = any(array[${`/requests/${r.id}`}] || array(select '/tasks/' || t.id from tasks t where t.request_id = ${r.id})) or (link is null and created_at in (select l.at from request_log l where l.request_id = ${r.id})))`, new Set(), forms);
   await rewrite(db, 'webhook_deliveries', ['body'], db`created_at >= ${r.created_at} and body like ${`%${r.id}%`}`, new Set(), forms);
   await eraseBodies(db, r.id, fields);
+  // Сообщение чужого сервиса, с которого началась заявка, хранит то же значение.
+  await db`update hook_log set body = null, detail = null where request_ids @> array[${r.id}]::uuid[]`;
+  await db`update hook_samples set body = null where process_id = ${r.process_id} and not own`;
   await db`update documents set content = null where ${mine} and status <> 'making' and content is not null`;
   await db`delete from request_sums where ${mine} and field = any(${fields.map((f) => `data.${f.id}`)})`;
   await db`delete from slot_bookings where ${mine} and row_id is null and request_field = any(${fields.map((f) => f.id)}) and ends_at < now()`;

@@ -5,6 +5,7 @@ import type { FieldDef, RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { isBooked } from '@crm/shared/slots';
 import { loadUser } from '../../core/access.ts';
+import { getChannel } from '../../core/channels.ts';
 import { AppError, bad } from '../../core/errors.ts';
 import { refreshLang } from '../../core/lang.ts';
 import { refreshMoney } from '../../core/rates.ts';
@@ -87,6 +88,10 @@ async function connect(sql: Sql, p: Pack): Promise<void> {
       await tx`insert into user_roles (user_id, role_id) values (${u.id}, ${r.id})`;
     }
     await tx`update mailboxes set secret = ${sealSecret(STUB)}, status = 'ok', error = null`;
+    for (const a of await tx<{ id: string; channel: string }[]>`select id, channel from channel_accounts where archived_at is null`) {
+      const keys = (getChannel(a.channel)?.connect?.fields ?? []).filter((f) => f.secret).map((f) => [f.id, STUB]);
+      await tx`update channel_accounts set status = 'ok', error = null, secret = ${keys.length ? sealSecret(JSON.stringify(Object.fromEntries(keys))) : null} where id = ${a.id}`;
+    }
     await tx`update connections set status = 'ok', error = null, secret = case when auth = 'key' then ${sealSecret(STUB)}::bytea else secret end where archived_at is null`;
     for (const { connection, ...t } of p.tools) {
       const service = id('connections', String(connection));

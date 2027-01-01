@@ -1,145 +1,236 @@
 // Переписка с клиентом. Выглядит иначе, чем обсуждение внутри: другой фон поля и подпись «Увидит клиент».
 import './talk.css';
-import { Check, CheckCheck, Clock, Eye, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, TextQuote, TriangleAlert, X } from 'lucide-react';
+import { ArrowDown, Eye, StickyNote, TextQuote, X } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { tr } from '@crm/shared/i18n';
-import { CLIENT_STATUS, replyLook, type ChannelView, type ClientMessage, type ContactView, type ReplyTemplate } from '@crm/shared/talk';
+import { textRefs } from '@crm/shared/process';
+import { replyLook, type ClientMessage, type ContactView, type DialogNote, type FirstWay, type ReplyTemplate } from '@crm/shared/talk';
 import { api, refresh, useGet, useSend } from '../../app/api';
 import { useDirectory } from '../../app/session';
 import { Icon, IconButton, Select } from '../../ui/kit';
-import { LetterButton, LetterHead } from '../settings/mail/Letter';
 import { say } from '../../ui/toast';
+import { Bubble } from './Bubble';
+import { useChannels } from './channels';
 import { Composer, type ComposerHandle } from './Composer';
-import { clock, FileList, MessageText, seconds } from './parts';
+import { useReply } from './drafts';
+import { clock, dayName, hour, MessageText } from './parts';
+import { TemplateForm } from './TemplateForm';
+import { useTyping } from './typing';
+import { isPicture, Pictures } from './Viewer';
 
-export function useChannels() {
-  const { data } = useGet<ChannelView[]>('/inbox/channels');
-  const find = (id: string) => data?.find((c) => c.id === id);
-  return {
-    list: data ?? [], name: (id: string) => find(id)?.name ?? id, icon: (id: string) => find(id)?.icon ?? 'message-circle', find,
-    /** По чему человек узнает собеседника: телефон, почта или имя. У кабинета, сайта и Телеграма адрес это внутренний номер, его не показываем. */
-    who: (c: { channel: string; address: string; name?: string | null }): string => (find(c.channel)?.address === 'id' ? '' : c.address) || c.name || '',
-  };
-}
+/** Сервисы показывают «печатает» несколько секунд: чаще сообщать незачем. */
+const TYPING = 4000;
 
-const STATUS_ICON = { received: null, queued: Clock, sending: Clock, sent: Check, delivered: CheckCheck, read: CheckCheck, failed: TriangleAlert };
-
-function Bubble({ m, many, onReply }: { m: ClientMessage; /** Каналов несколько: подписываем каждое сообщение. */ many: boolean; onReply?: () => void }) {
-  const d = useDirectory();
-  const channels = useChannels();
-  const again = useSend(() => api.post(`/inbox/messages/${m.id}/retry`), { refresh: ['/inbox'] });
-  const I = STATUS_ICON[m.status];
-  const { call } = m;
-  const CallIcon = call?.missed ? PhoneMissed : m.incoming ? PhoneIncoming : PhoneOutgoing;
-  return (
-    <article className="chat-item" data-out={!m.incoming || undefined} data-failed={m.status === 'failed' || undefined}>
-      {m.replyTo && <blockquote>{m.replyTo.text || tr('Сообщение без текста')}</blockquote>}
-      {call && (
-        <p className="chat-call" data-missed={call.missed || undefined}>
-          <CallIcon size={16} /> {call.missed ? tr('Пропущенный звонок') : m.incoming ? tr('Входящий звонок') : tr('Исходящий звонок')}{call.seconds > 0 && `, ${seconds(call.seconds)}`}
-          {call.userIds.length > 0 && <small>{call.userIds.map((id) => d.user(id)?.name).filter(Boolean).join(', ')}</small>}
-        </p>
-      )}
-      {call?.recording && <audio controls preload="none" src={`/api/files/${call.recording}`} aria-label={tr('Запись разговора')} />}
-      {m.mail && <LetterHead mail={m.mail} />}
-      {m.text && <MessageText text={m.text} />}
-      <FileList files={m.files} />
-      {m.mail?.full && <LetterButton id={m.id} />}
-      <footer>
-        {many && <span>{channels.name(m.channel)}</span>}
-        {!m.incoming && <span>{m.userId ? d.user(m.userId)?.name : call ? '' : tr('Процесс')}</span>}
-        <time dateTime={m.at}>{clock(m.at)}</time>
-        {I && !call && <span className="chat-status" data-status={m.status}><I size={14} aria-hidden="true" /> {tr(CLIENT_STATUS[m.status])}</span>}
-        {onReply && !call && <button type="button" className="link" onClick={onReply}>{tr('Ответить')}</button>}
-      </footer>
-      {m.error && <p className="form-error" role={m.status === 'failed' ? 'alert' : undefined}>{m.status === 'failed' ? m.error : tr('{error}. Попробуем ещё раз сами', { error: m.error })}</p>}
-      {m.status === 'failed' && <button type="button" className="btn small" disabled={again.isPending} onClick={() => again.mutate()}><RotateCcw size={14} /> {tr('Повторить')}</button>}
-    </article>
-  );
-}
-
-function Templates({ body, onPick }: { body: { dialogId: string } | { requestId: string }; onPick: (text: string) => void }) {
-  const { data } = useGet<ReplyTemplate[]>('/inbox/replies');
-  const fill = useSend((id: string) => api.post<{ text: string }>(`/inbox/replies/${id}/fill`, body), { onDone: (r) => onPick(r.text) });
-  if (!data?.length) return null;
+function Templates({ list, busy, onPick }: { list: ReplyTemplate[]; busy: boolean; onPick: (id: string) => void }) {
+  if (!list.length) return null;
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild><button type="button" className="icon-btn" aria-label={tr('Вставить заготовку')} title={tr('Вставить заготовку')} disabled={fill.isPending}><TextQuote size={18} /></button></DropdownMenu.Trigger>
+      <DropdownMenu.Trigger asChild><button type="button" className="icon-btn" aria-label={tr('Вставить заготовку')} title={tr('Заготовки. Быстрее набрать «/» и слово из неё')} disabled={busy}><TextQuote size={18} /></button></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="menu" side="top" align="start" sideOffset={4}>
-          {data.map((t) => <DropdownMenu.Item key={t.id} className="menu-item" onSelect={() => fill.mutate(t.id)}><span>{t.name}<small className="chat-preview">{replyLook(t.text)}</small></span></DropdownMenu.Item>)}
+          {list.map((t) => <DropdownMenu.Item key={t.id} className="menu-item" onSelect={() => onPick(t.id)}><span>{t.name}<small className="chat-preview">{replyLook(t.text)}</small></span></DropdownMenu.Item>)}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   );
 }
 
-export function ClientChat({ id, url, target, contacts, messages, replyVia, first = [], canWrite, why, more, empty, main }: {
+/** Заметка коллеги при передаче. Стоит в ленте, но выглядит не как сообщение: клиент её не видит. */
+function Note({ n }: { n: DialogNote }) {
+  const d = useDirectory();
+  const to = n.toUserId ? d.user(n.toUserId)?.name : n.toTeamId ? d.team(n.toTeamId)?.name : null;
+  const who = d.user(n.userId)?.name ?? tr('Неизвестно');
+  return (
+    <aside className="chat-inner" aria-label={tr('Заметка для своих')}>
+      <p><StickyNote size={14} aria-hidden="true" /> <b>{to ? tr('{who} передаёт: {to}', { who, to }) : tr('{who} возвращает в общие', { who })}</b> <time dateTime={n.at}>{hour(n.at)}</time></p>
+      <MessageText text={n.text} />
+      <small>{tr('Видят только сотрудники')}</small>
+    </aside>
+  );
+}
+
+/** Ближе к концу ленты, чем на столько: человек читает последнее, и новое само встаёт на место. */
+const NEAR = 90;
+const wayKey = (x: FirstWay) => `first:${x.channel}:${x.account}:${x.address}`;
+export function ClientChat({ id, url, target, dialogId, contacts, messages, notes = [], newFrom, spot, onFind, replyVia, first = [], canWrite, why, more, further, empty, main }: {
   /** Ключ черновика. */
   id: string;
   /** Куда отправлять ответ. */
   url: string;
   target: { dialogId: string } | { requestId: string };
+  /** Диалог, если он открыт сотруднику целиком: в нём видно, что клиент печатает. */
+  dialogId?: string | null;
   contacts: ContactView[];
   messages: ClientMessage[];
+  notes?: DialogNote[];
+  /** Над этим сообщением черта «Новые». */
+  newFrom?: string | null;
+  /** Показать это сообщение. n растёт, когда просят снова. */
+  spot?: { id: string; n: number } | null;
+  /** Нажали на цитату: найти само сообщение. */
+  onFind?: (id: string) => void;
   replyVia: string | null;
-  first?: { channel: string; address: string }[];
+  first?: FirstWay[];
   canWrite: boolean;
   /** Почему писать нельзя. */
   why?: string;
   more?: ReactNode;
+  /** Под последним показанным сообщением: открыто давнее место, и дальше есть ещё. */
+  further?: ReactNode;
   empty: string;
   main?: boolean;
 }) {
   const channels = useChannels();
   const [via, setVia] = useState<string | null>(null);
-  const [reply, setReply] = useState<ClientMessage | null>(null);
-  const [subject, setSubject] = useState('');
+  const { reply, subject, set } = useReply(`client:${id}`);
   const list = useRef<HTMLDivElement>(null);
   const box = useRef<ComposerHandle>(null);
-  const last = messages.at(-1)?.id;
+  const typed = useRef(0);
+  const typing = useTyping(dialogId);
+  const last = messages.at(-1);
+
+  // ——— Прокрутка: пока человек читает старое, новое его не уносит ———
+  const atEnd = useRef(true);
+  const height = useRef(0);
+  const far = useRef(false);
+  const [below, setBelow] = useState(false);
+  const toEnd = () => { if (list.current) list.current.scrollTop = list.current.scrollHeight; };
+  const top = messages[0]?.id;
+  const was = useRef<{ top?: string; last?: string }>({});
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const old = was.current;
+    was.current = { top, last: last?.id };
+    if (!old.last) {
+      const line = el.querySelector('.chat-new');
+      if (line) line.scrollIntoView({ block: 'center' });
+      else toEnd();
+      atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR;
+    } else if (old.top !== top && old.last === last?.id) el.scrollTop += el.scrollHeight - height.current;
+    // Читают давнее место: догруженное ниже никуда не уносит.
+    else if (far.current || further) {
+      if (!further) toEnd();
+    } else if (old.last !== last?.id) {
+      if (atEnd.current || (last && !last.incoming)) toEnd();
+      else setBelow(true);
+    }
+    far.current = !!further;
+    height.current = el.scrollHeight;
+  }, [top, last?.id, !!further]);
+  useEffect(() => { if (typing && atEnd.current) toEnd(); }, [typing]);
+  // Картинка догрузилась и сдвинула последнее сообщение за край.
+  const grown = () => {
+    if (atEnd.current) toEnd();
+    if (list.current) height.current = list.current.scrollHeight;
+  };
+  const onScroll = () => {
+    const el = list.current!;
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR;
+    if (atEnd.current) setBelow(false);
+  };
   useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [last]);
+    if (!spot) return;
+    const el = document.getElementById(`c-${spot.id}`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center' });
+    el.setAttribute('data-spot', '');
+    const timer = setTimeout(() => el.removeAttribute('data-spot'), 2500);
+    return () => { clearTimeout(timer); el.removeAttribute('data-spot'); };
+  }, [spot, spot && messages.some((m) => m.id === spot.id)]);
+
   const open = contacts.filter((c) => c.sends);
-  const contact = open.find((c) => c.id === (reply?.contactId ?? via ?? replyVia)) ?? open[0];
-  const start = first.find((x) => `${x.channel}:${x.address}` === via) ?? first[0];
+  // Клиент ещё не писал сюда: выбрали наш номер, с которого напишем первыми.
+  const picked = reply ? undefined : first.find((x) => wayKey(x) === via);
+  const contact = picked ? undefined : (open.find((c) => c.id === (reply?.contactId ?? via ?? replyVia)) ?? open[0]);
+  const start = picked ?? (contact ? undefined : first[0]);
   const channel = channels.find(contact?.channel ?? start?.channel ?? '');
-  const options = open.length
-    ? open.map((c) => ({ value: c.id, label: [channels.name(c.channel), c.name || channels.who(c)].filter(Boolean).join(': ') }))
-    : first.map((x) => ({ value: `${x.channel}:${x.address}`, label: `${channels.name(x.channel)}: ${x.address}` }));
+  // Номеров у канала несколько: без названия не понять, с какого уйдёт ответ.
+  const ours = (c: ContactView) => (open.filter((x) => x.channel === c.channel).length > 1 || first.some((x) => x.channel === c.channel) ? c.account : '');
+  const options = [
+    ...open.map((c) => ({ value: c.id, label: [[channels.title(c.channel), ours(c)].filter(Boolean).join(', '), c.name || channels.who(c)].filter(Boolean).join(': ') })),
+    ...first.map((x) => { const label = `${[channels.title(x.channel), x.accountName].filter(Boolean).join(', ')}: ${x.address}`; return { value: wayKey(x), label: open.length ? tr('Написать первым. {way}', { way: label }) : label }; }),
+  ];
   // Дальше тема продолжается сама, поэтому спрашиваем её только у первого письма.
   const asksSubject = channel?.id === 'mail' && !messages.some((m) => m.channel === 'mail' && (!contact || m.contactId === contact.id));
   const quotable = (m: ClientMessage) => canWrite && open.some((c) => c.id === m.contactId);
+  const byTemplate = contact ? !!contact.closed && contact.template : !!start?.template;
+  const put = async (body: object) => {
+    await api.post(url, { ...body, contactId: contact?.id, ...(contact || !start ? {} : { first: { channel: start.channel, address: start.address, account: start.account } }) });
+    set({ reply: null, subject: '' });
+    setVia(null);
+    await refresh('/inbox');
+  };
+  const { data: replies } = useGet<ReplyTemplate[]>(canWrite ? '/inbox/replies' : null);
+  const fill = async (id: string) => {
+    const { text } = await api.post<{ text: string }>(`/inbox/replies/${id}/fill`, target);
+    if (textRefs(text).length) say(tr('Как зовут клиента, неизвестно. Впишите обращение вместо фигурных скобок'));
+    return text;
+  };
+  const insert = useSend(fill, { onDone: (text) => { box.current?.insert(text); if (!textRefs(text).length) say(tr('Заготовка вставлена, проверьте её перед отправкой')); } });
+  const tellTyping = () => {
+    if (!dialogId || !contact || channel?.acts.typing === undefined || typed.current > Date.now() - TYPING) return;
+    typed.current = Date.now();
+    void api.post(`/inbox/${dialogId}/typing`, { contactId: contact.id }).catch(() => {});
+  };
+  const head = channel && (
+    <>
+      <p className="chat-seen">
+        <Eye size={15} /> <b>{tr('Увидит клиент')}</b>
+        {options.length > 1 ? <Select label={tr('Куда ответить')} value={contact?.id ?? (start ? wayKey(start) : null)} options={options} onChange={(v) => { setVia(v); set({ reply: null }); }} /> : <span><Icon name={channel.icon} size={14} /> {options[0]?.label}</span>}
+      </p>
+      {contact?.closed ? <p className="chat-note" role="status">{contact.closed}</p> : contact?.until ? <p className="hint">{tr('Обычным сообщением можно ответить до {at}', { at: clock(contact.until) })}</p> : null}
+      {start && (start.template ? <p className="chat-note">{tr('Клиент ещё не писал сюда: первым уйдёт только одобренный шаблон')}</p> : channel.oneByOne && <p className="chat-note">{tr('Вы пишете первыми. Пишите только тем, кто вас ждёт: за одинаковые сообщения незнакомым людям сервис блокирует номер')}</p>)}
+    </>
+  );
+
+  const pictures = useMemo(() => messages.filter((m) => !m.removed).flatMap((m) => m.files.filter(isPicture)), [messages]);
+  // Заметка старше первого показанного сообщения откроется вместе с ним.
+  const line: ({ at: string; m: ClientMessage } | { at: string; n: DialogNote })[] = [...messages.map((m) => ({ at: m.at, m })), ...notes.filter((n) => !more || (messages[0] && n.at >= messages[0].at)).map((n) => ({ at: n.at, n }))];
+  if (notes.length) line.sort((a, b) => a.at.localeCompare(b.at));
   return (
-    <div className="talk chat">
-      <div className="talk-list" ref={list} tabIndex={0} role="log" aria-label={tr('Переписка с клиентом')}>
+    <div className="talk chat" onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { if (!e.defaultPrevented && e.dataTransfer.files.length) { e.preventDefault(); box.current?.attach([...e.dataTransfer.files]); } }}>
+      <div className="talk-list" ref={list} tabIndex={0} role="log" aria-label={tr('Переписка с клиентом')} onScroll={onScroll} onLoadCapture={grown} onLoadedMetadataCapture={grown}>
         {more}
         {!messages.length && <p className="hint">{empty}</p>}
-        {messages.map((m) => <Bubble key={m.id} m={m} many={contacts.length > 1} onReply={quotable(m) ? () => setReply(m) : undefined} />)}
+        <Pictures value={pictures}>
+          {line.map((x, i) => {
+            const day = dayName(x.at);
+            return (
+              <Fragment key={'m' in x ? x.m.id : x.n.id}>
+                {(!i || dayName(line[i - 1].at) !== day) && <p className="chat-day"><time dateTime={x.at.slice(0, 10)}>{day}</time></p>}
+                {'m' in x && x.m.id === newFrom && <p className="chat-new" role="separator">{tr('Новые')}</p>}
+                {'m' in x ? <Bubble m={x.m} many={contacts.length > 1} onReply={quotable(x.m) ? () => { set({ reply: { id: x.m.id, contactId: x.m.contactId, text: x.m.text.slice(0, 200) } }); box.current?.focus(); } : undefined} onFind={onFind} /> : <Note n={x.n} />}
+              </Fragment>
+            );
+          })}
+        </Pictures>
+        {further}
+        {typing && !further && <p className="hint chat-typing" role="status">{tr('Клиент печатает…')}</p>}
+        {below && !further && <button type="button" className="btn small chat-below" onClick={() => { toEnd(); setBelow(false); }}><ArrowDown size={14} /> {tr('Новые сообщения')}</button>}
       </div>
-      {!canWrite || !channel ? <p className="hint chat-closed">{why ?? tr('Ответить некуда: канал этого клиента сообщений не принимает.')}</p> : (
+      {!canWrite || !channel ? <p className="hint chat-closed">{why ?? tr('Ответить некуда: канал этого клиента сообщений не принимает.')}</p> : contact?.closed || byTemplate ? (
+        <div className="talk-form">
+          {head}
+          {byTemplate && channel.price && <p className="hint">{channel.price}</p>}
+          {byTemplate && <TemplateForm key={contact?.id ?? wayKey(start!)} query={contact ? { contactId: contact.id, ...('requestId' in target ? { requestId: target.requestId } : {}) } : { channel: start!.channel, account: start!.account }} onSend={(template) => put({ template })} />}
+        </div>
+      ) : (
         <Composer
-          ref={box} draftKey={`client:${id}`} label={tr('Ответ клиенту')} placeholder={tr('Ответ клиенту')} button={tr('Отправить клиенту')} main={main} maxFiles={channel.limits.files}
+          ref={box} draftKey={`client:${id}`} label={tr('Ответ клиенту')} placeholder={replies?.length ? tr('Ответ клиенту. «/» чтобы вставить заготовку') : tr('Ответ клиенту')} button={tr('Отправить клиенту')} main={main} maxFiles={channel.limits.files} voice={channel.voice} onType={tellTyping} replies={replies} onReply={fill}
           onSend={async (m) => {
             if (m.text.length > channel.limits.text) throw new Error(tr('Слишком длинно для канала «{name}»: {n} из {max}', { name: channel.name, n: m.text.length, max: channel.limits.text }));
-            await api.post(url, { text: m.text, files: m.files.map((f) => f.id), contactId: contact?.id, replyTo: reply?.id, ...(asksSubject && subject.trim() ? { subject } : {}), ...(contact ? {} : { first: start }) });
-            setReply(null);
-            setSubject('');
-            await refresh('/inbox');
+            await put({ text: m.text, files: m.files.map((f) => f.id), replyTo: reply?.id, ...(asksSubject && subject.trim() ? { subject } : {}) });
           }}
           above={(
             <>
-              <p className="chat-seen">
-                <Eye size={15} /> <b>{tr('Увидит клиент')}</b>
-                {options.length > 1 ? <Select label={tr('Куда ответить')} value={contact?.id ?? `${start?.channel}:${start?.address}`} options={options} onChange={(v) => { setVia(v); setReply(null); }} /> : <span><Icon name={channel.icon} size={14} /> {options[0]?.label}</span>}
-              </p>
-              {asksSubject && <input className="input" aria-label={tr('Тема письма')} placeholder={tr('Тема письма')} maxLength={300} value={subject} onChange={(e) => setSubject(e.target.value)} />}
-              {reply && <div className="talk-quote"><span>{tr('Ответ⟨на сообщение⟩')}: {reply.text.slice(0, 80) || tr('Сообщение без текста')}</span><IconButton label={tr('Не отвечать')} side="top" onClick={() => setReply(null)}><X size={15} /></IconButton></div>}
+              {head}
+              {asksSubject && <input className="input" aria-label={tr('Тема письма')} placeholder={tr('Тема письма')} maxLength={300} value={subject} onChange={(e) => set({ subject: e.target.value })} />}
+              {reply && <div className="talk-quote"><span>{tr('Ответ⟨на сообщение⟩')}: {reply.text.slice(0, 80) || tr('Сообщение без текста')}</span><IconButton label={tr('Не отвечать')} side="top" onClick={() => set({ reply: null })}><X size={15} /></IconButton></div>}
             </>
           )}
-          tools={<Templates body={target} onPick={(text) => { box.current?.insert(text); say(tr('Заготовка вставлена, проверьте её перед отправкой')); }} />}
+          tools={<Templates list={replies ?? []} busy={insert.isPending} onPick={(t) => insert.mutate(t)} />}
         />
       )}
     </div>

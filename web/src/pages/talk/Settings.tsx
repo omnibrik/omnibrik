@@ -10,7 +10,7 @@ import { useUnsaved } from '../../app/leave';
 import { useCan, useDirectory } from '../../app/session';
 import { Chips, Dialog, Empty, IconButton, Loading, PageHead, Radios, Select } from '../../ui/kit';
 import { say } from '../../ui/toast';
-import { useChannels } from './ClientChat';
+import { useChannels } from './channels';
 
 /** Слова через запятую. Пока человек печатает, текст остаётся как набран. */
 export function Words({ label, value, onChange }: { label: string; value: string[]; onChange: (words: string[]) => void }) {

@@ -3,13 +3,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { isSecretRef, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
 import { tr, under } from '@crm/shared/i18n';
-import { say, type PluginField, type PluginStep } from '@crm/shared/plugin';
+import { say, type PluginChannel, type PluginField, type PluginStep } from '@crm/shared/plugin';
 import type { ActionStep, Operand } from '@crm/shared/process';
 import { exprRefs } from '@crm/shared/expr';
 import { locate } from '@crm/shared/tree';
 import { config } from '../../config.ts';
 import { registerAction, removeAction } from '../../core/actions.ts';
-import { ChannelError, registerChannel, removeChannel, type Outgoing } from '../../core/channels.ts';
+import type { Act } from '../../core/channel-acts.ts';
+import { ChannelError, registerChannel, removeChannel, type Outgoing, type Sent } from '../../core/channels.ts';
 import { AppError, bad, missing } from '../../core/errors.ts';
 import { companyLang } from '../../core/lang.ts';
 import { newToken } from '../../core/security.ts';
@@ -155,7 +156,8 @@ function declareAll(app: FastifyInstance, list: Live[]): void {
       channels.push(id);
       registerChannel({
         id, name: say(c.name), icon: c.icon, address: c.address, first: c.first, limits: { text: c.text, files: c.files, fileSize: 25 * 1024 * 1024 },
-        ...(c.send ? { send: (m) => send(app, p.code, c.id, m) } : {}),
+        ...(c.send ? { send: (m) => send(app, p.code, c.id, m) } : {}), ...(c.act ? { acts: c.acts ?? {}, act: (a) => change(app, p.code, c.id, a) } : {}),
+        ...(c.note ? { note: say(c.note) } : {}), oneByOne: c.oneByOne, ...(c.firstBy ? { firstBy: c.firstBy } : {}), ...(c.replyHours ? { replyHours: c.replyHours } : {}), ...(c.reactions?.length ? { reactions: c.reactions } : {}), ...(c.voice?.length ? { voice: c.voice } : {}),
       });
     }
   }
@@ -163,23 +165,42 @@ function declareAll(app: FastifyInstance, list: Live[]): void {
   for (const id of oldChannels) if (!channels.includes(id)) removeChannel(id);
 }
 
-async function send(app: FastifyInstance, code: string, id: string, m: Outgoing): Promise<{ externalId?: string; status?: 'sent' | 'delivered' }> {
-  const p = plugin(code);
-  const c = p?.file.channels.find((x) => x.id === id);
-  if (!p || !c?.send || p.state !== 'on') throw new ChannelError(tr('Модуль этого канала выключен'), { fatal: true });
-  const work: Work = {
+async function send(app: FastifyInstance, code: string, id: string, m: Outgoing): Promise<Sent> {
+  const { p, c } = live(code, id);
+  if (!c.send) throw new ChannelError(tr('Модуль этого канала выключен'), { fatal: true });
+  const got = await ask(app, p, {
     kind: 'channel', title: say(c.name), handler: c.send, id: m.id,
     input: { channel: c.id, id: m.id, address: m.address, account: m.account, name: m.name, text: m.text, files: m.files.map((f) => ({ id: f.id, name: f.name, mime: f.mime, size: f.size })), replyTo: m.replyTo, last: m.last } as unknown as Json,
+  });
+  const text = (x: unknown): string | undefined => (typeof x === 'string' && x ? x.slice(0, 500) : undefined);
+  const later = Number(got.later);
+  return {
+    externalId: text(got.externalId) ?? text(got.id) ?? null, ...(got.status === 'delivered' || got.status === 'read' ? { status: got.status } : {}), ...(later > 0 ? { later: Math.min(later, 7 * 1440) } : {}),
+    ...Object.fromEntries((['address', 'label', 'name', 'phone'] as const).flatMap((k) => (text(got[k]) ? [[k, text(got[k])]] : []))),
   };
+}
+/** Правка, удаление, отклик, «прочитано», «печатает»: отвечать модулю нечего, хватит того, что ошибки нет. */
+async function change(app: FastifyInstance, code: string, id: string, a: Act): Promise<void> {
+  const { p, c } = live(code, id);
+  if (!c.act) return;
+  await ask(app, p, { kind: 'channel', title: say(c.name), handler: c.act, id: a.id, input: { channel: c.id, act: a.kind, id: a.id, message: a.externalId, incoming: a.incoming, address: a.address, account: a.account, text: a.text } });
+}
+function live(code: string, id: string): { p: Live; c: PluginChannel } {
+  const p = plugin(code);
+  const c = p?.file.channels.find((x) => x.id === id);
+  if (!p || !c || p.state !== 'on') throw new ChannelError(tr('Модуль этого канала выключен'), { fatal: true });
+  return { p, c };
+}
+async function ask(app: FastifyInstance, p: Live, work: Work): Promise<Record<string, unknown>> {
   let r;
   try {
     r = await execute(app, p, work);
   } catch (e) {
     throw new ChannelError(e instanceof AppError ? e.message : tr('Модуль канала не ответил'));
   }
-  await note(app.sql, p, { ...work, id: randomUUID() }, { ...r, id: randomUUID() });
+  // «Печатает» уходит каждые несколько секунд: в отчёте о работе модуля за ним не видно было бы остального.
+  if (!(work.input as { act?: string }).act?.startsWith('typing')) await note(app.sql, p, { ...work, id: randomUUID() }, { ...r, id: randomUUID() });
   // «Такого номера нет» говорит сам автор модуля, и повтор не поможет. Остальное повторится.
   if (r.error) throw new ChannelError(r.error.text, { fatal: r.error.own });
-  const got = (r.value ?? {}) as { externalId?: unknown; status?: unknown };
-  return { ...(typeof got.externalId === 'string' ? { externalId: got.externalId } : {}), ...(got.status === 'delivered' ? { status: 'delivered' } : {}) };
+  return (r.value ?? {}) as Record<string, unknown>;
 }

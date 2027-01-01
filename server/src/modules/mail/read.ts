@@ -6,13 +6,14 @@ import type { ImapFlow } from 'imapflow';
 import { phrase, tr } from '@crm/shared/i18n';
 import type { Json } from '@crm/shared/fields';
 import { config } from '../../config.ts';
+import { isClosed, tellAdmins } from '../../core/accounts.ts';
 import { receive, setStatus } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { emit } from '../../core/events.ts';
 import type { Db, Sql } from '../../db.ts';
 import { storeFile } from '../bases/files.ts';
 import { atomic, isBroken } from '../engine/run.ts';
-import { accessOf, boxFailed, isClosed, tellAdmins, type Mailbox } from './boxes.ts';
+import { accessOf, boxFailed, type Mailbox } from './boxes.ts';
 import { explain, MAX_LETTER, openImap } from './net.ts';
 import { LETTER_SUBJECT, optOut, tokenIn } from './optout.ts';
 import { fromOurId, imageKind, parseLetter, type Letter } from './parse.ts';
@@ -163,7 +164,7 @@ async function takeUid(sql: Sql, client: ImapFlow, b: Mailbox, lease: string, ui
     if (isBroken(e)) throw new NoBase(e instanceof Error ? e.message : '');
     // Одно неудачное письмо не должно остановить весь ящик. О нём узнаёт администратор.
     console.error(tr('Почта, ящик {id}: письмо {uid} не записалось:', { id: b.id, uid }), e);
-    await tellAdmins(sql, phrase('Письмо в ящике «{name}» не удалось сохранить. Откройте его в почте: {subject}', { name: b.name, subject: letter?.subject || '…' }));
+    await tellAdmins(sql, phrase('Письмо в ящике «{name}» не удалось сохранить. Откройте его в почте: {subject}', { name: b.name, subject: letter?.subject || '…' }), '/settings/mail');
     await take(sql, b, lease, move ? uid : null, null);
   }
 }

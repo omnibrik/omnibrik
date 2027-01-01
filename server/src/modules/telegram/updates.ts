@@ -10,7 +10,8 @@ import { inLang } from '../../core/lang.ts';
 import type { Sql } from '../../db.ts';
 import { atomic } from '../engine/run.ts';
 import { botFailed, botWorks, findBot, tokenOf, type Bot } from './bots.ts';
-import { clientMessage, clientPress } from './client.ts';
+import { businessDeleted, businessEdited, businessMessage, sift } from './business.ts';
+import { clientEdited, clientMessage, clientPress } from './client.ts';
 import { joined, moved } from './groups.ts';
 import { appOf } from './live.ts';
 import { callApi, TelegramError, UPDATES, withoutToken, type TgUpdate } from './net.ts';
@@ -34,17 +35,20 @@ export const dropReader = (id: string): void => tellAll('telegram-drop', id);
 hear('telegram-drop', (id: string) => readers.get(id)?.stop.abort());
 
 const plain = (u: TgUpdate): TgUpdate => JSON.parse(JSON.stringify(u), (_k, v) => (typeof v === 'string' ? v.replaceAll('\0', '').toWellFormed() : v));
-const chatOf = (u: TgUpdate): string => String(u.message?.chat.id ?? u.callback_query?.message?.chat.id ?? u.callback_query?.from.id ?? u.my_chat_member?.chat.id ?? '');
+/** Чат аккаунта компании это не чат бота с тем же человеком: номера у них совпадают. */
+const ownChat = (u: TgUpdate): number | undefined => (u.business_message ?? u.edited_business_message ?? u.deleted_business_messages)?.chat.id;
+const chatOf = (u: TgUpdate): string => ownChat(u) !== undefined ? `account:${ownChat(u)}` : String(u.message?.chat.id ?? u.edited_message?.chat.id ?? u.callback_query?.message?.chat.id ?? u.callback_query?.from.id ?? u.my_chat_member?.chat.id ?? '');
 const rowOf = (botId: string, u: TgUpdate, sql: Sql) => ({ bot_id: botId, update_id: u.update_id, chat: chatOf(u), body: sql.json(plain(u) as never) });
 
 /** false: бота уже читает другой процесс или его настройки сменились, и прочитанное записывать нельзя. */
 async function keep(sql: Sql, bot: Bot, lease: string, list: TgUpdate[]): Promise<boolean> {
+  const mine = await sift(sql, bot, list);
   // Пусто: место чтения забываем. После недели тишины Телеграм начинает нумерацию с другого места, и старый номер прятал бы новые сообщения.
   const next = list.length ? Math.max(...list.map((u) => u.update_id)) + 1 : 0;
   return atomic(sql, async (tx) => {
-    const [mine] = await tx`update telegram_bots set next_update = ${next}, lease_until = now() + make_interval(secs => ${LEASE}) where id = ${bot.id} and lease = ${lease} and mode = 'poll' and archived_at is null returning 1 as ok`;
-    if (!mine) return false;
-    if (list.length) await tx`insert into telegram_updates ${tx(list.map((u) => rowOf(bot.id, u, sql)))} on conflict do nothing`;
+    const [held] = await tx`update telegram_bots set next_update = ${next}, lease_until = now() + make_interval(secs => ${LEASE}) where id = ${bot.id} and lease = ${lease} and mode = 'poll' and archived_at is null returning 1 as ok`;
+    if (!held) return false;
+    if (mine.length) await tx`insert into telegram_updates ${tx(mine.map((u) => rowOf(bot.id, u, sql)))} on conflict do nothing`;
     bot.next_update = next;
     return true;
   });
@@ -94,7 +98,7 @@ export async function telegramReadTick(sql: Sql): Promise<void> {
 }
 /** Веб-хук: Телеграм принёс сообщение сам. */
 export async function takeUpdate(sql: Sql, bot: Bot, u: TgUpdate): Promise<void> {
-  await sql`insert into telegram_updates ${sql(rowOf(bot.id, u, sql))} on conflict do nothing`;
+  if ((await sift(sql, bot, [u])).length) await sql`insert into telegram_updates ${sql(rowOf(bot.id, u, sql))} on conflict do nothing`;
   await botWorks(sql, bot.id);
   handleUpdates(sql);
 }
@@ -148,6 +152,12 @@ async function one(app: FastifyInstance, row: Row): Promise<void> {
   const { message: m, callback_query: q, my_chat_member: c } = row.body;
   const bot = await findBot(sql, row.bot_id);
   if (!bot) return;
+  const { business_message: own, edited_business_message: fixed, deleted_business_messages: gone } = row.body;
+  if (own) return businessMessage(sql, bot, own);
+  if (fixed) return businessEdited(sql, bot, fixed);
+  if (gone) return businessDeleted(sql, bot, gone);
+  const edited = row.body.edited_message;
+  if (edited) return bot.kind === 'client' && edited.chat.type === 'private' ? clientEdited(sql, bot, edited) : undefined;
   if (c && c.chat.type !== 'private') return joined(sql, bot, c);
   if (c) return stopped(sql, bot, c.from.id, c.new_chat_member.status === 'kicked');
   // В группе бот только пишет сам: чужие разговоры он не читает и на них не отвечает.

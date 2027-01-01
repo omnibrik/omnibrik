@@ -27,6 +27,7 @@ How to work in the system, set it up for your company and extend it. The same pa
 - [Payroll and compensation](admin/payroll.md): payroll runs, advances, deductions, commissions, levels
 - [Documents](admin/documents.md): invoices, certificates and contracts from a template
 - [Email, Telegram and website](admin/channels.md): channels and the client portal
+- [WhatsApp, Instagram and Telegram from the company account](admin/messengers.md): which way to choose and how to connect
 - [Menu, sections and reports](admin/menu.md): a screen of its own for every role, the bar at the bottom of a phone
 - [Protecting data](admin/security.md): sign-in, hidden fields, limits, the log
 - [Chats, announcements and the knowledge base](admin/company.md): what colleagues see and who can read chats
@@ -38,6 +39,7 @@ How to work in the system, set it up for your company and extend it. The same pa
 - [Stock with live balances](recipes/stock.md): receive, issue, “not enough”
 - [Booking an appointment](recipes/booking.md): clients pick a free time themselves, by hours or by the shift schedule
 - [A card that moves the request](recipes/card.md): move a card on the board, and the process goes on
+- [Orders from an online shop](recipes/orders.md): a shop or a form on your website sends requests by itself
 - [Taking payments](recipes/payment.md): invoice, wait, verify, record income
 - [Email campaign](recipes/mailing.md): letters only to those who agreed
 
@@ -61,6 +63,7 @@ How to work in the system, set it up for your company and extend it. The same pa
 - [Add a template](develop/template.md): a whole business or a ready process for the catalog
 - [Add a step type](develop/step.md)
 - [Add a field type](develop/field.md)
+- [Add a messaging channel](develop/channel.md): the contract any messenger connects by
 - [Add a language](develop/language.md)
 - [Releasing a version](develop/release.md)
 - [The license in plain words](license.md)

@@ -40,6 +40,32 @@ On the **Chat and forms on your site** tab enter the address of your site and co
 
 To let a visitor choose a service or a flat from your table, allow it in the field itself: see [A catalogue of services in a form](../recipes/booking.md#a-catalogue-of-services-in-a-form-from-a-link).
 
+## Numbers and accounts in messengers
+
+**Settings**, **Channels**. Here you see all the numbers and accounts clients write to: who can use them, whether they work and how many messages are waiting to be sent.
+
+- A number can be opened only to selected roles or teams. Even people who can see all of **Inbox** will not see the conversations of such a number.
+- If a number stops working, the administrator gets a notification. Messages wait in the queue and go out when the connection returns.
+- **Pause sending** puts a number on hold: client messages arrive, replies wait.
+- A disconnected number stays at the bottom of the page. **Restore** continues the same conversations.
+
+Some channels write from an ordinary company account. Messengers block such a number for bulk mailings and messages to strangers, so these channels have their own rules:
+
+- there are no bulk mailings through them, not even from a process;
+- employees write first only if you have allowed it, and within a daily limit. A client who has been silent for a long time counts as new too: on the same page you decide how many days that is;
+- processes and AI agents reply only if you have allowed it, and only to those who wrote within the last day;
+- if too many messages go out in a minute, sending pauses and you get a notification.
+
+The same rules apply to the **Retry** button of a message that wasn’t sent.
+
+An official number accepts ordinary replies only for some time after the client’s message. After that, and for the first message, you need a template approved by the messenger itself.
+
+How to connect WhatsApp, Instagram and a regular Telegram account: [step by step, with the difference between the ways](messengers.md).
+
+## Making it easier to reply
+
+On the **Rules** page decide for the whole company which key sends a reply and whether a sound plays when a client writes. This is the starting choice: every employee can change it for themselves. How filters, search, voice messages and passing conversations work: [Talking to clients](../staff/clients.md).
+
 ## Other channels
 
-WhatsApp, Instagram, telephony and other channels are connected with [modules](../modules.md) or through the [API](../api.md). There are no ready connections in the box: these services require your own contract and keys.
+Telephony and other channels are connected with [modules](../modules.md) or through the [API](../api.md). There are no ready connections in the box: these services require your own contract and keys.

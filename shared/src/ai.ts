@@ -133,8 +133,8 @@ export const AI_PRESETS: AiPreset[] = [
 export const aiRefs = (step: Pick<AiStep, 'task' | 'give'>): Ref[] => [...new Set([...step.give, ...textRefs(step.task)])];
 
 const REF = /\b(?:data|row|step)\.[\w@-]+(?:\.[\w@-]+)?|\bclient\.\w+/g;
-/** Имя и адрес клиента это тоже личные данные, хотя полем с такой отметкой они не заданы. */
-const CLIENT = ['client.name', 'client.address'];
+/** Имя, адрес и телефон клиента это тоже личные данные, хотя полем с такой отметкой они не заданы. */
+const CLIENT = ['client.name', 'client.address', 'client.phone'];
 
 /** Добавляет в derived поля, которые посчитаны из подходящих значений. */
 function spread(def: ProcessDef, derived: Set<string>, fits: (ref: Ref) => boolean): void {
@@ -245,7 +245,7 @@ export const unseenFields = (def: ProcessDef, w: MoveWorld = {}): string[] => [.
 export function unseenByPerson(def: ProcessDef, w: MoveWorld = {}): Set<string> {
   const out = new Set<string>();
   const steps = allSteps(def.steps);
-  const parts = steps.flatMap((s) => (s.kind === 'message' ? [{ id: s.id, text: JSON.stringify([s.to, s.text, s.files]) }] : s.kind === 'mail' ? [{ id: s.id, text: JSON.stringify([s.to, s.subject, s.text, s.files]) }] : isTelegram(s) && !staffOnly(s.inputs.to) ? [{ id: s.id, text: JSON.stringify(s.inputs.text ?? null) }] : []));
+  const parts = steps.flatMap((s) => (s.kind === 'message' ? [{ id: s.id, text: JSON.stringify([s.to, s.text, s.files, s.template?.values]) }] : s.kind === 'mail' ? [{ id: s.id, text: JSON.stringify([s.to, s.subject, s.text, s.files]) }] : isTelegram(s) && !staffOnly(s.inputs.to) ? [{ id: s.id, text: JSON.stringify(s.inputs.text ?? null) }] : []));
   if (!parts.length) return out;
   for (const a of answersIn(steps, w)) {
     const { known, open } = trail(def, a);

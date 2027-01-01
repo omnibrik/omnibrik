@@ -1,7 +1,7 @@
 // Что существует в системе прямо сейчас: для проверки процесса на сервере.
 import { bringsAnswer, moves, unconfirmed, unseenFields } from '@crm/shared/ai';
 import type { FieldDef } from '@crm/shared/fields';
-import { tr } from '@crm/shared/i18n';
+import { told, tr } from '@crm/shared/i18n';
 import type { ProcessDef } from '@crm/shared/process';
 import type { PublishWorld } from '@crm/shared/publish';
 import { can, processGrant, type Access } from '@crm/shared/rights';
@@ -13,9 +13,11 @@ import { firstChannels } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { companyFields } from '../../core/companies.ts';
 import { toField } from '../../core/rows.ts';
+import { openSecret, readable } from '../../core/security.ts';
 import type { Db } from '../../db.ts';
 import { config } from '../../config.ts';
 import { aiState } from '../connections/ai.ts';
+import { badKey } from '../engine/hook/sign.ts';
 import { listServices, loadPermits } from '../connections/store.ts';
 import { sendersFor } from '../mail/boxes.ts';
 import { sightWorld } from '../guard/fields.ts';
@@ -35,6 +37,8 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
     array(select id::text from teams where archived_at is null) as teams, array(select id::text from categories where archived_at is null) as categories,
     array(select name from secrets) as secrets, array(select code from currencies where archived_at is null) as currencies,
     array(select id::text from rate_sets where archived_at is null) as sets`;
+  // Значения нужны только проверке подписи: расшифровываем тот секрет, о котором спросили.
+  const keys = await db<{ name: string; value: Buffer }[]>`select name, value from secrets where name in (select p.draft -> 'start' -> 'sign' ->> 'secret' from processes p where p.id = ${processId ?? null})`;
   const [own] = processId ? await db<{ def: ProcessDef | null; draft: ProcessDef }[]>`select v.def, p.draft from processes p left join process_versions v on v.process_id = p.id and v.version = p.published where p.id = ${processId}` : [];
   // Шаг держится за свою версию калькулятора, даже если тот уже изменён или убран в архив.
   const pinned = own ? allSteps(own.draft.steps).flatMap((s) => (s.kind === 'calculator' && s.calculatorId && s.version ? [`${s.calculatorId}:${s.version}`] : [])) : [];
@@ -79,7 +83,7 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
     mailbox: (id) => boxes.find((b) => b.id === id),
     paper: (id) => papers.get(id),
     mailReady: config.sandbox || boxes.length > 0,
-    talkReady: config.sandbox || (await firstChannels(db)).length > 0,
+    talkReady: config.sandbox || (await firstChannels(db, { robot: true, plain: true })).length > 0,
     aiOn: ai.enabled,
     aiReady: ai.ready,
     mayGive: await loadPermits(db, processId),
@@ -88,7 +92,10 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
     base: (id) => byBase.get(id),
     baseName: (id) => bases.find((b) => b.id === id)?.name ?? tr('удалённая база'),
     titleField: (id) => bases.find((b) => b.id === id)?.title_field,
-    role: has(ids.roles), user: has(ids.users), team: has(ids.teams), category: has(ids.categories), secret: has(ids.secrets), currency: has(ids.currencies), rateSet: has(ids.sets),
+    role: has(ids.roles), user: has(ids.users), team: has(ids.teams), category: has(ids.categories), secret: has(ids.secrets),
+    // В пробной копии вместо секретов стоят заглушки.
+    badSecret: (name, way) => { if (config.sandbox) return null; const k = keys.find((x) => x.name === name); const wrong = k && readable(k.value) ? badKey(way, openSecret(k.value)) : null; return wrong && told(wrong); },
+    currency: has(ids.currencies), rateSet: has(ids.sets),
     account: (id) => accounts.some((a) => a.id === id),
     accountCurrency: (id) => accounts.find((a) => a.id === id)?.currency,
     process: (id) => !!process(id),

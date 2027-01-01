@@ -5,8 +5,9 @@ import { inboxScope } from '@crm/shared/rights';
 import { startBaseId } from '@crm/shared/tree';
 import { hasWord, type AssignRule, type Call } from '@crm/shared/talk';
 import { loadUser } from '../../core/access.ts';
+import { doorPeople } from '../../core/accounts.ts';
 import { config } from '../../config.ts';
-import { getChannel, loadInbox, type ClientEvent } from '../../core/channels.ts';
+import { getChannel, loadInbox, type CardsEvent, type ClientEvent } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { emit, notify, on } from '../../core/events.ts';
 import type { Db, Fragment, Sql } from '../../db.ts';
@@ -17,9 +18,10 @@ import { startAuto } from '../engine/start.ts';
 import { loadWorkdays, zoned } from '../engine/time.ts';
 import { Values } from '../engine/values.ts';
 import { addressCover } from '../guard/address.ts';
-import { boxPeople, letterValues } from '../mail/boxes.ts';
+import { letterValues } from '../mail/boxes.ts';
 import { mailOf } from '../mail/meta.ts';
 import { stepFailed, stepSent, takeReply } from './step.ts';
+import { ring } from './unread.ts';
 
 
 
@@ -34,6 +36,7 @@ interface Row {
   channel: string;
   account: string;
   address: string;
+  phone: string | null;
   contact_name: string;
   meta: Record<string, Json>;
   /** На сообщение какой заявки это ответ. */
@@ -41,11 +44,11 @@ interface Row {
 }
 
 /** Значения client.* для процесса. */
-export async function clientValues(tx: Db, m: Pick<Row, 'id' | 'text' | 'channel' | 'address' | 'contact_name'> & Partial<Pick<Row, 'account' | 'meta'>>): Promise<RowData> {
+export async function clientValues(tx: Db, m: Pick<Row, 'id' | 'text' | 'channel' | 'address' | 'contact_name'> & Partial<Pick<Row, 'account' | 'meta' | 'phone'>>): Promise<RowData> {
   const files = await tx<{ file_id: string }[]>`select file_id from client_files where message_id = ${m.id} order by position`;
   const channel = getChannel(m.channel);
   const mail = m.channel === 'mail' ? await letterValues(tx, m.account ?? '', m.meta ?? {}) : {};
-  return { text: m.text, name: m.contact_name, channel: channel ? tr(channel.name) : m.channel, address: m.address, ...(files.length ? { files: files.map((f) => f.file_id) } : {}), ...mail };
+  return { text: m.text, name: m.contact_name, channel: channel ? tr(channel.name) : m.channel, address: m.address, ...(m.phone || channel?.address === 'phone' ? { phone: m.phone || m.address } : {}), ...(files.length ? { files: files.map((f) => f.file_id) } : {}), ...mail };
 }
 
 /** robot: письмо прислала программа. Его берут только те процессы, где автор это разрешил. */
@@ -90,7 +93,7 @@ async function answers(tx: Db, people: People, id: string): Promise<boolean> {
   const u = await loadUser(tx, id);
   return !!u && inboxScope(u.access) !== 'none';
 }
-/** По кругу: тому, кто дольше всех не получал новых диалогов. only: ящик открыт не всем, и отдать письмо можно только этим людям. */
+/** По кругу: тому, кто дольше всех не получал новых диалогов. only: подключение открыто не всем, и отдать диалог можно только этим людям. */
 async function nextOf(tx: Db, people: People, roleId: string | null, only: Set<string> | null): Promise<string | null> {
   if (!roleId) return null;
   await tx`select pg_advisory_xact_lock(715351)`;
@@ -144,7 +147,7 @@ async function pool(tx: Db, teamId: string | null, only: Set<string> | null = nu
   if (ids.length) return ids;
   return (await tx<{ id: string }[]>`select distinct u.id from users u join user_roles ur on ur.user_id = u.id join roles r on r.id = ur.role_id where r.is_admin and u.status = 'active' and u.kind = 'person'`).map((u) => u.id);
 }
-const boxOf = async (tx: Db, m: Pick<Row, 'channel' | 'account'>) => (m.channel === 'mail' ? await boxPeople(tx, m.account) : null);
+const doorOf = (tx: Db, m: Pick<Row, 'channel' | 'account'>) => doorPeople(tx, m.channel, m.account);
 /** Кому сказать о диалоге, который никто не ведёт. Если людей много, они и так смотрят в список. */
 async function crowd(tx: Db, teamId: string | null, only: Set<string> | null): Promise<string[]> {
   const ids = await pool(tx, teamId, only);
@@ -157,7 +160,7 @@ async function lastOf(tx: Db, dialogId: string): Promise<Pick<Row, 'channel' | '
   return m ?? { channel: '', account: '', text: '' };
 }
 /** Диалог отдали команде: кому в ней о нём сказать. */
-export const teamCrowd = async (tx: Db, dialogId: string, teamId: string): Promise<string[]> => crowd(tx, teamId, await boxOf(tx, await lastOf(tx, dialogId)));
+export const teamCrowd = async (tx: Db, dialogId: string, teamId: string): Promise<string[]> => crowd(tx, teamId, await doorOf(tx, await lastOf(tx, dialogId)));
 
 interface Left {
   id: string;
@@ -178,7 +181,7 @@ export async function releaseDialogs(tx: Db, userId: string, waiting = false): P
   const put = (to: typeof taken, id: string, d: Left) => void to.set(id, [...(to.get(id) ?? []), d]);
   for (const d of list) {
     const last = await lastOf(tx, d.id);
-    const only = await boxOf(tx, last);
+    const only = await doorOf(tx, last);
     const next = await assign(tx, last, d, only, people);
     await emit(tx, 'push', { userIds: 'all', topic: `inbox:${d.id}` });
     if (next) put(taken, next, d);
@@ -209,7 +212,7 @@ const isAside = async (tx: Db, m: Row): Promise<boolean> =>
     and not exists (select 1 from timers where request_id = ${m.answer_to} and kind = 'reply' and done_at is null and payload ->> 'dialogId' = ${m.dialog_id})`).length > 0;
 
 on('client_message', async (tx, e: ClientEvent) => {
-  const load = async () => (await tx<Row[]>`select m.id, m.dialog_id, m.request_id, m.kind, m.text, m.call, m.created_at, m.meta, c.channel, c.account, c.address, c.name as contact_name, (select q.request_id from client_messages q where q.id = m.reply_to and not q.incoming) as answer_to
+  const load = async () => (await tx<Row[]>`select m.id, m.dialog_id, m.request_id, m.kind, m.text, m.call, m.created_at, m.meta, c.channel, c.account, c.address, c.phone, c.name as contact_name, (select q.request_id from client_messages q where q.id = m.reply_to and not q.incoming) as answer_to
     from client_messages m join contacts c on c.id = m.contact_id where m.id = ${e.messageId}`)[0];
   const m = await load();
   if (!m) return;
@@ -219,7 +222,7 @@ on('client_message', async (tx, e: ClientEvent) => {
     if (!(await isAside(tx, m)) && !(await takeReply(tx, m, files.map((f) => f.file_id)))) await startByClient(tx, m, e.opened);
   } else if (m.kind === 'text' && mailOf(m.meta).writer === 'robot') await startByClient(tx, m, e.opened, true);
   const [dialog] = await tx`select * from dialogs where id = ${m.dialog_id} for update`;
-  const only = await boxOf(tx, m);
+  const only = await doorOf(tx, m);
   const assignee = e.opened || dialog.assignee_id ? await assign(tx, m, dialog as never, only) : null;
   const ringing = m.kind === 'call' && m.call?.state === 'ringing';
   if (ringing) {
@@ -230,9 +233,20 @@ on('client_message', async (tx, e: ClientEvent) => {
     const link = `/inbox/${m.dialog_id}`;
     const ids = assignee ? [assignee] : await crowd(tx, dialog.team_id, only);
     const told = await tx<{ user_id: string }[]>`select distinct user_id from notifications where user_id = any(${ids}::uuid[]) and link = ${link} and kind = 'client' and read_at is null`;
+    await ring(tx, ids, m.id);
     await notify(tx, ids.filter((id) => !told.some((t) => t.user_id === id)), phrase(m.kind === 'call' ? 'Пропущенный звонок: {name}' : 'Написал клиент: {name}', { name: (await addressCover(tx)).name(dialog.name) }), link, 'client');
   }
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
+});
+
+/** Сервис сказал, что два адреса принадлежат одному человеку, а карточки у них разные. Какая верная, решает тот, кто с клиентом работает. */
+on('client_cards', async (tx, e: CardsEvent) => {
+  const [d] = await tx`select id, name, assignee_id, team_id from dialogs where id = ${e.dialogId}`;
+  const cards = await tx<{ no: number }[]>`select no from rows where id = any(${e.rowIds}::uuid[]) and deleted_at is null order by id = ${e.rowIds[0]} desc`;
+  if (!d || cards.length < 2) return;
+  const people = await loadPeople(tx);
+  const to = people.here(d.assignee_id) ? [d.assignee_id] : await pool(tx, d.team_id, await doorOf(tx, await lastOf(tx, d.id)));
+  await notify(tx, to, phrase('{name}: это один клиент, а карточек у него две, № {a} и № {b}. В диалоге осталась первая. Проверьте и, если обе об одном человеке, объедините их в базе клиентов', { name: (await addressCover(tx)).name(d.name), a: cards[0].no, b: cards[1].no }), `/inbox/${d.id}`, 'client');
 });
 
 /** Сообщение ушло, а заявка ждала, чем это закончится. */
@@ -249,7 +263,7 @@ on('client_failed', async (tx, e: { messageId: string }) => {
   if (!m.user_id && !m.assignee_id) return;
   const people = await loadPeople(tx);
   const to = [m.user_id, m.assignee_id].find((id) => people.here(id));
-  for (const id of to ? [to] : await pool(tx, m.team_id, await boxOf(tx, m as never))) {
+  for (const id of to ? [to] : await pool(tx, m.team_id, await doorOf(tx, m as never))) {
     const user = await loadUser(tx, id);
     // Ответ мог уйти из заявки, а «Входящие» сотруднику закрыты: ведём туда, где он сможет повторить.
     if (user) await notify(tx, [user.id], phrase('Сообщение клиенту не дошло: {name}. {error}', { name: (await addressCover(tx)).name(m.name), error: m.error }), inboxScope(user.access) !== 'none' || !m.request_id ? `/inbox/${m.dialog_id}` : `/requests/${m.request_id}?tab=client`, 'error');

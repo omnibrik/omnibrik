@@ -15,7 +15,7 @@ import type { FieldSight, Show } from './sight.ts';
  *                           у шагов, которые делает сотрудник: @by (кто выполнил) и @at (когда). Шаг проходили несколько раз: последнее выполнение
  *                           у «Ждать» изменения строки со сроком: came (дождались)
  *   req.no, req.starter, req.team, req.created
- *   client.text, client.name, client.channel, client.address, client.files: сообщение, с которого началась заявка (старт «Клиент написал»)
+ *   client.text, client.name, client.channel, client.address, client.phone, client.files: сообщение, с которого началась заявка (старт «Клиент написал»)
  *                           у старта «Пришло письмо» ещё client.subject (тема) и client.box (наш ящик)
  *   me, my.team, today, now
  */
@@ -298,6 +298,11 @@ export interface MessageStep extends Common {
   to?: Ref | null;
   /** Работают подстановки {{ref}}. */
   text: string;
+  /**
+   * Одобренный сервисом шаблон: первое сообщение в его канале и запас на случай, когда клиент молчит дольше срока ответа и обычный текст уже никто не примет.
+   * id из GET /api/inbox/templates/ready. В values работают подстановки {{ref}}, скрытые значения уходят с точками.
+   */
+  template?: { channel: string; id: string; values: string[] } | null;
   /** Скрытые значения, которые клиент получит целиком. Остальные уйдут с точками. */
   reveal?: Ref[];
   /** Поля типа «Файл», содержимое которых приложить. */
@@ -484,7 +489,7 @@ export type Start =
   /** Любой человек по ссылке: анкета кандидата, заказ покупателя. */
   | { kind: 'link' }
   /** Другой сервис присылает данные на адрес процесса. */
-  | { kind: 'webhook' }
+  | HookStart
   /**
    * Клиент написал. channels: [] любые. words: [] любой текст, иначе хотя бы одно из слов.
    * on: first только начало диалога (новый или закрытый), any любое сообщение, пока у клиента нет открытой заявки этого же процесса.
@@ -493,6 +498,57 @@ export type Start =
    */
   | { kind: 'client'; channels: string[]; words: string[]; on: 'first' | 'any'; baseId: string | null }
   | MailStart;
+
+/** Один элемент сопоставления: что из сообщения в какое поле положить. Пути описаны в hook.ts: customer.phone, items.*.name, answers.[name=email].value, @headers.x-topic. */
+export interface HookTake {
+  /** id поля формы. Несколько строк с одним текстовым полем складываются через пробел: имя и фамилия. */
+  field: string;
+  path: string;
+  /** Что взять из списка: first первое, last последнее, join всё через запятую, count сколько их, sum сумму. Нет значения: в текст через запятую, иначе первое. */
+  list?: 'first' | 'last' | 'join' | 'count' | 'sum';
+  /**
+   * minor: сумма пришла в самых мелких единицах, 1099 это 10,99. dmy и mdy: что стоит первым в дате 03/04/2026, день или месяц.
+   * point и comma: чем в числе отделена дробь, точкой или запятой. У «1,299» это решает, тысяча там или чуть больше единицы.
+   */
+  as?: 'minor' | 'dmy' | 'mdy' | 'point' | 'comma';
+  /** Только для поля «Связь с базой»: завести строку этой базы на каждый элемент списка path. set: поля базы. key: поле, по которому узнать уже имеющуюся строку и взять её. */
+  rows?: { set: { field: string; path: string; list?: HookTake['list']; as?: HookTake['as'] }[]; key?: string };
+}
+export interface HookRule {
+  path: string;
+  op: Op;
+  value?: Json;
+}
+/** Как убедиться, что сообщение прислал тот самый сервис. secret: имя секрета из настроек. */
+export type HookSign =
+  /** Подпись HMAC. over: что подписано, если не одно тело: v0:{time}:{body}. time: заголовок со временем, старше пяти минут не принимается. */
+  | { way: 'hmac'; secret: string; header: string; algo: 'sha256' | 'sha512' | 'sha1'; time?: string; over?: string }
+  /** В одном заголовке время и подпись: t=1798765432,v1=5257… */
+  | { way: 'timed'; secret: string; header: string }
+  /** Заголовки webhook-id, webhook-timestamp и webhook-signature: standardwebhooks.com. */
+  | { way: 'standard'; secret: string }
+  /** Секретное слово без подписи: в заголовке, в адресе после «?» или в самом сообщении. */
+  | { way: 'word'; secret: string; in: 'header' | 'query' | 'body'; name: string };
+/** Сервис проверяет адрес запросом GET, прежде чем слать сообщения. */
+export interface HookCheck {
+  /** Какое значение из адреса вернуть в ответ: hub.challenge. null: сервису хватает ответа 200. */
+  echo: string | null;
+  /** Слово, которое сервис пришлёт вместе с проверкой: в каком значении адреса и имя секрета. */
+  word?: { name: string; secret: string } | null;
+}
+/** Другой сервис присылает данные на адрес процесса. Без take ключи сообщения это id или названия полей формы. */
+export interface HookStart {
+  kind: 'webhook';
+  take?: HookTake[];
+  /** Список в сообщении: на каждый его элемент своя заявка. */
+  each?: string;
+  /** Какие сообщения брать, все условия сразу. */
+  accept?: HookRule[];
+  /** Путь к номеру сообщения или заказа. Второе сообщение с тем же номером заявку не начнёт. */
+  once?: string;
+  sign?: HookSign | null;
+  check?: HookCheck | null;
+}
 
 /**
  * Пришло письмо. Значения письма доступны как client.*. Ответ на письмо другой заявки новую не начинает.

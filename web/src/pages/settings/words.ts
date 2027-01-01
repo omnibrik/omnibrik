@@ -35,7 +35,7 @@ export const ENTITIES: Record<string, string> = {
   plugin: tr('Модуль'), message: tr('Сообщение'), chat: tr('Чат'),
   article: tr('Статья базы знаний'), kb_section: tr('Раздел базы знаний'), news: tr('Объявление'),
   telegram: tr('Телеграм'), telegram_bot: tr('Телеграм-бот'), telegram_group: tr('Группа в Телеграме'),
-  mailbox: tr('Почтовый ящик'), mail_settings: tr('Письма сотрудникам'), mail_optout: tr('Отписка от рассылок'),
+  channel: tr('Подключение канала'), mailbox: tr('Почтовый ящик'), mail_settings: tr('Письма сотрудникам'), mail_optout: tr('Отписка от рассылок'),
   time: tr('Рабочее время'), shifts: tr('График смен'), shift_kind: tr('Вид смены'), shift_need: tr('Сколько людей нужно'),
   connection: tr('Сервис'), ai: tr('Поставщик ИИ'), give: tr('Личные данные наружу'),
   guard: tr('Защита данных'), sandbox: tr('Пробная копия'),
@@ -51,6 +51,7 @@ Object.assign(ENTITIES, {
   rate_set: tr('Набор курсов'), rate_source: tr('Источник курса'), calendar_link: tr('Ссылка на календарь'), dialog: tr('Переписка'), reply: tr('Готовый ответ'), draft: tr('Черновик'), system: tr('Система'), wish: tr('Пожелание'),
 });
 const KEYS: Record<string, string> = {
+  first: tr('Писать первыми'), firstDaily: tr('Новых людей за сутки'), robots: tr('Отвечают процессы'), perMinute: tr('Сообщений в минуту'), reads: tr('Прочитано'), messageId: tr('Сообщение'), teamIds: tr('Команды'),
   account: tr('Аккаунт'), username: tr('Имя в Телеграме'), kind: tr('Вид'), must: tr('Обязательные уведомления'), detailed: tr('Подробно о процессах'),
   systemBoxId: tr('Ящик системы'), details: tr('Полный текст уведомлений'),
   url: tr('Адрес'), auth: tr('Вход'), tools: tr('Инструменты'), newKey: tr('Новый ключ'), provider: tr('Поставщик'), model: tr('Модель'), limit: tr('Предел'), enabled: tr('Включён'),

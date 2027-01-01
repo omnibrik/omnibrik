@@ -151,6 +151,15 @@ const accountFor = async (db: Db, o: { userId: string | null; requestId: string 
   return (await pickBox(db, { userId: o.userId, teamId: r?.team_id ?? null })).id;
 };
 export const openChannel = (sql: Sql): void => registerChannel({
-  id: 'mail', name: mark('Почта'), icon: 'mail', address: 'email', limits: { text: 100_000, files: 20, fileSize: MAX_FILES_SIZE }, first: true, last: true, send: sender(sql), account: accountFor,
+  id: 'mail', name: mark('Почта'), icon: 'mail', address: 'email', limits: { text: 100_000, files: 20, fileSize: MAX_FILES_SIZE }, first: true, last: true, page: '/settings/mail', send: sender(sql), account: accountFor,
+  // Дату в письме ставит отправитель: чужие часы бывают сбиты на дни.
+  senderClock: true,
+  // Предел писем в час растягивает рассылку на дни. Отказ в пароле ждёт не дольше правила: об этом сказано выше.
+  patient: true,
   ready: async (db) => (await db`select 1 from mailboxes where archived_at is null and secret is not null limit 1`).length > 0,
+  async state(db) {
+    const [x] = await db<{ n: number; bad: number; error: string | null }[]>`select count(*) as n, count(*) filter (where status = 'error') as bad, max(error) filter (where status = 'error') as error from mailboxes where archived_at is null`;
+    if (!x.n) return { tone: 'off', text: tr('Не подключена') };
+    return x.bad ? { tone: 'bad', text: x.error ?? tr('Не работает') } : { tone: 'ok', text: tr('Подключено: {n} {n|ящик|ящика|ящиков}', { n: x.n }) };
+  },
 });

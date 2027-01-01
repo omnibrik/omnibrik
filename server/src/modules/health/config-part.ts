@@ -15,7 +15,7 @@ const keep = z.object({
   history: term('history').nullable().default(K.history).describe('История строк, месяцев. Кто и что менял в строках баз; смена состояния сотрудников остаётся. null: всегда'),
   audit: term('audit').nullable().default(K.audit).describe('Журнал действий, месяцев. Не меньше года. null: всегда'),
   views: term('views').nullable().default(K.views).describe('Кто что открывал, месяцев. Просмотры строк и открытые секреты. null: всегда'),
-  hooks: term('hooks').default(K.hooks).describe('Отправленные веб-хуки, дней'),
+  hooks: term('hooks').default(K.hooks).describe('Отправленные веб-хуки и сообщения, которые другие сервисы прислали процессам, дней'),
   copies: term('copies').default(K.copies).describe('Прежние значения, дней. Копии полей, которые изменил ИИ-агент: по ним работает откат'),
   events: term('events').default(K.events).describe('Служебные записи, дней. Выполненные события и таймеры, людям они не видны'),
   failed: term('failed').default(K.failed).describe('Неудавшиеся события и поломки программы, дней. По ним ищут причину сбоя'),

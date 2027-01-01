@@ -19,6 +19,8 @@ import { useStore } from '../store';
 import { useCtx } from './context';
 import { useTeamOptions } from './fields';
 import { FormBuilder } from './FormBuilder';
+import { HookForm } from './hook/HookForm';
+import { withoutLost } from './hook/model';
 import { DateStartForm, ScheduleForm } from './start-forms';
 import { TemplateField } from './values';
 
@@ -115,14 +117,14 @@ export function StartForm() {
             webhook: start.kind === 'webhook' && (
               <>
                 <LinkBox kind="webhook" />
-                <p className="hint">{form.length ? tr('Сервис отправляет POST с JSON. Ключи: названия полей формы ниже, например {example}', { example: `{"${form[0].name}": "…"}` }) : tr('Сервис отправляет POST с JSON. Ключи: названия полей формы ниже')}</p>
+                <HookForm start={start} form={form} onChange={patchDef} />
               </>
             ),
           }} />
       </Field>
       {start.kind !== 'schedule' && (
         <Field q={start.kind === 'webhook' ? tr('Какие данные придут?') : tr('Что заполнить при запуске?')} hint={start.kind === 'row' || start.kind === 'date' ? tr('Значения строки доступны и так. Поля нужны, если заявку запускают вручную или из другого процесса') : start.kind === 'client' || start.kind === 'mail' ? tr('Поля заполняет сотрудник, когда сам создаёт заявку из переписки. Если заявку начал клиент, они останутся пустыми') : undefined}>
-          <FormBuilder form={form} who={start.kind === 'webhook' ? null : 'start'} outside={start.kind === 'link'} onChange={(next, key) => patchDef({ form: next }, key)} />
+          <FormBuilder form={form} who={start.kind === 'webhook' ? null : 'start'} outside={start.kind === 'link'} onChange={(next, key) => patchDef(start.kind === 'webhook' ? { form: next, start: withoutLost(start, next) } : { form: next }, key)} />
         </Field>
       )}
       <Field q={tr('Как называть заявки?')} hint={tr('По названию заявку находят в списках и задачах')}>

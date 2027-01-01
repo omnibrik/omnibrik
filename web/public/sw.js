@@ -68,3 +68,19 @@ self.addEventListener('fetch', (e) => {
   else if (url.pathname.startsWith('/api/brand')) e.respondWith(look(request));
   else if (request.mode === 'navigate' && !/^\/(api|mcp|help|embed|\.well-known)(\/|$)/.test(url.pathname)) e.respondWith(page(request));
 });
+
+/** Адреса самой CRM. Кабинет клиента и формы лежат на том же сайте, но диалогов в них нет. */
+const INSIDE = /^\/(inbox|tasks|requests|bases|processes|watch|calculators|papers|people|finance|motivation|reports|s|company|shifts|knowledge|help|me|guard|settings|welcome)?(\/|$)/;
+/** Нажали на уведомление о сообщении клиента: открываем диалог в уже открытой CRM, а нет её, в новой вкладке. */
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = e.notification.data?.url;
+  if (typeof url !== 'string' || !/^\/inbox\/[0-9a-f-]+$/.test(url)) return;
+  e.waitUntil((async () => {
+    const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const tab = tabs.find((t) => INSIDE.test(new URL(t.url).pathname));
+    if (!tab) return self.clients.openWindow(url);
+    await tab.focus();
+    tab.postMessage({ open: url });
+  })());
+});

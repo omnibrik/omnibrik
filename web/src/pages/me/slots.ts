@@ -4,8 +4,9 @@ import { PhoneCalendarBlock } from '../bases/Phone';
 import { MailNotices } from '../settings/mail/Notices';
 import { ShiftsBlock } from '../shifts/Mine';
 import { TelegramMine } from '../settings/telegram/Mine';
+import { InboxNotices } from '../talk/HabitsDialog';
 
 /** Над списком уведомлений: привязка Телеграма и других способов получать их вне системы. */
-export const NOTICE_BLOCKS: ComponentType[] = [TelegramMine, MailNotices];
+export const NOTICE_BLOCKS: ComponentType[] = [InboxNotices, TelegramMine, MailNotices];
 /** В «Моей работе» под сменой: свой график смен. */
 export const WORK_BLOCKS: ComponentType[] = [ShiftsBlock, PhoneCalendarBlock];

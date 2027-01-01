@@ -1,17 +1,22 @@
 // Справа от переписки: кто клиент, его строка, адреса, заявки и действия с диалогом.
-import { ArrowRightLeft, Link2, Unlink, UserPlus } from 'lucide-react';
+import { ArrowRightLeft, Combine, Link2, Unlink, UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'wouter';
 import { isEmpty, type RowData } from '@crm/shared/fields';
-import { tr } from '@crm/shared/i18n';
-import type { DialogDetail, InboxList, InboxSettings } from '@crm/shared/talk';
+import { mark, tr } from '@crm/shared/i18n';
+import type { DialogDetail, InboxSettings } from '@crm/shared/talk';
 import { api, useGet, useSend } from '../../app/api';
 import { useDirectory } from '../../app/session';
 import { FieldsForm, FieldValue } from '../../ui/fields';
 import { PickFrom, toSend, useInitial } from '../../ui/picks';
 import { Dialog, Icon, IconButton, Picker } from '../../ui/kit';
+import { Contact } from '../bases/Contact';
 import { StartDialog } from '../tasks/StartDialog';
-import { useChannels } from './ClientChat';
+import { useChannels } from './channels';
+import { Linked, RowOver } from './Linked';
+import { Merge } from './Merge';
+import { Pass } from './Pass';
+import { clock } from './parts';
 
 const REFRESH = { refresh: ['/inbox'] };
 
@@ -46,53 +51,18 @@ function NewClient({ d, errors, onClose }: { d: DialogDetail; errors: Record<str
   );
 }
 
-function Pass({ d, onClose }: { d: DialogDetail; onClose: () => void }) {
-  const dir = useDirectory();
-  const [, go] = useLocation();
-  const [to, setTo] = useState<string | null>(null);
-  const pass = useSend((value: string | null) => {
-    const [kind, id] = value?.split(':') ?? [];
-    return api.post(`/inbox/${d.id}/pass`, { userId: kind === 'user' ? id : null, teamId: kind === 'team' ? id : null });
-  }, { ...REFRESH, done: tr('Диалог передан'), onDone: () => { onClose(); go('/inbox'); } });
-  const options = [
-    ...dir.users.filter((u) => u.active && u.id !== d.assigneeId).map((u) => ({ value: `user:${u.id}`, label: u.name, hint: dir.team(u.teamId)?.name })),
-    ...dir.teams.map((t) => ({ value: `team:${t.id}`, label: t.name, hint: tr('Команда: возьмёт любой') })),
-  ];
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={tr('Передать диалог')} about={tr('Вместе с ним перейдёт вся переписка.')}>
-      <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (to && !pass.isPending) pass.mutate(to); }}>
-        <Picker label={tr('Кому')} placeholder={tr('Сотрудник или команда')} value={to ? [to] : []} options={options} onChange={([v]) => setTo(v ?? null)} />
-        <div className="dialog-actions">
-          {d.assigneeId && <button type="button" className="btn" disabled={pass.isPending} onClick={() => pass.mutate(null)}>{tr('Вернуть в общие')}</button>}
-          <button type="submit" className="btn primary" disabled={!to || pass.isPending}>{tr('Передать')}</button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-function Merge({ d, onClose }: { d: DialogDetail; onClose: () => void }) {
-  const [text, setText] = useState('');
-  const [other, setOther] = useState<string | null>(null);
-  const found = useGet<InboxList>(`/inbox?tab=all&search=${encodeURIComponent(text)}`);
-  const channels = useChannels();
-  const merge = useSend(() => api.post(`/inbox/${d.id}/merge`, { dialogId: other }), { ...REFRESH, done: tr('Диалоги объединены'), onDone: onClose });
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={tr('Это тот же человек')} about={tr('Выберите другой диалог этого клиента. Переписка станет общей, адреса потом можно разделить.')}>
-      <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (other && !merge.isPending) merge.mutate(); }}>
-        <Picker label={tr('Другой диалог')} placeholder={tr('Найдите диалог')} value={other ? [other] : []} onSearch={setText} loading={found.isFetching} onChange={([v]) => setOther(v ?? null)}
-          options={(found.data?.items ?? []).filter((x) => x.id !== d.id).map((x) => ({ value: x.id, label: x.name, hint: x.channels.map(channels.name).join(', ') }))} />
-        <div className="dialog-actions"><button type="submit" className="btn primary" disabled={!other || merge.isPending}>{tr('Объединить')}</button></div>
-      </form>
-    </Dialog>
-  );
-}
+/** Состояние заявки одним словом. Работающую не подписываем: их большинство. */
+const STATUS: Record<string, string> = { done: mark('Закончена'), failed: mark('Отказ'), cancelled: mark('Отменена'), error: mark('Остановлена ошибкой') };
+const FEW = 5;
 
 export function ClientSide({ d }: { d: DialogDetail }) {
   const dir = useDirectory();
   const channels = useChannels();
   const { data: settings } = useGet<InboxSettings>('/inbox/settings');
-  const [dialog, setDialog] = useState<'link' | 'new' | 'pass' | 'merge' | null>(null);
+  const [dialog, setDialog] = useState<'link' | 'new' | 'pass' | 'merge' | 'card' | null>(null);
+  /** Диалог, который система считает диалогом того же клиента. */
+  const [twin, setTwin] = useState<string | undefined>();
+  const [allRequests, setAllRequests] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
   const [, go] = useLocation();
   const make = useSend(() => api.post(`/inbox/${d.id}/row`, {}), { ...REFRESH, done: tr('Клиент создан') });
@@ -101,7 +71,8 @@ export function ClientSide({ d }: { d: DialogDetail }) {
   const split = useSend((contactId: string) => api.post<{ id: string }>(`/inbox/${d.id}/split`, { contactId }), { ...REFRESH, done: tr('Адрес теперь в отдельном диалоге'), onDone: (r) => go(`/inbox/${r.id}`) });
   const processes = dir.processes.filter((p) => p.published && p.grant.start && !p.isBlock && (p.startKind === 'button' || p.startKind === 'client' || (p.startKind === 'row' && d.row)));
   const shown = d.row?.fields.filter((f) => !isEmpty(d.row!.data[f.id])).slice(0, 8) ?? [];
-  const close = () => setDialog(null);
+  const close = () => { setDialog(null); setTwin(undefined); };
+  const requests = allRequests ? d.requests : d.requests.slice(0, FEW);
   return (
     <div className="client-side">
       <section>
@@ -109,7 +80,7 @@ export function ClientSide({ d }: { d: DialogDetail }) {
         {d.row ? (
           <>
             <div className="client-row">
-              {d.row.fields.length ? <Link href={`/bases/${d.row.baseId}?row=${d.row.id}`}>{d.row.title}</Link> : <span>{d.row.title}</span>}
+              {d.row.fields.length ? <button type="button" className="client-open" onClick={() => setDialog('card')}>{d.row.title}</button> : <span>{d.row.title}</span>}
               <IconButton label={tr('Отвязать от клиента')} side="left" disabled={cut.isPending} onClick={() => cut.mutate()}><Unlink size={16} /></IconButton>
             </div>
             {shown.length > 0 && <dl>{shown.map((f) => <div key={f.id}><dt>{f.name}</dt><dd><FieldValue field={f} value={d.row!.data[f.id]} labels={d.row!.labels} data={d.row!.data} /></dd></div>)}</dl>}
@@ -131,23 +102,33 @@ export function ClientSide({ d }: { d: DialogDetail }) {
           {d.contacts.map((c) => (
             <li key={c.id}>
               <Icon name={channels.icon(c.channel)} size={16} />
-              <span>{channels.who(c) || channels.name(c.channel)}<small>{channels.name(c.channel)}{c.name && c.name !== channels.who(c) && `, ${c.name}`}</small></span>
+              <span>{channels.who(c) || channels.name(c.channel)}<small>{[channels.title(c.channel), c.account, c.name !== channels.who(c) && c.name, c.phone && !channels.who(c).includes(c.phone) && c.phone].filter(Boolean).join(', ')}</small></span>
               {d.contacts.length > 1 && <button type="button" className="link" disabled={split.isPending} onClick={() => split.mutate(c.id)}>{tr('Отделить')}</button>}
             </li>
           ))}
         </ul>
+        {d.row && <Contact rowId={d.row.id} title={d.row.title} other />}
+        {d.twins.map((x) => (
+          <div key={x.id} className="client-twin">
+            <Link href={`/inbox/${x.id}`}>{tr('Ещё диалог: {name}', { name: x.name })}<small>{[...x.channels.map(channels.name), clock(x.lastAt)].join(', ')}</small></Link>
+            {x.joins && <button type="button" className="btn small" onClick={() => { setTwin(x.id); setDialog('merge'); }}><Combine size={14} /> {tr('Объединить')}</button>}
+          </div>
+        ))}
         <button type="button" className="link" onClick={() => setDialog('merge')}>{tr('Он же пишет из другого канала')}</button>
       </section>
       <section>
         <h3>{tr('Заявки')}</h3>
-        {d.requests.length > 0 && <ul>{d.requests.map((r) => <li key={r.id}><Link href={`/requests/${r.id}?tab=client`}>{tr('№ {no}. {title}', { no: r.no, title: r.title })}</Link></li>)}</ul>}
+        {requests.length > 0 && <ul>{requests.map((r) => <li key={r.id}><Link href={`/requests/${r.id}?tab=client`}>{tr('№ {no}. {title}', { no: r.no, title: r.title })}{STATUS[r.status] && <small>{tr(STATUS[r.status])}</small>}</Link></li>)}</ul>}
+        {requests.length < d.requests.length && <button type="button" className="link" onClick={() => setAllRequests(true)}>{tr('Показать все: {n}', { n: d.requests.length })}</button>}
         {processes.length > 0 ? <Picker label={tr('Создать заявку')} placeholder={tr('Создать заявку')} value={[]} options={processes.map((p) => ({ value: p.id, label: p.name }))} onChange={([v]) => v && setStarting(v)} /> : !d.requests.length && <p className="hint">{tr('Заявок нет, а запускать процессы ваша роль не может.')}</p>}
       </section>
+      {d.row && <Linked key={d.row.id} dialogId={d.id} rowId={d.row.id} />}
       <button type="button" className="btn" onClick={() => setDialog('pass')}><ArrowRightLeft size={14} /> {tr('Передать диалог')}</button>
       {dialog === 'link' && <LinkRow d={d} baseId={settings!.baseId!} onClose={close} />}
       {dialog === 'new' && <NewClient d={d} errors={make.error?.fields ?? {}} onClose={close} />}
       {dialog === 'pass' && <Pass d={d} onClose={close} />}
-      {dialog === 'merge' && <Merge d={d} onClose={close} />}
+      {dialog === 'merge' && <Merge d={d} with={twin} onClose={close} />}
+      {dialog === 'card' && d.row && <RowOver baseId={d.row.baseId} rowId={d.row.id} onClose={close} />}
       {starting && <StartDialog processId={starting} rowId={dir.process(starting)?.startKind === 'row' ? d.row?.id : undefined} about={d.row ?? undefined} dialogId={d.id} open onOpenChange={() => setStarting(null)} />}
     </div>
   );

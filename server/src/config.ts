@@ -22,6 +22,9 @@ export function trusted(value = ''): false | string | ((address: string, hop: nu
 /** «llm.local:11434, 10.0.0.5» → адреса с портом. Без порта: обычный для http и https. */
 const hosts = (value = ''): string[] => value.split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
 
+/** Непонятное слово не должно открыть лишнего, поэтому закрывает и опечатка. */
+const reach = (value = ''): 'official' | 'all' => (/^(|all)$/i.test(value.trim()) ? 'all' : 'official');
+
 /** Целое число не меньше единицы. Непонятное значение не должно снять защиту, поэтому остаётся обычное. */
 const whole = (value: string | undefined, usual: number): number => (Number(value) >= 1 ? Math.floor(Number(value)) : usual);
 
@@ -55,6 +58,11 @@ export const config = {
   limits: { clientStarts: whole(process.env.CRM_CLIENT_STARTS, 30), robotStarts: whole(process.env.CRM_ROBOT_STARTS, 300), botForms: whole(process.env.CRM_BOT_FORMS, 300) },
   /** Свой сервер Bot API: нужен там, где до api.telegram.org не достучаться напрямую. */
   telegramApi: (process.env.CRM_TELEGRAM_API ?? 'https://api.telegram.org').replace(/\/+$/, ''),
+  /** Серверы Meta: WhatsApp и Instagram. Другие адреса нужны только проверкам. */
+  metaApi: (process.env.CRM_META_API ?? 'https://graph.facebook.com').replace(/\/+$/, ''),
+  instagramApi: (process.env.CRM_INSTAGRAM_API ?? 'https://graph.instagram.com').replace(/\/+$/, ''),
+  /** Какие мессенджеры можно подключать на этом сервере. official: только разрешённые самими сервисами. */
+  messengers: reach(process.env.CRM_MESSENGERS),
   /** Пробная копия: наружу ничего не уходит, вместо ответов сервисов стоят примеры. */
   sandbox: process.env.CRM_SANDBOX === '1',
   /** Папка, в которую пишет служба обновлений и копий (deploy). Пусто: службы на этом сервере нет, обновляют руками. */

@@ -82,14 +82,14 @@ export async function markRead(db: Db, channel: string, list: Line[]): Promise<v
 }
 async function readThread(sql: Sql, c: Client, requestId: string | null, before: string | null, away: boolean): Promise<PortalTalk> {
   const list = await sql<Line[]>`select m.id, m.incoming, split_part(k.address, '/', 1) as address, m.user_id, m.text, m.at, m.external_id, m.status, s.value as sealed from client_messages m join contacts k on k.id = m.contact_id left join portal_sealed s on s.message_id = m.id
-    where ${thread(sql, c, requestId)} and m.kind = 'text' and (m.incoming or m.status = any(${SEEN})) ${before ? sql`and (m.at, m.id) < (select at, id from client_messages where id = ${before})` : sql``} order by m.at desc, m.id desc limit ${PAGE + 1}`;
+    where ${thread(sql, c, requestId)} and m.kind = 'text' and m.removed_at is null and (m.incoming or m.status = any(${SEEN})) ${before ? sql`and (m.at, m.id) < (select at, id from client_messages where id = ${before})` : sql``} order by m.at desc, m.id desc limit ${PAGE + 1}`;
   const page = list.slice(0, PAGE).reverse();
   const own = page.filter((m) => m.address === c.rowId);
   if (!c.preview && !away) await sql.begin((tx) => markRead(tx, 'portal', own));
   const names = await clientNames(sql, c, page.filter((m) => m.incoming && m.address !== c.rowId).map((m) => m.address));
   return { messages: await toMessages(sql, c.settings, page, { mine: (m) => m.incoming && m.address === c.rowId, who: (m) => names.get(m.address) ?? '', open: !c.preview }), more: list.length > PAGE };
 }
-const unseen = (db: Db, c: Client) => db`split_part(k.address, '/', 1) = ${c.rowId} and m.kind = 'text' and not m.incoming and m.status in ('sent', 'delivered')`;
+const unseen = (db: Db, c: Client) => db`split_part(k.address, '/', 1) = ${c.rowId} and m.kind = 'text' and m.removed_at is null and not m.incoming and m.status in ('sent', 'delivered')`;
 /** Непрочитанное в общей переписке. */
 export async function unreadCommon(db: Db, c: Client): Promise<number> {
   const [{ n }] = await db<{ n: number }[]>`select count(*)::int as n from client_messages m join contacts k on k.id = m.contact_id where ${thread(db, c, null)} and ${unseen(db, c)}`;
@@ -105,7 +105,7 @@ export async function unreadBy(db: Db, c: Client, requestIds: string[]): Promise
 /** Файл из переписки, которую клиент видит. */
 export async function seesMessageFile(db: Db, c: Client, fileId: string): Promise<boolean> {
   const list = await db<{ request_id: string | null; address: string }[]>`select m.request_id, split_part(k.address, '/', 1) as address from client_files x join client_messages m on m.id = x.message_id join contacts k on k.id = m.contact_id
-    where x.file_id = ${fileId} and k.channel = 'portal' and split_part(k.address, '/', 1) = any(${c.rowIds}::text[]) and (m.incoming or m.status = any(${SEEN}))`;
+    where x.file_id = ${fileId} and k.channel = 'portal' and split_part(k.address, '/', 1) = any(${c.rowIds}::text[]) and m.removed_at is null and (m.incoming or m.status = any(${SEEN}))`;
   for (const m of list) {
     if (m.address === c.rowId) return true;
     if (m.request_id && (await openRequest(db, c, m.request_id).then((x) => talkMode(c, x.r, x.p) !== 'none', () => false))) return true;
@@ -170,7 +170,10 @@ export async function keepSealed(sql: Sql, m: Outgoing): Promise<void> {
 }
 function openChannel(sql: Sql): void {
   registerChannel({
-    id: 'portal', name: mark('Кабинет клиента'), icon: 'id-card', address: 'id', limits: LIMITS,
+    id: 'portal', name: mark('Кабинет клиента'), icon: 'id-card', address: 'id', limits: LIMITS, page: '/settings/portal',
+    // Клиент читает переписку прямо из CRM: исправленное и удалённое он увидит сам, передавать ничего не нужно.
+    acts: { edit: 0, remove: 0 }, act: async () => {},
+    state: async (db) => ((await loadPortal(db)).on ? { tone: 'ok', text: tr('Кабинет включён') } : { tone: 'off', text: tr('Кабинет выключен') }),
     async send(m) {
       const s = await loadPortal(sql);
       if (!s.on) throw new ChannelError(tr('Кабинет клиента выключен, и ответ прочитать негде'), { fatal: true });

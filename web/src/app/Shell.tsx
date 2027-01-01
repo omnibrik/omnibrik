@@ -5,7 +5,9 @@ import { Link, useLocation } from 'wouter';
 import type { Me } from '@crm/shared/directory';
 import { locale, tr } from '@crm/shared/i18n';
 import { PAGES } from '@crm/shared/menu';
+import { inboxScope } from '@crm/shared/rights';
 import { ShiftItem } from '../pages/me/Shift';
+import { ClientAlerts } from '../pages/talk/Alerts';
 import { CallPopup } from '../pages/talk/CallPopup';
 import { dropAllKept } from '../pages/tasks/kept';
 import { afterClose, useBackCloses, wentAhead } from '../ui/back';
@@ -249,6 +251,7 @@ export function Shell({ children, compact: tight }: { children: ReactNode; compa
       {phone && open === 'notices' && <NoticesPage unread={me.unread} onClose={() => setOpen(null)} />}
       {installing && <InstallDialog onClose={() => setInstalling(false)} />}
       <CallPopup />
+      {inboxScope(me.access) !== 'none' && <ClientAlerts />}
     </div>
   );
 }

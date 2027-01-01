@@ -83,6 +83,19 @@ A company may change its language later. Its tables and processes keep their nam
 
 A module can talk to a program on your server, whatever language it is written in. The module’s page gives out the key and the signing secret. Every request carries `lang`: the program replies to the person in this language. Example: `examples/modules/messenger`.
 
+## Your own messaging channel
+
+A channel is described in `channels`: the module passes client messages with the operation `channels.receive` and gets replies in the `send` function. A channel can also:
+
+- `acts` and `act`: edit and delete messages, add reactions, show “read” and “typing”. The operation `channels.change` passes on the same things done by the client;
+- `oneByOne`: write from an ordinary company account. There will be no bulk mailings through such a channel, and processes need an administrator’s permission. If the server owner has kept [only the official ways](admin/messengers.md#keep-only-the-official-ways), the channel doesn’t work;
+- `voice`: say which sound the service accepts as a voice message: `audio/ogg`, `audio/mp4` or `audio/wav`;
+- `replyHours`: say for how many hours after the client’s message the service accepts a reply;
+- `firstBy`: start a conversation by phone or nickname if the channel’s addresses are internal numbers. Return the real address from `send` or pass it with the operation `channels.address`;
+- `later`: return a number of minutes from `send` if the outcome will be known later. `channels.status` reports it, and if it concerns one file out of several, with the `part` mark.
+
+The rules are the same for all channels, see the [channel contract](develop/channel.md).
+
 ## Pack and hand over
 
 ```sh

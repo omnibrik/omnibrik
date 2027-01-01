@@ -1,0 +1,218 @@
+{
+  "version": 1,
+  "name": "Заказы из магазина",
+  "about": "Принимает оплаченные заказы от интернет-магазина и записывает их в базу «Заказы».",
+  "parts": {
+    "kinds": {
+      "shop": {
+        "name": "Продажи",
+        "icon": "cart",
+        "color": "blue",
+        "about": "Заказы и сделки"
+      }
+    },
+    "bases": {
+      "shop_orders": {
+        "name": "Заказы",
+        "icon": "cart",
+        "about": "Что заказали, кто и на какую сумму",
+        "title": "no",
+        "fields": {
+          "no": {
+            "name": "Номер",
+            "type": "text",
+            "required": true,
+            "unique": true
+          },
+          "client": {
+            "name": "Клиент",
+            "type": "text"
+          },
+          "phone": {
+            "name": "Телефон",
+            "type": "phone"
+          },
+          "mail": {
+            "name": "Почта",
+            "type": "email"
+          },
+          "goods": {
+            "name": "Товары",
+            "type": "long"
+          },
+          "sum": {
+            "name": "Сумма",
+            "type": "money"
+          },
+          "status": {
+            "name": "Статус",
+            "type": "list",
+            "options": [
+              {
+                "id": "new",
+                "label": "Новый",
+                "color": "blue"
+              },
+              {
+                "id": "pack",
+                "label": "Собирается",
+                "color": "gold"
+              },
+              {
+                "id": "sent",
+                "label": "Отправлен",
+                "color": "green"
+              }
+            ],
+            "default": "new"
+          }
+        }
+      }
+    },
+    "processes": {
+      "shop_order": {
+        "name": "Заказ из магазина",
+        "about": "Начинается сам, когда магазин сообщает об оплаченном заказе",
+        "icon": "cart",
+        "kind": "kinds.shop",
+        "published": true,
+        "def": {
+          "start": {
+            "kind": "webhook",
+            "take": [
+              {
+                "field": "so_no",
+                "path": "order.number"
+              },
+              {
+                "field": "so_who",
+                "path": "order.customer.first_name"
+              },
+              {
+                "field": "so_who",
+                "path": "order.customer.last_name"
+              },
+              {
+                "field": "so_phone",
+                "path": "order.customer.phone"
+              },
+              {
+                "field": "so_mail",
+                "path": "order.customer.email"
+              },
+              {
+                "field": "so_goods",
+                "path": "order.items.*.name"
+              },
+              {
+                "field": "so_sum",
+                "path": "order.total",
+                "as": "minor"
+              }
+            ],
+            "accept": [
+              {
+                "path": "type",
+                "op": "eq",
+                "value": "order.paid"
+              }
+            ],
+            "once": "order.number"
+          },
+          "form": [
+            {
+              "id": "so_no",
+              "name": "Номер",
+              "type": "text",
+              "required": true
+            },
+            {
+              "id": "so_who",
+              "name": "Клиент",
+              "type": "text"
+            },
+            {
+              "id": "so_phone",
+              "name": "Телефон",
+              "type": "phone"
+            },
+            {
+              "id": "so_mail",
+              "name": "Почта",
+              "type": "email"
+            },
+            {
+              "id": "so_goods",
+              "name": "Товары",
+              "type": "long"
+            },
+            {
+              "id": "so_sum",
+              "name": "Сумма",
+              "type": "money"
+            }
+          ],
+          "title": "Заказ {{data.so_no}}",
+          "teams": null,
+          "steps": [
+            {
+              "id": "so_add",
+              "kind": "record",
+              "op": "create",
+              "baseId": "bases.shop_orders",
+              "target": "source",
+              "filter": {
+                "match": "all",
+                "items": []
+              },
+              "set": [
+                {
+                  "fieldId": "no",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_no"
+                  }
+                },
+                {
+                  "fieldId": "client",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_who"
+                  }
+                },
+                {
+                  "fieldId": "phone",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_phone"
+                  }
+                },
+                {
+                  "fieldId": "mail",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_mail"
+                  }
+                },
+                {
+                  "fieldId": "goods",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_goods"
+                  }
+                },
+                {
+                  "fieldId": "sum",
+                  "op": "set",
+                  "value": {
+                    "ref": "data.so_sum"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}
