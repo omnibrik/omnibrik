@@ -1,6 +1,6 @@
 /* Переписка и обучение. Обсуждение внутри: белое поле. Переписка с клиентом: другой фон у всего блока ввода и подпись. */
 .talk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
-.talk-list { display: grid; align-content: start; gap: 14px; max-height: min(56dvh, 520px); overflow: auto; overscroll-behavior: contain; }
+.talk-list { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; max-height: min(56dvh, 520px); overflow: auto; overscroll-behavior: contain; }
 .talk-list > .link { justify-self: center; }
 .talk-item { display: flex; gap: 10px; }
 .talk-item > div { flex: 1; min-width: 0; }
@@ -16,7 +16,7 @@
 .talk-at { color: var(--accent); }
 .talk blockquote, .talk-quote { margin: 2px 0 4px; padding: 5px 10px; overflow: hidden; border-radius: calc(8px * var(--round)); background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .talk-quote { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; }
-.talk-edit { display: grid; gap: 6px; }
+.talk-edit { display: grid; gap: 6px; scroll-margin: 14px; }
 .talk-files { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-top: 6px; }
 .talk-files .file { color: inherit; text-decoration: none; }
 .talk-files .file:hover { text-decoration: underline; }
@@ -46,10 +46,11 @@
 .talk-panel > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* Клиент */
-.chat .talk-form { padding: 12px; border: 1px solid var(--warn); border-radius: calc(12px * var(--round)); background: var(--warn-soft); }
+.chat .talk-form { --pad: 12px; padding: var(--pad); border: 1px solid var(--warn); border-radius: calc(12px * var(--round)); background: var(--warn-soft); }
 .chat .talk-form > .input { background: var(--surface); }
 .chat-seen { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--warn); font-size: 13px; }
 .chat-seen > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.chat-seen small { color: var(--ink-2); font-size: 12.5px; }
 .chat-seen .select { width: auto; max-width: 100%; height: 30px; color: var(--ink); }
 .chat-closed { padding: 12px; border: 1px dashed var(--line-2); border-radius: calc(12px * var(--round)); }
 .chat .talk-list { gap: 8px; overflow-anchor: none; }
@@ -63,8 +64,11 @@
 .chat-inner :is(time, small) { color: var(--ink-2); font-size: 12.5px; }
 .chat-further { justify-self: center; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; }
 .chat-below { position: sticky; bottom: 6px; z-index: 2; justify-self: center; box-shadow: var(--pop); }
-.chat-item[data-spot] { box-shadow: 0 0 0 3px var(--accent); }
-.chat-item blockquote button { width: 100%; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-overflow: ellipsis; }
+.chat-above { position: sticky; top: 0; z-index: 2; justify-self: center; box-shadow: var(--pop); }
+/* Рамка внутри: снаружи её срезал бы край ленты. */
+.chat-item[data-spot] { box-shadow: inset 0 0 0 3px var(--accent); }
+.chat-item blockquote button { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.chat-item blockquote > :is(span, button) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .chat-item blockquote button:hover { color: var(--ink); }
 .chat-item { justify-self: start; max-width: min(85%, 560px); padding: 9px 13px; border-radius: calc(14px * var(--round)) calc(14px * var(--round)) calc(14px * var(--round)) calc(4px * var(--round)); background: var(--sunken); }
 .chat-item[data-out] { justify-self: end; border-radius: calc(14px * var(--round)) calc(14px * var(--round)) calc(4px * var(--round)) calc(14px * var(--round)); background: var(--warn-soft); }
@@ -77,6 +81,8 @@
 .chat-call { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }
 .chat-call[data-missed] { color: var(--danger); }
 .chat-note { padding: 7px 10px; border-radius: calc(8px * var(--round)); background: var(--surface); color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+/* Кнопки переносятся вместе: одинокие точки на своей строке похожи на мусор. */
+.chat-acts { display: inline-flex; flex: 1 0 auto; align-items: center; gap: 8px; }
 .chat-item footer .chat-more { margin-left: auto; }
 .chat-more .icon-btn { width: 28px; height: 24px; }
 .chat-item[data-removed] { border: 1px dashed var(--line-2); background: none; }
@@ -90,8 +96,13 @@
 .chat-emojis [data-on] { background: var(--accent-soft); }
 .chat-typing { justify-self: start; }
 .template-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.template-look { padding: 9px 13px; border-radius: calc(10px * var(--round)); background: var(--surface); overflow-wrap: anywhere; white-space: pre-wrap; }
-.form .template-look { background: var(--sunken); }
+.template-look { display: grid; gap: 9px; padding: 9px 13px; border-radius: calc(10px * var(--round)); background: var(--sunken); overflow-wrap: anywhere; white-space: pre-wrap; }
+.template-look ul { display: grid; gap: 5px; }
+.template-look li { padding: 6px 10px; border: 1px solid var(--line-2); border-radius: calc(8px * var(--round)); color: var(--accent); font-weight: 500; text-align: center; }
+/* Шаблон с полями бывает выше экрана: он прокручивается сам, а переписка и кнопка остаются на виду. */
+.inbox-chat .talk-form:has(.template-form) { overflow: auto; overscroll-behavior: contain; }
+.inbox-chat .template-form > .talk-tools { position: sticky; bottom: calc(-1 * var(--pad)); margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 8px var(--pad) var(--pad); background: var(--warn-soft); }
+.chat .template-look { background: var(--surface); }
 .menu-item .chat-preview { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
 /* «Входящие» */
@@ -118,13 +129,17 @@
 .inbox-list > .segmented button { flex: 1 0 auto; padding: 0 9px; font-size: 13px; white-space: nowrap; }
 .inbox-list > .inbox-items { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
 .inbox-items > .hint { padding: 16px; }
-.inbox-item { display: grid; gap: 2px; padding: 11px 16px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.inbox-news { display: flex; align-items: center; gap: 2px; margin: 0 16px; border-radius: calc(9px * var(--round)); background: var(--accent-soft); color: var(--accent); }
+.inbox-news > button:first-child { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; min-height: 34px; padding: 4px 4px 4px 10px; border: 0; background: none; color: inherit; font-weight: 500; text-align: left; }
+.inbox-news > button:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-news svg { flex: none; }
+.inbox-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 11px 16px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
 .inbox-item:hover { background: var(--sunken); }
 .inbox-item[aria-current] { background: var(--accent-soft); }
 .inbox-item:focus-visible { outline-offset: -2px; }
 .inbox-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .inbox-top b, .inbox-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-top b { font-weight: 500; }
+.inbox-top b { min-width: 0; font-weight: 500; }
 .inbox-item[data-new] :is(.inbox-top b, .inbox-text > span) { color: var(--ink); font-weight: 600; }
 .inbox-top time { flex: none; color: var(--ink-2); font-size: 12.5px; }
 .inbox-text { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; color: var(--ink-2); }
@@ -132,16 +147,21 @@
 .inbox-text > .nav-count:empty { min-width: 11px; min-height: 11px; padding: 0; }
 .inbox-text mark { border-radius: 3px; background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; }
 .inbox-draft { color: var(--danger); font-weight: 500; }
-.inbox-foot { display: flex; flex-wrap: wrap; gap: 2px 10px; color: var(--ink-2); font-size: 12.5px; }
-.inbox-foot > span { display: inline-flex; align-items: center; gap: 4px; }
+/* Одна строка у каждого диалога, чтобы список читался ровно: срок виден целиком, место уступают канал и имя. */
+.inbox-foot { display: flex; gap: 10px; min-width: 0; color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+.inbox-foot > span { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+.inbox-foot > :is(.inbox-way, .inbox-whose) { flex: 0 1 auto; min-width: 0; }
+.inbox-foot > .inbox-way { flex-shrink: 1000; min-width: 52px; }
+.inbox-foot svg { flex: none; }
+.inbox-foot > :is(.inbox-way, .inbox-whose) > span { overflow: hidden; text-overflow: ellipsis; }
 .inbox-foot .inbox-wait { color: var(--warn); font-weight: 500; }
 .inbox-foot .inbox-failed { color: var(--danger); font-weight: 500; }
 .inbox-none { background: var(--bg); }
-.inbox-chat { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.inbox-chat { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
 .inbox-chat > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
-.inbox-chat > header > div { flex: 1 1 140px; min-width: 0; }
+.inbox-chat > header > div { flex: 1 1 90px; min-width: 0; }
 .inbox-chat h2 { overflow: hidden; font-size: 16px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-chat .talk { grid-template-rows: minmax(0, 1fr) auto; min-height: 0; padding: 0 18px 16px; }
+.inbox-chat .talk { grid-template-rows: minmax(0, 1fr) fit-content(72%); min-height: 0; padding: 0 18px 16px; }
 .inbox-chat .talk-list { max-height: none; padding-top: 16px; }
 .inbox-acts { display: flex; gap: 8px; }
 .inbox-back, .inbox-info { display: none; }
@@ -283,6 +303,7 @@ button.guide-video:hover { border-color: var(--ink-3); }
 .guide-stats p { overflow-wrap: anywhere; }
 
 @media (max-width: 1240px) {
+  .inbox-list > .segmented button { padding: 0 6px; }
   .inbox[data-open] { grid-template-columns: 300px minmax(0, 1fr); }
   .inbox-side { display: none; }
   .inbox-info { display: block; }
@@ -295,14 +316,14 @@ button.guide-video:hover { border-color: var(--ink-3); }
   .inbox-back { display: block; }
   .inbox-list { gap: 10px; padding-top: 10px; }
   .inbox-chat > header { gap: 4px; padding: 6px 12px 8px; }
-  .inbox-acts { order: 1; flex: 1 0 100%; }
-  .inbox-acts .btn { flex: 1; }
   .call-pop { inset: 56px 8px auto; width: auto; }
   .guide-parts > .link, .talk-list > .link, .client-side .link { min-height: 44px; }
   .chat-item footer .link { margin: -13px -6px; padding: 13px 6px; }
   .chat-item footer .chat-more { margin-block: -10px; }
   .chat-emojis .menu-item { width: 44px; height: 44px; }
   .inbox-chat .talk { padding: 0 12px 12px; }
+  /* Правят прошлое сообщение: новое в это время не пишут, а с клавиатурой места на оба поля нет. */
+  .chat:has(.talk-edit) > .talk-form { display: none; }
   .inbox .icon-btn, .talk .icon-btn, .guide-block header .icon-btn { width: 44px; height: 44px; }
   .inbox .btn, .talk .btn, .client-side .btn, .guide-part .btn, .call-pop .btn, .talk-follow { min-height: 44px; }
   .inbox .input, .talk .input, .client-side .input { font-size: 16px; }
@@ -310,7 +331,7 @@ button.guide-video:hover { border-color: var(--ink-3); }
   .chat-item { max-width: 90%; }
   .chat-item blockquote button { min-height: 32px; }
   .talk-form > textarea.input { min-height: 46px; }
-  .chat .talk-form { gap: 8px; padding: 10px; }
+  .chat .talk-form { --pad: 10px; gap: 8px; }
   .inbox .input:not(textarea) { height: 44px; }
   .inbox-search svg { top: 14px; }
   .inbox-list > .segmented button, .talk-panel .segmented button { height: 44px; }
@@ -322,7 +343,8 @@ button.guide-video:hover { border-color: var(--ink-3); }
 }
 /* Узкий телефон: все кнопки поля в один ряд, у отправки остаётся значок. Что ответ увидит клиент, сказано над полем. */
 @media (max-width: 480px) {
-  .chat .talk-tools [type='submit'] { width: 56px; padding: 0; }
-  .chat .talk-tools [type='submit'] > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .chat .talk-tools [type='submit'] svg { width: 20px; height: 20px; }
+  .chat .talk-form > .talk-tools [type='submit'] { width: 56px; padding: 0; }
+  .chat .talk-form > .talk-tools [type='submit'] > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .chat .talk-form > .talk-tools [type='submit'] svg { width: 20px; height: 20px; }
+  .chat .template-form > .talk-tools [type='submit'] { flex: 1; }
 }

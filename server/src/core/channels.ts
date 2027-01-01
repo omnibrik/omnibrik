@@ -10,12 +10,12 @@ import { createReadStream, type ReadStream } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Json } from '@crm/shared/fields';
-import { phrase, tr } from '@crm/shared/i18n';
+import { mark, phrase, recall, told, tr, type Phrase } from '@crm/shared/i18n';
 import { phoneFrom, phoneKey, type PhoneRule } from '@crm/shared/phones';
-import { emptyInbox, templateText, USUAL_REACTIONS, USUAL_VOICE, type ActKind, type AddressKind, type Call, type AccountAsk, type AccountFact, type ChannelState, type ChannelView, type ConnectField, type GuideStep, type InboxSettings, type MessageTemplate } from '@crm/shared/talk';
+import { emptyInbox, fileWords, templateText, USUAL_REACTIONS, USUAL_VOICE, type ActKind, type AddressKind, type Call, type AccountAsk, type AccountFact, type ChannelState, type ChannelView, type ConnectField, type GuideStep, type InboxSettings, type MessageTemplate } from '@crm/shared/talk';
 import { config } from '../config.ts';
 import type { Db, Fragment, Sql } from '../db.ts';
-import { doorPeople, ensureAccount, findAccount, isShut, pauseAccount, pausedText, type Account } from './accounts.ts';
+import { doorPeople, ensureAccount, findAccount, isShut, pauseAccount, type Account } from './accounts.ts';
 import { nthTime } from './bus.ts';
 import { deliverActs, queueRead, type Act } from './channel-acts.ts';
 import { isCold, refusal, type How, type Place } from './channel-rules.ts';
@@ -95,6 +95,8 @@ export interface Channel {
   oneByOne?: boolean;
   /** Сколько часов после слов клиента сервис принимает обычный ответ. Дальше только шаблон. Нет значения: всегда. */
   replyHours?: number;
+  /** Что делать, когда этот срок вышел, одной фразой через mark(): «Напишите с телефона или дождитесь его сообщения». Нет значения: отправить шаблон или ждать. */
+  lateReply?: string;
   /** Одобренные сервисом шаблоны этого подключения. Зовут внутри транзакции, поэтому берите их из своей таблицы, а не из сети. */
   templates?: (db: Db, account: string) => Promise<MessageTemplate[]>;
   /** Что канал умеет после отправки. Число: сколько минут это возможно, 0: без срока. */
@@ -116,6 +118,8 @@ export interface Channel {
   /** Подключения заводят в «Настройках», «Каналы»: что вписать и как проверить связь. Записи лежат в channel_accounts, см. accounts.ts. */
   connect?: {
     fields: ConnectField[];
+    /** Чего не хватает самому серверу, чтобы подключение заработало: например, адреса https. Это видно ещё до начала. null: всего хватает. */
+    obstacle?: () => string | null;
     /** Работает ли подключение. Нет: throw new ChannelError('Что сделать человеку'). */
     check?: (sql: Sql, a: Account) => Promise<void>;
     /** Подключение убирают: выйти из аккаунта, снять подписку. Ключи ещё на месте. */
@@ -159,12 +163,24 @@ export class ChannelError extends Error {
   fatal: boolean;
   /** Секунд до следующей попытки, если сервис назвал их сам. */
   retryAfter: number | null;
-  constructor(message: string, o: { fatal?: boolean; retryAfter?: number } = {}) {
+  /** К чему в мастере подключения это относится: id поля или шага (GuideStep.id). Окно само откроется на этом месте. */
+  at: string | null;
+  /** Та же причина до перевода: каждый прочитает её на своём языке. */
+  phrase: Phrase;
+  constructor(message: string, o: { fatal?: boolean; retryAfter?: number; at?: string } = {}) {
     super(message);
     this.fatal = o.fatal ?? false;
     this.retryAfter = o.retryAfter ?? null;
+    this.at = o.at ?? null;
+    this.phrase = phraseOf(message);
   }
 }
+/** Фраза, из которой только что собрали этот текст. */
+export const phraseOf = (text: string): Phrase => { const said = recall(text); return typeof said === 'string' ? { text: said } : said; };
+/** Причина из базы на языке того, кто её читает. */
+export const whyText = (m: { why?: Phrase | null; error: string | null }): string | null => (m.error === null ? null : told(m.why ?? { text: m.error }));
+/** Вместо того, что делать с ключом: сотруднику в настройки не попасть, а администратор уведомление уже получил. */
+export const DOWN = (name: string): Phrase => phrase('Подключение «{name}» не работает, администратор уже знает', { name });
 
 /** Сработал Outgoing.signal: то, что уже ушло, записано частями, и повтор его не удвоит. */
 export const outOfTime = (): ChannelError => new ChannelError(tr('Отправка заняла слишком много времени, и CRM её остановила. Нажмите «Повторить»: то, что уже дошло, второй раз не уйдёт'), { fatal: true });
@@ -363,13 +379,17 @@ export async function receive(tx: Db, m: Incoming): Promise<Received> {
   // Опоздавший ответ с телефона относится только к тому, что клиент написал до него. Автоответ аккаунта («мы закрыты») ответом не считается.
   const waiting = m.out && m.auto ? tx`waiting_since` : m.out ? (late && dialog.waiting_since ? tx`(select min(x.at) from client_messages x where x.dialog_id = ${dialogId} and x.incoming and x.at > ${when})` : null) : waits ? tx`least(coalesce(waiting_since, ${since}), ${since})` : tx`waiting_since`;
   await tx`update dialogs set status = ${m.out || answered ? dialog.status : 'open'}, waiting_since = ${waiting} ${waits ? tx`, in_at = now()` : tx``}
-    ${late ? tx`` : tx`, last_at = ${since}, last_out = ${!!m.out}, last_text = ${brief(text, files.length, !!call)}`} where id = ${dialogId}`;
+    ${late ? tx`` : tx`, last_at = ${since}, last_out = ${!!m.out}, last_text = ${await brief(tx, text, files, !!call)}`} where id = ${dialogId}`;
   if (!m.out) await emit(tx, 'client_message', { messageId: saved.id, opened, auto: !!m.auto } satisfies ClientEvent);
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${dialogId}` });
   return { messageId: saved.id, dialogId, repeated: false };
 }
 
-const brief = (text: string, files: number, call: boolean) => text.replace(/\s+/g, ' ').slice(0, 200) || (call ? tr('Звонок') : files ? tr('Файл') : '');
+async function brief(tx: Db, text: string, files: string[], call = false): Promise<string> {
+  const said = text.replace(/\s+/g, ' ').slice(0, 200) || (call ? tr('Звонок') : '');
+  if (said || !files.length) return said;
+  return fileWords(await tx<{ name: string; mime: string }[]>`select name, mime from files where id = any(${files}::uuid[])`).slice(0, 200);
+}
 const fullCall = (c: Partial<Call>): Call => ({ state: c.state ?? 'ended', seconds: Math.max(0, Math.round(c.seconds ?? 0)), missed: c.missed ?? false, recording: c.recording ?? null, userIds: c.userIds ?? [] });
 
 /** Телефония присылает звонок несколько раз: зазвонил, взяли трубку, закончился, готова запись. */
@@ -602,7 +622,7 @@ async function allowed(tx: Db, place: Place, how: How): Promise<boolean> {
 
 /** Ставит сообщение клиенту в очередь. Единственный путь наружу: внутреннее обсуждение лежит в другой таблице и сюда попасть не может. */
 export async function queueMessage(tx: Db, m: NewMessage): Promise<{ id: string; contactId: string }> {
-  const [dialog] = await tx`select id from dialogs where id = ${m.dialogId} for update`;
+  const [dialog] = await tx`select id, waiting_since from dialogs where id = ${m.dialogId} for update`;
   if (!dialog) throw missing('Такого диалога нет');
   const how = howOf(m);
   const contactId = m.contactId ?? (await replyContact(tx, m.dialogId, m.requestId ?? null, how));
@@ -631,11 +651,11 @@ export async function queueMessage(tx: Db, m: NewMessage): Promise<{ id: string;
     if (!quoted) throw bad('Сообщения, на которое вы отвечаете, в этом диалоге нет');
   }
   const [saved] = await tx<{ id: string }[]>`insert into client_messages ${tx({
-    dialog_id: m.dialogId, contact_id: contactId, incoming: false, text, user_id: m.userId, request_id: m.requestId ?? (await answeredRequest(tx, m.dialogId, contact as never, m.replyTo ?? null)), step_id: m.stepId ?? null, reply_to: m.replyTo ?? null, status: 'queued', cold, meta: tx.json({ ...m.meta, ...(template ? { template: template.meta } : {}) } as never),
+    dialog_id: m.dialogId, contact_id: contactId, incoming: false, text, user_id: m.userId, request_id: m.requestId ?? (await answeredRequest(tx, m.dialogId, contact as never, m.replyTo ?? null)), step_id: m.stepId ?? null, reply_to: m.replyTo ?? null, status: 'queued', cold, waited_since: dialog.waiting_since, meta: tx.json({ ...m.meta, ...(template ? { template: template.meta } : {}) } as never),
   })} returning id`;
   if (sealed) await tx`insert into sealed_messages (message_id, value) values (${saved.id}, ${sealSecret(sealed)})`;
   await keepFiles(tx, saved.id, files);
-  await tx`update dialogs set status = 'open', waiting_since = null, last_at = now(), last_out = true, last_text = ${brief(text, files.length, false)} where id = ${m.dialogId}`;
+  await tx`update dialogs set status = 'open', waiting_since = null, last_at = now(), last_out = true, last_text = ${await brief(tx, text, files)} where id = ${m.dialogId}`;
   // Ответили, значит прочитали: клиент увидит обе галочки.
   await queueRead(tx, contactId, m.userId);
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialogId}` });
@@ -647,14 +667,28 @@ export async function queueMessage(tx: Db, m: NewMessage): Promise<{ id: string;
  */
 export async function retryMessage(tx: Db, id: string, o: { robot?: boolean } = {}): Promise<void> {
   // В том же порядке, что и queueMessage: сначала диалог.
-  await tx`select id from dialogs where id = (select dialog_id from client_messages where id = ${id}) for update`;
+  const [dialog] = await tx<{ id: string; waiting_since: Date | null }[]>`select id, waiting_since from dialogs where id = (select dialog_id from client_messages where id = ${id}) for update`;
   const [m] = await tx`select * from client_messages where id = ${id} and status = 'failed' and removed_at is null and not incoming for update`;
   if (!m) throw bad('Повторить можно только сообщение, которое не ушло');
   const [contact] = await tx`select * from contacts where id = ${m.contact_id}`;
   const cold = await allowed(tx, contact as unknown as Place, { robot: o.robot, template: !!m.meta.template });
   // created_at у нашего сообщения: когда его поставили в очередь. По нему считаются срок ожидания и предел первых сообщений за сутки.
-  await tx`update client_messages set status = 'queued', error = null, attempts = 0, next_at = now(), created_at = now(), cold = ${cold} where id = ${id}`;
+  await tx`update client_messages set status = 'queued', error = null, attempts = 0, next_at = now(), created_at = now(), cold = ${cold}, waited_since = coalesce(waited_since, ${dialog.waiting_since}) where id = ${id}`;
+  // Ответ снова в пути. Если клиент с тех пор написал ещё, он по-прежнему ждёт.
+  await answeredBy(tx, id);
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
+}
+
+/** Сообщение ушло или уходит: ждут ответа только те слова клиента, что написаны после него. */
+export async function answeredBy(tx: Db, messageId: string): Promise<void> {
+  await tx`update dialogs d set waiting_since = (select min(x.at) from client_messages x where x.dialog_id = d.id and x.incoming and x.removed_at is null and (x.kind = 'text' or coalesce((x.call ->> 'missed')::boolean, false)) and x.at > m.at)
+    from client_messages m where m.id = ${messageId} and d.id = m.dialog_id and d.waiting_since is not null and d.waiting_since <= m.at`;
+}
+/** Ответ не ушёл, а других после слов клиента не было: он снова ждёт, и с того же времени. true: диалог вернулся в «Без ответа». */
+export async function stillWaits(tx: Db, dialogId: string): Promise<boolean> {
+  return (await tx`update dialogs d set waiting_since = x.since from (select min(m.waited_since) as since from client_messages m where m.dialog_id = ${dialogId} and not m.incoming and m.status = 'failed'
+      and m.at > coalesce((select max(o.at) from client_messages o where o.dialog_id = ${dialogId} and not o.incoming and o.status <> 'failed'), '-infinity')) x
+    where d.id = ${dialogId} and d.status = 'open' and x.since is not null and (d.waiting_since is null or d.waiting_since > x.since) returning 1`).length > 0;
 }
 
 const RANK = ['queued', 'sending', 'failed', 'sent', 'delivered', 'read'];
@@ -662,9 +696,10 @@ const RANK = ['queued', 'sending', 'failed', 'sent', 'delivered', 'read'];
 async function dropEcho(tx: Db, id: string, externalId: string | null | undefined): Promise<void> {
   if (externalId) await tx`delete from client_messages x using client_messages m where m.id = ${id} and x.contact_id = m.contact_id and x.external_id = ${externalId} and x.id <> m.id and not x.incoming and x.user_id is null and x.step_id is null`;
 }
-/** Сообщение ушло: настоящий текст с секретом больше не нужен, а заявка, которая этого ждала, идёт дальше. */
-async function gone(tx: Db, m: { id: string; request_id: string | null; step_id: string | null }): Promise<void> {
+/** Сообщение ушло: настоящий текст с секретом больше не нужен, а заявка, которая этого ждала, идёт дальше. revived: его уже считали неотправленным. */
+async function gone(tx: Db, m: { id: string; request_id: string | null; step_id: string | null }, revived = false): Promise<void> {
   await tx`delete from sealed_messages where message_id = ${m.id}`;
+  if (revived) await emit(tx, 'client_revived', { messageId: m.id });
   if (m.step_id && (await tx`select 1 from timers where request_id = ${m.request_id} and step_id = ${m.step_id} and kind = 'sent' and done_at is null limit 1`).length) await emit(tx, 'client_sent', { messageId: m.id });
 }
 interface News {
@@ -699,11 +734,12 @@ export async function setStatus(tx: Db, s: News): Promise<boolean> {
   }
   const back = s.status === 'failed' ? !s.part && ['delivered', 'read'].includes(m.status) : RANK.indexOf(s.status) <= RANK.indexOf(m.status);
   if (!back) {
-    await tx`update client_messages set status = ${s.status}, error = ${s.status === 'failed' ? clean(s.error, 500) || tr('Канал не доставил сообщение') : null} where id = ${m.id}`;
+    const error = s.status === 'failed' ? clean(s.error, 500) || tr('Канал не доставил сообщение') : null;
+    await tx`update client_messages set status = ${s.status}, error = ${error}, why = ${error === null ? null : tx.json(phraseOf(error) as never)} where id = ${m.id}`;
     if (s.status === 'failed') {
       // Об этом сообщении уже сказали: меняется только причина.
       if (m.status !== 'failed') await emit(tx, 'client_failed', { messageId: m.id });
-    } else if (['queued', 'sending', 'failed'].includes(m.status)) await gone(tx, m as never);
+    } else if (['queued', 'sending', 'failed'].includes(m.status)) await gone(tx, m as never, m.status === 'failed');
   }
   if (!back || s.before) await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
   return true;
@@ -732,7 +768,10 @@ export async function sendVia(db: Db, channel: Channel, m: Outgoing, contactId: 
 export async function codeRefusal(db: Db, contactId: string): Promise<string | null> {
   const [c] = await db<Place[]>`select id, channel, account, last_in_at, until from contacts where id = ${contactId}`;
   if (!c) return tr('Чата с клиентом больше нет');
-  return (await refusal(db, c, { robot: true }))?.text ?? (await standing(db, c));
+  const no = (await refusal(db, c, { robot: true }))?.text;
+  if (no !== undefined) return no;
+  const why = await standing(db, c);
+  return why && told(why);
 }
 
 // ——— Очередь. У каждого подключения она своя: номер без связи не задерживает почту ———
@@ -776,13 +815,13 @@ export function begin(id: string, lane: Lane, work: () => Promise<void>): void {
   busy.set(id, { lane: key, work: work().catch((e) => console.error(tr('Отправка клиенту:'), e)).finally(() => busy.delete(id)) });
 }
 /** Почему подключение сейчас не отправляет. null: отправляет. */
-export async function standing(db: Db, x: Lane): Promise<string | null> {
+export async function standing(db: Db, x: Lane): Promise<Phrase | null> {
   const shut = offLimits(channels.get(x.channel));
-  if (shut !== null) return shut;
+  if (shut !== null) return phraseOf(shut);
   const a = await findAccount(db, x.channel, x.account);
-  if (a?.paused_at) return pausedText(a);
+  if (a?.paused_at) return a.paused_why ?? { text: '' };
   const alive = config.sandbox ? true : ((await channels.get(x.channel)?.alive?.(db, x.account)) ?? true);
-  return alive === true ? null : alive;
+  return alive === true ? null : phraseOf(alive);
 }
 /** Дольше канал не ждём: завис он или нет, другие сообщения этого клиента стоять не должны. */
 export async function inTime<T>(work: Promise<T>, late: () => ChannelError, limit = patience.send): Promise<T> {
@@ -794,6 +833,7 @@ export async function inTime<T>(work: Promise<T>, late: () => ChannelError, limi
 }
 export interface Failure {
   text: string;
+  why: Phrase;
   /** Секунд до новой попытки. null: больше не пробуем. */
   pause: number | null;
   /** Паузу назначил сам сервис: попытка не считается. */
@@ -801,10 +841,11 @@ export interface Failure {
 }
 /** Отложенное ждёт не дольше срока, который выбрала компания: виноват ключ, предел сервиса или наш сервер, клиенту всё равно. */
 export const tooOld = async (db: Db, since: Date): Promise<boolean> => since.getTime() < Date.now() - (await choiceOf(db, 'holdHours')) * 3_600_000;
+const NO_LINK = mark('Нет связи с каналом');
 export function failureOf(e: unknown, channel: string, attempts: number): Failure {
   const known = e instanceof ChannelError ? e : null;
   if (!known) console.error(tr('Канал {channel}:', { channel }), e);
-  return { text: known?.message ?? tr('Нет связи с каналом'), pause: known?.fatal ? null : (known?.retryAfter ?? PAUSES[attempts - 1] ?? null), free: known?.retryAfter != null };
+  return { text: known?.message ?? tr('Нет связи с каналом'), why: known?.phrase ?? { text: NO_LINK }, pause: known?.fatal ? null : (known?.retryAfter ?? PAUSES[attempts - 1] ?? null), free: known?.retryAfter != null };
 }
 
 /** Итог отправки записываем до конца: помешала соседняя работа с базой, пробуем ещё. Иначе ушедшее сообщение показалось бы потерянным. */
@@ -830,7 +871,12 @@ async function deliver(sql: Sql, id: string): Promise<void> {
   const finish = (to: Finish) => settle(sql, m as never, c as never, to);
   try {
     if (!channel?.send) throw new ChannelError(tr('Канал отключён'), { fatal: true });
-    if (!channel.patient && (await tooOld(sql, m.created_at))) throw new ChannelError(tr('Сообщение ждало отправки слишком долго и уже могло устареть. Проверьте его и нажмите «Повторить». {why}', { why: m.error ?? '' }).trim(), { fatal: true });
+    if (!channel.patient && (await tooOld(sql, m.created_at))) {
+      // Ждало из-за ключа: что с ним делать, знает администратор, а не тот, кто отвечал клиенту.
+      const broken = await findAccount(sql, c.channel, c.account);
+      const why: Phrase | string = broken?.status === 'error' ? DOWN(broken.name) : (m.why ?? m.error ?? '');
+      throw new ChannelError(why ? tr('Сообщение ждало отправки слишком долго и уже могло устареть. Проверьте его и нажмите «Повторить». {why}', { why }) : tr('Сообщение ждало отправки слишком долго и уже могло устареть. Проверьте его и нажмите «Повторить»'), { fatal: true });
+    }
     // Модуль объявил канал «по одному», а подключение в настройках не заводили: предел отправки действует и на него.
     const a = channel.oneByOne ? await sql.begin((tx) => ensureAccount(tx, c.channel, c.account, [tr(channel.name), c.account].filter(Boolean).join(', '))) : await findAccount(sql, c.channel, c.account);
     if (a?.archived_at) throw new ChannelError(tr('Подключение «{name}» отключено, и писать через него нельзя', { name: a.name }), { fatal: true });
@@ -881,12 +927,12 @@ async function settle(sql: Sql, m: { id: string; dialog_id: string }, c: { chann
       if (sent.later) await tx`update client_messages set next_at = now() + make_interval(mins => ${sent.later}), error = null where id = ${id} and status = 'sending'`;
       else {
         const [now] = await tx`update client_messages set status = ${sent.status ?? 'sent'}, error = null where id = ${id} and status = any(${flying}) and removed_at is null returning id, request_id, step_id`;
-        if (now) await gone(tx, now as never);
+        if (now) await gone(tx, now as never, late);
       }
     }
-    else if (failure.pause !== null) await tx`update client_messages set status = 'queued', error = ${failure.text}, attempts = attempts - ${failure.free ? 1 : 0}, next_at = now() + make_interval(secs => ${failure.pause}) where id = ${id} and status = 'sending'`;
+    else if (failure.pause !== null) await tx`update client_messages set status = 'queued', error = ${failure.text}, why = ${tx.json(failure.why as never)}, attempts = attempts - ${failure.free ? 1 : 0}, next_at = now() + make_interval(secs => ${failure.pause}) where id = ${id} and status = 'sending'`;
     else {
-      const [now] = await tx`update client_messages set status = 'failed', error = ${failure.text} where id = ${id} and status = 'sending' returning id`;
+      const [now] = await tx`update client_messages set status = 'failed', error = ${failure.text}, why = ${tx.json(failure.why as never)} where id = ${id} and status = 'sending' returning id`;
       if (now) await emit(tx, 'client_failed', { messageId: id });
     }
     await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
@@ -894,23 +940,25 @@ async function settle(sql: Sql, m: { id: string; dialog_id: string }, c: { chann
 }
 
 /** Подключение не отправляет: его сообщения ждут с понятной причиной и попыток не тратят. Срок ожидания решает компания. */
-async function holdBack(sql: Sql, ids: string[], why: string): Promise<void> {
+async function holdBack(sql: Sql, ids: string[], why: Phrase): Promise<void> {
+  const text = told(why);
   await sql.begin(async (tx) => {
     const hours = await choiceOf(tx, 'holdHours');
     const list = await tx<{ id: string; status: string; dialog_id: string; was: string | null }[]>`with x as (select id, error from client_messages where id = any(${ids}::uuid[]) and status = 'queued' for update skip locked)
-      update client_messages m set error = ${why}, next_at = now() + make_interval(secs => ${HOLD}), status = case when m.created_at < now() - make_interval(hours => ${hours}) then 'failed' else 'queued' end from x where m.id = x.id returning m.id, m.status, m.dialog_id, x.error as was`;
+      update client_messages m set error = ${text}, why = ${tx.json(why as never)}, next_at = now() + make_interval(secs => ${HOLD}), status = case when m.created_at < now() - make_interval(hours => ${hours}) then 'failed' else 'queued' end from x where m.id = x.id returning m.id, m.status, m.dialog_id, x.error as was`;
     for (const m of list) {
       if (m.status === 'failed') await emit(tx, 'client_failed', { messageId: m.id });
-      if (m.status === 'failed' || m.was !== why) await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
+      if (m.status === 'failed' || m.was !== text) await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
     }
   });
 }
 
+const LOST = mark('Связь прервалась во время отправки, и неизвестно, дошло ли сообщение. Проверьте и нажмите «Повторить»');
 /** Начинает отправку и сразу отпускает очередь событий: медленный канал не задерживает остальную работу. */
 export async function channelTick(sql: Sql): Promise<void> {
   // Отметка и событие пишутся вместе: сервер мог упасть между ними, и заявка ждала бы судьбы сообщения вечно.
   await sql.begin(async (tx) => {
-    const lost = await tx<{ id: string }[]>`update client_messages set status = 'failed', error = ${tr('Связь прервалась во время отправки, и неизвестно, дошло ли сообщение. Проверьте и нажмите «Повторить»')}
+    const lost = await tx<{ id: string }[]>`update client_messages set status = 'failed', error = ${tr(LOST)}, why = ${tx.json({ text: LOST })}
       where status = 'sending' and next_at < now() and id <> all(${busyIds()}::uuid[]) returning id`;
     for (const { id } of lost) await emit(tx, 'client_failed', { messageId: id });
   });

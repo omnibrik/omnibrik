@@ -62,7 +62,7 @@ export default async function acts(app: FastifyInstance) {
     await atomic(sql, async (tx) => {
       const m = await openMessage(tx, u, id, 'remove');
       if (m.status === 'queued' || m.status === 'failed') {
-        await tx`update client_messages set status = 'failed', error = ${tr('Отправку отменили')}, removed_at = now() where id = ${m.id}`;
+        await tx`update client_messages set status = 'failed', error = ${tr('Отправку отменили')}, why = null, removed_at = now() where id = ${m.id}`;
         await tx`delete from sealed_messages where message_id = ${m.id}`;
         // Заявка, которая ждала судьбы сообщения, идёт в ветку «Не вышло».
         if (m.status === 'queued') await emit(tx, 'client_failed', { messageId: m.id });

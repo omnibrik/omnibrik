@@ -62,6 +62,7 @@ export async function refusal(db: Db, c: Place, how: How = {}): Promise<Refusal 
   const shut = channel.replyHours !== undefined ? !c.until || c.until.getTime() <= now : !!c.until && c.until.getTime() <= now;
   if (!shut || how.template === true || how.template === c.channel) return null;
   const text = !c.last_in_at ? tr('Клиент ещё не писал сюда, а первым через «{name}» можно отправить только одобренный шаблон', { name })
-    : tr('Клиент давно не писал, и обычный ответ «{name}» уже не примет. Можно будет ответить, когда он напишет снова', { name });
+    : tr('{late}. {what}', { late: channel.replyHours === undefined ? tr('Клиент давно не писал, и обычный ответ «{name}» уже не примет', { name }) : tr('После сообщения клиента прошло больше {n} {n|часа|часов|часов}, и обычный ответ «{name}» уже не примет', { n: channel.replyHours, name }),
+      what: channel.templates ? tr('Отправьте одобренный шаблон или дождитесь его сообщения') : channel.lateReply ? tr(channel.lateReply) : tr('Дождитесь его сообщения') });
   return no(text, !!channel.templates);
 }

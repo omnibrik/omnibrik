@@ -1,21 +1,21 @@
 // Диалоги с клиентами: кто какие видит и что в них показать.
 import { veiled } from '@crm/shared/choose';
-import { isEmpty, type FieldDef, type RowData } from '@crm/shared/fields';
-import { tr } from '@crm/shared/i18n';
+import { isCovered, isEmpty, type FieldDef, type RowData } from '@crm/shared/fields';
+import { told, tr, type Phrase } from '@crm/shared/i18n';
 import type { MailMark } from '@crm/shared/mail';
 import type { PhoneRule } from '@crm/shared/phones';
 import { emptyDef, textRefs } from '@crm/shared/process';
-import { inboxScope, isAdmin, reachOf, upOf } from '@crm/shared/rights';
-import { type ActKind, type ClientMessage, type ClientRow, type ContactView, type DialogCard, type FirstWay, type InboxSettings } from '@crm/shared/talk';
-import type { SessionUser } from '../../core/access.ts';
+import { can, inboxScope, isAdmin, reachOf, upOf } from '@crm/shared/rights';
+import { cutText, fileWords, type ActKind, type ClientMessage, type ClientRow, type ContactView, type DialogCard, type FirstWay, type InboxSettings } from '@crm/shared/talk';
+import { scopeSql, type SessionUser } from '../../core/access.ts';
 import { chooseDoor, doorSql, isClosed, isShut, lostKeys, opensTo, writerOf, type Account } from '../../core/accounts.ts';
 import { actInTime } from '../../core/channel-acts.ts';
 import { refusal, type How, type Place } from '../../core/channel-rules.ts';
-import { findRows, firstChannels, getChannel, loadInbox, plainAddress, type Channel } from '../../core/channels.ts';
+import { DOWN, findRows, firstChannels, getChannel, loadInbox, plainAddress, whyText, type Channel } from '../../core/channels.ts';
 import { bad, forbidden, missing, nowhere } from '../../core/errors.ts';
 import { loadPhoneRule } from '../../core/phones.ts';
 import type { Db, Fragment } from '../../db.ts';
-import { labelsFor, openBase, openRow, pick, titleOf } from '../bases/common.ts';
+import { labelsFor, openBase, openRow, pick, titleField, titleOf } from '../bases/common.ts';
 import { fileSeers } from '../bases/files.ts';
 import { addressCover, addressLike, type AddressCover } from '../guard/address.ts';
 import { requestSight } from '../engine/read.ts';
@@ -66,8 +66,9 @@ export async function openDialog(db: Db, u: SessionUser, id: string, lock = fals
   return d;
 }
 type Card = Omit<DialogCard, 'unread' | 'marked' | 'failed' | 'until'>;
-export const toCard = (d: DialogRow, channels: string[], cover: AddressCover): Card => ({
-  id: d.id, no: d.no, name: cover.name(d.name), channels, assigneeId: d.assignee_id, teamId: d.team_id, closed: d.status === 'closed', waitingSince: d.waiting_since?.toISOString() ?? null,
+/** title: как клиент назван в своей карточке. В мессенджере он бывает «Мария», а ищут его по фамилии. */
+export const toCard = (d: DialogRow, channels: string[], cover: AddressCover, title?: string): Card => ({
+  id: d.id, no: d.no, name: title ?? cover.dialog(d), channels, assigneeId: d.assignee_id, teamId: d.team_id, closed: d.status === 'closed', waitingSince: d.waiting_since?.toISOString() ?? null,
   lastAt: d.last_at.toISOString(), lastText: d.last_text, lastOut: d.last_out,
 });
 
@@ -152,18 +153,23 @@ export async function messagesOf(db: Db, u: SessionUser, dialogId: string, o: Me
 /** Одна страница по порядку. own: вместе с самим сообщением after. more: в эту сторону есть ещё. */
 async function pageOf(db: Db, u: SessionUser, dialogId: string, o: MessagesAsk, size: number, own = false): Promise<{ messages: ClientMessage[]; more: boolean }> {
   const after = o.after ? db`and (m.at, m.id) ${own ? db`>=` : db`>`} (select at, id from client_messages where id = ${o.after})` : db``;
-  const list = await db`select m.*, c.channel, d.assignee_id, q.incoming as quoted_in, q.text as quoted_text, a.kind as act_kind, a.status as act_status, a.error as act_error from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id left join client_messages q on q.id = m.reply_to
-      left join lateral (select kind, status, error from client_acts where message_id = m.id and kind <> 'read' and status <> 'done' order by id desc limit 1) a on true
+  const list = await db`select m.*, c.channel, d.assignee_id, q.incoming as quoted_in, q.text as quoted_text,
+      case when q.text = '' and q.removed_at is null then (select json_agg(json_build_object('name', f.name, 'mime', f.mime) order by x.position) from client_files x join files f on f.id = x.file_id where x.message_id = q.id) end as quoted_files, a.kind as act_kind, a.status as act_status, a.error as act_error, a.why as act_why, x.name as door, x.status as door_status
+      from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id left join client_messages q on q.id = m.reply_to left join channel_accounts x on x.channel = c.channel and x.account = c.account
+      left join lateral (select kind, status, error, why from client_acts where message_id = m.id and kind <> 'read' and status <> 'done' order by id desc limit 1) a on true
     where m.dialog_id = ${dialogId} ${o.requestId ? db`and m.request_id = ${o.requestId}` : db``} ${o.before ? db`and (m.at, m.id) < (select at, id from client_messages where id = ${o.before})` : db``} ${after}
     order by ${o.after ? db`m.at, m.id` : db`m.at desc, m.id desc`} limit ${size + 1}`;
   const page = o.after ? list.slice(0, size) : list.slice(0, size).reverse();
   const files = await filesOf(db, 'client_files', page.map((m) => m.id));
+  // Ответ ждёт, пока починят подключение. Как его чинить, нужно знать только тому, кому открыты настройки.
+  const fixes = can(u.access, 'settings');
+  const whyOf = (m: Record<string, unknown>) => (m.error !== null && m.status === 'queued' && m.door_status === 'error' && !fixes ? told(DOWN(String(m.door))) : whyText(m as { why: Phrase | null; error: string | null }));
   return {
     more: list.length > size,
     messages: page.map((m) => ({
       id: m.id, contactId: m.contact_id, channel: m.channel, incoming: m.incoming, kind: m.kind, text: m.text, files: (files.get(m.id) ?? []).filter((f) => f.id !== m.call?.recording), call: m.call, userId: m.user_id,
-      requestId: m.request_id, replyTo: m.reply_to ? { id: m.reply_to, incoming: m.quoted_in, text: String(m.quoted_text).slice(0, 200) } : null, status: m.status, error: m.error, at: m.at.toISOString(),
-      editedAt: m.edited_at?.toISOString() ?? null, removed: !!m.removed_at, reactions: { client: m.react_in, ours: m.react_out }, act: m.act_kind ? { kind: m.act_kind, error: m.act_status === 'failed' ? (m.act_error ?? '') : null } : null, may: o.locked ? [] : mayWith(u, m as never), ...markOf(m as never),
+      requestId: m.request_id, replyTo: m.reply_to ? { id: m.reply_to, incoming: m.quoted_in, text: cutText(String(m.quoted_text) || fileWords(m.quoted_files ?? []), 200) } : null, status: m.status, error: whyOf(m), at: m.at.toISOString(),
+      editedAt: m.edited_at?.toISOString() ?? null, removed: !!m.removed_at, reactions: { client: m.react_in, ours: m.react_out }, act: m.act_kind ? { kind: m.act_kind, error: m.act_status === 'failed' ? (whyText({ why: m.act_why, error: m.act_error }) ?? '') : null } : null, may: o.locked ? [] : mayWith(u, m as never), ...markOf(m as never),
     })),
   };
 }
@@ -176,6 +182,30 @@ export async function rowOf(db: Db, u: SessionUser, rowId: string | null): Promi
   const s = await openRow(db, u, rowId, 'view').catch(() => null);
   if (!s) return { id: rowId, baseId: r.base_id, title: tr('№ {no}', { no: r.no }), fields: [], data: {}, labels: {} };
   return { id: rowId, baseId: r.base_id, title: titleOf(s, s.row), fields: veiled(s.fields), data: pick(s.row.data, s.fields), labels: await labelsFor(db, u, s.fields, [s.row.data]) };
+}
+
+/** Названия карточек, которые открыты сотруднику. Закрытых и безымянных здесь нет. Программе по ключу карточки открывает отдельное право, поэтому она видит имя из мессенджера. */
+export async function titlesOf(db: Db, u: SessionUser, rowIds: (string | null)[]): Promise<Map<string, string>> {
+  const ids = [...new Set(rowIds.filter((id) => id !== null))];
+  const out = new Map<string, string>();
+  if (!ids.length || u.key) return out;
+  const bases = await db<{ base_id: string }[]>`select distinct base_id from rows where id = any(${ids}::uuid[]) and deleted_at is null`;
+  for (const { base_id } of bases) {
+    const s = await openBase(db, u, base_id, 'view').catch(() => null);
+    const field = s && titleField(s.base.titleField, s.fields);
+    if (!s || !field) continue;
+    const rows = await db<{ id: string; no: number; data: RowData }[]>`select r.id, r.no, r.data from rows r where r.id = any(${ids}::uuid[]) and r.base_id = ${base_id} and r.deleted_at is null and ${scopeSql(db, u.access, s.grant.view)}`;
+    for (const r of rows) if (!isEmpty(r.data[field.id])) out.set(r.id, titleOf(s, r));
+  }
+  return out;
+}
+/** Условие поиска по названию карточки. Закрытое поле по части не подбирают. null: искать не в чем. */
+export async function titleSql(db: Db, u: SessionUser, like: string): Promise<{ where: Fragment } | null> {
+  const { baseId } = await loadInbox(db);
+  const s = baseId && !u.key ? await openBase(db, u, baseId, 'view').catch(() => null) : null;
+  const f = s && titleField(s.base.titleField, s.fields);
+  if (!s || !f || isCovered(f) || f.type === 'formula') return null;
+  return { where: db`exists (select 1 from rows r where r.id = d.row_id and r.base_id = ${baseId} and r.deleted_at is null and ${scopeSql(db, u.access, s.grant.view)} and r.data ->> ${f.id} ilike ${like})` as unknown as Fragment };
 }
 
 /** Похожие строки, которые сотрудник и так видит. */
@@ -211,7 +241,7 @@ export async function newRow(db: Db, u: SessionUser, d: DialogRow, contacts: Con
   put(settings.nickField, of('nick'));
   const title = s.fields.find((f) => f.id === s.base.titleField) ?? s.fields.find((f) => f.type === 'text');
   // Безымянный диалог называется телефоном или почтой. Если они скрыты, в поле имени их увидели бы целиком.
-  if ((title?.type === 'text' || title?.type === 'long') && (await addressCover(db)).name(d.name) === d.name) put(title.id, d.name);
+  if ((title?.type === 'text' || title?.type === 'long') && (await addressCover(db, u)).name(d.name) === d.name) put(title.id, d.name);
   return { baseId: s.base.id, data };
 }
 
@@ -244,9 +274,9 @@ interface Known {
   dialogId: string;
   shared?: boolean;
 }
-/** Каждый номер, с которого этот человек может написать первым, отдельной строкой. Свои ящики почта выбирает сама. */
+/** Каждый номер, с которого этот человек может написать первым, отдельной строкой. Свои ящики почта выбирает сама. Когда диалог уже есть, неработающий номер вместо прежнего не предлагаем. */
 async function throughAccounts(db: Db, list: FirstAddress[], u: SessionUser, known: Known | null): Promise<FirstAddress[]> {
-  const rows = list.length ? await db<Account[]>`select a.* from channel_accounts a where archived_at is null and paused_at is null and channel = any(${[...new Set(list.map((x) => x.channel))]})
+  const rows = list.length ? await db<Account[]>`select a.* from channel_accounts a where archived_at is null and paused_at is null ${known ? db`and status is distinct from 'error'` : db``} and channel = any(${[...new Set(list.map((x) => x.channel))]})
     and not exists (select 1 from contacts c where c.dialog_id = ${known?.dialogId ?? null} and c.channel = a.channel and c.account = a.account) order by created_at` : [];
   return list.flatMap((x) => {
     const c = getChannel(x.channel)!;

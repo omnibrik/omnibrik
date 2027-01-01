@@ -137,7 +137,7 @@ on('engine_stop', async (tx, e: { requestId: string }) => {
 });
 /** Сообщения, которые ещё не начали отправлять, клиентам не уходят. */
 const holdMessages = (db: Db, passId: number) =>
-  db<{ id: string }[]>`update client_messages set status = 'failed', error = ${tr('Отправку остановили')} where status = 'queued' and id in (select message_id from each_rows where pass_id = ${passId} and status = 'busy' and message_id is not null) returning id`;
+  db<{ id: string }[]>`update client_messages set status = 'failed', error = ${tr('Отправку остановили')}, why = null where status = 'queued' and id in (select message_id from each_rows where pass_id = ${passId} and status = 'busy' and message_id is not null) returning id`;
 
 /** Кнопка «Остановить»: начатое заканчивается, остальные строки пропускаются, а заявка идёт дальше. */
 export async function stopRows(tx: Db, requestId: string, userId: string): Promise<{ skipped: number; run: Run }> {

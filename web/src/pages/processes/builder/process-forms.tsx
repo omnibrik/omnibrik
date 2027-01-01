@@ -56,7 +56,7 @@ function LinkBox({ kind }: { kind: 'link' | 'webhook' }) {
       ) : (
         <button type="button" className="btn small" disabled={!saved || issue.isPending} onClick={() => issue.mutate()}>{tr('Создать ссылку')}</button>
       )}
-      {item.published === null && <p className="hint">{tr('Заработает после публикации процесса')}</p>}
+      {item.published === null && <p className="hint">{kind === 'webhook' ? tr('Пробное сообщение адрес примет уже сейчас. Заявки начнутся после публикации процесса.') : tr('Заработает после публикации процесса')}</p>}
     </div>
   );
 }

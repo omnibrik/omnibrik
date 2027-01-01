@@ -1,7 +1,7 @@
 // WhatsApp официально: проверка ключей по шагам, веб-хук и подпись, приём всех видов, отправка, статусы, окно 24 часа, шаблоны, срок ключа, права, старая настройка.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import type { AccountView, ChannelsPage, DialogDetail, InboxList } from '@crm/shared/talk';
+import { isNamePlace, type AccountView, type ChannelsPage, type DialogDetail, type InboxList, type MessageTemplate } from '@crm/shared/talk';
 import type { MessageStep } from '@crm/shared/process';
 import { config } from '../src/config.ts';
 import { metaTick } from '../src/modules/meta/hooks.ts';
@@ -41,7 +41,7 @@ after(async () => {
 
 const page = () => ok<ChannelsPage>(t.admin.get('/channels'));
 const view = async (x = id): Promise<AccountView> => (await page()).accounts.find((a) => a.id === x)!;
-const check = (x = id) => ok<{ ok: boolean; text: string }>(t.admin.post(`/channels/accounts/${x}/check`));
+const check = (x = id) => ok<{ ok: boolean; text: string; at?: string }>(t.admin.post(`/channels/accounts/${x}/check`));
 const open = (x: string) => ok<DialogDetail>(w.seller.get(`/inbox/${x}`));
 const talks = async () => (await ok<InboxList>(w.seller.get('/inbox?tab=all'))).items;
 const now = () => String(Math.floor(Date.now() / 1000));
@@ -60,7 +60,9 @@ test('ключи проверяются по одному, и каждая ош�
   id = (await ok(t.admin.post('/channels/accounts', { ...body, secrets: { appSecret: 'wrong-secret', token: TOKEN } }))).id;
   assert.equal((await t.admin.post('/channels/accounts', { ...body, name: 'Второй раз тот же' })).status, 400, 'один номер в двух подключениях не бывает');
   assert.match((await check()).text, /не узнаёт приложение.*App ID и App secret/);
+  assert.equal((await view()).errorAt, 'appSecret', 'видно, в каком поле ошибка');
   await ok(t.admin.patch(`/channels/accounts/${id}`, { secrets: { appSecret: APP.secret, token: 'EAAold0123456789' } }));
+  assert.deepEqual([(await check()).at, (await view()).errorAt], ['token', 'token']);
   assert.match((await check()).text, /Ключ доступа не действует/);
   await ok(t.admin.patch(`/channels/accounts/${id}`, { secrets: { token: TOKEN } }));
   const scopes = meta.scopes;
@@ -69,6 +71,7 @@ test('ключи проверяются по одному, и каждая ош�
   meta.scopes = scopes;
   await ok(t.admin.patch(`/channels/accounts/${id}`, { data: { ...data, wabaId: '123456' } }));
   assert.match((await check()).text, /WhatsApp Business с таким ID не открывается/);
+  assert.equal((await check()).at, 'wabaId');
   await ok(t.admin.patch(`/channels/accounts/${id}`, { data: { ...data, phoneId: '99999999' } }));
   assert.match((await check()).text, /нет номера с ID 99999999/);
   await ok(t.admin.patch(`/channels/accounts/${id}`, { data }));
@@ -76,10 +79,15 @@ test('ключи проверяются по одному, и каждая ош�
   meta.phones[PHONE].status = 'PENDING';
   meta.pin = '123456';
   assert.match((await check()).text, /Впишите PIN из шести цифр/);
+  assert.equal((await check()).at, 'pin');
   await ok(t.admin.patch(`/channels/accounts/${id}`, { secrets: { pin: '000000' } }));
   assert.match((await check()).text, /PIN не подошёл/);
   await ok(t.admin.patch(`/channels/accounts/${id}`, { secrets: { pin: '123456' } }));
-  assert.match((await check()).text, /Осталось вписать в панели Meta адрес и слово/);
+  const left = await check();
+  assert.match(left.text, /Осталось вписать в панели Meta адрес и слово/);
+  const steps = (await page()).channels.find((c) => c.id === 'whatsapp')!.guide;
+  assert.equal(left.at, 'hook');
+  assert.ok(left.text.includes(`в шаге ${steps.findIndex((s) => s.id === 'hook') + 1}`), left.text);
   assert.equal(meta.phones[PHONE].status, 'CONNECTED');
   meta.hooks.whatsapp_business_account = { callback_url: 'https://other.example.com/hook', fields: ['messages'] };
   assert.match((await check()).text, /другой адрес: https:\/\/other\.example\.com\/hook/);
@@ -93,12 +101,20 @@ test('ключи проверяются по одному, и каждая ош�
   assert.match((await check()).text, /Нет связи с сервером Meta/);
   config.publicUrl = 'http://localhost:5180';
   assert.match((await check()).text, /только на адрес https/);
+  // Без https адрес веб-хука в Meta не примут: его не предлагают, а о помехе сказано до начала.
+  const plain = (await page()).channels.find((c) => c.id === 'whatsapp')!;
+  assert.match(plain.obstacle!, /https/);
+  assert.deepEqual(plain.guide.flatMap((s) => s.copy ?? []).map((c) => c.name), ['Verify token']);
   config.publicUrl = 'https://crm.example.com';
+  meta.expires = Math.floor(Date.now() / 1000) + 5 * 86_400;
+  await check();
+  assert.match((await view()).facts.find((f) => f.name === 'Ключ доступа')!.text, /Действует до .+ Создайте новый заранее/);
   meta.expires = Math.floor(Date.now() / 1000) + 40 * 86_400;
   assert.deepEqual(await check(), { ok: true, text: 'Работает' });
   const a = await view();
+  assert.deepEqual([a.error, a.errorAt, (await page()).channels.find((c) => c.id === 'whatsapp')!.obstacle ?? null], [null, null, null]);
   assert.deepEqual([a.status, a.secrets, a.facts.find((f) => f.name === 'Номер')?.text, a.facts.find((f) => f.name === 'Одобренные шаблоны')?.text], ['ok', ['appSecret', 'token', 'pin'], '+1 202-555-0100, Магазин', '2']);
-  assert.match(a.facts.find((f) => f.name === 'Ключ доступа')!.text, /Действует до/);
+  assert.match(a.facts.find((f) => f.name === 'Ключ доступа')!.text, /^Действует до [^.]+$/);
 });
 
 test('ключи не видны ни в ответах, ни в журнале, ни в ошибках', async () => {
@@ -279,6 +295,10 @@ test('отказы Meta: понятная причина, сломанное п�
   assert.equal(meta.messages.length, count + 1);
   meta.tokens.delete(TOKEN);
   const three = await say('Три');
+  // Менеджер ключ не поправит: ему сказано, что этим уже занимаются. Администратору причина видна.
+  assert.equal(three.error, 'Подключение «Отдел продаж» не работает, администратор уже знает');
+  assert.match((await ok<DialogDetail>(t.admin.get(`/inbox/${d.id}`))).messages.find((m) => m.text === 'Три')!.error!, /Ключ доступа больше не действует/);
+  assert.equal((await view()).facts.find((f) => f.name === 'Ключ доступа')?.text, 'Не действует');
   assert.deepEqual([three.status, (await view()).status], ['queued', 'error']);
   assert.match((await view()).error!, /Ключ доступа больше не действует/);
   assert.equal((await t.sql`select 1 from notifications where text like '%Отдел продаж%не работает%'`).length, 1, 'администратора предупредили один раз');
@@ -286,6 +306,11 @@ test('отказы Meta: понятная причина, сломанное п�
   assert.equal((await check()).ok, true);
   await calm(t);
   assert.equal((await open(d.id)).messages.find((m) => m.text === 'Три')!.status, 'sent');
+  // Причина записана один раз, а читает её каждый на своём языке, и старую тоже.
+  await ok(w.other.put('/me/lang', { lang: 'en' }));
+  const english = (await ok<DialogDetail>(w.other.get(`/inbox/${d.id}`))).messages.find((m) => m.text === 'Раз')!.error!;
+  assert.ok(/WhatsApp/.test(english) && !/[а-яё]/i.test(english), english);
+  await ok(w.other.put('/me/lang', { lang: 'ru' }));
   // Отказ пришёл позже, статусом.
   const four = await say('Четыре');
   const [{ external_id: wamid }] = await t.sql`select external_id from client_messages where id = ${four.id}`;
@@ -299,8 +324,11 @@ test('после суток и первыми: только одобренный
   const contact = (await open(d.id)).contacts[0].id;
   assert.equal((await w.seller.post(`/inbox/${d.id}/messages`, { text: 'Поздно', contactId: contact })).status, 400);
   assert.deepEqual((await ok<{ id: string }[]>(w.seller.get(`/inbox/templates?contactId=${contact}`))).map((x) => x.id), ['named_one:en_US', 'order_ready:ru'], 'шаблоны с картинкой, кодом и неодобренные не предлагаются');
+  const shown = (await ok<MessageTemplate[]>(w.seller.get(`/inbox/templates?contactId=${contact}`))).find((x) => x.id === 'order_ready:ru')!;
+  assert.deepEqual([shown.examples!.slice(0, 3), shown.buttons], [['17', 'Анна', '17'], [{ text: 'Спасибо' }, { text: 'Открыть', to: 'https://shop.example.com/o/{{4}}' }]]);
+  assert.deepEqual([1, 2, 3].map((i) => isNamePlace(shown.text, i)), [false, true, false], 'имя клиента само встаёт в приветствие');
   const [ready] = await t.sql`select id, text, fields from whatsapp_templates where id = 'order_ready:ru'`;
-  assert.deepEqual([ready.text, ready.fields], ['Заказ {{1}}\n\nЗдравствуйте, {{2}}! Заказ {{3}} готов, {{2}}.\n\nМагазин\n\n[Спасибо]\n[Открыть] https://shop.example.com/o/{{4}}', ['Вместо «17»', 'Вместо «Анна»', 'Вместо «17»', 'Конец ссылки у кнопки «Открыть»']]);
+  assert.deepEqual([ready.text, ready.fields], ['Заказ {{1}}\n\nЗдравствуйте, {{2}}! Заказ {{3}} готов, {{2}}.\n\nМагазин\n\n[Спасибо]\n[Открыть] https://shop.example.com/o/{{4}}', ['Заказ …', 'Здравствуйте, …', 'Заказ … готов', 'Конец ссылки у кнопки «Открыть»']], 'место названо соседними словами, а не чужим примером');
   assert.equal((await w.seller.post(`/inbox/${d.id}/messages`, { text: '', contactId: contact, template: { id: 'order_ready:ru', values: ['17', 'Мария', '', 'abc'] } })).status, 400, 'пустую подстановку Meta не примет');
   await ok(w.seller.post(`/inbox/${d.id}/messages`, { text: '', contactId: contact, template: { id: 'order_ready:ru', values: ['17', 'Мария', '17', 'abc'] } }));
   await calm(t);

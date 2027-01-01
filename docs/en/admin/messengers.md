@@ -2,7 +2,7 @@
 
 A client writes to the company’s regular number or account, and employees reply right in CRM. Everything is connected on one page: **Settings**, **Channels**. For each messenger it shows the ways to connect it and how they differ.
 
-The ways through a bridge are marked **Not ready yet** for now: they come next.
+The ways through a bridge aren’t ready yet: they will appear in future versions.
 
 ## What to choose
 
@@ -19,10 +19,10 @@ CRM charges nothing for this and puts no intermediary in between: the keys are y
 
 ## Telegram from your own account
 
-1. Create a bot on the **Telegram** page if you don’t have one yet: [how to do it](channels.md#telegram). The bot only passes messages along; clients don’t write to it.
+1. Press **Connect** and choose the bot. Don’t have one yet? **Add a bot** is right there in the same window: [what you need for it](channels.md#telegram). The bot only passes messages along; clients don’t write to it.
 2. In Telegram, open @BotFather, choose the bot and turn on Secretary Mode in its settings.
 3. On the phone with the company’s account, open Telegram settings, the Chat Automation section. Enter the bot’s name, choose the chats and allow it to reply.
-4. The account appears at the top of the **Channels** page. Make sure it’s yours, press **This is our account**, and choose who can see it.
+4. The account appears at the top of the **Channels** page. Are the instructions still open? They will tell you that the account is connected and take you to it. Make sure it’s yours, press **This is our account**, and choose who can see it.
 
 Anyone can connect the bot to their own account. That’s why no message is saved before you confirm, and the **Not ours** button declines a stranger’s account.
 
@@ -40,7 +40,9 @@ Press **Connect** next to **Officially, through Meta**. The guide opens right th
 2. In WhatsApp, API Setup add the number and enter the two numbers shown below it.
 3. Create a [system user](https://business.facebook.com/settings/system-users) and a permanent token with the `whatsapp_business_messaging` and `whatsapp_business_management` permissions.
 4. Paste the address and the verify token shown by CRM into the Meta dashboard, and turn on the `messages` and `message_template_status_update` fields.
-5. Press **Save and check**. CRM checks every value in turn and tells you which one is wrong.
+5. Press **Save and check**. CRM checks every value in turn and shows right in the window which one is wrong and in which step. If everything is right, the window closes and the card says **Active**.
+
+Doesn’t CRM open over https? The card of the way and the beginning of the guide say so: Meta doesn’t send messages to such an address, so start with it.
 
 ### What to know in advance
 
@@ -52,7 +54,7 @@ Press **Connect** next to **Officially, through Meta**. The guide opens right th
 
 ### 24 hours and templates
 
-After the client’s message you can reply with regular text for 24 hours. The time limit is shown above the reply field. When it has passed, or the client has never written, a list of templates appears instead of the field.
+After the client’s message you can reply with regular text for 24 hours. The time limit is shown above the reply field. When it has passed, or the client has never written, a list of templates with the beginning of their text appears instead of the field. The places of a template are named by the words around them, such as “Your order … is ready”, and next to them is the example you gave Meta.
 
 Templates are created and submitted for approval in [WhatsApp Manager](https://business.facebook.com/latest/whatsapp_manager/). Approved ones appear in CRM on their own. CRM sends templates with text, values and ordinary buttons. Templates with a picture, video or file in the header, carousels and login codes aren’t supported yet: they won’t be in the list.
 
@@ -70,7 +72,7 @@ You need a professional account and your own Meta app. Press **Connect**: the gu
 
 ## If it doesn’t work
 
-The reason is written on the connection’s card, and the administrator gets a notification. Most often it is:
+The reason is written on the connection’s card, and the administrator gets a notification. Press **Edit**: the window opens at the step where it can be fixed. Employees only see that the connection isn’t working and the administrator already knows. Most often it is:
 
 | What it says | What to do |
 |---|---|

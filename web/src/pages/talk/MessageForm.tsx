@@ -2,11 +2,12 @@
 import { Plus } from 'lucide-react';
 import { Link } from 'wouter';
 import { tr } from '@crm/shared/i18n';
-import { textRefs, type MessageStep, type Start } from '@crm/shared/process';
-import { templateText, type InboxSettings, type ReadyTemplate } from '@crm/shared/talk';
+import { fillText, textRefs, type MessageStep, type Start } from '@crm/shared/process';
+import type { InboxSettings, ReadyTemplate } from '@crm/shared/talk';
 import { useGet } from '../../app/api';
 import { useCan, useDirectory } from '../../app/session';
 import { Chips, Field, Radios, Segmented, Select, TextField, Toggle } from '../../ui/kit';
+import { useCtx } from '../processes/builder/context';
 import { DueRow, FailField } from '../processes/builder/fields';
 import { RevealField } from '../processes/builder/RevealField';
 import { RefField, RefTags, TemplateField, ValueMenu } from '../processes/builder/values';
@@ -14,6 +15,7 @@ import { newField } from '../processes/model/edit';
 import { useStore } from '../processes/store';
 import { useChannels } from './channels';
 import { Words } from './Settings';
+import { templateHint, TemplateLook } from './TemplateForm';
 
 /** База клиентов из настроек «Входящих». */
 export const useClientBase = (): string | null => useGet<InboxSettings>('/inbox/settings').data?.baseId ?? null;
@@ -21,6 +23,7 @@ export const useClientBase = (): string | null => useGet<InboxSettings>('/inbox/
 /** Канал с окном ответа примет первое и позднее сообщение только одобренным шаблоном: его выбирают заранее. */
 function TemplateReserve({ step, set }: { step: MessageStep; set: (p: Partial<MessageStep>, key?: string) => void }) {
   const { data } = useGet<ReadyTemplate[]>('/inbox/templates/ready');
+  const { ctx } = useCtx();
   const own = step.template;
   if (!own && !data?.length) return null;
   const key = (x: { channel: string; id: string }) => `${x.channel} ${x.id}`;
@@ -31,9 +34,9 @@ function TemplateReserve({ step, set }: { step: MessageStep; set: (p: Partial<Me
       <Toggle on={!!own} onChange={(on) => (on && data?.length ? pick(data[0]) : set({ template: undefined }))}>{tr('Отправить одобренный шаблон')}</Toggle>
       {own && data && (
         <>
-          <Select label={tr('Шаблон')} value={t ? key(t) : null} placeholder={tr('Шаблона больше нет, выберите другой')} options={data.map((x) => ({ value: key(x), label: `${x.channelName}: ${x.name}, ${x.lang}` }))} onChange={(v) => { const x = data.find((y) => key(y) === v); if (x) pick(x); }} />
+          <Select label={tr('Шаблон')} value={t ? key(t) : null} placeholder={tr('Шаблона больше нет, выберите другой')} options={data.map((x) => ({ value: key(x), label: `${x.channelName}: ${x.name}, ${x.lang}`, hint: templateHint(x) }))} onChange={(v) => { const x = data.find((y) => key(y) === v); if (x) pick(x); }} />
           {t?.fields.map((name, i) => <div key={`${t.id}:${i}`} className="input-field"><span>{name}</span><TemplateField label={name} rows={1} value={own.values[i] ?? ''} onChange={(v) => set({ template: { ...own, values: t.fields.map((_, n) => (n === i ? v : (own.values[n] ?? ''))) } }, `template:${i}`)} /></div>)}
-          {t && <p className="template-look">{templateText(t.text, t.fields.map((f, i) => own.values[i]?.trim() || `[${f}]`))}</p>}
+          {t && <TemplateLook t={t} values={own.values.map((v) => fillText(v, (ref) => `{${ctx.field(ref)?.name ?? ref}}`))} />}
           <p className="hint">{tr('Файлы вместе с шаблоном не уходят, а скрытые значения остаются точками.')}</p>
         </>
       )}

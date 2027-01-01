@@ -11,10 +11,10 @@ import { inLang } from '../../core/lang.ts';
 import type { Db, Sql } from '../../db.ts';
 import { atomic } from '../engine/run.ts';
 import { mapLink } from '../telegram/files.ts';
-import { APP_FIELDS, checkHook, checkSign, checkToken, DIGITS, expiryFact, forgetSign, known, needHttps, partsOf, remember, said, seenFact, strayFact, takeFile, toChannelError, warnExpiry, wholeOf } from './common.ts';
+import { APP_FIELDS, buried, checkHook, checkSign, checkToken, DIGITS, expiryFact, forgetSign, hookStep, httpsLack, known, needHttps, partsOf, remember, said, seenFact, strayFact, takeFile, toChannelError, warnExpiry, wholeOf } from './common.ts';
 import { expectParts, partsIn, takeFate, wholeState } from './fate.ts';
 import { explain, graph, MetaError } from './graph.ts';
-import { hookCopy, hookUrl, serve, type Item } from './hooks.ts';
+import { hookCopy, hookText, hookUrl, serve, type Item } from './hooks.ts';
 import { componentsOf, syncTemplates, templateOf, templatesOf } from './templates.ts';
 
 export const WHATSAPP = 'whatsapp';
@@ -300,21 +300,21 @@ const QUALITY: Record<string, string> = { GREEN: mark('Хорошее'), YELLOW:
 async function check(sql: Sql, a: Account): Promise<void> {
   const { appId, phoneId, wabaId } = a.data;
   const { token = '', appSecret = '', pin = '' } = secretsOf(a);
-  if (phoneId === wabaId) throw new ChannelError(tr('ID номера и ID аккаунта WhatsApp Business вписаны одинаковые, а это разные числа. Оба видны в панели Meta, WhatsApp, API Setup'));
-  const facts = await checkToken({ appId, appSecret, token, scopes: SCOPES });
+  if (phoneId === wabaId) throw new ChannelError(tr('ID номера и ID аккаунта WhatsApp Business вписаны одинаковые, а это разные числа. Оба видны в панели Meta, WhatsApp, API Setup'), { at: 'wabaId' });
+  const facts = await checkToken({ appId, appSecret, token, scopes: SCOPES }).catch(buried(sql, a));
   const fields = 'display_phone_number,verified_name,quality_rating,status,code_verification_status,webhook_configuration';
-  const phones = await graph<{ data?: PhoneInfo[] }>(`${wabaId}/phone_numbers`, { token, query: { fields: 'id,display_phone_number', limit: '100' } }).catch((e: unknown) => said(e, tr('Аккаунт WhatsApp Business с таким ID не открывается. Проверьте число и дайте доступ к этому аккаунту системному пользователю, которому выдан ключ.')));
-  if (!phones.data?.some((p) => p.id === phoneId)) throw new ChannelError(tr('В этом аккаунте WhatsApp Business нет номера с ID {id}. Скопируйте Phone number ID: это не сам телефон, а число рядом с ним', { id: phoneId }));
-  let phone = await graph<PhoneInfo>(phoneId, { token, query: { fields } }).catch((e: unknown) => said(e, tr('Номер не открывается.')));
+  const phones = await graph<{ data?: PhoneInfo[] }>(`${wabaId}/phone_numbers`, { token, query: { fields: 'id,display_phone_number', limit: '100' } }).catch((e: unknown) => said(e, tr('Аккаунт WhatsApp Business с таким ID не открывается. Проверьте число и дайте доступ к этому аккаунту системному пользователю, которому выдан ключ.'), 'wabaId'));
+  if (!phones.data?.some((p) => p.id === phoneId)) throw new ChannelError(tr('В этом аккаунте WhatsApp Business нет номера с ID {id}. Скопируйте Phone number ID: это не сам телефон, а число рядом с ним', { id: phoneId }), { at: 'phoneId' });
+  let phone = await graph<PhoneInfo>(phoneId, { token, query: { fields } }).catch((e: unknown) => said(e, tr('Номер не открывается.'), 'phoneId'));
   if (phone.status !== 'CONNECTED') {
-    if (phone.code_verification_status && phone.code_verification_status !== 'VERIFIED' && !pin) throw new ChannelError(tr('Номер {phone} ещё не подтверждён кодом. Подтвердите его в WhatsApp Manager, раздел Phone numbers', { phone: phone.display_phone_number ?? '' }));
-    if (!pin) throw new ChannelError(tr('Номер {phone} ещё не работает через Cloud API. Впишите PIN из шести цифр: CRM зарегистрирует номер. Если PIN у номера уже есть, нужен он', { phone: phone.display_phone_number ?? '' }));
+    if (phone.code_verification_status && phone.code_verification_status !== 'VERIFIED' && !pin) throw new ChannelError(tr('Номер {phone} ещё не подтверждён кодом. Подтвердите его в WhatsApp Manager, раздел Phone numbers', { phone: phone.display_phone_number ?? '' }), { at: 'phoneId' });
+    if (!pin) throw new ChannelError(tr('Номер {phone} ещё не работает через Cloud API. Впишите PIN из шести цифр: CRM зарегистрирует номер. Если PIN у номера уже есть, нужен он', { phone: phone.display_phone_number ?? '' }), { at: 'pin' });
     await graph(`${phoneId}/register`, { token, body: { messaging_product: 'whatsapp', pin } }).catch((e: unknown) => {
       const code = e instanceof MetaError ? e.code : 0;
-      if (code === 133005) throw new ChannelError(tr('PIN не подошёл: у номера уже есть другой. Сменить его можно в WhatsApp Manager, Phone numbers, Two-step verification'));
-      if (code === 133006) throw new ChannelError(tr('Номер {phone} ещё не подтверждён кодом. Подтвердите его в WhatsApp Manager, раздел Phone numbers', { phone: phone.display_phone_number ?? '' }));
+      if (code === 133005) throw new ChannelError(tr('PIN не подошёл: у номера уже есть другой. Сменить его можно в WhatsApp Manager, Phone numbers, Two-step verification'), { at: 'pin' });
+      if (code === 133006) throw new ChannelError(tr('Номер {phone} ещё не подтверждён кодом. Подтвердите его в WhatsApp Manager, раздел Phone numbers', { phone: phone.display_phone_number ?? '' }), { at: 'phoneId' });
       if (code === 133016) throw new ChannelError(tr('Номер пытались зарегистрировать слишком много раз. Meta разрешит снова через трое суток'));
-      return said(e, tr('Номер не зарегистрировался.'));
+      return said(e, tr('Номер не зарегистрировался.'), 'pin');
     });
     phone = await graph<PhoneInfo>(phoneId, { token, query: { fields } }).catch((e: unknown) => said(e, tr('Номер не открывается.')));
   }
@@ -325,16 +325,16 @@ async function check(sql: Sql, a: Account): Promise<void> {
   await graph(`${wabaId}/subscribed_apps`, { token, method: 'POST' }).catch((e: unknown) => said(e, tr('Приложение не подписалось на сообщения аккаунта.')));
   const { phone_number: own, whatsapp_business_account: shared } = phone.webhook_configuration ?? {};
   const away = [own, shared].find((x) => x && x.replace(/\/+$/, '') !== hookUrl(WHATSAPP));
-  if (away) throw new ChannelError(tr('Сообщения этого номера Meta отправляет другой программе: {url}. Отключите номер там и проверьте снова', { url: away }));
-  if (!own && !shared) await checkHook(WHATSAPP, { appId, appSecret, object: 'whatsapp_business_account', field: 'messages' });
+  if (away) throw new ChannelError(tr('Сообщения этого номера Meta отправляет другой программе: {url}. Отключите номер там и проверьте снова', { url: away }), { at: 'hook' });
+  if (!own && !shared) await checkHook(WHATSAPP, { appId, appSecret, object: 'whatsapp_business_account', field: 'messages', step: hookStep(guide()) });
   await checkSign(sql, a);
 }
 async function care(sql: Sql, a: Account): Promise<void> {
   const { token = '', appSecret = '' } = secretsOf(a);
   await warnExpiry(sql, a);
-  const facts = await checkToken({ appId: a.data.appId, appSecret, token, scopes: SCOPES }).catch(async (e: unknown) => {
+  const facts = await checkToken({ appId: a.data.appId, appSecret, token, scopes: SCOPES }).catch(buried(sql, a)).catch(async (e: unknown) => {
     if (!(e instanceof ChannelError)) throw e;
-    if (e.retryAfter === null) await accountFailed(sql, a, e.message);
+    if (e.retryAfter === null) await accountFailed(sql, a, e.message, e.at);
     return null;
   });
   if (!facts) return;
@@ -388,8 +388,8 @@ const guide = (): GuideStep[] => [
     link: { name: tr('Системные пользователи'), url: 'https://business.facebook.com/settings/system-users' }, fields: ['token'],
   },
   {
-    title: tr('Включите приём сообщений'),
-    text: [tr('В приложении откройте WhatsApp, Configuration, раздел Webhook. Впишите адрес и слово проверки, нажмите Verify and save.'), tr('Ниже в списке полей включите messages и message_template_status_update. Потом переключите приложение в режим Live.')], copy: hookCopy(WHATSAPP),
+    id: 'hook', title: tr('Включите приём сообщений'),
+    text: [...hookText(), tr('В приложении откройте WhatsApp, Configuration, раздел Webhook. Впишите адрес и слово проверки, нажмите Verify and save.'), tr('Ниже в списке полей включите messages и message_template_status_update. Потом переключите приложение в режим Live.')], copy: hookCopy(WHATSAPP),
   },
   { title: tr('Проверьте связь'), text: [tr('Нажмите «Сохранить и проверить»: CRM проверит каждое значение и скажет, какое не подошло. Потом напишите на номер с другого телефона.'), tr('Шаблоны создают в WhatsApp Manager. Одобренные появятся в CRM сами.')], link: { name: 'WhatsApp Manager', url: 'https://business.facebook.com/latest/whatsapp_manager/' } },
 ];
@@ -398,7 +398,7 @@ export function openWhatsapp(app: FastifyInstance): void {
   const { sql } = app;
   serve({ channel: WHATSAPP, object: 'whatsapp_business_account', split, handle, care });
   registerChannel({
-    id: WHATSAPP, name: mark('WhatsApp'), note: mark('платно'), price: mark('За каждый шаблон Meta берёт деньги по своему тарифу, за ответы: после первых 1000 в месяц с номера'), icon: 'message-circle', address: 'id', firstBy: 'phone', first: true, limits: { text: 4096, files: 10, fileSize: 100 * MB }, replyHours: HOURS,
+    id: WHATSAPP, name: mark('WhatsApp'), note: mark('платно'), price: mark('Платно: Meta берёт деньги за каждый шаблон, а за ответы после первых 1000 в месяц с номера'), icon: 'message-circle', address: 'id', firstBy: 'phone', first: true, limits: { text: 4096, files: 10, fileSize: 100 * MB }, replyHours: HOURS,
     // Голосовым становится только OGG с OPUS и одним каналом: https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/audio-messages
     voice: ['audio/ogg', 'audio/mp4'],
     acts: { react: REACT, read: 0, typing: 0 }, act: (x) => act(sql, x), send: (m) => send(sql, m), templates: templatesOf,
@@ -411,7 +411,7 @@ export function openWhatsapp(app: FastifyInstance): void {
         { id: 'token', name: mark('Ключ доступа'), hint: mark('Access token системного пользователя: длинная строка, начинается с EAA'), secret: true, required: true },
         { id: 'pin', name: mark('PIN номера'), hint: mark('Шесть цифр. Нужен, если номер новый: придумайте и запомните. Если PIN у номера уже есть, впишите его'), secret: true, pattern: '\\d{6}', wrong: mark('Ровно шесть цифр') },
       ],
-      unique: 'phoneId', guide, check, facts, changed,
+      unique: 'phoneId', obstacle: httpsLack, guide, check, facts, changed,
     },
   });
 }

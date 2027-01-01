@@ -43,7 +43,9 @@ export const serve = (s: Service): void => void services.set(s.channel, s);
 export const hookUrl = (channel: MetaChannel): string => new URL(`/api/${channel}/hook`, config.publicUrl).href;
 /** Слово, по которому Meta узнаёт CRM. Нигде не хранится: считается из ключа сервера и доступа к переписке не даёт. */
 export const hookWord = (channel: MetaChannel): string => codeHash('meta-hook', channel).toString('base64url').slice(0, 32);
-export const hookCopy = (channel: MetaChannel): NonNullable<GuideStep['copy']> => [{ name: 'Callback URL', value: hookUrl(channel) }, { name: 'Verify token', value: hookWord(channel) }];
+/** Адрес без https Meta не примет: копировать его незачем. */
+export const hookCopy = (channel: MetaChannel): NonNullable<GuideStep['copy']> => [...(config.publicUrl.startsWith('https://') ? [{ name: 'Callback URL', value: hookUrl(channel) }] : []), { name: 'Verify token', value: hookWord(channel) }];
+export const hookText = (): string[] => (config.publicUrl.startsWith('https://') ? [] : [tr('Адрес появится здесь, когда CRM откроется по https.')]);
 
 /** Нулевой символ и половинку эмодзи база не хранит. Из-за одного такого сообщения потерялась бы вся пачка. */
 const clean = (v: unknown): unknown => typeof v === 'string' ? v.replaceAll('\0', '').toWellFormed() : Array.isArray(v) ? v.map(clean)

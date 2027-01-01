@@ -43,7 +43,7 @@ export function pick({ start, form }: Setup, l: HookLeaf, to: string): Setup {
   if (to === 'none') return { form, start: withTake(start, rest, { each }) };
   if (to === 'each') return { form, start: withTake(start, rest, { each: l.path }) };
   if (to === 'new') {
-    const guess = fieldFor(l);
+    const guess = fieldFor(l, form.map((f) => f.name));
     let name = l.kind === 'rows' ? tr('Количество') : guess.name;
     for (let n = 2; form.some((f) => f.name === name); n++) name = `${l.kind === 'rows' ? tr('Количество') : guess.name} ${n}`;
     const f = newField(guess.type, name);

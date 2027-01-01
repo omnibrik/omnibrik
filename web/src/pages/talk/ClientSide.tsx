@@ -102,7 +102,7 @@ export function ClientSide({ d }: { d: DialogDetail }) {
           {d.contacts.map((c) => (
             <li key={c.id}>
               <Icon name={channels.icon(c.channel)} size={16} />
-              <span>{channels.who(c) || channels.name(c.channel)}<small>{[channels.title(c.channel), c.account, c.name !== channels.who(c) && c.name, c.phone && !channels.who(c).includes(c.phone) && c.phone].filter(Boolean).join(', ')}</small></span>
+              <span>{channels.who(c) || channels.name(c.channel)}<small>{[channels.place(c.channel, c.account), c.name !== channels.who(c) && c.name, c.phone && !channels.who(c).includes(c.phone) && c.phone].filter(Boolean).join(', ')}</small></span>
               {d.contacts.length > 1 && <button type="button" className="link" disabled={split.isPending} onClick={() => split.mutate(c.id)}>{tr('Отделить')}</button>}
             </li>
           ))}

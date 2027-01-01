@@ -118,7 +118,7 @@ export default async function settings(app: FastifyInstance) {
     const { timezone } = await loadWorkdays(sql);
     const words = q.search && `%${q.search.replace(/[\\%_]/g, '\\$&')}%`;
     // Диалог безымянного клиента назван его телефоном. Закрытый телефон не открывают ни сама запись, ни поиск по его части.
-    const cover = await addressCover(sql);
+    const cover = await addressCover(sql, u);
     const veil = <T>(a: { entity: string }, x: T): T => (a.entity === 'dialog' && typeof x === 'string' ? (cover.name(x) as T) : x);
     const list = await sql`select a.id, a.at, a.user_id, a.action, a.entity, a.entity_id, a.title, a.phrase, a.data from audit_log a where ${auditSql(sql, companiesOf(u.access, ['audit']))}
       ${q.userId ? sql`and a.user_id = ${q.userId}` : sql``} ${q.action ? sql`and a.action = ${q.action}` : sql``}

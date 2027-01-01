@@ -226,6 +226,10 @@ test('писать первым: с разрешения, с выбранног�
   await ok(t.admin.put('/choices/coldDays', { value: 30 }));
   // Второй наш номер того же канала: предлагается и клиенту, с которым диалог уже есть, и встаёт в тот же диалог.
   const two = await connectOne(t, 'own', 'Второй для новых', { first: true });
+  // Второй номер сломан: вместо живого диалога его не предлагают.
+  await t.sql`update channel_accounts set status = 'error' where account = ${two}`;
+  assert.ok(!(await ok<RowContact>(w.seller.get(`/rows/${ira}/contact`))).channels.some((c) => c.account === two));
+  await t.sql`update channel_accounts set status = 'ok' where account = ${two}`;
   const offer = await ok<RowContact>(w.seller.get(`/rows/${ira}/contact`));
   assert.equal(offer.dialogId, dialogId);
   assert.deepEqual(offer.channels.map((c) => c.accountName).filter((x) => x === 'Второй для новых' || x === 'Новые клиенты'), ['Второй для новых']);

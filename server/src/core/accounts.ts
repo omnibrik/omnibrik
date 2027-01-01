@@ -1,6 +1,6 @@
 // Подключения каналов: номера и аккаунты компании. Кому открыты, через какое писать и что делать, когда подключение не работает.
 // Новый канал своей таблицы не заводит: его подключения лежат в channel_accounts. Почта держит свою, но кому что открыто, у всех решает этот файл.
-import { phrase, told, type Phrase } from '@crm/shared/i18n';
+import { phrase, recall, told, type Phrase } from '@crm/shared/i18n';
 import { isAdmin, reachOf, upOf, type Access } from '@crm/shared/rights';
 import type { AccountRules } from '@crm/shared/talk';
 import type { Db, Fragment } from '../db.ts';
@@ -107,6 +107,10 @@ export interface Account extends Door {
   reads: AccountRules['reads'];
   status: 'new' | 'ok' | 'error';
   error: string | null;
+  /** error до перевода. */
+  why: Phrase | null;
+  /** К какому полю или шагу мастера это относится. */
+  error_at: string | null;
   checked_at: Date | null;
   paused_at: Date | null;
   paused_why: Phrase | null;
@@ -167,11 +171,13 @@ export async function accountWorks(db: Db, a: Pick<Account, 'id'>): Promise<void
   const [fresh] = await db`update channel_accounts set status = 'ok', error = null, checked_at = now() where id = ${a.id} and (status <> 'ok' or checked_at is null) returning 1 as ok`;
   if (fresh) await accountsChanged(db);
 }
-/** Подключение сломалось: администраторы узнают один раз, а не на каждом сообщении. text: простыми словами и без ключей. */
-export async function accountFailed(db: Db, a: Pick<Account, 'id' | 'name'>, text: string): Promise<void> {
-  const [fresh] = await db`update channel_accounts set status = 'error', error = ${text}, checked_at = now() where id = ${a.id} and status <> 'error' returning 1 as ok`;
-  if (!fresh) return void (await db`update channel_accounts set error = ${text} where id = ${a.id}`);
-  await tellAdmins(db, phrase('Подключение «{name}» не работает. {error}', { name: a.name, error: text }));
+/** Подключение сломалось: администраторы узнают один раз, а не на каждом сообщении. text: простыми словами и без ключей. at: какое поле или шаг мастера исправлять. */
+export async function accountFailed(db: Db, a: Pick<Account, 'id' | 'name'>, text: string, at: string | null = null): Promise<void> {
+  const said = recall(text);
+  const why: Phrase = typeof said === 'string' ? { text: said } : said;
+  const [fresh] = await db`update channel_accounts set status = 'error', error = ${text}, why = ${db.json(why as never)}, error_at = ${at}, checked_at = now() where id = ${a.id} and status <> 'error' returning 1 as ok`;
+  if (!fresh) return void (await db`update channel_accounts set error = ${text}, why = ${db.json(why as never)}, error_at = ${at} where id = ${a.id}`);
+  await tellAdmins(db, phrase('Подключение «{name}» не работает. {error}', { name: a.name, error: why }));
   await accountsChanged(db);
 }
 /** Останавливает отправку. Сообщения остаются в очереди, приём продолжается. Снимает паузу только человек. */

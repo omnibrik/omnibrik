@@ -1,11 +1,11 @@
 // Поле ввода сообщения: файлы, картинка из буфера, голосовое, подсказка имён и заготовок, черновик. Общее для обсуждения и ответа клиенту.
 import { Mic, Paperclip, Send, Square, X } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { locale, tr } from '@crm/shared/i18n';
 import { findReplies, replyLook, type Mention, type ReplyTemplate } from '@crm/shared/talk';
 import { api, useOnce } from '../../app/api';
 import { IconButton } from '../../ui/kit';
-import { isTouch } from '../../ui/media';
+import { isTouch, usePhone } from '../../ui/media';
 import { say } from '../../ui/toast';
 import { useDraft, type Attached, type Saved } from './drafts';
 import { sendsNow, useHabits } from './habits';
@@ -66,6 +66,14 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, o
   const setDraft = (next: Saved) => { latest.current = next; saveDraft(next); };
   const box = useRef<HTMLTextAreaElement>(null);
   const pickFile = useRef<HTMLInputElement>(null);
+  const phone = usePhone();
+  // Поле растёт вместе с текстом. Браузер постарше сам этого не умеет.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || CSS.supports('field-sizing', 'content')) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [draft.text]);
 
   const put = (text: string, caret: number) => {
     setDraft({ ...latest.current, text });
@@ -81,7 +89,13 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, o
       put(next, next.length);
     },
     attach: (files) => void upload(files),
-    focus: () => box.current?.focus(),
+    focus: () => {
+      const el = box.current;
+      if (!el) return;
+      // Курсор ещё не ставили, а черновик уже есть: продолжают его с конца.
+      if (document.activeElement !== el && !el.selectionStart && !el.selectionEnd) el.setSelectionRange(el.value.length, el.value.length);
+      el.focus();
+    },
   }));
 
   const low = query?.toLowerCase() ?? '';
@@ -211,7 +225,7 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, o
         </div>
       )}
       {!!query && people && !shown.length && !people.some((p) => low.startsWith(p.name.toLowerCase())) && <p className="hint" role="status">{tr('Среди тех, кому это открыто, такого имени нет')}</p>}
-      <textarea ref={box} className="input" rows={2} aria-label={label} placeholder={placeholder} value={draft.text} disabled={disabled} onPaste={paste} onKeyDown={onKey} onClick={look} onBlur={() => { setQuery(null); setSlash(null); }}
+      <textarea ref={box} className="input" rows={phone ? 1 : 2} aria-label={label} placeholder={placeholder} value={draft.text} disabled={disabled} onPaste={paste} onKeyDown={onKey} onClick={look} onBlur={() => { setQuery(null); setSlash(null); }}
         onChange={(e) => { setDraft({ ...draft, text: e.target.value }); look(); if (e.target.value.trim()) onType?.(); }} />
       {(draft.files.length > 0 || loading > 0) && (
         <div className="files">

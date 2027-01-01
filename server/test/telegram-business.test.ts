@@ -221,7 +221,7 @@ test('ИИ-агент видит способы, инструкцию и про�
   assert.match(ask.name, /@our_branch/);
   const whatsapp = list.messengers.find((m: { name: string }) => m.name === 'WhatsApp').ways;
   assert.deepEqual(whatsapp.map((x: { official: boolean; state: string }) => [x.official, x.state]), [[true, 'ready'], [false, 'soon']]);
-  assert.ok(list.channels.find((c: { id: string }) => c.id === 'whatsapp').steps.some((s: { copy?: unknown[] }) => s.copy?.length === 2));
+  assert.ok(list.channels.find((c: { id: string }) => c.id === 'whatsapp').steps.some((s: { copy?: { name: string }[] }) => s.copy?.some((c) => c.name === 'Verify token')));
   assert.equal((await reader.call('messengers.answer', { ask: ask.id, ours: true })).status, 403);
   const writer = await makeKey(t, t.admin, { scopes: { messengers: { '*': 'write' } } });
   const { id } = await writer.ok('messengers.answer', { ask: ask.id, ours: true });

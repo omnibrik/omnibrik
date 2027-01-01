@@ -29,8 +29,8 @@ import { openStart } from '../engine/drafts.ts';
 import { requestSight, seesSql } from '../engine/read.ts';
 import { atomic } from '../engine/run.ts';
 import { startRequest } from '../engine/start.ts';
-import { addressCover, HIDDEN_NAME } from '../guard/address.ts';
-import { contactsOf, dialogForRequest, dialogsSql, fillTemplate, firstFor, messagesOf, newRow, openAddress, openDialog, PAGE, rowOf, seesMessage, similarRows, toCard, type DialogRow } from './dialogs.ts';
+import { addressCover, HIDDEN_NAME, namesFor } from '../guard/address.ts';
+import { contactsOf, dialogForRequest, dialogsSql, fillTemplate, firstFor, messagesOf, newRow, openAddress, openDialog, PAGE, rowOf, seesMessage, similarRows, titleSql, titlesOf, toCard, type DialogRow } from './dialogs.ts';
 import { clientValues, teamCrowd } from './events.ts';
 import { addNote, linkedOf, notesOf, twinsOf } from './notes.ts';
 import { extrasOf, freshSql, markSeen, NOTHING, seenAll } from './unread.ts';
@@ -71,14 +71,14 @@ export default async function inbox(app: FastifyInstance) {
   async function detail(db: Db, u: SessionUser, d: DialogRow): Promise<DialogDetail> {
     const how = { robot: !!u.key };
     const contacts = await contactsOf(db, d.id, how);
-    const cover = await addressCover(db);
+    const cover = await addressCover(db, u);
     const row = await rowOf(db, u, d.row_id);
     const fresh = row ? null : await newRow(db, u, d, contacts);
     // Заявки клиента, а не только те, что начались из этой переписки.
     const requests = await db`select r.id, r.no, r.title, r.status from requests r where (r.dialog_id = ${d.id} or r.row_id = ${d.row_id}) and ${(await seesSql(db, u)).where} order by r.created_at desc limit 50`;
     const { newFrom, ...extra } = (await extrasOf(db, u, [d.id])).get(d.id) ?? NOTHING;
     return {
-      ...toCard(d, [...new Set(contacts.map((c) => c.channel))], cover), ...extra, newFrom, notes: await notesOf(db, d.id), twins: await twinsOf(db, u, d, cover), contacts: contacts.map(cover.contact), ...(await messagesOf(db, u, d.id)), row, similar: row ? [] : await similarRows(db, u, contacts),
+      ...toCard(d, [...new Set(contacts.map((c) => c.channel))], cover, (await titlesOf(db, u, [d.row_id])).get(d.row_id ?? '')), ...extra, newFrom, notes: await notesOf(db, d.id), twins: await twinsOf(db, u, d, cover), contacts: contacts.map(cover.contact), ...(await messagesOf(db, u, d.id)), row, similar: row ? [] : await similarRows(db, u, contacts),
       requests: requests.map((r) => ({ id: r.id, no: r.no, title: r.title, status: r.status })), replyVia: await replyContact(db, d.id, null, how), newRow: fresh && { ...fresh, data: coverData(await loadFields(db, fresh.baseId), fresh.data) },
     };
   }
@@ -108,22 +108,26 @@ export default async function inbox(app: FastifyInstance) {
     }), req.query);
     const { where } = dialogsSql(sql, u);
     const like = `%${q.search.replace(/[\\%_]/g, '\\$&')}%`;
-    const cover = await addressCover(sql);
+    const cover = await addressCover(sql, u);
+    const byCard = q.search ? await titleSql(sql, u, like) : null;
     // Адрес с точками ищется только целиком. Именем диалога может быть сам адрес, поэтому и такое имя тоже.
     const phone = phoneFrom(q.search, await loadPhoneRule(sql));
     const byAddress = cover.any ? sql`c.address in (${q.search.toLowerCase()}, ${phone || q.search}) or c.phone = ${phone || null}` : sql`c.address ilike ${like} or c.label ilike ${like} or c.phone ilike ${phone ? `%${phone}%` : like}`;
     const safe = (column: Fragment) => (cover.any ? sql`(${column} ilike ${like} and ${column} !~ ${HIDDEN_NAME})` : sql`${column} ilike ${like}`);
     const { join, fresh } = freshSql(sql, u);
-    const list = await sql<(DialogRow & { channels: string[] })[]>`select d.*, array(select distinct c.channel from contacts c where c.dialog_id = d.id) as channels from dialogs d ${join} where ${where}
+    // «Без ответа»: сверху те, у кого срок ответа ближе. У почты срока нет, но и ей пора ответить за сутки. Кому обычный ответ уже не отправить, те внизу.
+    const order = q.tab === 'waiting' ? sql`coalesce(w.until <= now(), false), coalesce(w.until, d.waiting_since + interval '1 day'), d.waiting_since` : sql`d.last_at desc`;
+    const list = await sql<(DialogRow & { channels: string[] })[]>`select d.*, array(select distinct c.channel from contacts c where c.dialog_id = d.id) as channels from dialogs d ${join} ${q.tab === 'waiting' ? sql`left join lateral (select c.until from contacts c where c.dialog_id = d.id order by c.last_in_at desc nulls last limit 1) w on true` : sql``} where ${where}
       ${q.tab === 'waiting' ? sql`and d.status = 'open' and d.waiting_since is not null` : q.tab === 'mine' ? sql`and d.assignee_id = ${u.id} and d.status = 'open'` : q.tab === 'closed' ? sql`and d.status = 'closed'` : q.tab === 'any' ? sql`` : sql`and d.status = 'open'`}
       ${q.channel ? sql`and exists (select 1 from contacts c where c.dialog_id = d.id and c.channel = ${q.channel} ${q.account === undefined ? sql`` : sql`and c.account = ${q.account}`})` : sql``}
       ${q.assignee === 'none' ? sql`and d.assignee_id is null` : q.assignee ? sql`and d.assignee_id = ${q.assignee}` : sql``} ${q.unread ? sql`and ${fresh}` : sql``}
       ${q.failed ? sql`and exists (select 1 from client_messages m where m.dialog_id = d.id and m.status = 'failed' and m.removed_at is null)` : sql``}
-      ${q.search ? sql`and (${safe(sql`d.name`)} or exists (select 1 from contacts c where c.dialog_id = d.id and (${byAddress} or ${safe(sql`c.name`)} or ${safe(sql`c.label`)})) or exists (select 1 from client_messages m where m.dialog_id = d.id and (m.text ilike ${like} or m.meta -> 'mail' ->> 'subject' ilike ${like})))` : sql``}
-      order by ${q.tab === 'waiting' ? sql`d.waiting_since` : sql`d.last_at desc`}, d.id limit ${PAGE + 1} offset ${q.offset}`;
+      ${q.search ? sql`and (${safe(sql`d.name`)} ${byCard ? sql`or ${byCard.where}` : sql``} or exists (select 1 from contacts c where c.dialog_id = d.id and (${byAddress} or ${safe(sql`c.name`)} or ${safe(sql`c.label`)})) or exists (select 1 from client_messages m where m.dialog_id = d.id and (m.text ilike ${like} or m.meta -> 'mail' ->> 'subject' ilike ${like})))` : sql``}
+      order by ${order}, d.id limit ${PAGE + 1} offset ${q.offset}`;
     const [{ waiting }] = await sql<{ waiting: number }[]>`select count(*) as waiting from dialogs d where ${where} and d.status = 'open' and d.waiting_since is not null`;
     const page = list.slice(0, PAGE);
     const extras = await extrasOf(sql, u, page.map((d) => d.id));
+    const titles = await titlesOf(sql, u, page.map((d) => d.row_id));
     // Слово нашлось в самой переписке: показываем, где, и открываем диалог сразу на этом месте.
     const hits = q.search ? await sql<{ dialog_id: string; id: string; text: string }[]>`select distinct on (dialog_id) dialog_id, id, text from client_messages where dialog_id = any(${page.map((d) => d.id)}::uuid[]) and removed_at is null and text ilike ${like} order by dialog_id, at desc, id desc` : [];
     const hit = new Map(hits.map((h) => [h.dialog_id, { id: h.id, text: around(h.text, q.search) }]));
@@ -131,7 +135,7 @@ export default async function inbox(app: FastifyInstance) {
       waiting, more: list.length > PAGE,
       items: page.map((d) => {
         const { newFrom: _, ...extra } = extras.get(d.id) ?? NOTHING;
-        return { ...toCard(d, d.channels, cover), ...extra, ...(q.search ? { hit: hit.get(d.id) ?? null } : {}) };
+        return { ...toCard(d, d.channels, cover, titles.get(d.row_id ?? '')), ...extra, ...(q.search ? { hit: hit.get(d.id) ?? null } : {}) };
       }),
     };
   });
@@ -164,6 +168,13 @@ export default async function inbox(app: FastifyInstance) {
     if (!q.before && !q.to && !q.after) throw bad('Укажите, какие сообщения нужны: before, after или to');
     if (q.after && (q.before || q.to)) throw bad('Укажите что-то одно: after или before и to');
     return messagesOf(sql, u, d.id, q);
+  });
+  /** Кому этот диалог можно передать: у кого есть «Входящие». Остальных в списке нет, чтобы не узнавать об этом после нажатия. */
+  app.get('/inbox/:id/takers', async (req): Promise<string[]> => {
+    const u = needInbox(req);
+    await openDialog(sql, u, read(one, req.params).id);
+    return (await sql<{ id: string }[]>`select distinct u.id from users u join user_roles ur on ur.user_id = u.id join roles r on r.id = ur.role_id left join grants g on g.role_id = r.id and g.object = 'inbox'
+      where u.status = 'active' and (r.is_admin or coalesce(g.rights ->> 'scope', 'none') <> 'none')`).map((x) => x.id);
   });
   app.get('/inbox/:id/linked', async (req): Promise<LinkedBase[]> => {
     const u = needInbox(req);
@@ -228,16 +239,17 @@ export default async function inbox(app: FastifyInstance) {
       if (b.teamId && !team) throw bad('Такой команды нет', { teamId: 'Выберите команду' });
       await tx`update dialogs set assignee_id = ${b.userId}, team_id = ${b.teamId}, assigned_at = ${b.userId ? tx`now()` : null} where id = ${d.id}`;
       if (b.note) await addNote(tx, { dialogId: d.id, userId: u.id, toUserId: b.userId, toTeamId: b.teamId, text: b.note });
-      const name = (await addressCover(tx)).name(d.name);
+      /** Имя глазами того, кому придёт уведомление. */
+      const named = async (ids: string[], tell: (to: string[], name: string) => Promise<void>) => { for (const [name, to] of await namesFor(tx, ids, d)) await tell(to, name); };
       const note = b.note.replace(/\s+/g, ' ').slice(0, 300);
       if (b.userId && b.userId !== u.id) {
         // Диалог мог быть уже прочитан раньше, а теперь отвечать на него этому человеку.
         await markSeen(tx, b.userId, d.id, null);
-        await notify(tx, [b.userId], note ? phrase('{who} передаёт вам диалог: {name}. «{note}»', { who: u.name, name, note }) : phrase('{who} передаёт вам диалог: {name}', { who: u.name, name }), `/inbox/${d.id}`, 'client');
+        await named([b.userId], (to, name) => notify(tx, to, note ? phrase('{who} передаёт вам диалог: {name}. «{note}»', { who: u.name, name, note }) : phrase('{who} передаёт вам диалог: {name}', { who: u.name, name }), `/inbox/${d.id}`, 'client'));
       }
       // Клиент ждёт, а команда о нём ещё не знает: ей диалог сам на глаза не попадётся.
       if (!b.userId && b.teamId && b.teamId !== d.team_id && d.waiting_since)
-        await notify(tx, (await teamCrowd(tx, d.id, b.teamId)).filter((id) => id !== u.id), phrase('{who} передаёт команде «{team}» диалог: {name}', { who: u.name, team: team!.name, name }), `/inbox/${d.id}`, 'client');
+        await named((await teamCrowd(tx, d.id, b.teamId)).filter((id) => id !== u.id), (to, name) => notify(tx, to, phrase('{who} передаёт команде «{team}» диалог: {name}', { who: u.name, team: team!.name, name }), `/inbox/${d.id}`, 'client'));
       await changed(tx, d.id);
     });
     return { ok: true };
@@ -374,7 +386,7 @@ export default async function inbox(app: FastifyInstance) {
     const u = me(req);
     const { id } = read(one, req.params);
     const { writes, r, d } = await clientOf(sql, u, id);
-    const cover = await addressCover(sql);
+    const cover = await addressCover(sql, u);
     const first = (await firstFor(sql, r.row_id, u, d && { dialogId: d.id, shared: true })).map(({ channel, address, label, account, accountName, template }) => ({ channel, address: label ? cover.name(label) : cover.address(channel, address), account, accountName, template }));
     const how = { robot: !!u.key };
     if (!d) return { available: first.length > 0, dialogId: null, name: '', contacts: [], messages: [], first, replyVia: null, canWrite: writes };
@@ -382,7 +394,7 @@ export default async function inbox(app: FastifyInstance) {
     const contacts = await contactsOf(sql, d.id, how);
     // Телефон и почта могут быть скрыты от того, кто видит только заявку: ему хватает имени и канала.
     if (!d.seen) return { available: true, dialogId: null, name: cover.name(contacts.find((c) => c.name)?.name ?? ''), contacts: contacts.map((c) => ({ ...c, address: '', name: cover.name(c.name), label: '', phone: '' })), messages, first, replyVia: await replyContact(sql, d.id, id, how), canWrite: writes };
-    return { available: true, dialogId: d.id, name: cover.name(d.name), contacts: contacts.map(cover.contact), messages, first, replyVia: await replyContact(sql, d.id, id, how), canWrite: true };
+    return { available: true, dialogId: d.id, name: cover.dialog(d), contacts: contacts.map(cover.contact), messages, first, replyVia: await replyContact(sql, d.id, id, how), canWrite: true };
   });
   app.post('/inbox/request/:id', async (req) => {
     const u = me(req);
@@ -391,7 +403,7 @@ export default async function inbox(app: FastifyInstance) {
     return atomic(sql, async (tx) => {
       const { writes, r, d } = await clientOf(tx, u, id);
       if (!writes && !d?.seen) throw forbidden('Писать клиенту могут те, кто работает с заявкой');
-      const cover = await addressCover(tx);
+      const cover = await addressCover(tx, u);
       // Диалог у клиента уже есть, а нашего номера среди его адресов нет: значит, пишем первыми с этого номера.
       const ways = b.first && (!d || b.first.account) ? await firstFor(tx, r.row_id, u, d && { dialogId: d.id, shared: true }) : [];
       const first = ways.find((x) => x.channel === b.first!.channel && x.account === b.first!.account && [x.address, x.label, cover.name(x.label), cover.address(x.channel, x.address)].includes(b.first!.address));
@@ -446,13 +458,13 @@ export default async function inbox(app: FastifyInstance) {
   /** Карточка звонка: её видит тот, кому звонят, и тот, кому открыт диалог. */
   app.get('/inbox/calls/:id', async (req) => {
     const u = me(req);
-    const [m] = await sql`select m.id, m.dialog_id, m.call, m.incoming, c.id as contact_id, c.channel, c.address, c.phone, d.name, d.row_id, ${dialogsSql(sql, u).where} as seen from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id where m.id = ${read(one, req.params).id} and m.kind = 'call'`;
+    const [m] = await sql`select m.id, m.dialog_id, m.call, m.incoming, c.id as contact_id, c.channel, c.address, c.phone, d.no, d.name, d.row_id, ${dialogsSql(sql, u).where} as seen from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id where m.id = ${read(one, req.params).id} and m.kind = 'call'`;
     if (!m || (!m.seen && !m.call.userIds.includes(u.id))) throw missing('Такого звонка нет');
     const row = await rowOf(sql, u, m.row_id);
     // Номер можно подделать, поэтому найденная по нему строка только подсказка, пока канал его не подтвердил.
     const similar = row ? [] : await similarRows(sql, u, [{ channel: m.channel, address: m.address, phone: m.phone ?? '' }]);
-    const cover = await addressCover(sql);
-    return { id: m.id, dialogId: m.seen ? m.dialog_id : null, name: cover.name(m.name), address: cover.address(m.channel, m.address), incoming: m.incoming, call: m.call, row, similar };
+    const cover = await addressCover(sql, u);
+    return { id: m.id, dialogId: m.seen ? m.dialog_id : null, name: cover.dialog(m as unknown as DialogRow), address: cover.address(m.channel, m.address), incoming: m.incoming, call: m.call, row, similar };
   });
 
   // ——— Заготовки и настройки ———

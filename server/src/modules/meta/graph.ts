@@ -94,20 +94,22 @@ export interface Reason {
   broken?: boolean;
   /** Повторять это сообщение бесполезно. */
   fatal?: boolean;
+  /** Какое поле подключения исправлять. */
+  at?: string;
 }
 type Rule = Omit<Reason, 'text'> & { codes: (number | string)[]; text: string };
 /** «код» или «код:подкод». https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes и …/messenger-platform/error-codes */
 const COMMON: Rule[] = [
-  { codes: [190], broken: true, retry: 600, text: mark('Ключ доступа больше не действует. Создайте новый и впишите его в «Настройках», «Каналы»') },
+  { codes: [190], broken: true, retry: 600, at: 'token', text: mark('Ключ доступа больше не действует. Создайте новый и впишите его в «Настройках», «Каналы»') },
   { codes: [368], broken: true, retry: 1800, text: mark('Meta временно ограничила этот аккаунт. Посмотрите в Meta Business Suite, что она просит исправить') },
   { codes: [4, 17, 32, 613, 80007, 130429], retry: 60, text: mark('Meta просит отправлять реже. CRM продолжит через минуту') },
   { codes: [1, 2, 131000, 131016, 133004], text: mark('У Meta временный сбой. CRM попробует ещё раз') },
 ];
 const WHATSAPP: Rule[] = [
-  { codes: [0, 3, 10, 131005], broken: true, retry: 600, text: mark('Ключу не хватает прав. Создайте новый с правами whatsapp_business_messaging и whatsapp_business_management и впишите его') },
+  { codes: [0, 3, 10, 131005], broken: true, retry: 600, at: 'token', text: mark('Ключу не хватает прав. Создайте новый с правами whatsapp_business_messaging и whatsapp_business_management и впишите его') },
   { codes: [131031], broken: true, retry: 1800, text: mark('Meta заблокировала этот аккаунт WhatsApp Business. Откройте WhatsApp Manager и посмотрите, что она просит исправить') },
   { codes: [131042], broken: true, retry: 1800, text: mark('Meta не может взять оплату. Проверьте способ оплаты у аккаунта WhatsApp Business в Meta') },
-  { codes: [131045, 133010], broken: true, retry: 1800, text: mark('Номер не зарегистрирован для отправки. Впишите PIN из шести цифр и нажмите «Проверить»: CRM зарегистрирует его') },
+  { codes: [131045, 133010], broken: true, retry: 1800, at: 'pin', text: mark('Номер не зарегистрирован для отправки. Впишите PIN из шести цифр и нажмите «Проверить»: CRM зарегистрирует его') },
   { codes: [131026], fatal: true, text: mark('Сообщение не доставить: у человека нет WhatsApp, стоит старая версия или он не принял новые условия') },
   { codes: [131021], fatal: true, text: mark('Это ваш же номер: написать самому себе нельзя') },
   { codes: [131030], fatal: true, text: mark('Это тестовый номер Meta, и он пишет только людям из списка получателей. Добавьте человека в список в панели Meta или подключите свой номер') },
@@ -131,7 +133,7 @@ const INSTAGRAM: Rule[] = [
   { codes: [551, '200:1545041', '10:2018108'], fatal: true, text: mark('Этот человек сейчас не принимает сообщения от вас') },
   { codes: ['100:2534014', '100:2018001'], fatal: true, text: mark('Instagram не находит этого человека: он удалил аккаунт или закрыл переписку') },
   { codes: ['100:2018008', '100:2018047', '100:2018109', '100:2018294', '100:2534015'], fatal: true, text: mark('Instagram не смог забрать файл. Проверьте, что CRM открыта по https и файл подходит: картинка, видео, звук или PDF') },
-  { codes: [3, 10, 200], broken: true, retry: 600, text: mark('Ключу не хватает прав на сообщения, или Meta ещё не проверила приложение. До проверки отвечать можно только людям, добавленным в приложение') },
+  { codes: [3, 10, 200], broken: true, retry: 600, at: 'token', text: mark('Ключу не хватает прав на сообщения, или Meta ещё не проверила приложение. До проверки отвечать можно только людям, добавленным в приложение') },
 ];
 export function explain(e: MetaError, channel: 'whatsapp' | 'instagram'): Reason {
   const rules = [...(channel === 'whatsapp' ? WHATSAPP : INSTAGRAM), ...COMMON];

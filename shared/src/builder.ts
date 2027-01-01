@@ -124,11 +124,17 @@ export interface HookEntry {
   /** Сколько раз сервис прислал то же самое. */
   times: number;
   requests: { id: string; no: number }[];
-  /** Сообщение хранится, и его можно открыть и повторить. */
+  /** Сообщение хранится, и его можно открыть. */
   kept: boolean;
+  /** Заявка началась, но не все значения в неё попали: какие, сказано в why. */
+  partly: boolean;
 }
 /** GET /api/processes/:id/hook/log/:n */
 export interface HookEntryFull extends HookEntry {
   open: boolean;
   leaves: HookLeaf[];
+  /** Сообщение не разобралось, и это его начало как есть. null: разобралось, или текст этому человеку закрыт. */
+  raw: string | null;
+  /** Повтор бесполезен: сообщение испорчено у самого сервиса, и настройка тут ни при чём. */
+  spoiled: boolean;
 }

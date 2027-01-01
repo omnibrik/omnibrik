@@ -6,7 +6,7 @@ You see this section if your role can open conversations: your own, your team’
 
 ## Reply
 
-1. Open the **Inbox**. The **Unanswered** tab holds what is waiting for us.
+1. Open the **Inbox**. The **Unanswered** tab holds what is waiting for us. Those whose time to reply runs out soon are on top, then those who have waited longest, and those whose time has already run out are at the bottom.
 2. Open a conversation. Whoever replies in a free conversation takes it. You can also take it in advance or pass it to a colleague.
 3. Write a reply. Frequent replies can be kept as saved replies: type “/” and a word from one, choose it with the arrow keys and press Enter.
 
@@ -14,18 +14,22 @@ Unfinished work is not lost: the reply, the attached files and the message you a
 
 If the client’s name is unknown, a saved reply has `{{client’s name}}` instead of it. Write how to address the client yourself: while the brackets are there, the message won’t go out.
 
-Next to each message you can see whether it was delivered. If sending failed, there is a reason and a retry button. When the connection broke in the middle of sending, the system does not retry on its own, so that the client does not get the message twice: you decide.
+Next to each message you can see whether it was delivered. If sending failed, there is a reason and a retry button, and the conversation goes back to the **Unanswered** tab. When the connection broke in the middle of sending, the system does not retry on its own, so that the client does not get the message twice: you decide.
 
 Did only some of the files arrive? **Retry** sends only the missing ones. A retry follows the same rules as a new message: if the time to reply is over, the channel won’t accept it.
 
-Under the reply box there may be a hint until when the channel accepts an ordinary reply. When the time is up, the system offers to send an approved template or to use another address of the client.
+Above the reply box there may be a hint until when the channel accepts an ordinary reply. When the time is up, the list says **Reply time is over**, and instead of the box the system offers an approved template or tells you where else you can write from. The client’s name is put into the greeting of the template for you; fill in the other places yourself: there is an example next to them, and you can see what the client will get.
+
+If a connection breaks, the message says that the administrator already knows. There is no need to retry: the reply goes out on its own when the connection is back.
 
 ## Find what you need
 
 Conversations with something new for you are shown in bold. Yours and unassigned ones are counted, other people’s do not distract you. The number is also shown in the menu next to the section. Once you open a conversation it is read for you but stays new for your colleagues. Want to come back later? The menu with three dots, **Mark as unread**.
 
-- **Search** looks for a name, an address or a word from a conversation in everything you can open, including closed conversations. Click a result, and the conversation opens at that message. If it is an old one, **Show later messages** and **Jump to latest messages** are at the bottom.
-- **Filter**, the button next to the search: by channel, by company number, by employee. **Unread only** and **With an unsent message** are there too.
+- **Search** looks for a name, an address or a word from a conversation in everything you can open, including closed conversations. A linked client is found both by the name in their card and by the name in the messenger. Click a result, and the conversation opens at that message. If it is an old one, **Show later messages** and **Jump to latest messages** are at the bottom.
+- **Filter**, the button next to the search: by channel, by company number, by employee. **Unread only** and **With an unsent message** are there too: the second shows such conversations from all tabs at once.
+- A client has written, but you don’t see the conversation in the list? A **New** line with their name appears above the list. Click it to open the conversation.
+- Many new messages? There is a button at the top of the conversation that takes you to the first of them.
 
 ## Pictures, video and voice messages
 
@@ -73,6 +77,8 @@ The **Sound and keys** button is above the list of conversations. Everyone sets 
 - **Sound when a client writes**. It is heard by whoever handles the conversation or, if it is unassigned, by everyone who can open it.
 - **On-screen notification** appears when the CRM is minimized or another tab is open. The browser asks for permission. If you have closed the CRM completely, the message comes to Telegram or by email, if you turned this on in your personal page.
 - **Which key sends a message**: Ctrl + Enter or Enter. On a phone Enter always starts a new line.
+
+On a computer the up and down arrows move through the list of conversations, Enter opens one, and the cursor is at once in the reply box.
 
 ## Letters from strangers
 

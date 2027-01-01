@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { useLocation } from 'wouter';
 import type { ClientAlert, InboxHabits } from '@crm/shared/talk';
 import { api, queryClient } from '../../app/api';
-import { onClient } from './bell';
+import { onClient, tellNews } from './bell';
 import { HABITS, useHabits } from './habits';
 
 /** Две короткие тихие ноты. Файла со звуком нет: браузер играет их сам. */
@@ -63,13 +63,18 @@ export function ClientAlerts() {
   useEffect(() => {
     onClient(async (id) => {
       const now = queryClient.getQueryData<InboxHabits>([HABITS]);
-      if (!now?.sound && !now?.popup) return;
       const hidden = document.visibilityState === 'hidden';
+      // «Входящие» на экране: о новом скажет строка над списком, и в каждой вкладке своя.
+      const here = !hidden && /^\/inbox(\/|$)/.test(location.pathname);
+      if (!here && !now?.sound && !now?.popup) return;
       // Вкладка, на которую смотрят, решает первой: может быть, этот диалог и так на экране.
       if (hidden) await new Promise((later) => setTimeout(later, 400));
-      if (!(await first(id))) return;
+      const mine = (now?.sound || now?.popup) && (await first(id));
+      if (!here && !mine) return;
       const a = await api.get<ClientAlert>(`/inbox/alerts/${id}`).catch(() => null);
       if (!a || (!hidden && location.pathname === `/inbox/${a.dialogId}`)) return;
+      if (here) tellNews({ id: a.dialogId, name: a.name });
+      if (!mine) return;
       if (now.sound) void chime().catch(() => {});
       if (now.popup && hidden) void popup(a, go);
     });

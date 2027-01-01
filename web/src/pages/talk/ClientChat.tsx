@@ -1,14 +1,15 @@
 // Переписка с клиентом. Выглядит иначе, чем обсуждение внутри: другой фон поля и подпись «Увидит клиент».
 import './talk.css';
-import { ArrowDown, Eye, StickyNote, TextQuote, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, StickyNote, TextQuote, X } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { tr } from '@crm/shared/i18n';
 import { textRefs } from '@crm/shared/process';
-import { replyLook, type ClientMessage, type ContactView, type DialogNote, type FirstWay, type ReplyTemplate } from '@crm/shared/talk';
+import { cutText, fileWords, replyLook, type ClientMessage, type ContactView, type DialogNote, type FirstWay, type ReplyTemplate } from '@crm/shared/talk';
 import { api, refresh, useGet, useSend } from '../../app/api';
 import { useDirectory } from '../../app/session';
 import { Icon, IconButton, Select } from '../../ui/kit';
+import { isTouch, usePhone } from '../../ui/media';
 import { say } from '../../ui/toast';
 import { Bubble } from './Bubble';
 import { useChannels } from './channels';
@@ -52,8 +53,10 @@ function Note({ n }: { n: DialogNote }) {
 
 /** Ближе к концу ленты, чем на столько: человек читает последнее, и новое само встаёт на место. */
 const NEAR = 90;
+/** Одни часы без дня обманывают: в девять утра «до 08:01» читается как «срок вышел». */
+const isNextDay = (at: string): boolean => new Date(at).toDateString() === new Date(Date.now() + 86_400_000).toDateString();
 const wayKey = (x: FirstWay) => `first:${x.channel}:${x.account}:${x.address}`;
-export function ClientChat({ id, url, target, dialogId, contacts, messages, notes = [], newFrom, spot, onFind, replyVia, first = [], canWrite, why, more, further, empty, main }: {
+export function ClientChat({ id, url, target, dialogId, contacts, messages, notes = [], newFrom, unseen, name, spot, onFind, replyVia, first = [], canWrite, why, more, further, empty, main }: {
   /** Ключ черновика. */
   id: string;
   /** Куда отправлять ответ. */
@@ -66,6 +69,10 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   notes?: DialogNote[];
   /** Над этим сообщением черта «Новые». */
   newFrom?: string | null;
+  /** Сколько новых было, когда диалог открыли. */
+  unseen?: number;
+  /** Имя клиента для приветствия в шаблоне, если его знают лучше, чем канал. */
+  name?: string;
   /** Показать это сообщение. n растёт, когда просят снова. */
   spot?: { id: string; n: number } | null;
   /** Нажали на цитату: найти само сообщение. */
@@ -82,6 +89,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   main?: boolean;
 }) {
   const channels = useChannels();
+  const phone = usePhone();
   const [via, setVia] = useState<string | null>(null);
   const { reply, subject, set } = useReply(`client:${id}`);
   const list = useRef<HTMLDivElement>(null);
@@ -140,6 +148,9 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
     return () => { clearTimeout(timer); el.removeAttribute('data-spot'); };
   }, [spot, spot && messages.some((m) => m.id === spot.id)]);
 
+  // Новых больше, чем помещается в начало ленты: черта «Новые» выше того, что загружено.
+  const above = !!newFrom && !!onFind && messages.length > 0 && !further && !messages.some((m) => m.id === newFrom);
+
   const open = contacts.filter((c) => c.sends);
   // Клиент ещё не писал сюда: выбрали наш номер, с которого напишем первыми.
   const picked = reply ? undefined : first.find((x) => wayKey(x) === via);
@@ -149,12 +160,18 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   // Номеров у канала несколько: без названия не понять, с какого уйдёт ответ.
   const ours = (c: ContactView) => (open.filter((x) => x.channel === c.channel).length > 1 || first.some((x) => x.channel === c.channel) ? c.account : '');
   const options = [
-    ...open.map((c) => ({ value: c.id, label: [[channels.title(c.channel), ours(c)].filter(Boolean).join(', '), c.name || channels.who(c)].filter(Boolean).join(': ') })),
-    ...first.map((x) => { const label = `${[channels.title(x.channel), x.accountName].filter(Boolean).join(', ')}: ${x.address}`; return { value: wayKey(x), label: open.length ? tr('Написать первым. {way}', { way: label }) : label }; }),
+    ...open.map((c) => ({ value: c.id, label: [channels.place(c.channel, ours(c)), c.name || channels.who(c)].filter(Boolean).join(': ') })),
+    ...first.map((x) => { const label = `${channels.place(x.channel, x.accountName)}: ${x.address}`; return { value: wayKey(x), label: open.length ? tr('Написать первым. {way}', { way: label }) : label }; }),
   ];
   // Дальше тема продолжается сама, поэтому спрашиваем её только у первого письма.
   const asksSubject = channel?.id === 'mail' && !messages.some((m) => m.channel === 'mail' && (!contact || m.contactId === contact.id));
-  const quotable = (m: ClientMessage) => canWrite && open.some((c) => c.id === m.contactId);
+  // Открыл диалог за клавиатурой: можно сразу отвечать. На телефоне поле само не открываем, иначе клавиатура закроет переписку.
+  const ready = !!main && canWrite && !!channel;
+  useEffect(() => {
+    if (ready && !isTouch() && !document.activeElement?.matches('input, textarea, [role="dialog"] *')) box.current?.focus();
+  }, [ready]);
+  // Того, что до клиента не дошло, он не видел: отвечать на это нечем.
+  const quotable = (m: ClientMessage) => canWrite && m.status !== 'failed' && open.some((c) => c.id === m.contactId);
   const byTemplate = contact ? !!contact.closed && contact.template : !!start?.template;
   const put = async (body: object) => {
     await api.post(url, { ...body, contactId: contact?.id, ...(contact || !start ? {} : { first: { channel: start.channel, address: start.address, account: start.account } }) });
@@ -174,13 +191,15 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
     typed.current = Date.now();
     void api.post(`/inbox/${dialogId}/typing`, { contactId: contact.id }).catch(() => {});
   };
+  // Адрес один: имя уже стоит над перепиской, и второй раз его не пишем.
   const head = channel && (
     <>
       <p className="chat-seen">
         <Eye size={15} /> <b>{tr('Увидит клиент')}</b>
-        {options.length > 1 ? <Select label={tr('Куда ответить')} value={contact?.id ?? (start ? wayKey(start) : null)} options={options} onChange={(v) => { setVia(v); set({ reply: null }); }} /> : <span><Icon name={channel.icon} size={14} /> {options[0]?.label}</span>}
+        {options.length > 1 ? <Select label={tr('Куда ответить')} value={contact?.id ?? (start ? wayKey(start) : null)} options={options} onChange={(v) => { setVia(v); set({ reply: null }); }} /> : <span><Icon name={channel.icon} size={14} /> {contact && channel.address === 'id' ? channels.place(contact.channel, ours(contact)) : options[0]?.label}</span>}
+        {contact?.until && !contact.closed && <small title={tr('Обычным сообщением можно ответить до {at}', { at: clock(contact.until) })}>{phone ? (isNextDay(contact.until) ? tr('до завтра, {time}', { time: hour(contact.until) }) : tr('до {time}', { time: clock(contact.until) })) : tr('Ответить до {at}', { at: clock(contact.until) })}</small>}
       </p>
-      {contact?.closed ? <p className="chat-note" role="status">{contact.closed}</p> : contact?.until ? <p className="hint">{tr('Обычным сообщением можно ответить до {at}', { at: clock(contact.until) })}</p> : null}
+      {contact?.closed && <p className="chat-note" role="status">{contact.closed}</p>}
       {start && (start.template ? <p className="chat-note">{tr('Клиент ещё не писал сюда: первым уйдёт только одобренный шаблон')}</p> : channel.oneByOne && <p className="chat-note">{tr('Вы пишете первыми. Пишите только тем, кто вас ждёт: за одинаковые сообщения незнакомым людям сервис блокирует номер')}</p>)}
     </>
   );
@@ -192,6 +211,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   return (
     <div className="talk chat" onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={(e) => { if (!e.defaultPrevented && e.dataTransfer.files.length) { e.preventDefault(); box.current?.attach([...e.dataTransfer.files]); } }}>
       <div className="talk-list" ref={list} tabIndex={0} role="log" aria-label={tr('Переписка с клиентом')} onScroll={onScroll} onLoadCapture={grown} onLoadedMetadataCapture={grown}>
+        {above && <button type="button" className="btn small chat-above" onClick={() => onFind!(newFrom!)}><ArrowUp size={14} /> {unseen ? tr('Новых: {n}, к первому', { n: unseen > 99 ? '99+' : unseen }) : tr('К первому новому')}</button>}
         {more}
         {!messages.length && <p className="hint">{empty}</p>}
         <Pictures value={pictures}>
@@ -201,7 +221,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
               <Fragment key={'m' in x ? x.m.id : x.n.id}>
                 {(!i || dayName(line[i - 1].at) !== day) && <p className="chat-day"><time dateTime={x.at.slice(0, 10)}>{day}</time></p>}
                 {'m' in x && x.m.id === newFrom && <p className="chat-new" role="separator">{tr('Новые')}</p>}
-                {'m' in x ? <Bubble m={x.m} many={contacts.length > 1} onReply={quotable(x.m) ? () => { set({ reply: { id: x.m.id, contactId: x.m.contactId, text: x.m.text.slice(0, 200) } }); box.current?.focus(); } : undefined} onFind={onFind} /> : <Note n={x.n} />}
+                {'m' in x ? <Bubble m={x.m} many={contacts.length > 1} onReply={quotable(x.m) ? () => { set({ reply: { id: x.m.id, contactId: x.m.contactId, text: cutText(x.m.text, 200) || fileWords(x.m.files) } }); box.current?.focus(); } : undefined} onFind={onFind} /> : <Note n={x.n} />}
               </Fragment>
             );
           })}
@@ -214,11 +234,11 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
         <div className="talk-form">
           {head}
           {byTemplate && channel.price && <p className="hint">{channel.price}</p>}
-          {byTemplate && <TemplateForm key={contact?.id ?? wayKey(start!)} query={contact ? { contactId: contact.id, ...('requestId' in target ? { requestId: target.requestId } : {}) } : { channel: start!.channel, account: start!.account }} onSend={(template) => put({ template })} />}
+          {byTemplate && <TemplateForm key={contact?.id ?? wayKey(start!)} name={name ?? contact?.name} query={contact ? { contactId: contact.id, ...('requestId' in target ? { requestId: target.requestId } : {}) } : { channel: start!.channel, account: start!.account }} onSend={(template) => put({ template })} />}
         </div>
       ) : (
         <Composer
-          ref={box} draftKey={`client:${id}`} label={tr('Ответ клиенту')} placeholder={replies?.length ? tr('Ответ клиенту. «/» чтобы вставить заготовку') : tr('Ответ клиенту')} button={tr('Отправить клиенту')} main={main} maxFiles={channel.limits.files} voice={channel.voice} onType={tellTyping} replies={replies} onReply={fill}
+          ref={box} draftKey={`client:${id}`} label={tr('Ответ клиенту')} placeholder={replies?.length && !isTouch() ? tr('Ответ клиенту. «/» чтобы вставить заготовку') : tr('Ответ клиенту')} button={tr('Отправить клиенту')} main={main} maxFiles={channel.limits.files} voice={channel.voice} onType={tellTyping} replies={replies} onReply={fill}
           onSend={async (m) => {
             if (m.text.length > channel.limits.text) throw new Error(tr('Слишком длинно для канала «{name}»: {n} из {max}', { name: channel.name, n: m.text.length, max: channel.limits.text }));
             await put({ text: m.text, files: m.files.map((f) => f.id), replyTo: reply?.id, ...(asksSubject && subject.trim() ? { subject } : {}) });
@@ -227,7 +247,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
             <>
               {head}
               {asksSubject && <input className="input" aria-label={tr('Тема письма')} placeholder={tr('Тема письма')} maxLength={300} value={subject} onChange={(e) => set({ subject: e.target.value })} />}
-              {reply && <div className="talk-quote"><span>{tr('Ответ⟨на сообщение⟩')}: {reply.text.slice(0, 80) || tr('Сообщение без текста')}</span><IconButton label={tr('Не отвечать')} side="top" onClick={() => set({ reply: null })}><X size={15} /></IconButton></div>}
+              {reply && <div className="talk-quote"><span>{tr('Ответ⟨на сообщение⟩')}: {cutText(reply.text, 80) || tr('Сообщение без текста')}</span><IconButton label={tr('Не отвечать')} side="top" onClick={() => set({ reply: null })}><X size={15} /></IconButton></div>}
             </>
           )}
           tools={<Templates list={replies ?? []} busy={insert.isPending} onPick={(t) => insert.mutate(t)} />}

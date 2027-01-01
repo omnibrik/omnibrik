@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { findReplies, type DialogCard, type DialogDetail, type InboxFilters, type InboxHabits, type InboxList, type LinkedBase } from '@crm/shared/talk';
-import { mergeDialogs } from '../src/core/channels.ts';
+import { ChannelError, mergeDialogs } from '../src/core/channels.ts';
 import { hear, openBus } from '../src/core/bus.ts';
 import { all, makeKey } from './api-kit.ts';
 import { connectOne, net, ok, says, settle, world, type World } from './channels-kit.ts';
-import type { Client, TestApp } from './talk-kit.ts';
+import { upload, type Client, type TestApp } from './talk-kit.ts';
 
 let w: World;
 let t: TestApp;
@@ -321,4 +321,95 @@ test('слитые каналом диалоги не теряют непроч�
   await says(t, { channel: 'own', account: own, address: `w-${n}`, externalId: 'merge-new', text: 'Ещё вопрос' });
   await t.sql.begin((tx) => mergeDialogs(tx, b.dialogId, a.dialogId));
   assert.ok((await list('unread=1')).items.some((x) => x.id === a.dialogId));
+});
+
+test('клиент в карточке под своим именем: так он назван в списке, и по этому имени его находят', async () => {
+  const d = await client({ name: 'kotik_2007' });
+  const row = (await ok(t.admin.post(`/bases/${w.clients}/rows`, { data: { [w.F.name]: 'Мария Лебедева' } }))).row.id;
+  await ok(w.seller.post(`/inbox/${d.dialogId}/row`, { rowId: row }));
+  assert.deepEqual([(await card(d.dialogId)).name, (await open(d.dialogId)).name], ['Мария Лебедева', 'Мария Лебедева']);
+  for (const q of ['лебедева', 'kotik']) assert.ok((await list(`tab=any&search=${encodeURIComponent(q)}`)).items.some((x) => x.id === d.dialogId), q);
+  // База сотруднику закрыта: имя из неё он не узнаёт ни в списке, ни поиском.
+  const rights = { view: 'all', create: true, edit: 'all', remove: 'none', import: false, export: false, hidden: [], readonly: [] };
+  const grant = (view: string) => ok(t.admin.put('/grants', { roleId: w.sales, object: 'base', objectId: w.clients, rights: view === 'none' ? { ...rights, view, create: false, edit: 'none' } : rights }));
+  await grant('none');
+  try {
+    assert.equal((await card(d.dialogId)).name, 'kotik_2007');
+    assert.ok(!(await list(`tab=any&search=${encodeURIComponent('лебедева')}`)).items.some((x) => x.id === d.dialogId));
+  } finally {
+    await grant('all');
+  }
+});
+
+test('ответ не ушёл: клиент снова ждёт с того же времени, а повтор его отпускает', async () => {
+  const d = await client({ text: 'Вы работаете?' });
+  const since = (await card(d.dialogId)).waitingSince;
+  assert.ok(since);
+  net.answer = () => { throw new ChannelError('Такого собеседника больше нет', { fatal: true }); };
+  try {
+    await ok(w.seller.post(`/inbox/${d.dialogId}/messages`, { text: 'Да, до восьми' }));
+    assert.equal((await card(d.dialogId, w.seller, 'tab=all')).waitingSince, null, 'ответ в пути: отвечать пока не нужно');
+    await settle(t);
+  } finally {
+    net.answer = null;
+  }
+  const lost = await card(d.dialogId, w.seller, 'tab=waiting');
+  assert.deepEqual([lost.failed, lost.waitingSince], [true, since], 'диалог вернулся в «Без ответа» на своё место');
+  const mine = (await open(d.dialogId)).messages.at(-1)!;
+  assert.equal(mine.status, 'failed');
+  await ok(w.seller.post(`/inbox/messages/${mine.id}/retry`));
+  await settle(t);
+  const sent = await card(d.dialogId, w.seller, 'tab=all');
+  assert.deepEqual([sent.failed, sent.waitingSince], [false, null]);
+  // Вторая неудача после доставленного ответа ожидания не возвращает: клиенту уже ответили.
+  net.answer = () => { throw new ChannelError('Такого собеседника больше нет', { fatal: true }); };
+  try {
+    await ok(w.seller.post(`/inbox/${d.dialogId}/messages`, { text: 'И ещё одно' }));
+    await settle(t);
+  } finally {
+    net.answer = null;
+  }
+  assert.equal((await card(d.dialogId, w.seller, 'tab=all')).waitingSince, null);
+});
+
+test('«Без ответа»: сначала у кого кончается срок, потом кто дольше ждёт, вышедший срок в конце', async () => {
+  const cloud = await connectOne(t, 'cloud', 'Со сроком');
+  const at = async (address: string, hours: number, left: number | null) => {
+    const d = await says(t, { channel: left === null ? 'own' : 'cloud', account: left === null ? own : cloud, address, externalId: `q-${address}`, name: `Очередь ${address}` });
+    await t.sql`update dialogs set waiting_since = now() - make_interval(hours => ${hours}) where id = ${d.dialogId}`;
+    if (left !== null) await t.sql`update contacts set until = now() + make_interval(hours => ${left}) where dialog_id = ${d.dialogId}`;
+    return d.dialogId;
+  };
+  const late = await at('+12025550141', 30, -6);
+  const old = await at('q-old', 10, null);
+  const soon = await at('+12025550142', 22, 2);
+  const fresh = await at('q-new', 1, null);
+  const order = (await list(`tab=waiting&account=`)).items.map((x) => x.id).filter((id) => [late, old, soon, fresh].includes(id));
+  assert.deepEqual(order, [soon, old, fresh, late]);
+});
+
+test('передать можно тому, у кого есть «Входящие»: остальных в списке нет', async () => {
+  const d = await client();
+  const nobody = await t.user({ roles: [], name: 'Без входящих' });
+  const ids = await ok<string[]>(w.seller.get(`/inbox/${d.dialogId}/takers`));
+  assert.ok(ids.includes(w.seller.id) && ids.includes(w.other.id) && !ids.includes(nobody.id));
+  assert.equal((await nobody.get(`/inbox/${d.dialogId}/takers`)).status, 403);
+  assert.equal((await w.seller.post(`/inbox/${d.dialogId}/pass`, { userId: nobody.id, teamId: null, note: '' })).status, 400);
+  await ok(w.seller.post(`/inbox/${d.dialogId}/pass`, { userId: w.other.id, teamId: null, note: '' }));
+});
+
+test('сообщение без слов: в списке, уведомлении и цитате сказано, что прислали', async () => {
+  const sent = async (...files: [string, string][]) => {
+    const ids: string[] = [];
+    for (const [name, mime] of files) ids.push(await upload(t, t.admin, name, mime));
+    const d = await client({ text: '', files: ids });
+    return [(await card(d.dialogId)).lastText, (await ok<{ text: string }>(w.seller.get(`/inbox/alerts/${d.messageId}`))).text, d] as const;
+  };
+  assert.deepEqual((await sent(['a.jpg', 'image/jpeg'])).slice(0, 2), ['Фото', 'Фото']);
+  assert.deepEqual((await sent(['g.ogg', 'audio/ogg'])).slice(0, 2), ['Голосовое', 'Голосовое']);
+  assert.deepEqual((await sent(['Счёт № 418.pdf', 'application/pdf'])).slice(0, 2), ['Счёт № 418.pdf', 'Счёт № 418.pdf']);
+  const [text, , d] = await sent(['a.jpg', 'image/jpeg'], ['b.jpg', 'image/jpeg']);
+  assert.equal(text, 'Фото: 2');
+  await ok(w.seller.post(`/inbox/${d.dialogId}/messages`, { text: 'Красиво', replyTo: d.messageId }));
+  assert.equal((await open(d.dialogId)).messages.at(-1)!.replyTo!.text, 'Фото: 2');
 });

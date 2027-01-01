@@ -42,7 +42,7 @@ The other questions of the start:
 - **Check the sender?** You need the secret the service showed next to the address. The CRM understands an HMAC signature, a signature together with the time, Standard Webhooks and a simple secret word. It suggests the way from the sample message. A Standard Webhooks secret starts with `whsec_`: copy all of it, the CRM won’t save a cut one.
 - **Does the service check the address?** Some services open the address first and wait for an answer. While the CRM waits for a sample message, it answers by itself; after that you need **Reply to the check**.
 
-The **Message log** window shows the latest messages: accepted, skipped or not accepted, and why. Fixed the settings? Open the message and press **Retry**. A double click doesn’t start a second request. If a message is not accepted, the editors of the process get a notification. The log is kept as long as **Sent webhooks** in **Server and storage**.
+The **Message log** window shows the latest messages: accepted, skipped or not accepted, and why. **Partly accepted** means the request started but some value didn’t fit: it says which one. A message with an error in its own text is shown as it came, with the line and the character where it is broken. It can’t be retried: only the service can fix it. Fixed the settings? Open the message and press **Retry**. A double click doesn’t start a second request. If a message is not accepted, the editors of the process get a notification. The log is kept as long as **Sent webhooks** in **Server and storage**.
 
 The values themselves are visible to those who can see all requests of the process. Passwords, keys and card numbers are hidden from everyone.
 

@@ -197,12 +197,46 @@ export interface MessageTemplate {
   text: string;
   /** Как назвать каждое место: столько же, сколько мест. */
   fields: string[];
+  /** Пример значения для каждого места, если сервис его знает. */
+  examples?: string[];
+  /** Кнопки под сообщением. В text они стоят последним куском. */
+  buttons?: { text: string; to?: string }[];
 }
 /** GET /api/inbox/templates/ready: шаблоны всех подключений, открытых сотруднику. Один шаблон у нескольких номеров назван один раз. */
 export interface ReadyTemplate extends MessageTemplate {
   channel: string;
   channelName: string;
 }
+/** Начало текста не длиннее max: целыми словами и с многоточием, чтобы обрыв не выглядел потерей. */
+export function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  // Знак из двух частей, например смайлик, пополам не режем.
+  const part = text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
+  const at = part.search(/\s+\S*$/);
+  return `${(at > max / 2 ? part.slice(0, at) : part).replace(/[\s.,;:!?…-]+$/, '')}…`;
+}
+/** Что прислали без единого слова: в списке, уведомлении и цитате «Фото» говорит больше, чем «Файл». */
+export function fileWords(files: { name: string; mime?: string }[]): string {
+  const kinds = new Set(files.map((f) => f.mime?.split('/')[0]));
+  const only = kinds.size === 1 ? [...kinds][0] : '';
+  if (!files.length) return '';
+  if (files.length > 1) return only === 'image' ? tr('Фото: {n}', { n: files.length }) : tr('Файлы: {n}', { n: files.length });
+  // Голосовые у мессенджеров и у нашей записи всегда в ogg или webm, музыка в них почти не встречается.
+  return only === 'image' ? tr('Фото') : only === 'video' ? tr('Видео') : only === 'audio' ? (/ogg|opus|webm/.test(files[0].mime!) ? tr('Голосовое') : tr('Аудио')) : files[0].name || tr('Файл');
+}
+const placeAt = (text: string, n: number): RegExpExecArray | null => new RegExp(`\\{\\{\\s*${n}\\s*\\}\\}`).exec(text);
+/** Слова вокруг места шаблона: «Ваш заказ … готов». По ним понятно, что сюда вписать. Пусто: вокруг ничего нет. */
+export function placeLabel(text: string, n: number): string {
+  const at = placeAt(text, n);
+  if (!at) return '';
+  // Только своё предложение, и не дальше соседнего места.
+  const before = text.slice(0, at.index).split(/[.!?…\n]|\}\}/).at(-1)!.replace(/^[\s,;:)»-]+/, '').split(/\s+/).slice(-4).join(' ');
+  const after = text.slice(at.index + at[0].length).split(/[.!?…\n]|\{\{/)[0].split(/\s+/).slice(0, 4).join(' ').replace(/[\s,;:(«-]+$/, '');
+  return /[\p{L}\p{N}]/u.test(before + after) ? `${before}${before && !/[\s«"(#№-]$/.test(before) ? ' ' : ''}…${after}`.trim() : '';
+}
+/** Сюда просится имя: место стоит сразу после приветствия. */
+// без перевода: по этим словам узнают приветствие в чужом шаблоне
+export const isNamePlace = (text: string, n: number): boolean => { const at = placeAt(text, n); return !!at && /(здравствуйте|добрый день|добрый вечер|доброе утро|приветствуем|привет|уважаем\p{L}*|hello|hi|hey|dear|good (?:morning|afternoon|evening))[\s,]*$/iu.test(text.slice(0, at.index)); };
 /** Места шаблона, в которые вписали значения. */
 export const templateText = (text: string, values: string[]): string => text.replace(/\{\{\s*(\d{1,2})\s*\}\}/g, (all, n: string) => values[Number(n) - 1] ?? all);
 
@@ -223,9 +257,13 @@ export interface ConnectField {
   wrong?: string;
   /** Выбирают из списка, а не вписывают. Список отдаёт сам канал: Channel.connect.options. */
   options?: { value: string; label: string }[];
+  /** Чего нет в списке, заводят прямо здесь. bot: бота Телеграма. */
+  make?: 'bot';
 }
 /** Шаг инструкции: что сделать у сервиса и что вписать здесь. Её видит человек в окне подключения, а ИИ-агент в messengers.list. */
 export interface GuideStep {
+  /** По нему причина сбоя находит свой шаг, если дело не в поле: ChannelError({ at }). */
+  id?: string;
   title: string;
   /** Абзацы. */
   text: string[];
@@ -276,6 +314,8 @@ export interface AccountView extends AccountRules {
   secrets: string[];
   status: 'new' | 'ok' | 'error';
   error: string | null;
+  /** Где это исправить: id поля или шага инструкции. null: не здесь. */
+  errorAt: string | null;
   checkedAt: string | null;
   /** Почему отправка остановлена. null: работает. */
   paused: string | null;
@@ -306,6 +346,8 @@ export interface WayView {
   page: string | null;
   /** Работает ли то, что настроено на другой странице. */
   status: ChannelState | null;
+  /** Чего не хватает серверу, чтобы этот способ заработал. null: всего хватает. */
+  obstacle: string | null;
 }
 export interface ChannelState {
   tone: 'ok' | 'warn' | 'bad' | 'off';
@@ -330,6 +372,8 @@ export interface ChannelsPage {
     connects: boolean;
     /** Связь можно проверить кнопкой. */
     checks: boolean;
+    /** Чего не хватает серверу, чтобы подключение заработало. */
+    obstacle: string | null;
     /** Канал настраивают на другой странице. */
     page: string | null;
   })[];

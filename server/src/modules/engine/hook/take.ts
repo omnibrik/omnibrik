@@ -67,6 +67,8 @@ const notesOf = (def: ProcessDef, r: HookReading): string[] => r.notes.map((n) =
 /** Защита от повторов включена, а узнавать повтор не по чему. */
 export const NO_ONCE = (start: HookStart): Phrase => phrase('Номера «{path}» в сообщении нет, поэтому повтор не проверен', { path: start.once! });
 
+/** Заявка началась, а эти поля пустые. Самих значений здесь нет: журнал читают и те, кому они закрыты. */
+const LOST = (names: string[]): Phrase => phrase('Взято не всё: {list}. Причина в истории заявки', { list: names.slice(0, 10).join(', ') });
 /** Почему сообщение не принято: коротко, без значений, и подробно. */
 export function whyFailed(def: ProcessDef, e: unknown): { why: Phrase; detail: Phrase | null } {
   if (!(e instanceof AppError)) return { why: phrase('Сбой на сервере, причина записана в «Сервер и хранение»'), detail: null };
@@ -107,7 +109,7 @@ export async function acceptMessage(sql: Sql, p: Published, m: HookMessage, o: A
   if (!fit.length) {
     const rule = all.length ? misfit(start, m, all[0])! : null;
     const why = rule ? phrase('Не подошло под условие: {path}', { path: rule.path }) : phrase('В сообщении нет списка «{path}» или он пустой', { path: start.each! });
-    await writeLog(sql, p, { ...o.entry, state: 'skipped', why, detail: rule && !hushed(p.def, rule.path) ? phrase('Пришло {path} = {value}', { path: rule.path, value: seen(m, inItem(rule.path, start.each, all[0])) }) : null });
+    await writeLog(sql, p, { ...o.entry, state: 'skipped', why, detail: rule && !hushed(p.def, rule.path) ? cameText(m, rule.path, inItem(rule.path, start.each, all[0])) : null });
     return { state: 'skipped', requests: [] };
   }
   const done = await atomic(sql, async (tx): Promise<Taken> => {
@@ -116,6 +118,7 @@ export async function acceptMessage(sql: Sql, p: Published, m: HookMessage, o: A
     const made: string[] = [];
     const before: string[] = [];
     let blind = false;
+    const lost = new Set<string>();
     for (const i of fit) {
       const key = onceKey(start, m, i);
       const print = key === null ? null : secretPrint(`${start.once}\n${key}`);
@@ -133,6 +136,7 @@ export async function acceptMessage(sql: Sql, p: Published, m: HookMessage, o: A
       // Человек ничего не выбирал: ключи сообщения это названия полей, и правила прежние, без поблажек.
       const read: HookReading = start.take?.length ? readHook(p.def.form, start, m, { zone: companyZone(), base: (id) => bases.get(id) }, i)
         : { data: byName(p.def, plain(i ? i.value : m.body)), rows: [], notes: [] };
+      for (const n of read.notes) if (!n.soft) lost.add(n.name);
       const own: RowData = {};
       for (const r of read.rows) {
         const ids = await putRows(tx, r, bases.get(r.baseId)!, o.teamId);
@@ -145,14 +149,14 @@ export async function acceptMessage(sql: Sql, p: Published, m: HookMessage, o: A
       if (print) await tx`update hook_keys set request_id = ${run.id}, at = now() where process_id = ${p.id} and key = ${print}`;
     }
     const state: HookState = made.length ? 'taken' : 'repeat';
-    const why = !made.length ? phrase('Повтор: сообщение с таким номером уже приходило') : before.length ? phrase('Часть списка уже приходила раньше, новых заявок: {n}', { n: made.length }) : blind ? NO_ONCE(start) : null;
-    await writeLog(tx, p, { ...o.entry, state, why, detail: null, requests: made.length ? made : before });
+    const why = !made.length ? phrase('Повтор: сообщение с таким номером уже приходило') : before.length ? phrase('Часть списка уже приходила раньше, новых заявок: {n}', { n: made.length }) : lost.size ? LOST([...lost]) : blind ? NO_ONCE(start) : null;
+    await writeLog(tx, p, { ...o.entry, state, why, detail: null, requests: made.length ? made : before, partly: made.length > 0 && lost.size > 0 });
     return { state, requests: made };
   });
   return done;
 }
 /** Значение, из-за которого сообщение пропущено. Его увидит только тот, кому открыты сообщения. */
-function seen(m: HookMessage, path: string): string {
+function cameText(m: HookMessage, name: string, path: string): Phrase {
   const v = listAt(m, path);
-  return v.length ? v.slice(0, 5).map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ').slice(0, 200) : tr('ничего');
+  return v.length ? phrase('Пришло {path} = {value}', { path: name, value: v.slice(0, 5).map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ').slice(0, 200) }) : phrase('Такого значения в сообщении нет');
 }

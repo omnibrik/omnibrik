@@ -61,7 +61,7 @@ A message with files often goes out in parts. To make sure the client gets nothi
 | Retrying is useless | `ChannelError` with `fatal: true` |
 | The connection was lost | Any other error: sending repeats by itself |
 
-An employee sees the text of `ChannelError`. Say what happened and what to do, without keys or request addresses.
+An employee sees the text of `ChannelError`. Say what happened and what to do, without keys or request addresses. Everyone reads a text built with `tr()` in their own language, even if the error happened for someone else.
 
 `setStatus` accepts the service’s number or the CRM message id. With `before: true` all earlier messages to this client get the status too: that is how services report reading. A status never goes back. Does the service report on each part separately? Pass `part: true`: a failed part marks the message as not sent even if another part has been delivered.
 
@@ -92,7 +92,7 @@ A recording from the CRM comes to `send` as an ordinary file in `m.files`. List 
 
 ## Reply window and templates
 
-If the service accepts an ordinary reply only for some time after the client’s message, set `replyHours` or pass the exact time to `receive` in `until`. The employee sees until when a reply is possible, and the server refuses ordinary text that is late.
+If the service accepts an ordinary reply only for some time after the client’s message, set `replyHours` or pass the exact time to `receive` in `until`. The employee sees until when a reply is possible, and the server refuses ordinary text that is late. CRM itself says what to do then: send a template or wait. If there is another way, such as replying from the phone, put it as a phrase into `lateReply`.
 
 `templates` returns the templates approved by the service. It is called inside a transaction, so keep them in your own table and refresh them separately. The chosen template comes to `send` as `m.template`, and `m.text` holds the finished text for employees.
 
@@ -135,6 +135,8 @@ Fields alone aren’t enough for a person without a technical background. Add to
 | What | Why |
 |---|---|
 | `guide` | Steps of the guide: texts, a link, what to copy to the service’s dashboard and which fields to fill in at this step. A person sees them in the connection window, and so does an AI agent |
+| `id` of a step and `at` of an error | `throw new ChannelError(text, { at: 'token' })` names the field or the step where it can be fixed. The window opens at it |
+| `obstacle` | What the server itself lacks, such as an https address. It is visible before anyone starts connecting |
 | `pattern` and `wrong` of a field | What a correct value looks like and what to say if something else was entered |
 | `options` | The field is chosen from a list instead of typed |
 | `unique` | The field that can’t match in two connections: a number. A disconnected connection is recognized by it too, and is brought back instead of creating a new one |

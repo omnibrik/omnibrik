@@ -30,6 +30,8 @@ interface Outcome extends LogEntry {
   why: Phrase | null;
   detail: Phrase | null;
   requests?: string[];
+  /** Не всё из сообщения попало в заявку. */
+  partly?: boolean;
 }
 const sealed = (m: HookMessage | null): Buffer | null => {
   const text = m && JSON.stringify(m);
@@ -38,7 +40,7 @@ const sealed = (m: HookMessage | null): Buffer | null => {
 export const openMessage = (body: Uint8Array | null): HookMessage | null => (body && readable(body) ? (JSON.parse(openSecret(body)) as HookMessage) : null);
 
 export async function writeLog(db: Db, p: { id: string; name: string; kindId: string; version: number }, o: Outcome): Promise<void> {
-  const set = { state: o.state, why: o.why && db.json(o.why as never), detail: o.detail && db.json(o.detail as never), version: p.version, at: new Date() };
+  const set = { state: o.state, why: o.why && db.json(o.why as never), detail: o.detail && db.json(o.detail as never), version: p.version, at: new Date(), partly: !!o.partly };
   const requests = o.requests ?? [];
   // Сервис шлёт отвергнутое сообщение снова и снова: в журнале это одна запись, а когда его примут, она же и станет принятой.
   const [same] = o.id ? [{ id: o.id }] : o.digest ? await db<{ id: number }[]>`select id from hook_log where process_id = ${p.id} and digest = ${o.digest} and state in ('failed', 'refused') order by id desc limit 1 for update` : [];

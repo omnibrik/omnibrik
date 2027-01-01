@@ -1,7 +1,7 @@
 // Одно сообщение переписки с клиентом: текст, файлы, судьба отправки, отклики и то, что с ним можно сделать.
 import { Check, CheckCheck, Clock, MoreHorizontal, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, TriangleAlert } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { mark, tr } from '@crm/shared/i18n';
 import { CLIENT_STATUS, USUAL_REACTIONS, type ClientMessage } from '@crm/shared/talk';
 import { api, useSend } from '../../app/api';
@@ -19,9 +19,21 @@ const REFRESH = { refresh: ['/inbox'] };
 function Edit({ m, onClose }: { m: ClientMessage; onClose: () => void }) {
   const [text, setText] = useState(m.text);
   const save = useSend(() => api.patch(`/inbox/messages/${m.id}`, { text }), { ...REFRESH, onDone: onClose });
+  const form = useRef<HTMLFormElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  // Поле выше самого сообщения: без прокрутки его кнопки уходят за край. На телефоне место отнимает ещё и клавиатура.
+  useEffect(() => {
+    const see = () => form.current?.scrollIntoView({ block: 'nearest' });
+    field.current?.focus({ preventScroll: true });
+    field.current?.setSelectionRange(m.text.length, m.text.length);
+    const size = new ResizeObserver(see);
+    const list = form.current?.closest('.talk-list');
+    if (list) size.observe(list);
+    return () => size.disconnect();
+  }, []);
   return (
-    <form className="talk-edit" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
-      <textarea className="input" rows={3} autoFocus aria-label={tr('Новый текст для клиента')} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }} />
+    <form ref={form} className="talk-edit" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
+      <textarea ref={field} className="input" rows={3} aria-label={tr('Новый текст для клиента')} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }} />
       <div className="row wrap">
         <button type="submit" className="btn small" disabled={save.isPending || !text.trim() || text === m.text}>{tr('Исправить у клиента')}</button>
         <button type="button" className="btn small" onClick={onClose}>{tr('Отмена')}</button>
@@ -67,16 +79,18 @@ export function Bubble({ m, many, onReply, onFind }: { m: ClientMessage; /** К�
   const { call } = m;
   const CallIcon = call?.missed ? PhoneMissed : m.incoming ? PhoneIncoming : PhoneOutgoing;
   const failed = m.status === 'failed' && !m.removed;
+  const answers = !!onReply && !call && !m.removed;
+  const acts = m.may.length > 0 && !editing;
   return (
     <article className="chat-item" id={`c-${m.id}`} data-out={!m.incoming || undefined} data-failed={failed || undefined} data-removed={m.removed || undefined}>
-      {m.replyTo && <blockquote>{onFind ? <button type="button" title={tr('Перейти к этому сообщению')} onClick={() => onFind(m.replyTo!.id)}>{m.replyTo.text || tr('Сообщение без текста')}</button> : m.replyTo.text || tr('Сообщение без текста')}</blockquote>}
+      {m.replyTo && <blockquote>{onFind ? <button type="button" title={tr('Перейти к этому сообщению')} onClick={() => onFind(m.replyTo!.id)}>{m.replyTo.text || tr('Сообщение без текста')}</button> : <span>{m.replyTo.text || tr('Сообщение без текста')}</span>}</blockquote>}
       {call && (
         <p className="chat-call" data-missed={call.missed || undefined}>
           <CallIcon size={16} /> {call.missed ? tr('Пропущенный звонок') : m.incoming ? tr('Входящий звонок') : tr('Исходящий звонок')}{call.seconds > 0 && `, ${seconds(call.seconds)}`}
           {call.userIds.length > 0 && <small>{call.userIds.map((id) => d.user(id)?.name).filter(Boolean).join(', ')}</small>}
         </p>
       )}
-      {call?.recording && <audio controls preload="none" src={`/api/files/${call.recording}`} aria-label={tr('Запись разговора')} />}
+      {call?.recording && <audio controls preload="metadata" src={`/api/files/${call.recording}`} aria-label={tr('Запись разговора')} />}
       {m.removed && <p className="chat-removed">{m.incoming ? tr('Сообщение удалено') : m.status === 'failed' ? tr('Не отправлено: отправку отменили') : tr('Удалено у клиента')}</p>}
       {m.mail && <LetterHead mail={m.mail} />}
       {editing ? <Edit m={m} onClose={() => setEditing(false)} /> : m.text && <MessageText text={m.text} />}
@@ -94,11 +108,13 @@ export function Bubble({ m, many, onReply, onFind }: { m: ClientMessage; /** К�
         <time dateTime={m.at} title={clock(m.at)}>{hour(m.at)}</time>
         {m.editedAt && !m.removed && <small title={clock(m.editedAt)}>{tr('изменено')}</small>}
         {I && !call && !m.removed && <span className="chat-status" data-status={m.status}><I size={14} aria-hidden="true" /> {tr(CLIENT_STATUS[m.status])}</span>}
-        {onReply && !call && !m.removed && <button type="button" className="link" onClick={onReply}>{tr('Ответить')}</button>}
-        {m.may.length > 0 && !editing && <span className="chat-more"><Actions m={m} emojis={channels.find(m.channel)?.reactions ?? USUAL_REACTIONS} onEdit={() => setEditing(true)} /></span>}
+        {(answers || acts) && <span className="chat-acts">
+          {answers && <button type="button" className="link" onClick={onReply}>{tr('Ответить')}</button>}
+          {acts && <span className="chat-more"><Actions m={m} emojis={channels.find(m.channel)?.reactions ?? USUAL_REACTIONS} onEdit={() => setEditing(true)} /></span>}
+        </span>}
       </footer>
       {m.act && (m.act.error === null ? <p className="hint" role="status">{tr(WAITS[m.act.kind])}</p> : <p className="form-error" role="alert">{tr(FAILED[m.act.kind], { error: m.act.error })}</p>)}
-      {m.error && !m.removed && <p className="form-error" role={failed ? 'alert' : undefined}>{failed ? m.error : tr('{error}. Попробуем ещё раз сами', { error: m.error })}</p>}
+      {m.error && !m.removed && <p className="form-error" role={failed ? 'alert' : undefined}>{failed ? m.error : tr('{error}. Сообщение уйдёт само, как только получится', { error: m.error })}</p>}
       {failed && <button type="button" className="btn small" disabled={again.isPending} onClick={() => again.mutate()}><RotateCcw size={14} /> {tr('Повторить')}</button>}
     </article>
   );

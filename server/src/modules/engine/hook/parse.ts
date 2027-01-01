@@ -1,6 +1,7 @@
 // Тело чужого сообщения: JSON, обычная форма a=1&b=2 или multipart. Файлы из него не берутся, от них остаётся только имя.
 import type { Json } from '@crm/shared/fields';
 import { secretKey, type HookMessage } from '@crm/shared/hook';
+import { tr } from '@crm/shared/i18n';
 import { bad } from '../../../core/errors.ts';
 import { tooNested } from '../../../core/read.ts';
 
@@ -17,6 +18,42 @@ function readJson(text: string): Json {
   } as (key: string, v: unknown) => unknown) as Json;
 }
 const clean = (s: string): string => s.replaceAll('\0', '');
+const TOKEN = /\s*(?:([{[])|([}\]])|(,)|(:)|("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-f]{4}))*")|((?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?)(?![\w.])))/iy;
+const SPACE = /\s*/y;
+/** С какого знака текст перестал быть JSON. Браузер и Node называют это место не всегда, а искать ошибку глазами в длинном сообщении тяжело. */
+export function faultAt(text: string): number {
+  const open: string[] = [];
+  /** Чего ждём: значения, имени, двоеточия или конца элемента. empty: сразу после скобки, и элементов может не быть. */
+  let want: 'value' | 'name' | 'colon' | 'end' = 'value';
+  let empty = false;
+  let at = 0;
+  for (;;) {
+    TOKEN.lastIndex = SPACE.lastIndex = at;
+    const m = TOKEN.exec(text);
+    const start = at + SPACE.exec(text)![0].length;
+    if (!m || (want === 'end' && !open.length)) return start;
+    const [, begins, ends, comma, colon, string, plain] = m;
+    const inObject = open.at(-1) === '{';
+    if (begins && want === 'value') [want, empty] = [open[open.push(begins) - 1] === '{' ? 'name' : 'value', true];
+    else {
+      if (ends && (want === 'end' || empty) && (ends === '}') === inObject && open.length) [want] = [open.pop() && 'end'] as ['end'];
+      else if (comma && want === 'end') want = inObject ? 'name' : 'value';
+      else if (colon && want === 'colon') want = 'value';
+      else if (string && want === 'name') want = 'colon';
+      else if ((string || plain) && want === 'value') want = 'end';
+      else return start;
+      empty = false;
+    }
+    at = TOKEN.lastIndex;
+  }
+}
+/** Место для человека: строка и знак в ней, с единицы. */
+export const placeIn = (text: string, at: number): { line: number; n: number } => { const before = text.slice(0, at).split('\n'); return { line: before.length, n: before.at(-1)!.length + 1 }; };
+/** Столько знаков испорченного сообщения хранится: хватит, чтобы понять, что не так. */
+const RAW = 2000;
+/** Тело, которое не разобралось, как есть. Пароли и ключи в нём закрыты: в журнале им не место. */
+export const rawOf = (raw: Buffer): string => clean(raw.subarray(0, RAW * 4).toString('utf8').replace(/^\uFEFF/, '').replace(/\uFFFD+$/, '')).slice(0, RAW)
+  .replace(/(["']?)([\p{L}\w-]+)\1(\s*[:=]\s*)("(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s,;}&{["']+)/gu, (all, q: string, name: string, mark: string) => (secretKey(name) ? `${q}${name}${q}${mark}•••` : all));
 /** GitHub, Slack и другие кладут JSON внутрь одного поля формы: payload={…}. */
 function inner(s: string): Json {
   const t = s.trim();
@@ -76,7 +113,7 @@ export async function parseBody(raw: Buffer, type: string): Promise<Json> {
       if (typeof body === 'object' && body !== null) return body;
     } catch (e) {
       if ((e as { status?: number }).status) throw e;
-      if (type.includes('json') || /^[[{]/.test(text)) throw bad('Сообщение начинается как JSON, но записано с ошибкой');
+      if (type.includes('json') || /^[[{]/.test(text)) throw bad(tr('Сообщение начинается как JSON, но записано с ошибкой: строка {line}, знак {n}', placeIn(text, faultAt(text))));
     }
     if (/^</.test(text)) throw bad('Сервис прислал XML. CRM понимает JSON и обычные формы: поищите в сервисе такую настройку');
     if (!/^[^\s=&]+=/.test(text)) throw bad('Пришлите JSON с полями формы');

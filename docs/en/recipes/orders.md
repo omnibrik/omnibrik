@@ -68,5 +68,7 @@ Open **Message log** in the start:
 | Empty | The shop didn’t send anything: check the address and the event in its settings |
 | **Skipped** | A condition worked. If it shouldn’t have, correct it |
 | **Repeat** | There was such an order already. Usually this is right |
+| **Partly accepted** | There is a request, but some field is empty: it says which one. Correct what goes where |
 | **Not accepted** | It says which field didn’t fit. Correct the settings, publish, open the message and press **Retry** |
+| **Not accepted** with a line and a character | The shop sent broken text. Retrying it is useless: show this place to the shop’s support |
 | **Sender not verified** | The secret in the CRM and in the shop is different |

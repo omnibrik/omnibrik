@@ -126,3 +126,25 @@ test('длинная переписка: найденное давнее соо�
   const spot = (await key.call('dialogs.get', { dialog: d.dialogId, to: old })).body;
   assert.ok(spot.messages.some((m: { id: string }) => m.id === old) && spot.messages.length <= 200);
 });
+
+test('поле скрыто от одной роли: телефон безымянного клиента ей не виден нигде, остальным виден', async () => {
+  const phone = '12025550909';
+  const d = await says(t, { channel: 'own', account: own, address: phone, externalId: 'role-1', name: '', label: `+${phone}` });
+  const rights = { view: 'all', create: true, edit: 'all', remove: 'none', import: false, export: false, hidden: [] as string[], readonly: [] };
+  const grant = (hidden: string[]) => ok(t.admin.put('/grants', { roleId: w.sales, object: 'base', objectId: w.clients, rights: { ...rights, hidden } }));
+  const seenBy = async (who: typeof w.seller) => JSON.stringify([await ok(who.get('/inbox?tab=all')), await open(d.dialogId, who), await ok(who.get(`/inbox/alerts/${d.messageId}`))]);
+  assert.ok((await seenBy(w.seller)).includes(phone));
+  await grant([w.F.phone]);
+  try {
+    const all = await seenBy(w.seller);
+    assert.ok(!all.includes('5550909') && !all.includes('555-09-09'), /.{60}5550909.{20}/.exec(all)?.[0] ?? '');
+    const card = await open(d.dialogId);
+    assert.match(card.name, /^Диалог № \d+$/, 'вместо телефона номер диалога');
+    assert.deepEqual((await ok<InboxList>(w.seller.get('/inbox?tab=any&search=5550909'))).items, [], 'и подобрать его поиском нельзя');
+    // Той роли, которой поле открыто, ничего не закрыли.
+    assert.ok((await seenBy(w.other)).includes(phone));
+    assert.ok((await seenBy(t.admin)).includes(phone));
+  } finally {
+    await grant([]);
+  }
+});

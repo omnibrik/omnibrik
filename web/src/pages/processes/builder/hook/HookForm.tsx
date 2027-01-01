@@ -81,7 +81,12 @@ export function HookForm({ start, form, onChange }: { start: HookStart; form: Fo
             ))}
           </ul>
         )}
-        {!take.length && <p className="hint">{form.length ? tr('Пока ничего не выбрано, CRM ждёт простой JSON. Ключи в нём: названия полей формы ниже, например {example}', { example: `{"${form[0].name}": "…"}` }) : tr('Пока ничего не выбрано, CRM ждёт простой JSON. Ключи в нём: названия полей формы ниже')}</p>}
+        {!take.length && (
+          <details className="hook-dev">
+            <summary>{tr('Для разработчика')}</summary>
+            <p className="hint">{form.length ? tr('Пока ничего не выбрано, CRM ждёт простой JSON. Ключи в нём: названия полей формы ниже, например {example}', { example: `{"${form[0].name}": "…"}` }) : tr('Пока ничего не выбрано, CRM ждёт простой JSON. Ключи в нём: названия полей формы ниже')}</p>
+          </details>
+        )}
         <button type="button" className="link hook-log-link" onClick={() => setOpen('log')}><History size={14} /> {tr('Журнал сообщений')}{!!view?.failed && <span className="count" title={tr('Не принято за сутки')}>{view.failed}</span>}</button>
       </Field>
       <Accept start={start} leaves={leaves} onChange={set} />
@@ -98,10 +103,12 @@ export function HookForm({ start, form, onChange }: { start: HookStart; form: Fo
 function Paste({ url, onClose, onDone }: { url: string; onClose: () => void; onDone: () => void }) {
   const [text, setText] = useState('');
   const save = useSend(() => api.put<HookView>(`${url}/sample`, { text }), { refresh: [url], onDone });
+  const wrong = save.error?.fields.text;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={tr('Вставить пример сообщения')} about={tr('Скопируйте пример из справки сервиса или из его журнала отправок. Подойдёт JSON, обычная форма вида a=1&b=2 и запрос целиком, вместе с заголовками.')}>
       <form onSubmit={(e: FormEvent) => { e.preventDefault(); save.mutate(); }}>
-        <textarea className="input hook-paste" rows={12} autoFocus spellCheck={false} aria-label={tr('Пример сообщения')} placeholder={'{"customer": {"name": "…", "phone": "…"}}'} value={text} onChange={(e) => setText(e.target.value)} />
+        <textarea className="input hook-paste" rows={12} autoFocus spellCheck={false} aria-label={tr('Пример сообщения')} placeholder={'{"customer": {"name": "…", "phone": "…"}}'} value={text} aria-invalid={!!wrong || undefined} aria-describedby={wrong ? 'hook-paste-wrong' : undefined} onChange={(e) => { setText(e.target.value); if (wrong) save.reset(); }} />
+        {wrong && <p id="hook-paste-wrong" className="form-error" role="alert">{wrong}</p>}
         <div className="dialog-actions"><button className="btn primary" disabled={!text.trim() || save.isPending}>{tr('Разобрать')}</button></div>
       </form>
     </Dialog>

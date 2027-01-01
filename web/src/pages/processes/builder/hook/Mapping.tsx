@@ -57,7 +57,7 @@ export function Mapping({ url, sample, start, form, onChange, onClose }: { url: 
 
   const choose = (l: HookLeaf, to: string) => onChange(pick({ start, form }, l, to));
   const optionsOf = (l: HookLeaf, now: string): Option<string>[] => {
-    const own = fieldFor(l);
+    const own = fieldFor(l, form.map((f) => f.name));
     return [
       { value: 'none', label: tr('Не брать') },
       ...plain.filter((f) => fitsLeaf(f.type, l) || now === `f:${f.id}`).map((f) => {
@@ -70,7 +70,7 @@ export function Mapping({ url, sample, start, form, onChange, onClose }: { url: 
   };
 
   return (
-    <Dialog open wide onOpenChange={(o) => !o && onClose()} title={tr('Что куда положить')} about={sample.open ? tr('Слева то, что прислал сервис, справа поле вашей формы. Лишнее просто не берите.') : tr('Слева имена того, что прислал сервис. Сами значения закрыты: их видит тот, кому открыты все заявки процесса.')}>
+    <Dialog open wide onOpenChange={(o) => !o && onClose()} title={tr('Что куда положить')} about={sample.open ? tr('Здесь всё, что прислал сервис. Выберите, в какое поле формы положить каждое значение. Лишнее просто не берите.') : tr('Здесь имена того, что прислал сервис. Сами значения закрыты: их видит тот, кому открыты все заявки процесса.')}>
       <form data-kept className="hook-map" onSubmit={(e) => e.preventDefault()}>
         {fields && fields.form.length > 0 && (
           <div className="hook-tip">

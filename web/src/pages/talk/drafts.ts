@@ -1,6 +1,6 @@
 // Черновики ответов. Лежат в браузере под именем сотрудника: переход на другую страницу, обрыв связи и закрытая вкладка их не теряют.
 import { useState, useSyncExternalStore } from 'react';
-import { tr } from '@crm/shared/i18n';
+import { fileWords } from '@crm/shared/talk';
 import { useMe } from '../../app/session';
 
 export interface Attached {
@@ -62,6 +62,6 @@ export function useDraftText(key: string): string {
   const place = placeOf(useMe().id, key);
   return useSyncExternalStore(listen, () => {
     const d = localStorage.getItem(place) ? load(place) : EMPTY;
-    return d.text.replace(/\s+/g, ' ').trim().slice(0, 120) || (d.files.length ? tr('Файл') : '');
+    return d.text.replace(/\s+/g, ' ').trim().slice(0, 120) || fileWords(d.files);
   });
 }

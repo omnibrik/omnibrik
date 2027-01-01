@@ -69,7 +69,7 @@ async function takeConnection(sql: Sql, bot: Bot, c: TgConnection): Promise<void
 }
 async function tellState(tx: Db, account: Account, l: Link): Promise<void> {
   const why = trouble(l);
-  if (why) return accountFailed(tx, account, why);
+  if (why) return accountFailed(tx, account, why, 'connect');
   await accountWorks(tx, account);
   await wakeQueue(tx, account);
 }
@@ -188,7 +188,7 @@ async function explain(sql: Sql, account: Account, e: TelegramError): Promise<Ch
   if (/PEER_USAGE_MISSING/i.test(e.message)) return new ChannelError(tr('Клиент не писал больше суток, и Телеграм не даёт боту ответить. Напишите с телефона или дождитесь его сообщения'), { fatal: true });
   if (e.badToken || /BUSINESS_CONNECTION_(INVALID|NOT_ALLOWED)|business connection/i.test(e.message)) {
     const text = e.badToken ? e.message : tr('Телеграм больше не признаёт подключение этого аккаунта. Отключите и снова подключите бота в Телеграме');
-    await accountFailed(sql, account, text);
+    await accountFailed(sql, account, text, e.badToken ? 'bot' : 'connect');
     return new ChannelError(text, { retryAfter: 600 });
   }
   if (e.unsure) return new ChannelError(tr('Связь прервалась во время отправки, и неизвестно, дошло ли сообщение. Проверьте и нажмите «Повторить»'), { fatal: true });
@@ -272,23 +272,23 @@ async function change(sql: Sql, a: Act): Promise<void> {
 const botBy = async (db: Db, username: string | undefined): Promise<Bot | null> => (await db<Bot[]>`select * from telegram_bots where archived_at is null and username <> '' and lower(username) = ${plain(username)}`)[0] ?? null;
 async function check(sql: Sql, a: Account): Promise<void> {
   const bot = await botBy(sql, a.data.bot);
-  if (!bot?.secret) throw new ChannelError(tr('Бота {bot} в CRM нет. Подключите его в «Настройках», «Телеграм», и проверьте снова', { bot: at(plain(a.data.bot)) }));
+  if (!bot?.secret) throw new ChannelError(tr('Бота {bot} в CRM нет. Подключите его в «Настройках», «Телеграм», и проверьте снова', { bot: at(plain(a.data.bot)) }), { at: 'bot' });
   try {
     const me = await callApi<{ can_connect_to_business?: boolean }>(tokenOf(bot), 'getMe', {}, { seconds: 15 });
-    if (!me.can_connect_to_business) throw new ChannelError(tr('У бота {bot} выключен Secretary Mode, и подключить его к аккаунту нельзя. Включите этот режим в @BotFather, в настройках бота', { bot: at(bot.username) }));
+    if (!me.can_connect_to_business) throw new ChannelError(tr('У бота {bot} выключен Secretary Mode, и подключить его к аккаунту нельзя. Включите этот режим в @BotFather, в настройках бота', { bot: at(bot.username) }), { at: 'mode' });
     await freshHook(sql, bot);
     const link = await adopt(sql, bot, a);
     if (!link && (await pending(sql)).some((l) => l.bot_id === bot.id)) throw new ChannelError(tr('Бот подключён к аккаунту, который вы ещё не подтвердили. Он наверху страницы «Каналы»: проверьте, что аккаунт ваш, и нажмите «Это наш аккаунт»'));
     const [was] = link ? [] : await sql<{ name: string }[]>`select a.name from telegram_business l join channel_accounts a on a.id = l.account_id and a.archived_at is not null where l.bot_id = ${bot.id} and l.enabled order by a.archived_at desc limit 1`;
     if (was) throw new ChannelError(tr('Бот подключён к аккаунту, который вы раньше отключили в CRM: «{name}». Верните его внизу страницы «Каналы», а это подключение уберите', { name: was.name }));
-    if (!link) throw new ChannelError(tr('Бот готов. Осталось подключить его в Телеграме: в аккаунте компании откройте «Настройки», раздел Chat Automation, и впишите {bot}', { bot: at(bot.username) }));
+    if (!link) throw new ChannelError(tr('Бот готов. Осталось подключить его в Телеграме: в аккаунте компании откройте «Настройки», раздел Chat Automation, и впишите {bot}', { bot: at(bot.username) }), { at: 'connect' });
     const c = await callApi<TgConnection>(tokenOf(bot), 'getBusinessConnection', { business_connection_id: link.connection }, { seconds: 15 });
     await takeConnection(sql, bot, c);
     const why = trouble({ enabled: c.is_enabled, rights: c.rights ?? {} });
-    if (why) throw new ChannelError(why);
+    if (why) throw new ChannelError(why, { at: 'connect' });
   } catch (e) {
     if (!(e instanceof TelegramError)) throw e;
-    throw new ChannelError(/business connection|BUSINESS_CONNECTION/i.test(e.message) ? tr('Телеграм больше не признаёт подключение этого аккаунта. Отключите и снова подключите бота в Телеграме') : e.message);
+    throw new ChannelError(/business connection|BUSINESS_CONNECTION/i.test(e.message) ? tr('Телеграм больше не признаёт подключение этого аккаунта. Отключите и снова подключите бота в Телеграме') : e.message, { at: e.badToken ? 'bot' : 'connect' });
   }
 }
 /** Подключение, которое из CRM убрали: этот же ник или, если ника нет, единственный аккаунт, который всё ещё держит этого бота у себя. */
@@ -316,7 +316,7 @@ const pending = (db: Db) => db<(Link & { bot: string })[]>`select l.*, b.usernam
   where l.enabled and l.refused_at is null and (a.id is null or a.archived_at is not null) order by l.created_at limit 20`;
 const asks = async (db: Db): Promise<AccountAsk[]> => (await pending(db)).map((l) => ({
   id: l.id, channel: BUSINESS, name: [l.name, at(l.username)].filter(Boolean).join(', ') || String(l.tg_id),
-  text: tr('Подключил бота {bot}. Подключить его к себе может любой человек, поэтому проверьте, что это аккаунт компании. Пока вы не подтвердили, его сообщения не сохраняются', { bot: at(l.bot) }),
+  text: tr('К аккаунту подключён бот {bot}. Подключить его к себе может любой человек, поэтому проверьте, что это аккаунт компании. Пока вы не подтвердили, сообщения отсюда не сохраняются', { bot: at(l.bot) }),
 }));
 async function accept(tx: Db, id: string, o: { userId: string }): Promise<string> {
   const [l] = await tx<Link[]>`select * from telegram_business where id::text = ${id} for update`;
@@ -340,10 +340,10 @@ async function accept(tx: Db, id: string, o: { userId: string }): Promise<string
 const refuse = async (tx: Db, id: string): Promise<void> => void (await tx`update telegram_business set refused_at = now(), account_id = null where id::text = ${id}`);
 
 const guide = (): GuideStep[] => [
-  { title: tr('Выберите бота'), text: [tr('Бот только передаёт сообщения: писать ему клиентам не нужно. Нет бота? Заведите его на странице «Телеграм», это три шага.')], link: { name: tr('Открыть страницу «Телеграм»'), url: '/settings/telegram' }, fields: ['bot'] },
-  { title: tr('Включите у бота Secretary Mode'), text: [tr('Откройте в Телеграме @BotFather, выберите своего бота и в его настройках включите Secretary Mode. Без него подключить бота к аккаунту Телеграм не даст.')], link: { name: '@BotFather', url: 'https://t.me/BotFather' } },
+  { title: tr('Выберите бота'), text: [tr('Бот только передаёт сообщения: писать ему клиентам не нужно. Подойдёт любой, и для сотрудников, и для клиентов.')], fields: ['bot'] },
+  { id: 'mode', title: tr('Включите у бота Secretary Mode'), text: [tr('Откройте в Телеграме @BotFather, выберите своего бота и в его настройках включите Secretary Mode. Без него подключить бота к аккаунту Телеграм не даст.')], link: { name: '@BotFather', url: 'https://t.me/BotFather' } },
   {
-    title: tr('Подключите бота к аккаунту компании'),
+    id: 'connect', title: tr('Подключите бота к аккаунту компании'),
     text: [
       tr('Возьмите телефон с аккаунтом компании. В Телеграме откройте «Настройки», раздел Chat Automation, и впишите имя бота.'),
       tr('Выберите, какие чаты открыть боту, и разрешите ему отвечать. Личные чаты, которым в CRM не место, там же добавьте в исключения.'),
@@ -356,7 +356,7 @@ const guide = (): GuideStep[] => [
 export function openBusiness(app: FastifyInstance): void {
   const { sql } = app;
   registerChannel({
-    id: BUSINESS, name: mark('Телеграм, свой аккаунт'), icon: 'send', address: 'id', limits: { text: MAX_TEXT, files: 10, fileSize: MAX_OUT }, replyHours: HOURS, voice: VOICE,
+    id: BUSINESS, name: mark('Телеграм, свой аккаунт'), icon: 'send', address: 'id', limits: { text: MAX_TEXT, files: 10, fileSize: MAX_OUT }, replyHours: HOURS, lateReply: mark('Напишите с телефона или дождитесь его сообщения'), voice: VOICE,
     // Бот правит и удаляет то, что отправил сам, пока чат живой: писали за сутки, а удалять можно двое суток.
     acts: { edit: 24 * 60, remove: 48 * 60, read: 0, typing: 0 }, act: (a) => change(sql, a), send: (m) => deliver(sql, m),
     async alive(db, accountId) {
@@ -368,7 +368,7 @@ export function openBusiness(app: FastifyInstance): void {
     },
     connect: {
       fields: [
-        { id: 'bot', name: mark('Бот'), required: true, options: [], pattern: '@?[A-Za-z][A-Za-z0-9_]{3,31}', wrong: mark('Нужно имя бота, например @shop_bot') },
+        { id: 'bot', name: mark('Бот'), required: true, options: [], make: 'bot', pattern: '@?[A-Za-z][A-Za-z0-9_]{3,31}', wrong: mark('Нужно имя бота, например @shop_bot') },
         { id: 'user', name: mark('Ник аккаунта компании'), hint: mark('Например, @company. Ника нет: оставьте пустым и подтвердите аккаунт, когда он появится'), pattern: '@?[A-Za-z][A-Za-z0-9_]{3,31}', wrong: mark('Нужен ник, например @company') },
       ],
       guide, check, asks, accept, refuse, same, changed,

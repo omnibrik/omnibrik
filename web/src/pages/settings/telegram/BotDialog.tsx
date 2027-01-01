@@ -6,8 +6,9 @@ import { BOT_KINDS, type BotKind, type BotMode, type BotView } from '@crm/shared
 import { api, useSend } from '../../../app/api';
 import { useDirectory } from '../../../app/session';
 import { ConfirmButton, Dialog, Radios, Select } from '../../../ui/kit';
+import './telegram.css';
 
-const REFRESH = ['/telegram', '/directory', '/inbox/channels', '/signin', '/settings/signin'];
+const REFRESH = ['/telegram', '/directory', '/channels', '/inbox/channels', '/signin', '/settings/signin'];
 
 export function BotDialog({ bot, hooks, onClose, onSaved }: { bot: BotView | null; hooks: boolean; onClose: () => void; onSaved: (id: string, first: boolean) => void }) {
   const d = useDirectory();

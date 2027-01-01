@@ -12,9 +12,9 @@ import { inLang } from '../../core/lang.ts';
 import { sealSecret } from '../../core/security.ts';
 import type { Db, Sql } from '../../db.ts';
 import { atomic } from '../engine/run.ts';
-import { APP_FIELDS, checkHook, checkSign, checkToken, DIGITS, expiryFact, forgetSign, known, needHttps, partsOf, remember, said, seenFact, strayFact, takeFile, toChannelError, warnExpiry, wholeOf, type Known } from './common.ts';
+import { APP_FIELDS, buried, checkHook, checkSign, checkToken, deadKey, DIGITS, expiryFact, forgetSign, hookStep, httpsLack, known, needHttps, partsOf, remember, said, seenFact, strayFact, takeFile, toChannelError, warnExpiry, wholeOf, type Known } from './common.ts';
 import { graph, MetaError, type Ask, type Host } from './graph.ts';
-import { hookCopy, serve, type Item } from './hooks.ts';
+import { hookCopy, hookText, serve, type Item } from './hooks.ts';
 import { fileLink } from './link.ts';
 
 export const INSTAGRAM = 'instagram';
@@ -194,7 +194,7 @@ async function act(sql: Sql, x: Act): Promise<void> {
 
 interface Me { key: string; username: string; login: 'instagram' | 'unified'; expires: Date | null }
 /** Чей это ключ. Сначала спрашиваем сервер Instagram, потом Facebook: своего вида ключ не называет. */
-async function whose(a: Account): Promise<Me> {
+async function whose(sql: Sql, a: Account): Promise<Me> {
   const { appId } = a.data;
   const wanted = (a.data.username ?? '').replace(/^@/, '').toLowerCase();
   const { token = '', appSecret = '' } = secretsOf(a);
@@ -203,20 +203,20 @@ async function whose(a: Account): Promise<Me> {
     return said(e, '');
   });
   if (me?.user_id) {
-    if (wanted && me.username?.toLowerCase() !== wanted) throw new ChannelError(tr('Ключ выдан аккаунту @{name}, а вписан другой. Создайте ключ для нужного аккаунта', { name: me.username ?? '' }));
+    if (wanted && me.username?.toLowerCase() !== wanted) throw new ChannelError(tr('Ключ выдан аккаунту @{name}, а вписан другой. Создайте ключ для нужного аккаунта', { name: me.username ?? '' }), { at: 'username' });
     return { key: String(me.user_id), username: me.username ?? '', login: 'instagram', expires: null };
   }
-  const { expires } = await checkToken({ appId, appSecret, token, scopes: UNIFIED });
-  const { data: list = [] } = await graph<{ data?: { id: string; username?: string }[] }>('me/assigned_instagram_accounts', { token, query: { fields: 'id,username', limit: '100' } }).catch((e: unknown) => said(e, tr('Список аккаунтов Instagram не открывается.')));
-  if (!list.length) throw new ChannelError(tr('Ключу не открыт ни один аккаунт Instagram. Создайте ключ заново и выберите аккаунт, когда Meta спросит'));
+  const { expires } = await checkToken({ appId, appSecret, token, scopes: UNIFIED }).catch(buried(sql, a));
+  const { data: list = [] } = await graph<{ data?: { id: string; username?: string }[] }>('me/assigned_instagram_accounts', { token, query: { fields: 'id,username', limit: '100' } }).catch((e: unknown) => said(e, tr('Список аккаунтов Instagram не открывается.'), 'token'));
+  if (!list.length) throw new ChannelError(tr('Ключу не открыт ни один аккаунт Instagram. Создайте ключ заново и выберите аккаунт, когда Meta спросит'), { at: 'token' });
   const mine = wanted ? list.find((x) => x.username?.toLowerCase() === wanted) : list.length === 1 ? list[0] : undefined;
-  if (!mine) throw new ChannelError(wanted ? tr('Ключу не открыт аккаунт @{name}. Открыты: {list}', { name: wanted, list: list.map((x) => `@${x.username}`).join(', ') }) : tr('Ключу открыто несколько аккаунтов: {list}. Впишите ник нужного', { list: list.map((x) => `@${x.username}`).join(', ') }));
+  if (!mine) throw new ChannelError(wanted ? tr('Ключу не открыт аккаунт @{name}. Открыты: {list}', { name: wanted, list: list.map((x) => `@${x.username}`).join(', ') }) : tr('Ключу открыто несколько аккаунтов: {list}. Впишите ник нужного', { list: list.map((x) => `@${x.username}`).join(', ') }), { at: 'username' });
   return { key: mine.id, username: mine.username ?? '', login: 'unified', expires };
 }
 async function check(sql: Sql, a: Account): Promise<void> {
   const { appId } = a.data;
   const { token = '', appSecret = '' } = secretsOf(a);
-  const me = await whose(a);
+  const me = await whose(sql, a);
   const [other] = await sql<{ name: string }[]>`select a.name from meta_accounts m join channel_accounts a on a.id = m.account_id and a.archived_at is null where m.channel = ${INSTAGRAM} and m.key = ${me.key} and a.id <> ${a.id}`;
   if (other) throw new ChannelError(tr('Это уже подключено: «{name}»', { name: other.name }));
   for (const was of await sql<Account[]>`select a.* from meta_accounts m join channel_accounts a on a.id = m.account_id and a.archived_at is not null where m.channel = ${INSTAGRAM} and m.key = ${me.key} and a.id <> ${a.id} order by a.archived_at desc`) await atomic(sql, (tx) => takeOver(tx, a, was));
@@ -224,7 +224,7 @@ async function check(sql: Sql, a: Account): Promise<void> {
   // Срок ключа Instagram Login Meta называет только при продлении.
   await remember(sql, a, { key: me.key, login: me.login, info: { username: me.username }, ...(me.login === 'unified' ? { expires_at: me.expires } : old?.key === me.key && old.login === me.login ? {} : { expires_at: null, renewed_at: null }) });
   needHttps();
-  await checkHook(INSTAGRAM, { appId, appSecret, object: 'instagram', field: 'messages' });
+  await checkHook(INSTAGRAM, { appId, appSecret, object: 'instagram', field: 'messages', step: hookStep(guide()) });
   await graph(`${me.key}/subscribed_apps`, { host: me.login === 'instagram' ? 'instagram' : 'meta', token, method: 'POST', query: { subscribed_fields: FIELDS } }).catch((e: unknown) => said(e, tr('Аккаунт не подписался на сообщения. Проверьте, что в приложении Instagram включён доступ к сообщениям.')));
   await checkSign(sql, a);
 }
@@ -238,7 +238,7 @@ async function renew(sql: Sql, a: Account): Promise<void> {
     // Ключу ещё нет суток или Meta не ответила: попробуем позже. Недействительный ключ покажет проверка.
     if (!(e instanceof MetaError)) throw e;
     if (e.code !== 190) return;
-    await graph('me', { host: 'instagram', token, query: { fields: 'user_id' } }).catch(async (again: unknown) => { if (again instanceof MetaError && again.code === 190) await accountFailed(sql, a, tr('Ключ доступа больше не действует. Создайте новый и впишите его в «Настройках», «Каналы»')); });
+    await graph('me', { host: 'instagram', token, query: { fields: 'user_id' } }).catch(async (again: unknown) => { if (again instanceof MetaError && again.code === 190) { await deadKey(sql, a); await accountFailed(sql, a, tr('Ключ доступа больше не действует. Создайте новый и впишите его в «Настройках», «Каналы»'), 'token'); } });
     return;
   }
   if (!fresh.access_token) return;
@@ -254,9 +254,9 @@ async function care(sql: Sql, a: Account): Promise<void> {
   const k = await known(sql, a.id);
   if (k?.login === 'instagram' && (!k.renewed_at || k.renewed_at.getTime() < Date.now() - 7 * DAY)) await renew(sql, a);
   if (k?.login === 'unified') {
-    const facts = await checkToken({ appId: a.data.appId, appSecret: secretsOf(a).appSecret ?? '', token: secretsOf(a).token ?? '', scopes: UNIFIED }).catch(async (e: unknown) => {
+    const facts = await checkToken({ appId: a.data.appId, appSecret: secretsOf(a).appSecret ?? '', token: secretsOf(a).token ?? '', scopes: UNIFIED }).catch(buried(sql, a)).catch(async (e: unknown) => {
       if (!(e instanceof ChannelError)) throw e;
-      if (e.retryAfter === null) await accountFailed(sql, a, e.message);
+      if (e.retryAfter === null) await accountFailed(sql, a, e.message, e.at);
       return null;
     });
     if (facts) await remember(sql, a, { key: k.key, expires_at: facts.expires });
@@ -273,7 +273,7 @@ async function changed(tx: Db, a: Account, was: Record<string, string>, keys: bo
 async function facts(db: Db, a: Account): Promise<AccountFact[]> {
   const k = await known(db, a.id);
   if (!k) return [];
-  const key = k.login === 'instagram' ? [{ name: tr('Ключ доступа'), text: k.expires_at ? tr('{until}, CRM продлит его сама', { until: expiryFact(k)[0].text }) : tr('CRM продлит его сама через сутки после подключения') }] : expiryFact(k);
+  const key = k.login === 'instagram' && !k.info.dead ? [{ name: tr('Ключ доступа'), text: k.expires_at ? tr('{until}, CRM продлит его сама', { until: expiryFact(k, true)[0].text }) : tr('CRM продлит его сама через сутки после подключения') }] : expiryFact(k);
   return [{ name: tr('Аккаунт'), text: k.info.username ? `@${k.info.username}` : k.key }, ...key, ...seenFact(k), ...strayFact(k)];
 }
 
@@ -300,8 +300,8 @@ const guide = (): GuideStep[] => [
     fields: ['token', 'username'],
   },
   {
-    title: tr('Включите приём сообщений'),
-    text: [tr('Там же откройте Configure webhooks. Впишите адрес и слово проверки, нажмите Verify and save.'), tr('Включите поля messages, message_reactions, messaging_postbacks и messaging_seen. Потом опубликуйте приложение: до публикации Meta настоящие сообщения не присылает.')], copy: hookCopy(INSTAGRAM), fields: ['igSecret'],
+    id: 'hook', title: tr('Включите приём сообщений'),
+    text: [...hookText(), tr('Там же откройте Configure webhooks. Впишите адрес и слово проверки, нажмите Verify and save.'), tr('Включите поля messages, message_reactions, messaging_postbacks и messaging_seen. Потом опубликуйте приложение: до публикации Meta настоящие сообщения не присылает.')], copy: hookCopy(INSTAGRAM), fields: ['igSecret'],
   },
   { title: tr('Проверьте связь'), text: [tr('Нажмите «Сохранить и проверить». Потом напишите аккаунту с другого аккаунта, который добавлен в приложение.'), tr('Отвечать обычным сообщением Instagram даёт 24 часа после слов клиента. Писать первыми нельзя.')] },
 ];
@@ -310,7 +310,7 @@ export function openInstagram(app: FastifyInstance): void {
   const { sql } = app;
   serve({ channel: INSTAGRAM, object: 'instagram', split, handle, care });
   registerChannel({
-    id: INSTAGRAM, name: mark('Instagram'), icon: 'camera', address: 'id', limits: { text: 4000, files: 10, fileSize: 25 * MB }, replyHours: HOURS, voice: ['audio/wav', 'audio/mp4'],
+    id: INSTAGRAM, name: mark('Instagram'), icon: 'camera', address: 'id', limits: { text: 4000, files: 10, fileSize: 25 * MB }, replyHours: HOURS, lateReply: mark('Напишите из приложения Instagram или дождитесь его сообщения'), voice: ['audio/wav', 'audio/mp4'],
     acts: { react: 0, read: 0, typing: 0 }, act: (x) => act(sql, x), send: (m) => send(sql, m),
     connect: {
       fields: [
@@ -320,7 +320,7 @@ export function openInstagram(app: FastifyInstance): void {
         { id: 'username', name: mark('Ник аккаунта'), hint: mark('Нужен, если ключу открыто несколько аккаунтов'), pattern: '@?[A-Za-z0-9._]{1,30}', wrong: mark('Нужен ник, например @company') },
         { id: 'igSecret', name: 'Instagram app secret', hint: mark('Только если CRM скажет, что подпись не сходится. Он в разделе API setup with Instagram login'), secret: true },
       ],
-      guide, check, facts, changed,
+      obstacle: httpsLack, guide, check, facts, changed,
       // Свежий ключ этого аккаунта мог продлиться сам: забываем и срок, и вид ключа.
       off: async (_sql, a) => void (await sql`update meta_accounts set expires_at = null, renewed_at = null, warned = null where account_id = ${a.id}`),
     },

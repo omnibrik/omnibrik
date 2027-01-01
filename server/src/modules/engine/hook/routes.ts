@@ -2,6 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { HookEntry, HookEntryFull, HookPreview, HookView } from '@crm/shared/builder';
+import { isSpoiled } from '@crm/shared/hook';
 import { tr } from '@crm/shared/i18n';
 import { me } from '../../../core/access.ts';
 import { coverRoutes } from '../../../core/coverage.ts';
@@ -14,7 +15,7 @@ import { linkTeam } from '../public.ts';
 import { LOG_MARK, openMessage, writeLog } from './log.ts';
 import { messageOf, parseBody } from './parse.ts';
 import { dropSample, hookProcess, listLog, needHook, openLog, putSample, readView, tryHook, waitSample } from './sample.ts';
-import { acceptMessage, AlreadyAgain, whyFailed } from './take.ts';
+import { acceptMessage, AlreadyAgain, hookStart as startOf, whyFailed } from './take.ts';
 import { hookForm, hookStart } from '../../processes/schema.ts';
 import './ops.ts';
 
@@ -22,6 +23,8 @@ const uuid = z.guid('Не найдено');
 const one = z.object({ id: uuid });
 const entry = one.extend({ n: z.coerce.number().int().positive() });
 const PASTE = 1024 * 1024;
+/** Тела у сообщения нет, всё пришло в адресе. Без сопоставления брать оттуда нечего. */
+const hookTakes = (def: Parameters<typeof startOf>[0]): boolean => !!startOf(def).take?.length;
 
 coverRoutes(
   [{ op: 'processes.sample' }, 'POST /processes/:id/hook/wait', 'PUT /processes/:id/hook/sample', 'DELETE /processes/:id/hook/sample', 'POST /processes/:id/hook/try'],
@@ -58,12 +61,14 @@ export default async function hookRoutes(app: FastifyInstance): Promise<void> {
       const [r] = await sql<{ body: Buffer | null }[]>`select body from hook_log where process_id = ${p.id} and id = ${b.from}`;
       const m = openMessage(r?.body ?? null);
       if (!m) throw missing('Это сообщение уже не хранится');
+      if (isSpoiled(m)) throw conflict('Из этого сообщения взять нечего: оно не разобралось. Возьмите другое или вставьте пример');
       // Сообщение чужое: видно в нём то же, что было видно в журнале.
       await putSample(sql, u, p.id, m, false);
     } else {
       const text = b.text!.trim();
       if (!text) throw bad('Вставьте пример сообщения');
-      const { body, headers } = await paste(text);
+      // Ошибка стоит у самого поля: в длинном примере её место иначе не найти.
+      const { body, headers } = await paste(text).catch((e: unknown) => { throw e instanceof AppError ? bad(e.message, { text: e.message }) : e; });
       await putSample(sql, u, p.id, messageOf(body, headers, {}), true);
     }
     return readView(sql, u, p);
@@ -88,7 +93,7 @@ export default async function hookRoutes(app: FastifyInstance): Promise<void> {
   app.get('/processes/:id/hook/log', async (req): Promise<{ items: HookEntry[]; more: boolean }> => {
     const u = me(req);
     const p = await hookProcess(sql, u, read(one, req.params).id);
-    return listLog(sql, u, p, read(z.object({ before: z.coerce.number().int().positive().optional(), state: z.enum(['taken', 'skipped', 'repeat', 'failed', 'refused']).optional() }), req.query));
+    return listLog(sql, u, p, read(z.object({ before: z.coerce.number().int().positive().optional(), state: z.enum(['taken', 'partly', 'skipped', 'repeat', 'failed', 'refused']).optional() }), req.query));
   });
   app.get('/processes/:id/hook/log/:n', async (req): Promise<HookEntryFull> => {
     const u = me(req);
@@ -107,11 +112,14 @@ export default async function hookRoutes(app: FastifyInstance): Promise<void> {
     if (!r) throw missing('Такого сообщения в журнале уже нет');
     const m = openMessage(r.body);
     if (!m) throw conflict(r.state === 'refused' ? 'Повторить нельзя: сообщение пришло без верной подписи, поэтому не хранится' : 'Это сообщение уже не хранится');
+    // Настройка тут ни при чём: сообщение испорчено у самого сервиса. Прежняя причина остаётся в журнале.
+    if (isSpoiled(m)) throw conflict(m.raw ? 'Повторить нельзя: сообщение пришло с ошибкой в самом тексте. Исправить её можно только в сервисе, который его прислал' : 'Повторить нельзя: сообщение пришло пустым');
     if (force && seen && new Date(seen).getTime() !== r.at.getTime()) throw new AlreadyAgain();
     if ((r.state === 'taken' || r.state === 'repeat') && !force) throw conflict('Заявка по этому сообщению уже есть. Если нужна ещё одна, подтвердите это');
     const [l] = await sql<{ token: string }[]>`select token from process_links where process_id = ${id}`;
     const o = { id: n, mark: r.mark, message: m, digest: r.digest, size: r.size };
     try {
+      if (m.raw !== undefined && !hookTakes(p.def)) throw bad('Пришлите JSON с полями формы');
       const done = await acceptMessage(sql, p, m, { link: l?.token ?? '', entry: o, force, teamId: linkTeam(p) });
       await audit(sql, { userId: u.id, action: 'retry', entity: 'process', entityId: id, title: own.name, data: { message: n, state: done.state } });
       return done;

@@ -3,7 +3,7 @@
 import type { HookEntry, HookEntryFull, HookPreview, HookView } from '@crm/shared/builder';
 import { currencyOf, formatMoney } from '@crm/shared/money';
 import { isCovered, isEmpty, kindOf, parseValue, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
-import { itemsAt, leavesOf, misfit, onceKey, readHook, splitPath, takesOf, type HookItem, type HookMessage } from '@crm/shared/hook';
+import { isSpoiled, itemsAt, leavesOf, misfit, onceKey, readHook, splitPath, takesOf, type HookItem, type HookMessage } from '@crm/shared/hook';
 import { locale, type Phrase, told, tr } from '@crm/shared/i18n';
 import type { FormField, HookStart, HookTake, ProcessDef } from '@crm/shared/process';
 import { baseGrant, can, isAdmin, owns } from '@crm/shared/rights';
@@ -56,15 +56,18 @@ const readsAll = (u: SessionUser, p: HookProcess): boolean => isAdmin(u.access) 
 const place = (path: string): string => splitPath(path).map((s) => (typeof s !== 'string' || /^\d+$/.test(s) ? '*' : s)).join('\n').replace(/^@body\n?/, '');
 /** Закрыта ли эта часть сообщения: сюда смотрит поле, которого человеку целиком не видно. */
 type Shut = (path: string) => boolean;
-async function shutFor(db: Db, u: SessionUser, p: HookProcess, m: HookMessage, defs: (ProcessDef | null)[]): Promise<Shut> {
+/** some: закрыто хоть что-нибудь. Сообщение, которое не разобралось, по частям не закрыть, и тогда его не видно целиком. */
+async function shutFor(db: Db, u: SessionUser, p: HookProcess, m: HookMessage, defs: (ProcessDef | null)[]): Promise<{ shut: Shut; some: boolean }> {
   const choices = await loadChoices(db);
   const personal = can(u.access, 'personal');
   const touches = new Set<Viewer>([...u.roleIds.map((id): Viewer => `role:${id}`), 'watch', ...(owns(u.access, p.id) ? ['owner' as const] : [])]);
   const closed = new Set<string>();
+  let some = false;
   for (const def of defs) {
     if (def?.start.kind !== 'webhook') continue;
     const sight = new Sight(def, blindEyes({ admin: isAdmin(u.access), personal, personalBy: choices.sightPersonal, openWho: choices.sightOpenWho, openHow: choices.sightOpenHow, touches }));
     const each = def.start.each;
+    some ||= def.form.some((f) => !sight.full(f));
     for (const t of takesOf(def.form, def.start, m)) {
       const f = def.form.find((x) => x.id === t.field);
       if (!f) continue;
@@ -82,7 +85,7 @@ async function shutFor(db: Db, u: SessionUser, p: HookProcess, m: HookMessage, d
       }
     }
   }
-  return (path) => { const at = place(path); return [...closed].some((c) => c === '' || at === c || at.startsWith(`${c}\n`)); };
+  return { some: some || closed.size > 0, shut: (path) => { const at = place(path); return [...closed].some((c) => c === '' || at === c || at.startsWith(`${c}\n`)); } };
 }
 const never: Shut = () => false;
 const always: Shut = () => true;
@@ -131,11 +134,11 @@ const loadSample = async (db: Db, id: string): Promise<SampleRow | undefined> =>
   (await db<SampleRow[]>`select case when waits_until > now() then waits_until end as waits, by_id, body, at, own, signed, probe from hook_samples where process_id = ${id}`)[0];
 
 /** Сообщение глазами человека. own: он прислал его сам. */
-async function view(db: Db, u: SessionUser, p: HookProcess, m: HookMessage, own: boolean, version: number | null): Promise<{ open: boolean; shut: Shut }> {
+async function view(db: Db, u: SessionUser, p: HookProcess, m: HookMessage, own: boolean, version: number | null): Promise<{ open: boolean; shut: Shut; some: boolean }> {
   const open = own || readsAll(u, p);
-  if (!open) return { open, shut: always };
-  if (own) return { open, shut: never };
-  return { open, shut: await shutFor(db, u, p, m, [p.draft, p.live, version ? await loadDef(db, p.id, version) : null]) };
+  if (!open) return { open, shut: always, some: true };
+  if (own) return { open, shut: never, some: false };
+  return { open, ...(await shutFor(db, u, p, m, [p.draft, p.live, version ? await loadDef(db, p.id, version) : null])) };
 }
 export async function readView(db: Db, u: SessionUser, p: HookProcess): Promise<HookView> {
   const s = await loadSample(db, p.id);
@@ -203,20 +206,21 @@ interface LogRow {
   request_ids: string[];
   version: number | null;
   kept: boolean;
+  partly: boolean;
 }
-const COLUMNS = (db: Db) => db`id, at, state, why, detail, times, request_ids, version, body is not null as kept`;
+const COLUMNS = (db: Db) => db`id, at, state, why, detail, times, request_ids, version, body is not null as kept, partly`;
 async function toEntries(db: Db, u: SessionUser, p: HookProcess, list: LogRow[]): Promise<HookEntry[]> {
   const open = readsAll(u, p);
   const ids = [...new Set(list.flatMap((r) => r.request_ids))];
   const requests = new Map(ids.length ? (await db<{ id: string; no: number }[]>`select id, no from requests where id = any(${ids}::uuid[])`).map((r) => [r.id, r]) : []);
   return list.map((r) => ({
     id: r.id, at: r.at.toISOString(), state: r.state, why: r.why && told(r.why), detail: open && r.detail ? told(r.detail) : null, times: r.times,
-    requests: r.request_ids.flatMap((id) => { const x = requests.get(id); return x ? [{ id: x.id, no: x.no }] : []; }), kept: r.kept,
+    requests: r.request_ids.flatMap((id) => { const x = requests.get(id); return x ? [{ id: x.id, no: x.no }] : []; }), kept: r.kept, partly: r.partly,
   }));
 }
 export const PAGE = 30;
 export async function listLog(db: Db, u: SessionUser, p: HookProcess, o: { before?: number; state?: string }): Promise<{ items: HookEntry[]; more: boolean }> {
-  const list = await db<LogRow[]>`select ${COLUMNS(db)} from hook_log where process_id = ${p.id} ${o.before ? db`and id < ${o.before}` : db``} ${o.state ? db`and state = ${o.state}` : db``} order by id desc limit ${PAGE + 1}`;
+  const list = await db<LogRow[]>`select ${COLUMNS(db)} from hook_log where process_id = ${p.id} ${o.before ? db`and id < ${o.before}` : db``} ${o.state === 'partly' ? db`and state = 'taken' and partly` : o.state ? db`and state = ${o.state}` : db``} order by id desc limit ${PAGE + 1}`;
   return { items: await toEntries(db, u, p, list.slice(0, PAGE)), more: list.length > PAGE };
 }
 export async function openLog(db: Db, u: SessionUser, p: HookProcess, id: number): Promise<HookEntryFull> {
@@ -224,5 +228,5 @@ export async function openLog(db: Db, u: SessionUser, p: HookProcess, id: number
   if (!r) throw missing('Такого сообщения в журнале уже нет');
   const m = openMessage(r.body);
   const seen = m && (await view(db, u, p, m, false, r.version));
-  return { ...(await toEntries(db, u, p, [r]))[0], open: seen?.open ?? false, leaves: m && seen ? leavesOf(m, seen.shut) : [] };
+  return { ...(await toEntries(db, u, p, [r]))[0], open: seen?.open ?? false, leaves: m && seen ? leavesOf(m, seen.shut) : [], raw: m?.raw !== undefined && seen && !seen.some ? m.raw : null, spoiled: !!m && isSpoiled(m) };
 }

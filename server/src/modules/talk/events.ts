@@ -7,7 +7,7 @@ import { hasWord, type AssignRule, type Call } from '@crm/shared/talk';
 import { loadUser } from '../../core/access.ts';
 import { doorPeople } from '../../core/accounts.ts';
 import { config } from '../../config.ts';
-import { getChannel, loadInbox, type CardsEvent, type ClientEvent } from '../../core/channels.ts';
+import { answeredBy, getChannel, loadInbox, stillWaits, type CardsEvent, type ClientEvent } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { emit, notify, on } from '../../core/events.ts';
 import type { Db, Fragment, Sql } from '../../db.ts';
@@ -17,7 +17,7 @@ import { atomic } from '../engine/run.ts';
 import { startAuto } from '../engine/start.ts';
 import { loadWorkdays, zoned } from '../engine/time.ts';
 import { Values } from '../engine/values.ts';
-import { addressCover } from '../guard/address.ts';
+import { addressCover, namesFor } from '../guard/address.ts';
 import { letterValues } from '../mail/boxes.ts';
 import { mailOf } from '../mail/meta.ts';
 import { stepFailed, stepSent, takeReply } from './step.ts';
@@ -164,6 +164,7 @@ export const teamCrowd = async (tx: Db, dialogId: string, teamId: string): Promi
 
 interface Left {
   id: string;
+  no: number;
   name: string;
   assignee_id: string;
   team_id: string | null;
@@ -172,11 +173,11 @@ interface Left {
 }
 /** Диалоги того, кто на них больше не ответит. Каждый достаётся тому же, кому достался бы новый, и люди узнают о клиентах, которые ждут. waiting: только о них и речь. */
 export async function releaseDialogs(tx: Db, userId: string, waiting = false): Promise<void> {
-  const list = await tx<Left[]>`select id, name, assignee_id, team_id, row_id, waiting_since from dialogs
+  const list = await tx<Left[]>`select id, no, name, assignee_id, team_id, row_id, waiting_since from dialogs
     where assignee_id = ${userId} and status = 'open' ${waiting ? tx`and waiting_since is not null` : tx``} order by waiting_since nulls last, id for update`;
   if (!list.length) return;
   const people = await loadPeople(tx);
-  const cover = await addressCover(tx);
+  const nameFor = async (id: string, d: Left) => (await addressCover(tx, (await loadUser(tx, id)) ?? undefined)).dialog(d);
   const [taken, free] = [new Map<string, Left[]>(), new Map<string, Left[]>()];
   const put = (to: typeof taken, id: string, d: Left) => void to.set(id, [...(to.get(id) ?? []), d]);
   for (const d of list) {
@@ -190,8 +191,8 @@ export async function releaseDialogs(tx: Db, userId: string, waiting = false): P
     for (const id of await crowd(tx, team_id, only)) put(free, id, d);
   }
   const link = (own: Left[]) => (own.length === 1 ? `/inbox/${own[0].id}` : '/inbox');
-  for (const [id, own] of taken) await notify(tx, [id], own.length === 1 ? phrase('Диалог с клиентом теперь ведёте вы: {name}', { name: cover.name(own[0].name) }) : phrase('Диалоги с клиентами теперь ведёте вы: {n}. Ждут ответа: {waiting}', { n: own.length, waiting: own.filter((d) => d.waiting_since).length }), link(own), 'client');
-  for (const [id, own] of free) await notify(tx, [id], own.length === 1 ? phrase('Клиент ждёт ответа, а диалог никто не ведёт: {name}', { name: cover.name(own[0].name) }) : phrase('Клиенты ждут ответа, а их диалоги никто не ведёт: {n}', { n: own.length }), link(own), 'client');
+  for (const [id, own] of taken) await notify(tx, [id], own.length === 1 ? phrase('Диалог с клиентом теперь ведёте вы: {name}', { name: await nameFor(id, own[0]) }) : phrase('Диалоги с клиентами теперь ведёте вы: {n}. Ждут ответа: {waiting}', { n: own.length, waiting: own.filter((d) => d.waiting_since).length }), link(own), 'client');
+  for (const [id, own] of free) await notify(tx, [id], own.length === 1 ? phrase('Клиент ждёт ответа, а диалог никто не ведёт: {name}', { name: await nameFor(id, own[0]) }) : phrase('Клиенты ждут ответа, а их диалоги никто не ведёт: {n}', { n: own.length }), link(own), 'client');
 }
 
 const plans = new WeakMap<Sql, number>();
@@ -234,19 +235,22 @@ on('client_message', async (tx, e: ClientEvent) => {
     const ids = assignee ? [assignee] : await crowd(tx, dialog.team_id, only);
     const told = await tx<{ user_id: string }[]>`select distinct user_id from notifications where user_id = any(${ids}::uuid[]) and link = ${link} and kind = 'client' and read_at is null`;
     await ring(tx, ids, m.id);
-    await notify(tx, ids.filter((id) => !told.some((t) => t.user_id === id)), phrase(m.kind === 'call' ? 'Пропущенный звонок: {name}' : 'Написал клиент: {name}', { name: (await addressCover(tx)).name(dialog.name) }), link, 'client');
+    const fresh = ids.filter((id) => !told.some((t) => t.user_id === id));
+    for (const [name, to] of await namesFor(tx, fresh, dialog as unknown as { name: string; no: number })) await notify(tx, to, phrase(m.kind === 'call' ? 'Пропущенный звонок: {name}' : 'Написал клиент: {name}', { name }), link, 'client');
   }
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
 });
 
 /** Сервис сказал, что два адреса принадлежат одному человеку, а карточки у них разные. Какая верная, решает тот, кто с клиентом работает. */
 on('client_cards', async (tx, e: CardsEvent) => {
-  const [d] = await tx`select id, name, assignee_id, team_id from dialogs where id = ${e.dialogId}`;
+  const [d] = await tx`select id, no, name, assignee_id, team_id from dialogs where id = ${e.dialogId}`;
   const cards = await tx<{ no: number }[]>`select no from rows where id = any(${e.rowIds}::uuid[]) and deleted_at is null order by id = ${e.rowIds[0]} desc`;
   if (!d || cards.length < 2) return;
   const people = await loadPeople(tx);
   const to = people.here(d.assignee_id) ? [d.assignee_id] : await pool(tx, d.team_id, await doorOf(tx, await lastOf(tx, d.id)));
-  await notify(tx, to, phrase('{name}: это один клиент, а карточек у него две, № {a} и № {b}. В диалоге осталась первая. Проверьте и, если обе об одном человеке, объедините их в базе клиентов', { name: (await addressCover(tx)).name(d.name), a: cards[0].no, b: cards[1].no }), `/inbox/${d.id}`, 'client');
+  for (const [name, ids] of await namesFor(tx, to.filter((id): id is string => !!id), d as unknown as { name: string; no: number })) {
+    await notify(tx, ids, phrase('{name}: это один клиент, а карточек у него две, № {a} и № {b}. В диалоге осталась первая. Проверьте и, если обе об одном человеке, объедините их в базе клиентов', { name, a: cards[0].no, b: cards[1].no }), `/inbox/${d.id}`, 'client');
+  }
 });
 
 /** Сообщение ушло, а заявка ждала, чем это закончится. */
@@ -255,10 +259,19 @@ on('client_sent', async (tx, e: { messageId: string }) => {
   if (m?.request_id && m.step_id) await stepSent(tx, m as { id: string; request_id: string; step_id: string });
 });
 
+/** Сообщение считали неотправленным, а оно дошло: клиент ответ получил. */
+on('client_revived', async (tx, e: { messageId: string }) => {
+  await answeredBy(tx, e.messageId);
+  const [m] = await tx<{ dialog_id: string }[]>`select dialog_id from client_messages where id = ${e.messageId} and status <> 'failed'`;
+  if (m) await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
+});
+
 on('client_failed', async (tx, e: { messageId: string }) => {
-  const [m] = await tx`select m.*, d.name, d.assignee_id, d.team_id, c.channel, c.account from client_messages m join dialogs d on d.id = m.dialog_id join contacts c on c.id = m.contact_id where m.id = ${e.messageId}`;
+  const [m] = await tx`select m.*, d.no, d.name, d.assignee_id, d.team_id, c.channel, c.account from client_messages m join dialogs d on d.id = m.dialog_id join contacts c on c.id = m.contact_id where m.id = ${e.messageId}`;
   if (m?.status !== 'failed') return;
   if (m.step_id && m.request_id && !m.user_id) await stepFailed(tx, m as never, m.id);
+  // Клиент ответа не получил: диалог снова в «Без ответа».
+  if (await stillWaits(tx, m.dialog_id)) await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
   // Рассылку без автора никто не ждёт. А если автора ответа уже нет, узнаёт тот, кто ведёт диалог, или все, кому он открыт.
   if (!m.user_id && !m.assignee_id) return;
   const people = await loadPeople(tx);
@@ -266,6 +279,6 @@ on('client_failed', async (tx, e: { messageId: string }) => {
   for (const id of to ? [to] : await pool(tx, m.team_id, await doorOf(tx, m as never))) {
     const user = await loadUser(tx, id);
     // Ответ мог уйти из заявки, а «Входящие» сотруднику закрыты: ведём туда, где он сможет повторить.
-    if (user) await notify(tx, [user.id], phrase('Сообщение клиенту не дошло: {name}. {error}', { name: (await addressCover(tx)).name(m.name), error: m.error }), inboxScope(user.access) !== 'none' || !m.request_id ? `/inbox/${m.dialog_id}` : `/requests/${m.request_id}?tab=client`, 'error');
+    if (user) await notify(tx, [user.id], phrase('Сообщение клиенту не дошло: {name}. {error}', { name: (await addressCover(tx, user)).dialog(m as unknown as { name: string; no: number }), error: m.why ?? m.error }), inboxScope(user.access) !== 'none' || !m.request_id ? `/inbox/${m.dialog_id}` : `/requests/${m.request_id}?tab=client`, 'error');
   }
 });

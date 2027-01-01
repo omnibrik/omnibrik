@@ -9,7 +9,7 @@ import { ConfirmButton, Dialog, IconButton, Loading, Select } from '../../../../
 import { leafName, whenText } from './HookForm';
 
 const STATE: Record<HookEntryState, () => string> = {
-  taken: () => tr('Принято'), skipped: () => tr('Пропущено'), repeat: () => tr('Повтор'), failed: () => tr('Не принято'), refused: () => tr('Отправитель не проверен'),
+  taken: () => tr('Принято'), skipped: () => tr('Пропущено'), repeat: () => tr('Повтор⟨сообщение уже приходило⟩'), failed: () => tr('Не принято'), refused: () => tr('Отправитель не проверен'),
 };
 
 function Entry({ url, x, published, onSample }: { url: string; x: HookEntry; published: boolean; onSample: () => void }) {
@@ -29,20 +29,22 @@ function Entry({ url, x, published, onSample }: { url: string; x: HookEntry; pub
           {x.times > 1 && <small>{tr('Приходило {n} {n|раз|раза|раз}', { n: x.times })}</small>}
           {x.requests.length > 0 && <small>{x.requests.map((r, i) => <span key={r.id}>{i > 0 && ', '}<Link href={`/requests/${r.id}`} className="link">{tr('Заявка № {no}', { no: r.no })}</Link></span>)}</small>}
         </span>
-        <span className="status" data-on={x.state === 'taken' || undefined} data-bad={x.state === 'failed' || x.state === 'refused' || undefined}>{STATE[x.state]()}</span>
+        <span className="status" data-on={(x.state === 'taken' && !x.partly) || undefined} data-warn={x.partly || undefined} data-bad={x.state === 'failed' || x.state === 'refused' || undefined}>{x.partly ? tr('Принято не всё') : STATE[x.state]()}</span>
       </div>
       {open && (
         <div className="hook-entry-body">
           {!x.kept ? <p className="hint">{x.state === 'refused' ? tr('Содержимое не хранится: неизвестно, кто его прислал.') : tr('Содержимое уже не хранится.')}</p> : !full ? <Loading /> : (
             <>
               {!full.open && <p className="hint">{tr('Значения закрыты: их видит тот, кому открыты все заявки процесса.')}</p>}
+              {full.spoiled && <p className="hint">{full.raw ? tr('Вот что пришло. Ошибка в самом сообщении, и исправить её можно только в сервисе, который его прислал.') : full.raw === '' ? tr('Сообщение пришло пустым. Проверьте в сервисе, что и в каком виде он отправляет.') : tr('Ошибка в самом сообщении, и исправить её можно только в сервисе, который его прислал.')}</p>}
+              {full.raw && <pre className="hook-raw">{full.raw}</pre>}
               <dl className="hook-values">{full.leaves.map((l) => <div key={l.path}><dt>{leafName(l)}</dt><dd>{l.shut ? '•••' : l.kind === 'rows' ? tr('список, {n}', { n: l.n ?? 0 }) : l.text || tr('пусто')}</dd></div>)}</dl>
-              <div className="row wrap">
+              {!full.spoiled && <div className="row wrap">
                 {published && (had ? (
-                  <ConfirmButton className="btn small" title={tr('Начать ещё одну заявку?')} text={tr('По этому сообщению заявка уже есть. Прежняя останется, появится вторая.')} confirm={tr('Начать')} disabled={again.isPending} onConfirm={() => again.mutate(true)}><RotateCw size={14} /> {tr('Повторить')}</ConfirmButton>
+                  <ConfirmButton calm className="btn small" title={tr('Начать ещё одну заявку?')} text={tr('По этому сообщению заявка уже есть. Прежняя останется, появится вторая.')} confirm={tr('Начать')} disabled={again.isPending} onConfirm={() => again.mutate(true)}><RotateCw size={14} /> {tr('Повторить')}</ConfirmButton>
                 ) : <button type="button" className="btn small" disabled={again.isPending} onClick={() => again.mutate(false)}><RotateCw size={14} /> {tr('Повторить')}</button>)}
                 <button type="button" className="btn small" disabled={sample.isPending} onClick={() => sample.mutate()}>{tr('Взять как пример')}</button>
-              </div>
+              </div>}
             </>
           )}
         </div>
@@ -63,12 +65,12 @@ function Portion({ url, state, before, last, published, onSample, onMore }: { ur
   );
 }
 export function HookLog({ url, published, onSample, onClose }: { url: string; published: boolean; onSample: () => void; onClose: () => void }) {
-  const [state, setState] = useState<HookEntryState | 'all'>('all');
+  const [state, setState] = useState<HookEntryState | 'all' | 'partly'>('all');
   const [cuts, setCuts] = useState<(number | null)[]>([null]);
   return (
     <Dialog open side onOpenChange={(o) => !o && onClose()} title={tr('Журнал сообщений')} about={tr('Что прислал сервис и что с этим стало. Непринятое можно повторить, когда настройка исправлена.')}>
       <div className="hook-log">
-        <Select label={tr('Какие сообщения показать')} value={state} options={[{ value: 'all', label: tr('Все сообщения') }, ...(Object.keys(STATE) as HookEntryState[]).map((s) => ({ value: s, label: STATE[s]() }))]} onChange={(v) => { setState(v); setCuts([null]); }} />
+        <Select label={tr('Какие сообщения показать')} value={state} options={[{ value: 'all', label: tr('Все сообщения') }, ...(Object.keys(STATE) as HookEntryState[]).flatMap((s) => [{ value: s as HookEntryState | 'partly', label: STATE[s]() }, ...(s === 'taken' ? [{ value: 'partly' as const, label: tr('Принято не всё') }] : [])])]} onChange={(v) => { setState(v); setCuts([null]); }} />
         <ul className="hook-entries">{cuts.map((before, i) => <Portion key={`${state}${before}`} url={url} state={state} before={before} last={i === cuts.length - 1} published={published} onSample={onSample} onMore={(id) => setCuts([...cuts, id])} />)}</ul>
       </div>
     </Dialog>

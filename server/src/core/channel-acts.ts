@@ -2,7 +2,7 @@
 //   queueAct, queueRead   сделали мы: действие встаёт в очередь того же подключения и уходит в Channel.act
 //   receiveAct            сделал клиент, или мы с телефона: канал рассказывает об этом сам
 import type { Json } from '@crm/shared/fields';
-import { mark, tr } from '@crm/shared/i18n';
+import { mark, told, tr } from '@crm/shared/i18n';
 import type { ActKind } from '@crm/shared/talk';
 import { config } from '../config.ts';
 import type { Db, Sql } from '../db.ts';
@@ -109,7 +109,7 @@ async function deliverAct(sql: Sql, id: string): Promise<void> {
   try {
     if (!channel?.act) throw new ChannelError(tr('Канал отключён'), { fatal: true });
     // Причина отказа, которая была раньше, остаётся на экране.
-    if (await tooOld(sql, a.created_at)) throw new ChannelError(a.error ?? tr('Нет связи с каналом'), { fatal: true });
+    if (await tooOld(sql, a.created_at)) throw new ChannelError(a.why ? tr(a.why.text, a.why.params) : (a.error ?? tr('Нет связи с каналом')), { fatal: true });
     const account = await findAccount(sql, m.channel, m.account);
     if (account?.archived_at) throw new ChannelError(tr('Подключение «{name}» отключено, и писать через него нельзя', { name: account.name }), { fatal: true });
     if (!m.external_id) throw new ChannelError(tr('Сообщение ещё не дошло до канала'), { fatal: true });
@@ -121,7 +121,7 @@ async function deliverAct(sql: Sql, id: string): Promise<void> {
   }
   await sql.begin(async (tx) => {
     if (failure) {
-      await tx`update client_acts set status = ${failure.pause === null ? 'failed' : 'queued'}, error = ${failure.text}, attempts = attempts - ${failure.free ? 1 : 0}, next_at = now() + make_interval(secs => ${failure.pause ?? 0}) where id = ${id} and status = 'sending'`;
+      await tx`update client_acts set status = ${failure.pause === null ? 'failed' : 'queued'}, error = ${failure.text}, why = ${tx.json(failure.why as never)}, attempts = attempts - ${failure.free ? 1 : 0}, next_at = now() + make_interval(secs => ${failure.pause ?? 0}) where id = ${id} and status = 'sending'`;
     } else {
       const [mine] = await tx`update client_acts set status = 'done', error = null where id = ${id} and status = 'sending' returning 1 as ok`;
       if (mine && a.kind === 'edit') await rewrite(tx, a.message_id, a.value, new Date());
@@ -135,14 +135,14 @@ async function deliverAct(sql: Sql, id: string): Promise<void> {
 /** Вторая половина channelTick: действия идут в очереди своего подключения, после самого сообщения и по порядку. */
 export async function deliverActs(sql: Sql): Promise<void> {
   // Сервер остановился посреди действия: повторить его безопасно.
-  await sql`update client_acts set status = case when attempts > ${PAUSES.length} then 'failed' else 'queued' end, error = ${tr('Нет связи с каналом')}, next_at = now() where status = 'sending' and next_at < now() and id <> all(${busyIds()}::uuid[])`;
+  await sql`update client_acts set status = case when attempts > ${PAUSES.length} then 'failed' else 'queued' end, error = ${tr('Нет связи с каналом')}, why = null, next_at = now() where status = 'sending' and next_at < now() and id <> all(${busyIds()}::uuid[])`;
   const due = await sql<{ id: string; channel: string; account: string }[]>`select a.id, c.channel, c.account from client_acts a join contacts c on c.id = a.contact_id join client_messages m on m.id = a.message_id
     where a.status = 'queued' and a.next_at <= now() and a.id <> all(${busyIds()}::uuid[]) and m.status not in ('queued', 'sending')
       and not exists (select 1 from client_acts x where x.message_id = a.message_id and x.status in ('queued', 'sending') and x.id < a.id) order by a.next_at, a.id limit 100`;
   for (const list of Map.groupBy(due, (x) => JSON.stringify([x.channel, x.account])).values()) {
     const why = await standing(sql, list[0]);
     if (why === null) for (const a of list) begin(a.id, a, () => deliverAct(sql, a.id));
-    else await sql`update client_acts set error = ${why}, next_at = now() + interval '15 seconds', status = case when created_at < now() - make_interval(hours => ${await choiceOf(sql, 'holdHours')}) then 'failed' else 'queued' end where id = any(${list.map((x) => x.id)}::uuid[]) and status = 'queued'`;
+    else await sql`update client_acts set error = ${told(why)}, why = ${sql.json(why as never)}, next_at = now() + interval '15 seconds', status = case when created_at < now() - make_interval(hours => ${await choiceOf(sql, 'holdHours')}) then 'failed' else 'queued' end where id = any(${list.map((x) => x.id)}::uuid[]) and status = 'queued'`;
   }
   // Сделанное хранить незачем: итог записан в самом сообщении.
   await sql`delete from client_acts where status = 'done' and next_at < now() - interval '1 day'`;

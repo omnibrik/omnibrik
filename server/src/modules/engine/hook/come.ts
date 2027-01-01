@@ -10,7 +10,7 @@ import type { Sql } from '../../../db.ts';
 import { published, type Published } from '../defs.ts';
 import { guard, linkTeam, tokenOf } from '../public.ts';
 import { writeLog } from './log.ts';
-import { messageOf, parseBody } from './parse.ts';
+import { messageOf, parseBody, rawOf } from './parse.ts';
 import { keepProbe, keepSample } from './sample.ts';
 import { sameWord, signNames, wrongSender } from './sign.ts';
 import { acceptMessage, hookStart, whyFailed } from './take.ts';
@@ -59,7 +59,7 @@ export default async function hookDoor(app: FastifyInstance): Promise<void> {
     let broken: unknown;
     try {
       body = await parseBody(raw, String(req.headers['content-type'] ?? '').toLowerCase().trim() || '');
-      if (!raw.length && !(start.take?.length && Object.keys(query).length)) throw bad('Пришлите JSON с полями формы');
+      if (!raw.length && !(start.take?.length && Object.keys(query).length)) throw bad('Сообщение пришло пустым. Пришлите JSON с полями формы');
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
       broken = e;
@@ -70,7 +70,7 @@ export default async function hookDoor(app: FastifyInstance): Promise<void> {
       wrong = secret === null ? NO_SECRET(start.sign.secret) : wrongSender(start.sign, secret, { raw, headers: req.headers, query, body });
     }
     const whole = withoutWord(body ?? {}, start);
-    const m: HookMessage = messageOf(whole, req.headers, query, signNames(start.sign));
+    const m: HookMessage = { ...messageOf(whole, req.headers, query, signNames(start.sign)), ...(broken ? { raw: rawOf(raw) } : {}) };
     if (door.waits && body !== undefined && raw.length + Object.keys(query).length > 0) await keepSample(sql, door.processId, m, { own: !p, signed: start.sign ? (wrong ? 'wrong' : 'ok') : null });
     if (!p) {
       if (broken) throw broken;

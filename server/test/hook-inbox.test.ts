@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { after, before, test } from 'node:test';
-import type { HookEntry, HookPreview, HookView } from '@crm/shared/builder';
+import type { HookEntry, HookEntryFull, HookPreview, HookView } from '@crm/shared/builder';
 import type { FormField, HookStart, ProcessDef, Step } from '@crm/shared/process';
 import { draft, makeBase, ok, publish, testApp, turn, type Client, type TestApp } from './bricks-kit.ts';
 import { sealSecret } from '../src/core/security.ts';
@@ -127,6 +127,9 @@ test('сообщение раскладывается по полям, повт�
   assert.deepEqual((await send(url, order(9, { type: 'order.deleted' }))).body, { ok: true, result: 'skipped' });
   const skipped = (await log(id))[0];
   assert.deepEqual([skipped.state, skipped.why, skipped.detail], ['skipped', 'Не подошло под условие: type', 'Пришло type = order.deleted']);
+  const { type: _gone, ...bare } = order(9);
+  await send(url, bare);
+  assert.equal((await log(id))[0].detail, 'Такого значения в сообщении нет');
 
   // Необязательное поле с мусором остаётся пустым, заявка не теряется, причина есть в истории.
   assert.equal((await send(url, { ...order(10), customer: { phone: 'не указан' }, order: { number: 10, total: 5, currency: 'XXX' } })).status, 200);
@@ -352,4 +355,43 @@ test('публикация проверяет настройку и права �
   const no = (await maker.post(`/processes/${made.body.id}/publish`, { rev: 1 })).body.error.fields.start;
   assert.match(no, /Нужно право добавлять строки/);
   assert.match(no, /секреты для других сервисов настраивает/);
+});
+
+test('испорченное сообщение: текст и место ошибки в журнале, повторить нельзя, пустая заявка не начинается', async () => {
+  const form = [f('no', 'Номер', 'text'), f('name', 'Клиент', 'text')];
+  const id = await publish(t, { start: hook({ take: [{ field: 'no', path: 'order.number' }, { field: 'name', path: 'name' }] }), form, title: 'Заказ {{data.no}}', steps: end });
+  const url = await path(id);
+  const r = await send(url, '{\n  "order": {"number": 7},\n  "name" "Анна", "token": "секрет-1"\n}');
+  assert.equal(r.status, 400);
+  const [one] = await log(id);
+  assert.equal(one.state, 'failed');
+  assert.match(one.why!, /строка 3, знак 10/);
+  const full = await ok<HookEntryFull>(t.admin.get(`/processes/${id}/hook/log/${one.id}`));
+  assert.ok(full.spoiled && full.raw!.includes('"number": 7') && !full.raw!.includes('секрет-1'), full.raw!);
+  const again = await t.admin.post(`/processes/${id}/hook/log/${one.id}/again`);
+  assert.equal(again.status, 409);
+  assert.match(again.body.error.message, /ошибкой в самом тексте/);
+  assert.equal((await t.admin.put(`/processes/${id}/hook/sample`, { from: one.id })).status, 409, 'и примером оно не станет');
+  const [same] = await log(id);
+  assert.deepEqual([same.state, same.why, same.times], [one.state, one.why, one.times], 'причина в журнале прежняя');
+  assert.equal((await rows(id)).length, 0);
+  // Пустое: в журнале так и сказано.
+  assert.equal((await send(url, '')).status, 400);
+  assert.match((await log(id))[0].why!, /Сообщение пришло пустым/);
+  // Пример вставляют руками: ошибка стоит у самого поля и называет строку.
+  const paste = await t.admin.put(`/processes/${id}/hook/sample`, { text: '{"a":1,\n "b" 2}' });
+  assert.equal(paste.status, 400);
+  assert.match(paste.body.error.fields.text, /строка 2, знак 6/);
+});
+
+test('взято не всё: в журнале это видно сразу и отбирается отдельно', async () => {
+  const form = [f('no', 'Номер', 'text'), f('phone', 'Телефон', 'phone')];
+  const id = await publish(t, { start: hook({ take: [{ field: 'no', path: 'no' }, { field: 'phone', path: 'phone' }] }), form, title: 'Заказ {{data.no}}', steps: end });
+  const url = await path(id);
+  assert.equal((await send(url, { no: '1', phone: '+1 202 555 01 23' })).status, 200);
+  assert.equal((await send(url, { no: '2', phone: 'не указан' })).status, 200);
+  const [two, one] = await log(id);
+  assert.deepEqual([two.state, two.partly, one.state, one.partly], ['taken', true, 'taken', false]);
+  assert.match(two.why!, /Взято не всё: «?Телефон»?/);
+  assert.deepEqual((await ok<{ items: HookEntry[] }>(t.admin.get(`/processes/${id}/hook/log?state=partly`))).items.map((x) => x.id), [two.id]);
 });

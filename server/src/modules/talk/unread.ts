@@ -3,7 +3,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { tr } from '@crm/shared/i18n';
-import type { ClientAlert, InboxHabits, InboxUnread } from '@crm/shared/talk';
+import { fileWords, type ClientAlert, type InboxHabits, type InboxUnread } from '@crm/shared/talk';
 import { me, needInbox, type SessionUser } from '../../core/access.ts';
 import { loadChoices } from '../../core/choices.ts';
 import { missing } from '../../core/errors.ts';
@@ -14,6 +14,7 @@ import { coverRoutes } from '../../core/coverage.ts';
 import { atomic } from '../engine/run.ts';
 import { addressCover } from '../guard/address.ts';
 import { dialogsSql, openDialog } from './dialogs.ts';
+import { filesOf } from './discuss.ts';
 
 const uuid = z.guid('Не найдено');
 const one = z.object({ id: uuid });
@@ -131,9 +132,10 @@ export default async function unread(app: FastifyInstance) {
   });
   app.get('/inbox/alerts/:id', async (req): Promise<ClientAlert> => {
     const u = needInbox(req);
-    const [m] = await sql<{ dialog_id: string; name: string; text: string; channel: string; kind: string; removed: boolean }[]>`select m.dialog_id, d.name, left(m.text, 200) as text, c.channel, m.kind, m.removed_at is not null as removed
-      from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id where m.id = ${read(one, req.params).id} and m.incoming and ${dialogsSql(sql, u).where}`;
+    const { id } = read(one, req.params);
+    const [m] = await sql<{ dialog_id: string; no: number; name: string; text: string; channel: string; kind: string; removed: boolean }[]>`select m.dialog_id, d.no, d.name, left(m.text, 200) as text, c.channel, m.kind, m.removed_at is not null as removed
+      from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id where m.id = ${id} and m.incoming and ${dialogsSql(sql, u).where}`;
     if (!m) throw missing('Такого сообщения нет');
-    return { dialogId: m.dialog_id, name: (await addressCover(sql)).name(m.name), text: m.removed ? '' : m.text.replace(/\s+/g, ' ').trim() || (m.kind === 'call' ? tr('Пропущенный звонок') : tr('Файл')), channel: m.channel };
+    return { dialogId: m.dialog_id, name: (await addressCover(sql, u)).dialog(m), text: m.removed ? '' : m.text.replace(/\s+/g, ' ').trim() || (m.kind === 'call' ? tr('Пропущенный звонок') : fileWords((await filesOf(sql, 'client_files', [id])).get(id) ?? [])), channel: m.channel };
   });
 }

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
 import type { FieldDef, Json } from '@crm/shared/fields';
-import { findPath, inItem, itemsAt, leavesOf, misfit, onceKey, readHook, readNumber, readWhen, suggestFields, suggestOnce, suggestSign, suggestTakes, type HookMessage } from '@crm/shared/hook';
+import { fieldFor, findPath, inItem, itemsAt, leavesOf, misfit, onceKey, readHook, readNumber, readWhen, suggestFields, suggestOnce, suggestSign, suggestTakes, type HookMessage } from '@crm/shared/hook';
 import { told } from '@crm/shared/i18n';
 import { setCurrencies } from '@crm/shared/money';
 import type { FormField, HookSign, HookStart, HookTake } from '@crm/shared/process';
-import { expandForm, messageOf, parseBody } from '../src/modules/engine/hook/parse.ts';
+import { expandForm, messageOf, parseBody, rawOf } from '../src/modules/engine/hook/parse.ts';
 import { wrongSender } from '../src/modules/engine/hook/sign.ts';
 
 setCurrencies([{ code: 'USD', symbol: '$', digits: 2 }, { code: 'JPY', symbol: '¥', digits: 0 }] as never, 'USD');
@@ -204,4 +204,29 @@ test('подпись: hmac, время в заголовке, Standard Webhooks,
     ok(word('header'), 'тайна', { 'x-word': 'тайна' }), ok(word('header', 'Authorization'), 'abc', { authorization: 'Bearer abc' }), ok(word('header', 'Authorization'), 'login:pass', { authorization: `Basic ${Buffer.from('login:pass').toString('base64')}` }), ok(word('header'), 'тайна', { 'x-word': 'тайн' }), ok(word('header'), 'тайна', {}),
     ok(word('query', 'k'), 'q', {}, { query: { k: 'q' } }), ok(word('query', 'k'), 'q', {}, { query: { k: '' } }), ok(word('body', 'secret'), 'b', {}, { body: { secret: 'b' } }), ok(word('body', 'secret'), 'b', {}, { body: [1] }),
   ], [true, true, true, false, false, true, false, true, false]);
+});
+
+test('«Завести эти поля»: номер заказа не номер события, а товары названиями, а не артикулами', () => {
+  let n = 0;
+  const made = (body: Json) => { const r = suggestFields(leavesOf(msg(body)), () => `f${++n}`); return r.take.map((x) => x.path); };
+  const shop = made({ id: 'evt_1842', type: 'order.paid', order: { number: '1042', total: 10990, customer: { first_name: 'Анна', last_name: 'Петрова', phone: '+1 202 555 0123' }, items: [{ sku: 'K-1', name: 'Чайник', price: 7000 }, { sku: 'K-2', name: 'Кружка', price: 3990 }] } });
+  assert.ok(shop.includes('order.number') && !shop.includes('id'), shop.join(' '));
+  assert.ok(shop.some((x) => /^order\.items\.\*\.name$/.test(x)) && !shop.some((x) => x.includes('sku')), shop.join(' '));
+  assert.ok(made({ id: 'evt_1', order_id: 55, status: 'paid' }).includes('order_id'));
+  // Город сервис прислал отдельно от улицы: без него по адресу не доехать. Повторно город из самого адреса не берём.
+  const place = (address: string) => { const r = suggestFields(leavesOf(msg({ number: '7', billing: { address_1: address, city: 'Тверь' } })), () => `f${++n}`); return r.form.map((x) => x.name); };
+  assert.deepEqual([place('Набережная, 12'), place('г. Тверь, Набережная, 12')], [['Номер заказа', 'Город', 'Адрес'], ['Номер заказа', 'Адрес']]);
+  // name внутри товаров это товар. Вторая сумма называется своим именем, а не «Сумма 2».
+  const [goods, ship] = ['name', 'shipping_total'].map((x) => leavesOf(msg({ shipping_total: '500.00', items: [{ name: 'Стол' }, { name: 'Стул' }] })).find((l) => l.name === x)!);
+  assert.deepEqual([fieldFor(goods).name, fieldFor(ship).name, fieldFor(ship, ['Сумма'])], ['Товар', 'Сумма', { name: 'Shipping total', type: 'money' }]);
+  // Названия нет ни у одного товара: артикул лучше, чем ничего.
+  const codes = made({ order_id: 55, items: [{ sku: 'K-1' }, { sku: 'K-2' }] });
+  assert.ok(codes.some((x) => x.includes('sku')), codes.join(' '));
+});
+
+test('испорченный JSON: место ошибки названо строкой и знаком, ключи в сохранённом тексте закрыты', async () => {
+  const broken = '{\n  "order": 7,\n  "sum" 5\n}';
+  await assert.rejects(parseBody(Buffer.from(broken), 'application/json'), /строка 3, знак 9/);
+  const kept = rawOf(Buffer.from('{"login":"a","password":"тайна","order":{"api_key":"k-1","n":7,}'));
+  assert.ok(kept.includes('"n":7') && !kept.includes('тайна') && !kept.includes('k-1'), kept);
 });

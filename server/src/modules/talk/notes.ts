@@ -22,11 +22,11 @@ export const notesOf = async (db: Db, dialogId: string): Promise<DialogNote[]> =
 
 /** Другие диалоги этого клиента: связаны с той же строкой, или канал назвал тот же телефон или почту. Разведённые вручную и из закрытых подключений объединять не предлагаем. */
 export async function twinsOf(db: Db, u: SessionUser, d: { id: string; row_id: string | null }, cover: AddressCover): Promise<DialogDetail['twins']> {
-  const list = await db<{ id: string; name: string; channels: string[]; last_at: Date; joins: boolean }[]>`select d.id, d.name, array(select distinct c.channel from contacts c where c.dialog_id = d.id) as channels, d.last_at,
+  const list = await db<{ id: string; no: number; name: string; channels: string[]; last_at: Date; joins: boolean }[]>`select d.id, d.no, d.name, array(select distinct c.channel from contacts c where c.dialog_id = d.id) as channels, d.last_at,
       not exists (select 1 from contacts x where x.dialog_id in (d.id, ${d.id}) and x.apart) as joins
     from dialogs d where d.id <> ${d.id} and ${dialogsSql(db, u).where} and (d.row_id = ${d.row_id} or d.id in (select b.dialog_id from contacts a join contacts b on b.phone = a.phone or b.email = a.email where a.dialog_id = ${d.id} and not a.apart and not b.apart))
     order by d.last_at desc limit 5`;
-  return list.map((x) => ({ id: x.id, name: cover.name(x.name), channels: x.channels, lastAt: x.last_at.toISOString(), joins: x.joins }));
+  return list.map((x) => ({ id: x.id, name: cover.dialog(x), channels: x.channels, lastAt: x.last_at.toISOString(), joins: x.joins }));
 }
 
 const ROWS = 5;

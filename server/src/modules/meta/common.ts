@@ -1,7 +1,7 @@
 // Общее для WhatsApp и Instagram: что CRM помнит о подключении, проверка приложения Meta, срок ключа, приём файлов, отправка частями.
 import { Readable } from 'node:stream';
 import { dateText, mark, phrase, tr } from '@crm/shared/i18n';
-import type { AccountFact, ConnectField } from '@crm/shared/talk';
+import type { AccountFact, ConnectField, GuideStep } from '@crm/shared/talk';
 import { config } from '../../config.ts';
 import { accountFailed, tellAdmins, type Account } from '../../core/accounts.ts';
 import { ChannelError, outOfTime } from '../../core/channels.ts';
@@ -37,46 +37,63 @@ export const APP_FIELDS = {
 
 // ——— Проверка ———
 
-/** Ошибка Meta простыми словами. where: что CRM в это время проверяла. */
-export const said = (e: unknown, other: string): never => {
+/** Ошибка Meta простыми словами. other: что CRM в это время проверяла. at: какое поле или шаг исправлять. */
+export const said = (e: unknown, other: string, at?: string): never => {
   // retryAfter: виновата связь, а не ключи.
   if (e instanceof MetaError && (e.unsure || !e.status)) throw new ChannelError(tr('Нет связи с сервером Meta. Проверьте интернет на сервере и попробуйте ещё раз'), { retryAfter: 60 });
-  if (e instanceof MetaError) throw new ChannelError(`${other} ${tr('Meta ответила: {text}', { text: e.message })}`.trim());
+  if (e instanceof MetaError) throw new ChannelError(`${other} ${tr('Meta ответила: {text}', { text: e.message })}`.trim(), { at });
   throw e;
 };
 const unknownApp = (): string => tr('Meta не узнаёт приложение. Проверьте App ID и App secret: они лежат в панели приложения, App settings, Basic.');
+export class DeadKey extends ChannelError {}
+/** Ключ проверили у Meta, и она его не признала: это должно быть видно и на карточке подключения. */
+export const buried = (db: Db, a: Pick<Account, 'id'>) => async (e: unknown): Promise<never> => {
+  if (e instanceof DeadKey) await deadKey(db, a);
+  throw e;
+};
 export interface TokenFacts {
   expires: Date | null;
   scopes: string[];
 }
+/** Meta больше не принимает ключ: срок тут ни при чём, и «Действует до» на карточке было бы неправдой. Отметка уходит вместе с новым ключом или удачной проверкой. */
+export const deadKey = async (db: Db, a: Pick<Account, 'id'>): Promise<void> => void (await db`update meta_accounts set info = info || '{"dead": "1"}' where account_id = ${a.id}`);
+const liveKey = async (db: Db, a: Pick<Account, 'id'>): Promise<void> => void (await db`update meta_accounts set info = info - 'dead' where account_id = ${a.id}`);
 /** https://developers.facebook.com/docs/graph-api/reference/debug_token Заодно узнаём, что App ID и App secret от одного приложения. */
 export async function checkToken(o: { appId: string; appSecret: string; token: string; scopes: string[] }): Promise<TokenFacts> {
   const r = await graph<{ data?: { app_id?: string; is_valid?: boolean; expires_at?: number; data_access_expires_at?: number; scopes?: string[]; error?: { message?: string } } }>('debug_token', { token: `${o.appId}|${o.appSecret}`, query: { input_token: o.token } })
-    .catch((e: unknown) => said(e, unknownApp()));
+    .catch((e: unknown) => said(e, unknownApp(), 'appSecret'));
   const d = r.data ?? {};
-  if (!d.is_valid) throw new ChannelError(tr('Ключ доступа не действует: он истёк, отозван или скопирован не целиком. Создайте новый и впишите его'));
-  if (d.app_id && d.app_id !== o.appId) throw new ChannelError(tr('Ключ доступа выдан другому приложению Meta (App ID {id}). Создайте ключ для того приложения, которое вписано здесь', { id: d.app_id }));
+  if (!d.is_valid) throw new DeadKey(tr('Ключ доступа не действует: он истёк, отозван или скопирован не целиком. Создайте новый и впишите его'), { at: 'token' });
+  if (d.app_id && d.app_id !== o.appId) throw new ChannelError(tr('Ключ доступа выдан другому приложению Meta (App ID {id}). Создайте ключ для того приложения, которое вписано здесь', { id: d.app_id }), { at: 'token' });
   const lacks = o.scopes.filter((s) => !(d.scopes ?? []).includes(s));
-  if (lacks.length) throw new ChannelError(tr('Ключу не хватает прав: {list}. Создайте новый и отметьте их', { list: lacks.join(', ') }));
+  if (lacks.length) throw new ChannelError(tr('Ключу не хватает прав: {list}. Создайте новый и отметьте их', { list: lacks.join(', ') }), { at: 'token' });
   return { expires: d.expires_at ? new Date(d.expires_at * 1000) : null, scopes: d.scopes ?? [] };
 }
+/** Без https сообщения клиентов не придут, и сказать об этом нужно до подключения, а не после шести шагов. */
+export const httpsLack = (): string | null => (config.publicUrl.startsWith('https://') ? null : tr('Meta присылает сообщения только на адрес https. Откройте CRM наружу по https и впишите этот адрес в настройку сервера CRM_URL'));
 export function needHttps(): void {
-  if (!config.publicUrl.startsWith('https://')) throw new ChannelError(tr('Meta присылает сообщения только на адрес https. Откройте CRM наружу по https и впишите этот адрес в настройку сервера CRM_URL'));
+  const lack = httpsLack();
+  if (lack !== null) throw new ChannelError(lack);
 }
+/** Номер шага инструкции, где вписывают веб-хук. */
+export const hookStep = (guide: GuideStep[]): number => guide.findIndex((s) => s.id === 'hook') + 1;
 /** Куда Meta отправляет сообщения этого приложения. Менять это через API нельзя: адрес вписывает человек в панели. */
-export async function checkHook(channel: MetaChannel, o: { appId: string; appSecret: string; object: string; field: string }): Promise<void> {
-  const list = await graph<{ data?: { object: string; callback_url?: string; active?: boolean; fields?: { name: string }[] }[] }>(`${o.appId}/subscriptions`, { token: `${o.appId}|${o.appSecret}` }).catch((e: unknown) => said(e, unknownApp()));
+export async function checkHook(channel: MetaChannel, o: { appId: string; appSecret: string; object: string; field: string; /** Номер шага про веб-хук. */ step: number }): Promise<void> {
+  const list = await graph<{ data?: { object: string; callback_url?: string; active?: boolean; fields?: { name: string }[] }[] }>(`${o.appId}/subscriptions`, { token: `${o.appId}|${o.appSecret}` }).catch((e: unknown) => said(e, unknownApp(), 'appSecret'));
   const mine = (list.data ?? []).find((x) => x.object === o.object);
   const url = hookUrl(channel);
-  if (!mine?.callback_url) throw new ChannelError(tr('Ключи подошли. Осталось вписать в панели Meta адрес и слово проверки: они в шаге про веб-хук'));
-  if (mine.callback_url.replace(/\/+$/, '') !== url) throw new ChannelError(tr('Meta отправляет сообщения на другой адрес: {url}. Если их должна получать CRM, впишите в панели Meta адрес {own}', { url: mine.callback_url, own: url }));
-  if (mine.active === false || !mine.fields?.some((f) => f.name === o.field)) throw new ChannelError(tr('Адрес в панели Meta вписан, но сообщения не включены. В разделе Webhooks включите поле {field}', { field: o.field }));
+  if (!mine?.callback_url) throw new ChannelError(tr('Ключи подошли. Осталось вписать в панели Meta адрес и слово проверки: они в шаге {n}', { n: o.step }), { at: 'hook' });
+  if (mine.callback_url.replace(/\/+$/, '') !== url) throw new ChannelError(tr('Meta отправляет сообщения на другой адрес: {url}. Если их должна получать CRM, впишите в панели Meta адрес {own}', { url: mine.callback_url, own: url }), { at: 'hook' });
+  if (mine.active === false || !mine.fields?.some((f) => f.name === o.field)) throw new ChannelError(tr('Адрес в панели Meta вписан, но сообщения не включены. В разделе Webhooks включите поле {field}', { field: o.field }), { at: 'hook' });
 }
 /** App secret вписали заново: прежние неудачи с подписью о нём ничего не говорят. */
-export const forgetSign = async (tx: Db, a: Account): Promise<void> => void (await tx`update meta_accounts set bad_sign_at = null where account_id = ${a.id}`);
+export async function forgetSign(tx: Db, a: Account): Promise<void> {
+  await tx`update meta_accounts set bad_sign_at = null where account_id = ${a.id}`;
+  await liveKey(tx, a);
+}
 export async function checkSign(db: Db, a: Account): Promise<void> {
   const k = await known(db, a.id);
-  if (k?.bad_sign_at && (!k.seen_at || k.bad_sign_at > k.seen_at)) throw new ChannelError(tr('Meta присылает сообщения, но подпись не сходится: вписан App secret другого приложения. Скопируйте его из того приложения, где стоит веб-хук') + (a.channel === 'instagram' ? ` ${tr('Если он верный, впишите ещё и Instagram app secret')}` : ''));
+  if (k?.bad_sign_at && (!k.seen_at || k.bad_sign_at > k.seen_at)) throw new ChannelError(tr('Meta присылает сообщения, но подпись не сходится: вписан App secret другого приложения. Скопируйте его из того приложения, где стоит веб-хук') + (a.channel === 'instagram' ? ` ${tr('Если он верный, впишите ещё и Instagram app secret')}` : ''), { at: 'appSecret' });
 }
 
 // ——— Срок ключа ———
@@ -89,16 +106,20 @@ export async function warnExpiry(db: Db, a: Account): Promise<void> {
   const k = await known(db, a.id);
   if (!k?.expires_at) return;
   const left = k.expires_at.getTime() - Date.now();
-  if (left <= 0) return accountFailed(db, a, tr('Срок ключа доступа вышел. Создайте новый и впишите его в «Настройках», «Каналы»'));
+  if (left <= 0) return accountFailed(db, a, tr('Срок ключа доступа вышел. Создайте новый и впишите его в «Настройках», «Каналы»'), 'token');
   const step = WARN.filter((d) => left < d * DAY).at(-1);
   if (step === undefined || (k.warned !== null && k.warned <= step)) return;
   await db`update meta_accounts set warned = ${step} where account_id = ${a.id}`;
   await tellAdmins(db, phrase('Ключ подключения «{name}» закончится {date}. Создайте новый и впишите его в «Настройках», «Каналы», иначе сообщения перестанут приходить и уходить', { name: a.name, date: { text: '', at: k.expires_at.toISOString(), format: day() } }));
 }
-export function expiryFact(k: Known | null): AccountFact[] {
+/** itself: такой ключ CRM продлевает без человека. */
+export function expiryFact(k: Known | null, itself = false): AccountFact[] {
   if (!k) return [];
+  if (k.info.dead) return [{ name: tr('Ключ доступа'), text: tr('Не действует'), tone: 'bad' }];
   const left = k.expires_at && k.expires_at.getTime() - Date.now();
-  return [{ name: tr('Ключ доступа'), text: !k.expires_at || left === null ? tr('Без срока') : left <= 0 ? tr('Срок вышел') : tr('Действует до {date}', { date: dateText(k.expires_at, day()) }), ...(left !== null && left < 14 * DAY ? { tone: left <= 0 ? ('bad' as const) : ('warn' as const) } : {}) }];
+  const soon = left !== null && left < 14 * DAY;
+  const until = k.expires_at && dateText(k.expires_at, day());
+  return [{ name: tr('Ключ доступа'), text: !until || left === null ? tr('Без срока') : left <= 0 ? tr('Срок вышел') : soon && !itself ? tr('Действует до {date}. Создайте новый заранее и впишите его', { date: until }) : tr('Действует до {date}', { date: until }), ...(soon ? { tone: left <= 0 ? ('bad' as const) : ('warn' as const) } : {}) }];
 }
 export const seenFact = (k: Known | null): AccountFact[] => (k && !k.seen_at ? [{ name: tr('Сообщения от Meta'), text: tr('Ещё не приходили. Напишите на этот номер или аккаунт с другого телефона'), tone: 'warn' }] : []);
 
@@ -112,7 +133,8 @@ export const strayFact = (k: Known | null): AccountFact[] => (k?.info.stray && N
 /** Превращает ошибку Meta в понятную и, если виновато подключение, говорит о нём администраторам. */
 export async function toChannelError(sql: Sql, a: Account, channel: MetaChannel, e: MetaError): Promise<ChannelError> {
   const r: Reason = explain(e, channel);
-  if (r.broken) await accountFailed(sql, a, r.text);
+  if (r.broken) await accountFailed(sql, a, r.text, r.at);
+  if (e.code === 190) await deadKey(sql, a);
   return new ChannelError(r.text, r.fatal ? { fatal: true } : r.retry !== undefined ? { retryAfter: r.retry } : {});
 }
 

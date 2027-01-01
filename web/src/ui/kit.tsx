@@ -114,7 +114,10 @@ export function Select<T extends string>({
             {options.map((o) => (
               <RSelect.Item key={o.value} value={o.value} className="menu-item">
                 {o.color && <i className="dot" data-color={o.color} />}
-                <RSelect.ItemText>{o.label}</RSelect.ItemText>
+                <span>
+                  <RSelect.ItemText>{o.label}</RSelect.ItemText>
+                  {o.hint && <small>{o.hint}</small>}
+                </span>
                 <RSelect.ItemIndicator className="menu-check">
                   <Check size={15} />
                 </RSelect.ItemIndicator>
@@ -423,11 +426,14 @@ export function ConfirmButton({
   onConfirm,
   className = 'btn',
   disabled,
+  calm,
 }: {
   children: ReactNode;
   title: string;
   text?: string;
   confirm: string;
+  /** Подтверждают обычное действие, а не потерю: кнопка не красная. */
+  calm?: boolean;
   onConfirm: () => void;
   className?: string;
   disabled?: boolean;
@@ -446,7 +452,7 @@ export function ConfirmButton({
           {text && <p className="hint">{text}</p>}
           <div className="dialog-actions">
             <AlertDialog.Cancel className="btn">{tr('Отмена')}</AlertDialog.Cancel>
-            <AlertDialog.Action className="btn danger" onClick={onConfirm}>
+            <AlertDialog.Action className={calm ? 'btn primary' : 'btn danger'} onClick={onConfirm}>
               {confirm}
             </AlertDialog.Action>
           </div>

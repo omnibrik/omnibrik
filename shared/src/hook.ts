@@ -2,7 +2,7 @@
 import { holds, isComputed, isEmpty, parseNumber, parseValue, type FieldDef, type FieldType, type Json, type Op, type RowData } from './fields.ts';
 import { tr } from './i18n.ts';
 import { currencyOf, digitsOf } from './money.ts';
-import { CONCEPTS, ORDER_WORDS } from './hook-words.ts';
+import { CODE_WORDS, CONCEPTS, NUMBER_WORDS, ORDER_WORDS } from './hook-words.ts';
 import type { FormField, HookRule, HookSign, HookStart, HookTake } from './process.ts';
 import { looksLikePhone } from './phones.ts';
 import { instant, zoned } from './zone.ts';
@@ -15,7 +15,12 @@ export interface HookMessage {
   headers: Record<string, string>;
   /** Имена заголовков, в которых пришли ключ или подпись. Самих значений нет. */
   hidden?: string[];
+  /** Тело не разобралось: его начало как есть, без паролей и ключей. body тогда пустое. */
+  raw?: string;
 }
+
+/** Тело не разобралось или пустое, и повтор этого не исправит. Сервис мог прислать всё в адресе: тогда решает настройка. */
+export const isSpoiled = (m: HookMessage): boolean => m.raw !== undefined && !(m.raw === '' && Object.keys(m.query).length > 0);
 
 // ——— Пути ———
 //   customer.phone            значение внутри объекта
@@ -519,17 +524,24 @@ const FITS: Partial<Record<FieldType, LeafKind[]>> = {
   list: ['text', 'number', 'bool', 'empty'], multi: ['list', 'text', 'empty'], secret: ['text', 'number', 'empty'],
 };
 export const fitsLeaf = (type: FieldType, leaf: HookLeaf): boolean => FITS[type]?.includes(leaf.kind) ?? false;
+const wordIn = (name: string, list: string[]): boolean => wordsIn(name).some((w) => list.includes(w));
+/** Имя того, внутри чего лежит значение: у order.customer.phone это customer. */
+const nearOf = (leaf: HookLeaf): string => leaf.place.split('.').at(-1) ?? '';
+/** Артикул, код или id товара, а не его название. */
+const isCode = (leaf: HookLeaf): boolean => wordIn(leaf.name, CODE_WORDS) || conceptsOf(leaf.name).includes('number');
 
 /** Насколько значение похоже на то, что нужно полю. 0: не похоже. */
 function likeness(field: FormField, leaf: HookLeaf): number {
   if (!fitsLeaf(field.type, leaf)) return 0;
-  const [mine, theirs, near] = [conceptsOf(field.name), conceptsOf(leaf.name), conceptsOf(leaf.place.split('.').at(-1) ?? '')];
+  const [mine, theirs, near] = [conceptsOf(field.name), conceptsOf(leaf.name), conceptsOf(nearOf(leaf))];
   let n = 0;
   if (bare(field.name) === bare(leaf.name) || bare(field.id) === bare(leaf.name)) n += 10;
   if (mine.some((c) => theirs.includes(c))) n += 6;
   // «Клиент» это customer.name, а не customer.id.
   else if (mine.includes('client') && theirs.includes('name') && (near.includes('client') || !leaf.place)) n += 6;
   else if (mine.includes('name') && theirs.includes('name')) n += 6;
+  // В «Товары» нужны названия, а не артикулы. Поле «Артикул» сюда не относится: у него совпало само слово.
+  if (mine.includes('product') && isCode(leaf) && !wordIn(field.name, CODE_WORDS)) n -= 2;
   if (['phone', 'email'].includes(field.type) && leaf.kind === field.type) n += 5;
   else if (field.type === 'currency' && theirs.includes('currency')) n += 6;
   if (mine.includes('product') && theirs.includes('name') && near.includes('product')) n += 6;
@@ -578,9 +590,18 @@ export function suggestFields(leaves: HookLeaf[], id: () => string): { form: For
   const free = leaves.filter((l) => !secretKey(l.name) && l.kind !== 'empty' && !l.place.startsWith('@headers'));
   const find = (concept: Concept, kinds: LeafKind[], near?: Concept): HookLeaf | undefined => {
     const list = free.filter((l) => kinds.includes(l.kind) && conceptsOf(l.name).includes(concept) && !take.some((t) => t.path === l.path));
-    const at = (l: HookLeaf) => conceptsOf(l.place.split('.').at(-1) ?? '');
+    const at = (l: HookLeaf) => conceptsOf(nearOf(l));
     return (near ? list.find((l) => at(l).includes(near)) : undefined) ?? list.find((l) => !l.path.includes('*') && !at(l).includes('product'));
   };
+  /** Номер самого заказа: order.number. Голый id сверху сообщения это номер события, и он годится, только если другого нет. */
+  const orderNo = (): HookLeaf | undefined => {
+    const rank = (l: HookLeaf) => (wordIn(l.name, NUMBER_WORDS) ? 0 : 2) + (wordIn(l.name, ORDER_WORDS.filter((w) => w !== 'number' && w !== 'номер')) || wordIn(nearOf(l), ORDER_WORDS) ? 0 : 1);
+    return free.filter((l) => ['number', 'text'].includes(l.kind) && !l.path.includes('*') && conceptsOf(l.name).every((c) => c === 'number') && conceptsOf(l.name).length > 0 && !conceptsOf(nearOf(l)).some((c) => ['client', 'product', 'address'].includes(c)))
+      .sort((a, b) => rank(a) - rank(b))[0];
+  };
+  /** Названия товаров. Артикулы только если названий в сообщении нет. */
+  const goods = (): HookLeaf | undefined => free.filter((l) => l.path.includes('*') && l.kind === 'text' && conceptsOf(l.name).some((c) => c === 'name' || c === 'product'))
+    .sort((a, b) => Number(isCode(a)) - Number(isCode(b)))[0];
   const add = (name: string, type: FieldType, list: (HookLeaf | undefined)[], more: Partial<FormField> = {}): string | null => {
     const real = list.filter((l) => l !== undefined);
     if (!real.length) return null;
@@ -593,23 +614,30 @@ export function suggestFields(leaves: HookLeaf[], id: () => string): { form: For
   add(tr('Имя'), 'text', first || last ? [first, last] : [find('name', ['text'], 'client') ?? find('client', ['text'])]);
   add(tr('Телефон'), 'phone', [find('phone', ['phone', 'number'], 'client') ?? free.find((l) => l.kind === 'phone' && !l.path.includes('*'))]);
   add(tr('Почта'), 'email', [find('email', ['email'], 'client') ?? free.find((l) => l.kind === 'email' && !l.path.includes('*'))]);
-  add(tr('Номер заказа'), 'text', [find('number', ['number', 'text'])]);
+  add(tr('Номер заказа'), 'text', [orderNo()]);
   const amount = find('amount', ['number']);
   const currency = amount && add(tr('Валюта'), 'currency', [find('currency', ['text'])]);
   add(tr('Сумма'), 'money', [amount], currency ? { currencyField: currency } : {});
-  add(tr('Товары'), 'long', [free.find((l) => l.path.includes('*') && conceptsOf(l.name).some((c) => c === 'name' || c === 'product') && l.kind === 'text')]);
-  add(tr('Адрес'), 'text', [find('address', ['text'])]);
+  add(tr('Товары'), 'long', [goods()]);
+  // Город сервисы присылают отдельно от улицы, а без него по адресу не доехать.
+  const street = find('address', ['text']);
+  const city = street ? free.find((l) => l.place === street.place && l.kind === 'text' && conceptsOf(l.name)[0] === 'city' && !street.text.toLowerCase().includes(l.text.toLowerCase())) : find('city', ['text']);
+  add(tr('Город'), 'text', [city]);
+  add(tr('Адрес'), 'text', [street]);
   add(tr('Комментарий'), 'long', [find('comment', ['text'])]);
   return { form, take };
 }
-/** Поле нового вида по значению: сумма узнаётся по имени, остальное по самому значению. */
-export function fieldFor(leaf: HookLeaf): { name: string; type: FieldType } {
+/** Поле нового вида по значению: сумма узнаётся по имени, остальное по самому значению. taken: названия, которые в форме уже есть. */
+export function fieldFor(leaf: HookLeaf, taken: string[] = []): { name: string; type: FieldType } {
   const c = conceptsOf(leaf.name);
   const type: FieldType = leaf.kind === 'number' ? (c.includes('amount') ? 'money' : c.includes('number') ? 'text' : 'number') : leaf.kind === 'rows' ? 'number' : leaf.kind === 'list' || leaf.kind === 'empty' ? 'text'
     : leaf.kind === 'text' ? (c.includes('currency') ? 'currency' : leaf.text.length > 100 ? 'long' : 'text') : leaf.kind === 'date' ? (/:|T\d|^\d{10}/.test(leaf.text) ? 'datetime' : 'date') : leaf.kind;
   const names: Record<string, string> = { phone: tr('Телефон'), email: tr('Почта'), name: tr('Имя'), first: tr('Имя'), last: tr('Фамилия'), amount: tr('Сумма'), currency: tr('Валюта'), comment: tr('Комментарий'), address: tr('Адрес'), city: tr('Город'), status: tr('Статус'), quantity: tr('Количество') };
-  const known = c.length === 1 ? names[c[0]] : undefined;
-  return { name: known ?? leaf.name.replace(/[_-]+/g, ' ').trim().replace(/^./, (x) => x.toUpperCase()), type };
+  // name у товара это его название, а не имя человека.
+  const known = c.length !== 1 ? undefined : c[0] === 'name' && conceptsOf(nearOf(leaf)).includes('product') ? tr('Товар') : names[c[0]];
+  // «Сумма» уже есть, а это shipping_total: его собственное имя скажет больше, чем «Сумма 2». У просто phone оно ничего не добавит.
+  const telling = !['first', 'last', 'name'].includes(c[0]) && apart(leaf.name).trim().split(/[^\p{L}\p{N}]+/u).length > 1;
+  return { name: known && !(telling && taken.includes(known)) ? known : leaf.name.replace(/[_-]+/g, ' ').trim().replace(/^./, (x) => x.toUpperCase()), type };
 }
 /** Как, судя по заголовкам, сервис доказывает, что это он. null: никак. */
 export function suggestSign(hidden: string[]): Omit<HookSign & { way: 'hmac' }, 'secret'> | Omit<HookSign & { way: 'timed' }, 'secret'> | Omit<HookSign & { way: 'standard' }, 'secret'> | Omit<HookSign & { way: 'word' }, 'secret'> | null {

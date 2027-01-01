@@ -56,7 +56,7 @@ export function HabitsDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={tr('Звук и клавиши')} about={tr('Только для вас. Коллеги выбирают себе сами.')}>
       {h ? <Fields h={h} /> : <Loading />}
-      <p className="hint"><Link href="/me/notices">{tr('Остальные уведомления')}</Link></p>
+      <p className="hint"><Link className="link" href="/me/notices">{tr('Остальные уведомления')}</Link></p>
     </Dialog>
   );
 }

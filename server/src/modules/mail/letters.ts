@@ -59,7 +59,7 @@ function linksIn(html: string): LetterView['links'] {
 
 export async function letterView(db: Db, u: SessionUser, id: string): Promise<LetterView> {
   const { m, dialog } = await open(db, u, id);
-  const cover = await addressCover(db);
+  const cover = await addressCover(db, u);
   // Адреса видит тот, кому открыт диалог, и с теми же точками, что в базе клиентов.
   const show = (list: string | null) => (dialog ? (list ?? '').split(', ').filter(Boolean).map((x) => (x === m.box ? x : cover.address('mail', x))).join(', ') : '');
   const html = m.incoming ? m.html : ours(m);

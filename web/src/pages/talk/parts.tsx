@@ -14,6 +14,16 @@ export const clock = (at: string): string => {
   const today = d.toDateString() === now.toDateString();
   return d.toLocaleString(locale(), { hour: '2-digit', minute: '2-digit', ...(today ? {} : { day: 'numeric', month: 'short' }), ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
 };
+/** Когда, одним коротким словом для строки списка: сегодня это время, раньше день. */
+export function when(at: string): string {
+  const [d, now] = [new Date(at), new Date()];
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const ago = Math.round((day(now) - day(d)) / 86_400_000);
+  if (ago === 0) return hour(at);
+  if (ago === 1) return tr('Вчера');
+  // Год нужен, только когда без него день можно принять за недавний.
+  return ago < 300 ? d.toLocaleDateString(locale(), { day: 'numeric', month: 'short' }) : d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
 export const hour = (at: string): string => new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 /** День над сообщениями: «Сегодня», «Вчера», «12 марта». */
 export function dayName(at: string): string {
@@ -52,7 +62,7 @@ export function MessageText({ text, mentions = [] }: { text: string; mentions?: 
   return <p className="talk-text">{out}{text.slice(from)}</p>;
 }
 
-const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024)).toLocaleString(locale())} KB` : `${(n / 1024 / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`);
+const size = (n: number) => (n < 1024 * 1024 ? tr('{n} КБ', { n: Math.max(1, Math.round(n / 1024)).toLocaleString(locale()) }) : tr('{n} МБ', { n: (n / 1024 / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 }) }));
 const SOUND = /^audio\/(mpeg|ogg|wav|mp4|aac|webm)$/;
 const FILM = /^video\/(mp4|webm)$/;
 
@@ -62,7 +72,7 @@ function Play({ f }: { f: TalkFile }) {
   const [mute, setMute] = useState(false);
   const url = `/api/files/${f.id}`;
   if (mute) return <FileLink f={f} />;
-  if (SOUND.test(f.mime)) return <audio controls preload="none" src={url} aria-label={f.name} onError={() => setMute(true)} />;
+  if (SOUND.test(f.mime)) return <audio controls preload="metadata" src={url} aria-label={f.name} onError={() => setMute(true)} />;
   // #t: айфон показывает первый кадр, а не чёрное поле.
   return <video controls playsInline preload="metadata" src={`${url}#t=0.1`} aria-label={f.name} onError={() => setMute(true)} />;
 }

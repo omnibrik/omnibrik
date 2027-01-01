@@ -2,7 +2,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { phrase, tr } from '@crm/shared/i18n';
+import { phrase, told, tr, type Phrase } from '@crm/shared/i18n';
 import { MESSENGERS } from '@crm/shared/messengers';
 import type { AccountAsk, AccountView, ChannelsPage, MessengerView } from '@crm/shared/talk';
 import { config } from '../../config.ts';
@@ -81,7 +81,7 @@ async function messengers(db: Db): Promise<MessengerView[]> {
     for (const w of m.ways) {
       const c = w.channel ? getChannel(w.channel) : undefined;
       ways.push({
-        id: w.id, name: tr(w.name), official: w.official, channel: c ? c.id : null, page: c?.page ?? null, status: c?.state ? await c.state(db) : null,
+        id: w.id, name: tr(w.name), official: w.official, channel: c ? c.id : null, page: c?.page ?? null, status: c?.state ? await c.state(db) : null, obstacle: c?.connect?.obstacle?.() ?? null,
         state: !w.official && config.messengers === 'official' ? 'off' : c ? 'ready' : 'soon', lines: w.lines.map((x) => tr(x)),
       });
     }
@@ -94,7 +94,7 @@ async function page(db: Db): Promise<ChannelsPage> {
   const rows = await db<Account[]>`select * from channel_accounts order by created_at`;
   const show = (a: Account): AccountView => ({
     id: a.id, channel: a.channel, account: a.account, name: a.name, data: a.data, secrets: Object.keys(secretsOf(a)), roleIds: a.role_ids, teamIds: a.team_ids, first: a.first, firstDaily: a.first_daily, robots: a.robots, perMinute: a.per_minute, reads: a.reads,
-    ...(lostKeys(a) ? { status: 'error', error: tr('Сохранённые ключи не прочитать: на сервере другой файл secret.key. Впишите ключи заново') } : { status: a.status, error: a.error }), checkedAt: a.checked_at?.toISOString() ?? null, paused: pausedText(a), waiting: waiting.get(JSON.stringify([a.channel, a.account])) ?? 0, facts: [],
+    ...(lostKeys(a) ? { status: 'error', error: tr('Сохранённые ключи не прочитать: на сервере другой файл secret.key. Впишите ключи заново'), errorAt: null } : { status: a.status, error: a.error === null ? null : told(a.why ?? { text: a.error }), errorAt: a.error === null ? null : a.error_at }), checkedAt: a.checked_at?.toISOString() ?? null, paused: pausedText(a), waiting: waiting.get(JSON.stringify([a.channel, a.account])) ?? 0, facts: [],
   });
   const accounts: AccountView[] = [];
   for (const a of rows) {
@@ -111,13 +111,13 @@ async function page(db: Db): Promise<ChannelsPage> {
   for (const c of allChannels()) {
     const options = (await c.connect?.options?.(db)) ?? {};
     const fields = (c.connect?.fields ?? []).map(({ wrong: _wrong, pattern: _pattern, ...f }) => ({ ...f, name: tr(f.name), ...(f.hint ? { hint: tr(f.hint) } : {}), ...(options[f.id] ? { options: options[f.id] } : {}) }));
-    channels.push({ ...channelView(c), fields, guide: c.connect?.guide?.() ?? [], connects: !!c.connect, checks: !!c.connect?.check, page: c.page ?? null });
+    channels.push({ ...channelView(c), fields, guide: c.connect?.guide?.() ?? [], connects: !!c.connect, checks: !!c.connect?.check, obstacle: c.connect?.obstacle?.() ?? null, page: c.page ?? null });
     asks.push(...((await c.connect?.asks?.(db)) ?? []));
   }
   const gone = rows.filter((a) => a.archived_at && getChannel(a.channel)).sort((a, b) => b.archived_at!.getTime() - a.archived_at!.getTime());
   return { messengers: await messengers(db), channels, accounts, gone: gone.map((a) => ({ id: a.id, channel: a.channel, name: a.name, at: a.archived_at!.toISOString() })), asks };
 }
-const EMPTY: AccountView = { id: null, channel: '', account: '', name: '', data: {}, secrets: [], roleIds: [], teamIds: [], first: false, firstDaily: 20, robots: false, perMinute: 20, reads: 'answer', status: 'ok', error: null, checkedAt: null, paused: null, waiting: 0, facts: [] };
+const EMPTY: AccountView = { id: null, channel: '', account: '', name: '', data: {}, secrets: [], roleIds: [], teamIds: [], first: false, firstDaily: 20, robots: false, perMinute: 20, reads: 'answer', status: 'ok', error: null, errorAt: null, checkedAt: null, paused: null, waiting: 0, facts: [] };
 
 export default async function accounts(app: FastifyInstance) {
   const { sql } = app;
@@ -228,8 +228,8 @@ export default async function accounts(app: FastifyInstance) {
     });
     return { ok: true };
   });
-  /** Связь с сервисом: ответ сразу показывает человеку, что не так. */
-  app.post('/channels/accounts/:id/check', async (req): Promise<{ ok: boolean; text: string }> => {
+  /** Связь с сервисом: ответ сразу показывает человеку, что не так. at: поле или шаг инструкции, где это исправить, если оно известно. */
+  app.post('/channels/accounts/:id/check', async (req): Promise<{ ok: boolean; text: string; at?: string }> => {
     need(req, 'settings');
     const a = await loadAccount(sql, read(one, req.params).id);
     const channel = getChannel(a.channel);
@@ -237,18 +237,21 @@ export default async function accounts(app: FastifyInstance) {
     if (config.sandbox) return { ok: true, text: tr('В пробной копии связь не проверяется: наружу она ничего не отправляет') };
     if (!isFilled(channel, a)) return { ok: false, text: tr('Сначала впишите ключи') };
     let error: string | null = null;
+    let at: string | null = null;
+    let why: Phrase | null = null;
     try {
       await channel.connect.check(sql, a);
     } catch (e) {
       if (!(e instanceof ChannelError)) console.error(tr('Канал {channel}:', { channel: a.channel }), e);
       error = e instanceof ChannelError ? e.message : tr('Нет связи с каналом');
+      [at, why] = e instanceof ChannelError ? [e.at, e.phrase] : [null, null];
     }
     await sql.begin(async (tx) => {
-      await tx`update channel_accounts set status = ${error === null ? 'ok' : 'error'}, error = ${error}, checked_at = now() where id = ${a.id} and archived_at is null`;
+      await tx`update channel_accounts set status = ${error === null ? 'ok' : 'error'}, error = ${error}, why = ${why && tx.json(why as never)}, error_at = ${at}, checked_at = now() where id = ${a.id} and archived_at is null`;
       if (error === null) await wakeQueue(tx, a);
       await accountsChanged(tx);
     });
-    return { ok: error === null, text: error ?? tr('Работает') };
+    return { ok: error === null, text: error ?? tr('Работает'), ...(at ? { at } : {}) };
   });
   /** Аккаунт просится сам: его владелец начал подключение у сервиса. Свой он или чужой, знает только человек. */
   const ask = z.object({ channel: z.string().min(1).max(200), id: z.string().min(1).max(200) });

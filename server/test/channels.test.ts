@@ -212,7 +212,7 @@ test('окно ответа: обычный текст после срока н�
   await ok(w.seller.post(`/inbox/${d.dialogId}/messages`, { text: 'Успели' }));
   await t.sql`update contacts set until = now() - interval '1 minute', last_in_at = now() - interval '25 hours' where channel = 'cloud'`;
   c = (await open(d.dialogId)).contacts[0];
-  assert.match(c.closed!, /давно не писал/);
+  assert.match(c.closed!, /прошло больше 24 часов/);
   assert.equal(c.template, true);
   const late = await w.seller.post(`/inbox/${d.dialogId}/messages`, { text: 'Опоздали' });
   assert.equal(late.status, 400);

@@ -102,7 +102,7 @@ test('окно ответа закрылось: текст повторить н
   net.sent.length = 0;
   const r = await w.seller.post(`/inbox/messages/${text}/retry`);
   assert.equal(r.status, 400);
-  assert.match(why(r), /давно не писал/);
+  assert.match(why(r), /прошло больше 24 часов/);
   // Двойное нажатие: уходит одно.
   const two = await Promise.all([w.seller.post(`/inbox/messages/${template}/retry`), w.seller.post(`/inbox/messages/${template}/retry`)]);
   assert.deepEqual(two.map((x) => x.status).toSorted(), [200, 400]);
@@ -317,7 +317,7 @@ test('код не уходит туда, где его не примут: пау
   await assert.rejects(code(), /остановил/);
   await ok(t.admin.post(`/channels/accounts/${cloud}/resume`));
   await t.sql`update contacts set until = now() - interval '1 minute' where id = ${c.id}`;
-  await assert.rejects(code(), /давно не писал/);
+  await assert.rejects(code(), /прошло больше 24 часов/);
   await assert.rejects(sendVia(t.sql, getChannel('cloud')!, { address: 'x' } as never, randomUUID()), ChannelError);
   assert.equal(net.sent.length, 1);
   // Согласие предлагает чат, только пока туда можно писать.

@@ -21,10 +21,11 @@ export function Contact({ rowId, title, other }: { rowId: string; title: string;
   const send = useSend((body: { text?: string; template?: PickedTemplate; channel: string; account: string }) => api.post<{ dialogId: string }>(url, body), { refresh: ['/inbox', url], done: tr('Сообщение отправлено'), onDone: (r) => { setOpen(false); setText(''); go(`/inbox/${r.dialogId}`); } });
   if (!data || (other ? !data.channels.length : !data.dialogId && !data.channels.length)) return null;
   const key = (c: RowContact['channels'][number]) => `${c.id}|${c.account}`;
-  const options = data.channels.map((c) => ({ value: key(c), label: [channels.title(c.id) || c.name, c.accountName].filter(Boolean).join(', ') }));
+  const options = data.channels.map((c) => ({ value: key(c), label: channels.place(c.id, c.accountName) }));
   const picked = data.channels.find((c) => key(c) === way) ?? data.channels[0];
   const to = picked && { channel: picked.id, account: picked.account };
-  const pick = options.length > 3 ? <Select label={tr('С какого номера')} value={key(picked!)} options={options} onChange={setWay} /> : <Segmented label={tr('Канал')} value={key(picked!)} onChange={setWay} options={options} />;
+  // Диалог есть, а писать с другого номера неоткуда: выбирать не из чего.
+  const pick = picked && (options.length > 3 ? <Select label={tr('С какого номера')} value={key(picked)} options={options} onChange={setWay} /> : <Segmented label={tr('Канал')} value={key(picked)} onChange={setWay} options={options} />);
   return (
     <>
       {other ? <button type="button" className="link" onClick={() => setOpen(true)}>{tr('Написать первым с другого номера')}</button>

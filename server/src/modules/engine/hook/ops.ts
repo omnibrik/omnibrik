@@ -55,24 +55,24 @@ registerOperation({
 
 const entry = z.object({
   id: z.number().describe('Номер записи'), at: time.describe('Когда пришло'), state: z.string().describe('taken принято, skipped пропущено по условию, repeat повтор, failed не принято, refused отправитель не проверен'),
-  why: z.string().nullable().describe('Почему'), detail: z.string().nullable().describe('Подробности'), times: z.number().describe('Сколько раз приходило'), requests: z.array(z.object({ id: z.string().describe('id заявки'), no: z.number().describe('Номер') })).describe('Заявки'), kept: z.boolean().describe('Можно повторить'),
+  why: z.string().nullable().describe('Почему'), detail: z.string().nullable().describe('Подробности'), partly: z.boolean().describe('Заявка началась, но не все значения в неё попали: какие, сказано в why'), times: z.number().describe('Сколько раз приходило'), requests: z.array(z.object({ id: z.string().describe('id заявки'), no: z.number().describe('Номер') })).describe('Заявки'), kept: z.boolean().describe('Сообщение хранится'),
 });
-const row = (e: HookEntry) => ({ id: e.id, at: e.at, state: e.state, why: e.why, detail: e.detail, times: e.times, requests: e.requests, kept: e.kept });
+const row = (e: HookEntry) => ({ id: e.id, at: e.at, state: e.state, why: e.why, detail: e.detail, partly: e.partly, times: e.times, requests: e.requests, kept: e.kept });
 registerOperation({
   id: 'processes.messages', title: mark('Журнал сообщений сервиса'), about: mark('Последние сообщения, которые другой сервис прислал процессу: принято, пропущено или отвергнуто и почему. id показывает одно сообщение путями и значениями.'), scope: 'system', kind: 'read',
   words: mark('почему не создалась заявка вебхук не пришёл журнал приём webhook log incoming'),
-  input: z.object({ process: processInput, id: z.number().int().positive().optional().describe('Показать это сообщение целиком'), state: z.enum(['taken', 'skipped', 'repeat', 'failed', 'refused']).optional().describe('Только такие'), before: z.number().int().positive().optional().describe('Записи раньше этой') }), example: { process: 'Заказ с сайта', state: 'failed' },
-  output: z.object({ items: z.array(entry).describe('Записи, свежие сверху'), more: z.boolean().describe('Есть ещё'), values: z.array(leaf).describe('Что в сообщении, если назван id') }),
+  input: z.object({ process: processInput, id: z.number().int().positive().optional().describe('Показать это сообщение целиком'), state: z.enum(['taken', 'partly', 'skipped', 'repeat', 'failed', 'refused']).optional().describe('Только такие. partly: принято, но не всё взято'), before: z.number().int().positive().optional().describe('Записи раньше этой') }), example: { process: 'Заказ с сайта', state: 'failed' },
+  output: z.object({ items: z.array(entry).describe('Записи, свежие сверху'), more: z.boolean().describe('Есть ещё'), values: z.array(leaf).describe('Что в сообщении, если назван id'), raw: z.string().nullable().describe('Начало сообщения как есть, если оно не разобралось. Повторять такое бесполезно: исправить его может только сам сервис') }),
   run: async (q, ctx) => {
     const p = await load(ctx, await find(ctx, q.process));
     if (q.id) {
       const e = await openLog(ctx.sql, ctx.user, p, q.id);
       if (e.open) ctx.foreign();
-      return { items: [row(e)], more: false, values: shown(e.leaves) };
+      return { items: [row(e)], more: false, values: shown(e.leaves), raw: e.raw };
     }
     const r = await listLog(ctx.sql, ctx.user, p, { before: q.before, state: q.state });
     if (r.items.some((e) => e.detail)) ctx.foreign();
-    return { items: r.items.map(row), more: r.more, values: [] };
+    return { items: r.items.map(row), more: r.more, values: [], raw: null };
   },
 });
 registerOperation({

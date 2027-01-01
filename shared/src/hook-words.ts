@@ -22,5 +22,9 @@ export const CONCEPTS: Record<string, string[]> = {
   source: ['source', 'referrer', 'utmsource', 'channel', 'источник', 'канал', 'откуда'],
   company: ['company', 'organization', 'компания', 'организация', 'фирма'],
 };
+/** Так называют сам номер, а не внутренний id. */
+export const NUMBER_WORDS = ['number', 'no', 'номер', 'ordernumber', 'номерзаказа'];
+/** Артикул и код товара: людям понятнее название. */
+export const CODE_WORDS = ['sku', 'code', 'barcode', 'article', 'vendorcode', 'артикул', 'код', 'штрихкод'];
 /** По этим словам номер заказа отличают от номера покупателя. */
 export const ORDER_WORDS = ['order', 'number', 'invoice', 'заказ', 'номер'];

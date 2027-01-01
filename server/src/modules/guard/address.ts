@@ -1,13 +1,19 @@
 // Телефон и почта клиента в переписке закрыты так же, как в самой базе клиентов: иначе скрытую часть прочитали бы во «Входящих».
 import { coverValue, isCovered, type FieldDef } from '@crm/shared/fields';
+import { tr } from '@crm/shared/i18n';
+import { baseGrant } from '@crm/shared/rights';
+import { loadUser, type SessionUser } from '../../core/access.ts';
 import { getChannel, loadInbox } from '../../core/channels.ts';
 import { loadFields } from '../../core/rows.ts';
 import type { Db } from '../../db.ts';
+import { visibleFields } from '../bases/common.ts';
 
 export interface AddressCover {
   address: (channel: string, address: string) => string;
   /** Пока клиент не представился, диалог называется его адресом. А в мессенджере телефоном люди называют себя сами. */
   name: (name: string) => string;
+  /** Как назвать диалог. Имя закрыто целиком: его номером, иначе безымянные клиенты слились бы в один. */
+  dialog: (d: { name: string; no: number }) => string;
   /** Адрес целиком: сам он, имя, подпись и телефон, который назвал канал. */
   contact: <T extends { channel: string; address: string; name: string; label: string; phone: string }>(c: T) => T;
   /** Телефон или почта закрыты: искать по их части нельзя. */
@@ -23,19 +29,34 @@ export const addressLike = (x: string): boolean => PHONE.test(x.replace(/[\s().-
 /** Имя, в котором есть телефон или почта. Условие для поиска: по частям закрытое не подбирают. */
 export const HIDDEN_NAME = '^[+]?[0-9 ().-]{7,}$|[0-9]([ ().-]*[0-9]){8,}|[^[:space:]]+@[^[:space:]]+';
 
-export async function addressCover(db: Db): Promise<AddressCover> {
+/** Кому и как назвать этот диалог в уведомлении: у роли, которой телефон закрыт, в нём вместо телефона номер диалога. */
+export async function namesFor(db: Db, ids: string[], d: { name: string; no: number }): Promise<Map<string, string[]>> {
+  // Ни телефона, ни почты в имени нет: прятать нечего, и права можно не спрашивать.
+  if (!/\d(?:[\s().-]*\d){6,}|@/.test(d.name)) return new Map([[d.name, ids]]);
+  const out = new Map<string, string[]>();
+  for (const id of new Set(ids)) {
+    const name = (await addressCover(db, (await loadUser(db, id)) ?? undefined)).dialog(d);
+    out.set(name, [...(out.get(name) ?? []), id]);
+  }
+  return out;
+}
+
+const DOTS = '•••';
+/** u: чьими глазами. Поле, которое закрыто всем его ролям, закрыто и здесь, причём целиком. Без сотрудника действует только то, что скрыто для всех. */
+export async function addressCover(db: Db, u?: SessionUser): Promise<AddressCover> {
   const s = await loadInbox(db);
   const fields = s.baseId ? await loadFields(db, s.baseId) : [];
-  const of = (id: string | null): FieldDef | undefined => fields.find((f) => f.id === id && isCovered(f));
+  const open = new Set((u && s.baseId ? visibleFields(u, fields, baseGrant(u.access, s.baseId)) : fields).map((f) => f.id));
+  const of = (id: string | null): (FieldDef & { gone?: boolean }) | undefined => { const f = fields.find((x) => x.id === id); return f && (!open.has(f.id) ? { ...f, gone: true } : isCovered(f) ? f : undefined); };
   const [phone, email] = [of(s.phoneField), of(s.emailField)];
-  const hide = (f: FieldDef | undefined, type: 'phone' | 'email', text: string) => (f && text ? String(coverValue({ ...f, type, mask: f.type === 'secret' ? 0 : f.mask }, text)) : text);
+  const hide = (f: (FieldDef & { gone?: boolean }) | undefined, type: 'phone' | 'email', text: string) => (f && text ? (f.gone ? DOTS : String(coverValue({ ...f, type, mask: f.type === 'secret' ? 0 : f.mask }, text))) : text);
   const name = (x: string) => {
     if (PHONE.test(x.replace(/[\s()-]/g, ''))) return hide(phone, 'phone', x);
     if (MAIL.test(x)) return hide(email, 'email', x);
     const seen = phone ? x.replace(PHONES, (p) => hide(phone, 'phone', p)) : x;
     return email ? seen.replace(MAILS, (m) => hide(email, 'email', m)) : seen;
   };
-  /** Внутренний номер канала бывает собран из телефона: phone:12025550123, 12025550123@server. known: телефон этого клиента. */
+  /** Внутренний номер канала бывает собран из телефона: phone:12025550123, 12025550123@server. known: телефон этого клиента, как его назвал или подписал канал. */
   const inner = (x: string, known: string) => {
     const digits = known.replace(/\D/g, '');
     const made = /^phone:/.test(x) || /^\+?\d{9,16}[@:]/.test(x) || (digits.length >= 7 && x.replace(/\D/g, '').includes(digits));
@@ -45,5 +66,6 @@ export async function addressCover(db: Db): Promise<AddressCover> {
     const kind = getChannel(channel)?.address;
     return kind === 'phone' ? hide(phone, 'phone', x) : kind === 'email' ? hide(email, 'email', x) : kind === 'nick' ? x : inner(x, known);
   };
-  return { any: !!phone || !!email, address: (channel, x) => address(channel, x), name, contact: (c) => ({ ...c, address: address(c.channel, c.address, c.phone), name: name(c.name), label: name(c.label), phone: hide(phone, 'phone', c.phone) }) };
+  const dialog = (d: { name: string; no: number }) => { const shown = name(d.name); return shown === DOTS ? tr('Диалог № {no}', { no: d.no }) : shown; };
+  return { any: !!phone || !!email, address: (channel, x) => address(channel, x), name, dialog, contact: (c) => ({ ...c, address: address(c.channel, c.address, c.phone || (PHONE.test(c.label.replace(/[\s().-]/g, '')) ? c.label : '')), name: name(c.name), label: name(c.label), phone: hide(phone, 'phone', c.phone) }) };
 }
