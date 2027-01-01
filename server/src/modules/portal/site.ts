@@ -203,11 +203,11 @@ export default async function site(app: FastifyInstance) {
     const { p, token, site: from } = await form(req);
     const b = read(outerAnswer.extend(spam), req.body);
     if (b.trap) return { ok: true };
-    await atomic(sql, async (tx) => {
+    const { said } = await atomic(sql, async (tx) => {
       await takeCheck(tx, p.id, b.check);
-      await startRequest(tx, p, { data: b.data, strict: true, doer: { link: token }, starterId: null, teamId: linkTeam(p), how: tr('Заявка создана из формы на сайте {site}', { site: hostOf(from) }) });
+      return startRequest(tx, p, { data: b.data, strict: true, doer: { link: token }, starterId: null, teamId: linkTeam(p), how: tr('Заявка создана из формы на сайте {site}', { site: hostOf(from) }) });
     });
-    return { ok: true };
+    return { ok: true, ...(said ? { said } : {}) };
   });
 }
 

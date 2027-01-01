@@ -39,7 +39,7 @@ const contract = (id: string, state: 'fix' | 'wait'): Step[] => (state === 'fix'
 
 export const approvals = book('papers', () => ({
   document_ok: {
-    name: 'Согласование документа', about: 'Видно, у кого сейчас документ и что просили исправить. Согласованный лежит в одном месте, и старую версию никто не возьмёт.', icon: 'file-text', kind: 'paperwork', words: 'приказ положение регламент утвердить проверить подписать визировать правки замечания',
+    name: 'Согласование документа', about: 'Видно, у кого сейчас документ и что просили исправить. Согласованный лежит в одном месте, и старую версию никто не возьмёт.', icon: 'file-text', kind: 'paperwork', every: true, words: 'приказ положение регламент утвердить проверить подписать визировать правки замечания',
     def: def({
       title: 'Документ: {{data.dcs_what}}',
       form: [field('dcs_what', 'Что согласуем', 'text', must), field('dcs_file', 'Файл', 'file', must), field('dcs_first', 'Кто согласует', 'user', must), field('dcs_second', 'Кто смотрит после него', 'user', { hint: 'Пусто, если хватит одного' }), field('dcs_note', 'На что обратить внимание', 'long')],
@@ -85,7 +85,7 @@ export const approvals = book('papers', () => ({
     }),
   },
   general_request: {
-    name: 'Общая заявка', about: 'Просьба, для которой нет своего процесса, тоже не потеряется: управляющий решает и сразу называет, кто сделает.', icon: 'inbox', kind: 'paperwork', words: 'просьба служебная записка разрешение идея предложение справка разное заявление',
+    name: 'Общая заявка', about: 'Просьба, для которой нет своего процесса, тоже не потеряется: управляющий решает и сразу называет, кто сделает.', icon: 'inbox', kind: 'paperwork', every: true, words: 'просьба служебная записка разрешение идея предложение справка разное заявление',
     def: def({
       title: 'Заявка: {{data.grq_what}}', form: [field('grq_what', 'Что нужно', 'text', must), field('grq_why', 'Зачем', 'long'), field('grq_until', 'К какому дню', 'date'), field('grq_files', 'Файлы', 'file')],
       steps: [

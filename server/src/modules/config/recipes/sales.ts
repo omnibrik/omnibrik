@@ -2,7 +2,7 @@
 import type { FieldDef } from '@crm/shared/fields';
 import type { Due, Executor, FormField, Ref, Step } from '@crm/shared/process';
 import { all, back, branch, choice, CLEAR, condition, end, field, must, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
-import { clientBase, clients, def, kinds, roles } from '../templates/common.ts';
+import { clientBase, CLIENTS, clients, def, kinds, roles } from '../templates/common.ts';
 import { base, role } from '../templates/kit.ts';
 import { book, type Recipe } from './book.ts';
 import { onDate, withClient } from './steps.ts';
@@ -24,10 +24,12 @@ export interface SalesOptions {
   reply?: Due;
   /** Свои вопросы в форме и куда записать ответ в «Заявках»: { form: [field('ln_area', 'Площадь', 'number')], set: { rp_area: 'ln_area' } }. Ключи начинаются с ln_, а поля базы добавляют в leadBase([...leads, …]). */
   ask?: { form: FormField[]; set: Record<string, string> };
+  /** Спросить, можно ли писать потом: нужно поле client.agree. */
+  agree?: boolean;
   /** Что сделать, когда договорились и клиент уже в базе: завести заказ, сделку, объект. Вызывается для каждой ветки, поэтому к своим id шагов добавляйте n. */
   won?: (lead: { client: Ref; name: Ref; want: Ref; n: 1 | 2 }) => Step[];
 }
-export const salesRecipes = ({ asks = 'manager', reply = { n: 1, unit: 'hour', work: true }, ask, won }: SalesOptions = {}): Record<string, Recipe> => {
+export const salesRecipes = ({ asks = 'manager', reply = { n: 1, unit: 'hour', work: true }, ask, agree, won }: SalesOptions = {}): Record<string, Recipe> => {
   const then = (name: Ref, want: Ref) => (client: Ref, n: 1 | 2) => won?.({ client, name, want, n }) ?? [];
   /** Кому досталась заявка, тот с ней и связывается. */
   const his: Executor = { kind: 'ref', ref: 'step.ln_card.@owner', otherwise: { kind: 'role', roleId: `roles.${asks}`, team: 'any' } };
@@ -37,7 +39,7 @@ export const salesRecipes = ({ asks = 'manager', reply = { n: 1, unit: 'hour', w
     asks: { reply: { name: 'Сколько рабочих часов на ответ', at: 'ln_call.due.n', min: 1, max: 80 } },
     def: def({
       start: { kind: 'link' }, title: 'Заявка: {{data.ln_name}}',
-      form: [field('ln_name', 'Как вас зовут', 'text', must), field('ln_phone', 'Телефон', 'phone', must), field('ln_email', 'Почта', 'email'), field('ln_want', 'Что вам нужно', 'long'), ...(ask?.form ?? [])],
+      form: [field('ln_name', 'Как вас зовут', 'text', must), field('ln_phone', 'Телефон', 'phone', must), field('ln_email', 'Почта', 'email'), field('ln_want', 'Что вам нужно', 'long'), ...(ask?.form ?? []), ...(agree ? [field('ln_agree', 'Можно присылать новости и предложения', 'bool')] : [])],
       steps: [
         { ...record('ln_card', 'create', LEADS, 'source', { ld_name: ref('data.ln_name'), ld_phone: ref('data.ln_phone'), ld_email: ref('data.ln_email'), ld_want: ref('data.ln_want'), ld_status: val('new'), ...Object.fromEntries(Object.entries(ask?.set ?? {}).map(([k, id]) => [k, ref(`data.${id}`)])) }), owner: role(asks) },
         task('ln_call', his, 'связывается с человеком: {{data.ln_name}}, {{data.ln_phone}}', reply, [
@@ -48,7 +50,9 @@ export const salesRecipes = ({ asks = 'manager', reply = { n: 1, unit: 'hour', w
         condition('ln_what', 'Чем закончилось?',
           branch('ln_won', 'Договорились', all(when('data.ln_said', 'eq', 'won')),
             // Человек мог обратиться не в первый раз: второй такой же клиент не нужен, а телефон в базе может быть без повторов.
-            ...withClient('ln', { name: 'data.ln_name', phone: 'data.ln_phone', email: 'data.ln_email', note: 'data.ln_want' }, then('data.ln_name', 'data.ln_want')), status('ln_done', 'won')),
+            ...withClient('ln', { name: 'data.ln_name', phone: 'data.ln_phone', email: 'data.ln_email', note: 'data.ln_want', ...(agree ? { more: { cl_agree: ref('data.ln_agree') } } : {}) },
+              // Клиент уже был, а разрешил писать только сейчас.
+              (client, n) => [...(agree && n === 1 ? [record('ln_keep', 'update', CLIENTS, 'step:ln_find', { cl_agree: { expr: 'если({data.ln_agree}; {data.ln_agree}; {step.ln_find.cl_agree})' } })] : []), ...then('data.ln_name', 'data.ln_want')(client, n)]), status('ln_done', 'won')),
           branch('ln_none', 'Не дозвонились', all(when('data.ln_said', 'eq', 'none')), { id: 'ln_rest', kind: 'wait', mode: 'time', due: workdays(1), until: null, filter: all() }, back('ln_retry', 'ln_call')),
           branch('ln_later', 'Связаться позже', all(when('data.ln_said', 'eq', 'later')),
             status('ln_talk', 'talk', { ld_again: ref('data.ln_day') }), { id: 'ln_wait', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.ln_day', filter: all() }, status('ln_now', 'talk', { ld_again: CLEAR }), back('ln_back', 'ln_call')),

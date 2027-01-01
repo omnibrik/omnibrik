@@ -279,7 +279,7 @@ export function Segmented<T extends string>({
       onValueChange={(v) => v && onChange(v as T)}
     >
       {options.map((o) => (
-        <ToggleGroup.Item key={o.value} value={o.value}>
+        <ToggleGroup.Item key={o.value} value={o.value} title={o.hint}>
           {o.label}
         </ToggleGroup.Item>
       ))}

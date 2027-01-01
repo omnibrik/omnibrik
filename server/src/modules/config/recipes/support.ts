@@ -22,7 +22,7 @@ export interface SupportOptions {
 }
 export const supportRecipes = ({ asks = 'manager', boss = 'owner' }: SupportOptions = {}): Record<string, Recipe> => ({
   complaint: {
-    name: 'Жалоба клиента', about: 'Жалоба не потеряется: у неё есть ответственный и срок, клиент получает ответ, а если он всё ещё недоволен, решает управляющий.', icon: 'message-circle', kind: 'support', words: 'претензия недоволен обращение плохо конфликт',
+    name: 'Жалоба клиента', about: 'Жалоба не потеряется: у неё есть ответственный и срок, клиент получает ответ, а если он всё ещё недоволен, решает управляющий.', icon: 'message-circle', kind: 'support', words: 'претензия рекламация недоволен обращение плохо конфликт',
     asks: { reply: { name: 'Сколько рабочих часов, чтобы разобраться', at: 'cm_fix.due.n', min: 1, max: 80 } },
     def: def({
       title: 'Жалоба: {{data.cm_client}}', form: [field('cm_client', 'Клиент', 'link', { ...must, linkBaseId: CLIENTS }), field('cm_what', 'Что случилось', 'long', must)],

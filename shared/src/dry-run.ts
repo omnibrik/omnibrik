@@ -423,7 +423,7 @@ function compute(w: RunWorld, step: Step, values: RowData, choice: Choice, again
   if (step.kind === 'mail') return { set: { [`step.${step.id}.sent`]: true }, note: tr('Письмо «{subject}»: {text}', { subject: filled(w, values, step.subject), text: filled(w, values, step.text) }) };
   if (step.kind === 'paper') {
     const [yes] = branchesOf(step);
-    return { set: { [`step.${step.id}.number`]: tr('пример номера'), ...(yes ? { [`step.${step.id}.agreed`]: !choice.branch || choice.branch === yes.id } : {}) }, note: tr('Документ появится в настоящей заявке') };
+    return { set: { [`step.${step.id}.number`]: tr('пример номера'), ...(yes ? { [`step.${step.id}.agreed`]: !choice.branch || choice.branch === yes.id, [`step.${step.id}.answered`]: true } : {}) }, note: tr('Документ появится в настоящей заявке') };
   }
   if (step.kind === 'wait' && step.branches) return { set: { [`step.${step.id}.came`]: !choice.branch || choice.branch === step.branches[0].id } };
   if (step.kind === 'issue') return { set: { [`step.${step.id}.count`]: step.perTake }, note: again && step.renew ? tr('Прежние строки вернутся в базу. Выдано заново: {n}', { n: step.perTake }) : tr('Строк: {perTake}', { perTake: step.perTake }) };

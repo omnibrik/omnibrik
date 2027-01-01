@@ -1,6 +1,8 @@
 // Шаг «Код»: песочница не даёт навредить серверу, а результат проверяется как чужой ввод.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { FieldDef } from '@crm/shared/fields';
 import { emptyDef, type CodeStep, type Operand, type ProcessDef, type TaskStep } from '@crm/shared/process';
 import type { RequestDetail, TaskCard } from '@crm/shared/runtime';
@@ -183,7 +185,7 @@ test('срок из поля: прошедшая дата сразу даёт п
     const id = await start(p, data, u);
     return (await u.get<TaskCard[]>('/tasks')).body.find((x) => x.requestId === id)!;
   };
-  const day = (shift: number) => new Date(Date.now() + shift * 86_400_000).toISOString().slice(0, 10);
+  const day = (shift: number) => addDays(ourToday(), shift);
   const [past, future, none] = [await card({ until: day(-3) }), await card({ until: day(3) }), await card({})];
   assert.deepEqual([past.late, future.late, none.dueAt], [true, false, null]);
   assert.ok(Date.parse(future.dueAt!) > Date.now() + 2 * 86_400_000);

@@ -7,6 +7,7 @@ import type { Executor, ProcessDef } from '@crm/shared/process';
 import { FULL_BASE, FULL_PROCESS, NO_BASE, NO_PROCESS, type BaseGrant, type ProcessGrant } from '@crm/shared/rights';
 import { SEED_BASES } from '../../../seed/index.ts';
 import type { SampleReport, SampleSection } from '../../views/samples.ts';
+import type { VisitPart } from '../recipes/visits.ts';
 import { mapDef } from '../def-map.ts';
 import { slug } from '../names.ts';
 import { trDeep } from '@crm/shared/translate';
@@ -23,6 +24,8 @@ export interface Builtin {
   words: string;
   /** Кому ещё подойдёт: по строке на дело, так, как люди называют его сами. */
   fits?: string[];
+  /** Узкое дело с общими словами в названии: в поиске стоит ниже обычных. Спрятанные шаблоны стоят ниже и без этого. */
+  narrow?: boolean;
   /** Чего здесь нет. Честная строка: человек читает её до установки. */
   lacks: string;
   /** Что подключить потом. */
@@ -33,6 +36,8 @@ export interface Builtin {
   was?: string[];
   /** Примеры строк: { ключ базы: [{ ключ поля: значение }] }. Человек видит их до установки и может отказаться. Без цен и без людей. */
   examples?: Record<string, Record<string, Json>[]>;
+  /** Своя доля в общих процессах записи: если рядом уже стоит салон или клиника, процесс соберётся на двоих. */
+  visits?: VisitPart;
   parts: () => Record<string, unknown>;
 }
 /** Число или время, которое у каждого своё: каталог спросит его, когда создаёт процесс. Обычный ответ это то, что уже стоит в шагах. */
@@ -61,11 +66,19 @@ export interface Shelf {
   asks?: Record<string, Ask>;
   /** Какие базы роль правит руками: { packer: ['stock_counts'] }. */
   hands?: Record<string, string[]>;
+  /** Слова, которыми о нём спросят: в названии и описании их нет. */
+  words?: string;
+  /** Кнопку нажимает любой сотрудник: каталог сразу предложит открыть процесс всем ролям. */
+  every?: boolean;
+  /** Что завести, чтобы процесс заработал, если по его шагам этого не видно: «Заведите уровни в разделе «Мотивация»». */
+  first?: string;
+  /** Кто нажимает кнопку вместо человека: «Запускается само, когда…». Тогда каталог не спрашивает, кому её открыть. */
+  self?: string;
 }
 type Parts = Record<string, unknown>;
 /** Документ без пометок для каталога. */
 export const plain = (parts: Parts): Parts => ({
-  ...parts, ...(parts.processes ? { processes: Object.fromEntries(Object.entries(parts.processes as Record<string, Obj>).map(([k, { group: _g, gain: _u, asks: _a, hands: _h, ...p }]) => [k, p])) } : {}),
+  ...parts, ...(parts.processes ? { processes: Object.fromEntries(Object.entries(parts.processes as Record<string, Obj>).map(([k, { group: _g, gain: _u, asks: _a, hands: _h, every: _e, first: _f, self: _s, words: _w, ...p }]) => [k, p])) } : {}),
 });
 /** Шаблон на языке того, кто его смотрит или ставит. */
 export const toDoc = (b: Pick<Builtin, 'name' | 'about' | 'parts' | 'examples'>): ConfigDoc & { name: string; about: string } =>

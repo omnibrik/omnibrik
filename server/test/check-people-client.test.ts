@@ -1,6 +1,8 @@
 // Клиент в кабинете: ответ приходит туда, где он спросил, об отмене знают те, кто работал, а код действует столько, сколько обещано.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { newPortalProcess } from '@crm/shared/portal';
 import { newSlot } from '@crm/shared/slots';
 import { channelsIdle } from '../src/core/channels.ts';
@@ -88,7 +90,7 @@ test('запись к месту, а не к человеку: об отмене
   const book = await publish(t, { start: { kind: 'button' }, title: 'Примерка', teams: null, form: [at], steps: [step('record', { id: 'write', op: 'create', baseId: k.base.id, set: [{ fieldId: k.base.f.Имя, value: { value: 'Примерка' } }] })] } as never);
   await k.save({ processes: [...k.settings.processes, { ...newPortalProcess(book), name: 'Примерка', cancel: true, fields: [{ id: 'at', name: '', show: 'same' }] }] });
   forgetLimits();
-  const from = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const from = addDays(ourToday(), 3);
   const time = (await ok(anna.get(`/portal/processes/${book}/slots?field=at&from=${from}`))).days[0].times[0];
   await ok(anna.post(`/portal/processes/${book}`, { data: { at: time } }));
   const [b] = await ok(anna.get('/portal/bookings'));

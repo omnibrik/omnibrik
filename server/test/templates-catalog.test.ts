@@ -5,8 +5,10 @@ import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { BUSINESS_GROUPS, foundBy, LATER, searchIn, templateTexts } from '@crm/shared/config/catalog';
 import type { TemplateInfo } from '@crm/shared/config/doc';
+import type { Started } from '@crm/shared/process';
 import { root } from '../src/config.ts';
 import { BUILTIN } from '../src/modules/config/templates/index.ts';
+import { QUERIES } from './catalog-words.ts';
 import { testApp, type TestApp } from './helpers.ts';
 
 let t: TestApp;
@@ -50,6 +52,9 @@ test('дело находится своими словами: с окончан
     ['bookkeeping', 'accounting'], ['law firm', 'law'], ['recruiter', 'recruitment'], ['landlord', 'rent'],
     ['sales pipeline', 'sales'], ['b2b', 'sales'], ['realtor', 'realty'], ['real estate', 'realty'], ['travel agency', 'travel'], ['tour operator', 'travel'], ['insurance broker', 'insurance'],
   ] as const) assert.ok(find(q).slice(0, 3).includes(id), `${q}: ${find(q).slice(0, 4).join(', ')}`);
+  // Обычные слова на двух языках: нужное дело стоит первым, а не просто где-то в списке.
+  const late = QUERIES.flatMap(([q, want]) => { const first = [want].flat(); const got = find(q); return first.every((id) => got.slice(0, first.length).includes(id)) ? [] : [`${q}: ждём ${first}, есть ${got.slice(0, 5)}`]; });
+  assert.deepEqual(late, []);
   assert.deepEqual(find('абракадабра зюзя'), []);
   assert.equal(find('').length, list.length);
   // Нашлось по слову из карточки: человек видит, почему.
@@ -58,9 +63,20 @@ test('дело находится своими словами: с окончан
   assert.equal(foundBy('магазин', shop.name, shop.card!.fits), null);
 });
 
+test('до установки видно, что запускают кнопкой, а что запускается само', () => {
+  for (const { id, contents } of list) {
+    const flows = contents.find((c) => c.part === 'processes');
+    if (flows) assert.equal(flows.starts?.length, flows.names.length, id);
+    assert.ok(contents.every((c) => c.part === 'processes' || !c.starts), id);
+  }
+  const { names, starts } = list.find((x) => x.id === 'salon')!.contents.find((c) => c.part === 'processes')!;
+  const by = (s: Started) => names.filter((_, i) => starts![i] === s);
+  assert.deepEqual([by('hand'), by('link'), by('self').length], [['Записать клиента'], ['Запись по ссылке'], names.length - 2]);
+});
+
 test('по-английски в карточках нет русских слов', async () => {
   const r = await t.app.inject({ url: '/api/config/templates', headers: { cookie: t.admin.cookie, 'x-crm': '1', 'x-lang': 'en' } });
-  const bad = (r.json() as TemplateInfo[]).flatMap(({ card, ...x }) => [...JSON.stringify({ ...x, card: { ...card, words: '' } }).matchAll(/[^"]*[а-яё][^"]*/gi)].map((m) => `${x.id}: ${m[0]}`));
+  const bad = (r.json() as TemplateInfo[]).flatMap(({ card, ...x }) => [...JSON.stringify({ ...x, card: { ...card, words: '', reach: '' } }).matchAll(/[^"]*[а-яё][^"]*/gi)].map((m) => `${x.id}: ${m[0]}`));
   assert.deepEqual(bad, []);
 });
 

@@ -11,13 +11,13 @@ import { holdFlow, payFor, wasHere } from '../recipes/bookings.ts';
 import { tuned } from '../recipes/book.ts';
 import { clientRecipes } from '../recipes/clients.ts';
 import { workHours } from '../recipes/fixing.ts';
-import { dropPay } from '../recipes/goods.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { count, onlyFor, pause, REFUSED, someone } from '../recipes/orders.ts';
+import { askPay, count, dropPay, onlyFor, pause, REFUSED, someone } from '../recipes/orders.ts';
 import { aboutUs, aboutUsSet, byHand, callMe, inquiry, whoIs } from '../recipes/pipeline.ts';
 import { board, calendar, tell } from '../recipes/steps.ts';
 import { reply } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, nameOnly, paymentBase, PAYMENTS, payments, seen, service, serviceBase, SERVICES, services } from './common.ts';
+import { owe } from './front.ts';
 import { base, CORE, keep, lead, look, process, role, views, type Builtin } from './kit.ts';
 
 const SHOOTS = 'bases.shoots';
@@ -122,7 +122,7 @@ const edit: ProcessDef = def({
               {
                 id: 'she_pay', kind: 'parallel', join: 'first', branches: [
                   branch('she_paid', 'Остаток пришёл', null, { id: 'she_see', kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, filter: all(when('pm_status', 'in', ['paid', 'cancel'])), baseId: PAYMENTS, target: 'step:she_bill' }),
-                  branch('she_free', 'Отдаю без оплаты', null, tell('she_ask', 'row.sht_client', 'Здравствуйте! Ваши снимки готовы: {{row.sht_name}}. Осталось оплатить {{data.she_rest}}, и мы сразу пришлём ссылку.', task('she_call', me, 'говорит клиенту, что снимки готовы, и просит остаток: {{row.sht_client}}, {{row.sht_name}}, {{data.she_rest}}', workHours(4))),
+                  branch('she_free', 'Отдаю без оплаты', null, tell('she_ask', 'row.sht_client', 'Здравствуйте! Ваши снимки готовы: {{row.sht_name}}. Осталось оплатить {{data.she_rest}}, и мы сразу пришлём ссылку.', ...askPay('sher', me, 'говорит клиенту, что снимки готовы, и просит остаток: {{row.sht_client}}, {{row.sht_name}}, {{data.she_rest}}', workHours(4), 'step:she_bill')),
                     task('she_let', me, 'ждёт остаток {{data.she_rest}}: {{row.sht_client}}, {{row.sht_name}}. Отдаёте без оплаты? Закройте эту задачу', workdays(5))),
                 ],
               }),
@@ -158,7 +158,7 @@ const flows = () => ({
   shoot_pick: process({ group: 'visits', gain: 'Клиент сам присылает номера кадров, а вы не собираете их по переписке.', name: 'Клиент выбирает кадры', about: 'Клиент получает ссылку на снимки и страницу, где пишет номера. Не может решить? Выбор остаётся за вами.', icon: 'list-checks', kind: 'visits', def: pick }, bases),
   shoot_edit: process({ group: 'visits', gain: 'Срок сдачи не пропущен, а остаток оплаты приходит до того, как вы отдали снимки.', name: 'Обработка и сдача', about: 'Срок считается сам. Готово: клиент платит остаток и сразу получает ссылку, а через три дня просьбу об отзыве.', icon: 'image', kind: 'visits', def: edit }, bases),
   shoot_off: process({ group: null, name: 'Съёмку отменили', about: 'Время снова свободно, счёт больше не ждут, а если предоплата уже была, вы решаете, сколько вернуть.', icon: 'circle-x', kind: 'visits', def: off }, bases),
-  ...tuned(moneyRecipes({ asks: 'photographer', boss: 'photographer' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'photographer', boss: 'photographer' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
   ...tuned(clientRecipes({ asks: 'photographer', after: 330, next: false, again: 'Договорились о съёмке', text: 'Здравствуйте! Прошёл почти год с нашей съёмки. Самое время обновить семейный альбом или портрет. Ответьте на это сообщение, и мы подберём день.' }), bases, 'client_back'),
 });
 
@@ -191,8 +191,8 @@ export const photo: Builtin = {
             tasks, { id: 'start', kind: 'start', width: 'half', title: 'Начать', processIds: ['processes.shoot_new'] }, rows('days', 'Съёмки по дням', SHOOTS, 'calendar', 'sht_at', ['sht_name', 'sht_where', 'sht_status'], only(is('sht_status', 'ne', 'cancel'))),
             rows('board', 'На каком этапе', SHOOTS, 'board', 'sht_status', ['sht_name', 'sht_at', 'sht_due', 'sht_left']), editing,
             show('month', 'half', 'Съёмок в этом месяце', report('base', SHOOTS, { view: 'number', compare: 'prev', period: period('month', 'sht_at'), filter: only(is('sht_status', 'ne', 'cancel')), measures: [amount('n', 'Съёмок')] })),
-            show('wait', 'half', 'Ждём от клиентов', report('base', PAYMENTS, { view: 'number', period: period('all'), filter: only(is('pm_status', 'in', ['wait', 'late'])), measures: [calc('sum', 'Ждём', 'sum', 'pm_sum')] })),
-            text('begin', '# С чего начать\n- **Вы сами.** На странице «Сотрудники» дайте себе роль «Фотограф»: задачи о съёмках приходят ей.\n- **Услуги.** Впишите, что вы снимаете: сколько длится, сколько готовых фото и через сколько дней отдаёте. Отметка «Показывать клиентам» открывает услугу в форме заявки.\n- **Часы съёмок.** По умолчанию каждый день с 8 до 21. Поменять их можно в настройках поля «Когда» базы «Съёмки».\n- **Ссылка.** Адрес формы для клиентов лежит в процессе «Заявка на съёмку».\n- **Помощник с обработкой.** Дайте человеку роль «Ретушёр» и выберите его в карточке съёмки: денег и телефонов он не увидит.\n\nВсё готово? Удалите этот блок.'),
+            show('wait', 'half', 'Ждём от клиентов', report('base', PAYMENTS, { view: 'number', period: period('all'), filter: only(is('pm_status', 'in', ['wait', 'late'])), measures: [calc('sum', 'Ждём', 'sum', 'pm_sum')] })), owe,
+            text('begin', '# С чего начать\n- **Вы сами.** На странице «Сотрудники» дайте себе роль «Фотограф»: задачи о съёмках приходят ей.\n- **Услуги.** Впишите, что вы снимаете: сколько длится, сколько готовых фото и через сколько дней отдаёте. Отметка «Показывать клиентам» открывает услугу в форме заявки.\n- **Часы съёмок.** По умолчанию каждый день с 8 до 21. Поменять их можно в настройках поля «Когда» базы «Съёмки».\n- **Ссылка.** Адрес формы для клиентов лежит в процессе «Заявка на съёмку».\n- **Деньги.** Пришла оплата? Поставьте «Оплачено» в списке «Кто ещё не заплатил», и съёмка пойдёт дальше сама.\n- **Помощник с обработкой.** Дайте человеку роль «Ретушёр» и выберите его в карточке съёмки: денег и телефонов он не увидит.\n\nВсё готово? Удалите этот блок.'),
           ],
         },
         { name: 'Снимки в обработке', icon: 'image', roles: ['retoucher'], blocks: [tasks, editing] },

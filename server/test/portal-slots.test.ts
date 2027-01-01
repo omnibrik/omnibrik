@@ -1,6 +1,8 @@
 // Запись на время: двое не займут одно, часы идут по поясу компании, выбирают только свободное.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { newSlot, type SlotRules } from '@crm/shared/slots';
 import { forgetLimits } from '../src/modules/engine/public.ts';
 import { timesOf } from '../src/core/slots.ts';
@@ -14,7 +16,7 @@ let base: string;
 const F: Record<string, string> = {};
 /** Каждый день с утра до вечера: тесты не зависят от дня недели и праздников. */
 const daily = (o: Partial<SlotRules> = {}): SlotRules => ({ ...newSlot(), hours: [{ days: [1, 2, 3, 4, 5, 6, 7], from: '09:00', to: '12:00' }], holidays: false, notice: 0, ...o });
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 
 before(async () => {
   t = await testApp();

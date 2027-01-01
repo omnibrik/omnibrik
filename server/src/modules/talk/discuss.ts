@@ -13,6 +13,7 @@ import { loadUser, me, type SessionUser } from '../../core/access.ts';
 import { loadChoices, ruleSays } from '../../core/choices.ts';
 import { bad, conflict, forbidden, missing } from '../../core/errors.ts';
 import { audit, emit, notify } from '../../core/events.ts';
+import { companyToday } from '../../core/lang.ts';
 import type { Db } from '../../db.ts';
 import { openRow } from '../bases/common.ts';
 import { fileSeers, mayUseFiles } from '../bases/files.ts';
@@ -97,7 +98,7 @@ const placeOf = (db: Db, u: SessionUser, m: postgres.Row): Promise<Place> => {
 type Option = Mention & { users: string[] };
 /** Все, кого здесь можно упомянуть. Роль и команда попадают сюда, только если объект видит хоть один их сотрудник. */
 async function options(db: Db, p: Place): Promise<{ options: Option[]; others: Mention[] }> {
-  const people = await People.load(db, new Date().toISOString().slice(0, 10));
+  const people = await People.load(db, companyToday());
   const active = [...people.list.values()].filter((x) => x.active);
   const seen = await p.viewers(db, active.map((x) => x.id));
   const inside = active.filter((x) => seen.has(x.id));

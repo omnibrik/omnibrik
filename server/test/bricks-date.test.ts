@@ -64,6 +64,16 @@ test('сервер стоял: пропущенное за неделю дого
   assert.equal((await titles(p)).length, 2);
 });
 
+test('за рабочий день до даты: о выходных и понедельнике вспоминают в пятницу', async () => {
+  const b = await makeBase(t, { Имя: { type: 'text' }, День: { type: 'date' } });
+  for (const [Имя, День] of [['Пятница', '2027-08-06'], ['Суббота', '2027-08-07'], ['Воскресенье', '2027-08-08'], ['Понедельник', '2027-08-09'], ['Вторник', '2027-08-10']]) await b.add({ Имя, День });
+  const p = await publish(t, { start: before3(b.id, b.f.День, { shift: { n: 1, unit: 'workday', dir: 'before' } }), title: `{{row.${b.f.Имя}}}`, steps });
+  await watch(p, '2027-08-06 09:50', ['2027-08-06 10:00']);
+  assert.deepEqual((await titles(p)).sort(), ['Воскресенье', 'Понедельник', 'Суббота']);
+  await watch(p, '2027-08-09 09:50', ['2027-08-09 10:00']);
+  assert.deepEqual((await titles(p)).slice(3), ['Вторник']);
+});
+
 test('каждый год, 29 февраля, минуты до встречи и конец месяца', async () => {
   const w = { days: [1], from: '09:00', to: '18:00', holidays: [], timezone: 'Asia/Karachi' };
   const s = (o: Partial<DateStart>) => before3('b', 'f', o);
@@ -72,6 +82,10 @@ test('каждый год, 29 февраля, минуты до встречи �
   assert.equal(show(dateMoment(s({ shift: { n: 1, unit: 'month', dir: 'after' } }), '2027-01-31', w)), '2027-02-28 10:00');
   assert.equal(show(dateMoment(s({ shift: { n: 45, unit: 'min', dir: 'before' }, time: null }), '2027-01-31T06:00:00.000Z', w)), '2027-01-31 10:15');
   assert.equal(show(dateMoment(s({ shift: { n: 1, unit: 'week', dir: 'after' }, time: null }), '2027-01-31T19:30:00.000Z', w)), '2027-02-08 00:30', 'день считается по часам компании, а не по Гринвичу');
+  // Рабочими днями: о понедельнике и воскресенье говорят в пятницу, а праздник пропускают. 1 января 2027 года это пятница.
+  const five = { ...w, days: [1, 2, 3, 4, 5], holidays: ['2027-01-01'] };
+  const work = (value: string, dir: 'before' | 'after', n = 1) => show(dateMoment(s({ shift: { n, unit: 'workday', dir } }), value, five))?.slice(0, 10);
+  assert.deepEqual([work('2027-01-11', 'before'), work('2027-01-10', 'before'), work('2027-01-12', 'before'), work('2027-01-04', 'before'), work('2027-01-08', 'after'), work('2027-01-11', 'before', 2)], ['2027-01-08', '2027-01-08', '2027-01-11', '2026-12-31', '2027-01-11', '2027-01-07']);
 
   const b = await makeBase(t, { Имя: { type: 'text' }, Рождение: { type: 'date' }, Встреча: { type: 'datetime' } });
   for (const [Имя, Рождение] of [['Февраль', '1996-02-29'], ['Март', '1990-03-01'], ['Не родился', '2027-02-28']]) await b.add({ Имя, Рождение });

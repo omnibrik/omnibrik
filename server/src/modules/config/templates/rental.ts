@@ -7,11 +7,11 @@ import { by, calc, count as amount, is, only, period, report } from '@crm/shared
 import type { Block } from '@crm/shared/section';
 import { all, approval, back, branch, choice, CLEAR, condition, end, field, money, must, notify, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show, text } from '../../views/samples.ts';
-import { bookByHand, bookByLink, bookFields, forBooking, freeFlow, holdFlow, longer, payFor, take, takeForm, wasHere, type Days } from '../recipes/bookings.ts';
+import { bookByHand, bookByLink, bookFields, freeFlow, holdFlow, longer, payFor, payFrom, wasHere, type Days } from '../recipes/bookings.ts';
 import { tuned } from '../recipes/book.ts';
 import { workHours } from '../recipes/fixing.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { cash, count, onlyFor, pause, untilDay } from '../recipes/orders.ts';
+import { cash, count, onlyFor, owes, pause, settle, settleForm, toPay, untilDay } from '../recipes/orders.ts';
 import { board, calendar, howMany, onDate, tell } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, payments, REPORTS, ROLES, roles, seen } from './common.ts';
 import { BOSS, income, owe, start, tasks } from './front.ts';
@@ -22,7 +22,7 @@ const RENTALS = 'bases.rentals';
 const desk = role('manager');
 const D: Days = {
   base: RENTALS, key: 'rnl', turn: false, max: 90, from: 'Когда взять', until: 'Когда вернуть', desk,
-  place: { base: THINGS, label: 'Что берут', price: 'rth_price', where: all(when('rth_status', 'in', ['free', 'rent'])) },
+  place: { base: THINGS, label: 'Что берут', price: 'rth_price', where: all(when('rth_status', 'ne', 'repair'), when('rth_status', 'ne', 'off')), show: ['rth_price', 'rth_deposit', 'rth_set'], hint: 'Цена стоит за день. Общую сумму назовём, когда подтвердим бронь' },
 };
 /** Эти брони ещё впереди или вещь уже на руках. */
 const live = ['new', 'hold', 'sure', 'give', 'out', 'late'];
@@ -54,12 +54,17 @@ const bases: Record<string, FieldDef[]> = {
 };
 const set = (id: string, more: Parameters<typeof record>[4]) => record(id, 'update', RENTALS, 'source', more);
 const item = (id: string, more: Parameters<typeof record>[4]) => record(id, 'update', THINGS, 'ref:row.rnl_place', more);
+/** Подпись в задаче только там, где есть что подписать: пустых «Залог» и «Комплект» не бывает. */
+const words = (id: string, by: { expr: string }): Step => count(id, 'Подсказка', 'text', by);
 const extend = (said: string): FormField[] => [field('rno_day', 'До какого дня', 'date', onlyFor(said, 'more'))];
 const flows = () => ({
   rent_link: process({
     group: 'visits', gain: 'Клиент видит, что свободно, и бронирует сам. Одну вещь двоим система не отдаст.',
     name: 'Забронировать вещь по ссылке', about: 'Клиент выбирает вещь и свободные дни. Менеджер перезванивает в течение рабочего часа, подтверждает и договаривается о предоплате.', icon: 'key', kind: 'visits',
-    def: bookByLink('rnk', D, { title: 'Бронь: {{data.rnk_place}}, {{data.rnk_from}}', ask: [], set: {}, action: 'звонит и подтверждает бронь: {{data.rnk_place}}, с {{data.rnk_from}} по {{data.rnk_until}}, {{step.rnk_card.rnl_sum}}, {{data.rnk_name}}, {{data.rnk_phone}}' }),
+    def: bookByLink('rnk', D, {
+      title: 'Бронь: {{data.rnk_place}}, {{data.rnk_from}}', ask: [], set: {}, action: 'звонит и подтверждает бронь: {{data.rnk_place}}, с {{data.rnk_from}} по {{data.rnk_until}}, {{step.rnk_card.rnl_sum}}, {{data.rnk_name}}, {{data.rnk_phone}}',
+      silent: 'решает, держать ли бронь: клиент не отвечает. {{data.rnk_place}}, с {{data.rnk_from}} по {{data.rnk_until}}, {{data.rnk_name}}, {{data.rnk_phone}}',
+    }),
   }, bases),
   rent_desk: process({
     group: null, name: 'Выдать или забронировать', about: 'Берут сейчас или на другие дни: система показывает только свободное и считает сумму. Постоянный клиент второй раз не заводится.', icon: 'key', kind: 'visits',
@@ -98,28 +103,31 @@ const flows = () => ({
         condition('rno_ban', 'Нужно согласие управляющего?',
           branch('rno_ban_yes', 'Да', all(when('row.rnl_client.rcl_ok', 'eq', 'no')), { ...approval('rno_ok', role('owner'), 'решает, выдавать ли: {{row.rnl_name}}', workHours(1)), branches: [branch('rno_may', 'Подтверждено', null), branch('rno_not', 'Отказ', null, set('rno_ban_off', { rnl_status: val('cancel') }))] } as Step),
           branch('rno_ban_no', 'Нет', null)),
-        task('rno_give', desk, 'выдаёт: {{row.rnl_name}}, вернуть {{row.rnl_until}}. Комплект: {{row.rnl_place.rth_set}}. Залог {{row.rnl_place.rth_deposit}}', workdays(1), [
+        words('rno_set', { expr: 'если(пусто({row.rnl_place.rth_set}); ""; текст("Комплект: "; {row.rnl_place.rth_set}; "."))' }), words('rno_ask', { expr: 'если({row.rnl_place.rth_deposit} > 0; "Залог:"; "")' }), owes('rnp', 'row.rnl_left'),
+        task('rno_give', desk, 'выдаёт: {{row.rnl_name}}, вернуть {{row.rnl_until}}. {{data.rno_set}} {{data.rno_ask}} {{row.rnl_place.rth_deposit}}', workdays(1), [
           field('rno_went', 'Чем закончилось', 'list', { ...must, options: [choice('yes', 'Выдали⟨прокат⟩', 'green'), choice('no', 'Не пришли или передумали', 'red')], hint: 'Переносят на другой день? Поменяйте дни в карточке и поставьте статус «Подтверждён»' }),
-          field('rno_deposit', 'Залог взяли', 'money', { showWhen: all(when('rno_went', 'eq', 'yes')), hint: 'Залог это не доход: в финансы он не попадает' }), ...takeForm('rno', D, { said: 'rno_went', is: 'yes' }), field('rno_shot', 'Фото при выдаче', 'file', { showWhen: all(when('rno_went', 'eq', 'yes')) }),
+          field('rno_deposit', 'Залог взяли', 'money', { showWhen: all(when('rno_went', 'eq', 'yes')), hint: 'Залог это не доход: в финансы он не попадает' }), ...settleForm('rnp', 'row.rnl_left', { only: when('rno_went', 'eq', 'yes') }), field('rno_shot', 'Фото при выдаче', 'file', { showWhen: all(when('rno_went', 'eq', 'yes')) }),
         ], { late: 'lead' }),
         condition('rno_gone', 'Выдали?',
           branch('rno_gone_no', 'Нет', all(when('data.rno_went', 'eq', 'no')), condition('rno_still', 'Бронь ещё ждёт выдачи?', branch('rno_still_yes', 'Да', all(when('row.rnl_status', 'eq', 'give')), set('rno_off', { rnl_status: val('cancel') })), branch('rno_still_no', 'Нет', null)), end('rno_end', 'Не выдали', 'ok')),
           branch('rno_gone_yes', 'Да', null)),
         set('rno_row', { rnl_status: val('out'), rnl_start: ref('today'), rnl_deposit: ref('data.rno_deposit'), rnl_given: ref('data.rno_shot') }), item('rno_item', { rth_status: val('rent') }),
-        condition('rno_pledge', 'Залог взяли?', branch('rno_pledge_yes', 'Да', all(when('data.rno_deposit', 'gt', 0)), set('rno_here', { rnl_kept: val('here') })), branch('rno_pledge_no', 'Нет', null)), take('rno', D, 'rno_row'),
+        condition('rno_pledge', 'Залог взяли?', branch('rno_pledge_yes', 'Да', all(when('data.rno_deposit', 'gt', 0)), set('rno_here', { rnl_kept: val('here') })), branch('rno_pledge_no', 'Нет', null)), ...settle('rnp', payFrom(D, 'rno_row')),
+        words('rno_has', { expr: 'если({row.rnl_deposit} > 0; "Залог:"; "")' }),
         // Вернуть могут и раньше срока, поэтому задача ждёт с самой выдачи.
-        { ...task('rno_back', desk, 'принимает: {{row.rnl_name}}, вернуть {{row.rnl_until}}. Комплект: {{row.rnl_place.rth_set}}. Залог {{row.rnl_deposit}}, ещё заплатить {{row.rnl_left}}, цена за день {{row.rnl_place.rth_price}}. {{data.rno_note}}', workdays(1), [
+        owes('rnr', 'row.rnl_left'), ...toPay('rnr', 'row.rnl_left'),
+        { ...task('rno_back', desk, 'принимает: {{row.rnl_name}}, вернуть {{row.rnl_until}}. {{data.rno_set}} {{data.rno_has}} {{row.rnl_deposit}} {{data.rnr_word}} {{data.rnr_topay}} Цена за день: {{row.rnl_place.rth_price}}. {{data.rno_note}}', workdays(1), [
           field('rno_said', 'Чем закончилось', 'list', { ...must, options: [choice('back', 'Вернули⟨прокат⟩', 'green'), choice('more', 'Продлевают', 'blue')] }), ...extend('rno_said'),
           field('rno_state', 'В каком виде', 'list', { ...onlyFor('rno_said', 'back'), options: [choice('good', 'Всё в порядке', 'green'), choice('broken', 'Нужен ремонт', 'red')] }), field('rno_broken', 'Что сломалось', 'long', onlyFor('rno_state', 'broken')),
-          field('rno_extra', 'Сколько доплатили сейчас', 'money', { showWhen: all(when('rno_said', 'eq', 'back')), hint: 'Остаток, лишние дни, топливо, мойка' }), field('rno_keep', 'Удержали из залога', 'money', { showWhen: all(when('rno_said', 'eq', 'back')), hint: 'Остальное вернули. Пусто: вернули весь залог' }),
+          ...settleForm('rnr', 'row.rnl_left', { only: when('rno_said', 'eq', 'back'), always: true, hint: 'Остаток, лишние дни, топливо, мойка' }), field('rno_keep', 'Удержали из залога', 'money', { showWhen: all(when('rno_said', 'eq', 'back')), hint: 'Остальное вернули. Пусто: вернули весь залог' }),
           field('rno_after', 'Фото при возврате', 'file', { showWhen: all(when('rno_said', 'eq', 'back')) }),
         ], { late: 'lead' }), due: { ref: 'row.rnl_until' } } as Step,
         condition('rno_what', 'Вернули?',
-          branch('rno_more', 'Продлевают', all(when('data.rno_said', 'eq', 'more')), ...longer('rno', D, 'rno_back'), set('rno_on', { rnl_status: val('out') }), back('rno_again', 'rno_back')),
+          branch('rno_more', 'Продлевают', all(when('data.rno_said', 'eq', 'more')), ...longer('rno', D, 'rnr_left_step'), set('rno_on', { rnl_status: val('out') }), back('rno_again', 'rnr_left_step')),
           branch('rno_yes', 'Вернули⟨прокат⟩', null)),
         // Вещь снова на месте: дни брони свободны сразу, в том числе сегодняшний. Когда брали и вернули, остаётся в «Выдали» и «Вернули».
         set('rno_done', { rnl_status: val('back'), rnl_taken: ref('data.rno_after'), rnl_end: ref('today'), rnl_from: CLEAR, rnl_until: CLEAR }),
-        condition('rno_paid_more', 'Доплатили?', branch('rno_paid_more_yes', 'Да', all(when('data.rno_extra', 'gt', 0)), cash('rno_extra_in', { what: { expr: 'текст("Доплата за прокат: "; {row.rnl_name})' }, client: 'row.rnl_client', sum: 'data.rno_extra', more: forBooking(D, 'rno_done') })), branch('rno_paid_more_no', 'Нет', null)),
+        ...settle('rnr', payFrom(D, 'rno_done')),
         condition('rno_held', 'Что с залогом?',
           branch('rno_held_part', 'Удержали часть', all(when('data.rno_keep', 'gt', 0)), cash('rno_keep_in', { what: { expr: 'текст("Удержано из залога: "; {row.rnl_name})' }, client: 'row.rnl_client', sum: 'data.rno_keep' }), set('rno_kept', { rnl_kept: val('part') })),
           branch('rno_held_back', 'Вернули весь', all(when('row.rnl_kept', 'eq', 'here')), set('rno_free', { rnl_kept: val('back') })), branch('rno_held_no', 'Залога не было', null)),
@@ -178,7 +186,7 @@ const flows = () => ({
     group: null, name: 'Отмена проката', about: 'Поставили «Отменён», и дни снова свободны. Неоплаченную предоплату больше не ждут, а если клиент уже заплатил, менеджер решает, вернуть ли деньги.', icon: 'circle-x', kind: 'visits',
     def: freeFlow('rnc', D, { title: 'Отмена: {{row.rnl_name}}, {{row.rnl_from}}', ask: 'решает, вернуть ли деньги за отменённый прокат: {{row.rnl_name}}, заплатили {{row.rnl_paid}}', back: 'Возврат: {{row.rnl_name}}' }),
   }, bases),
-  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const list = (id: string, title: string, baseId: string, columns: string[], filter = only()): Block => ({ id, kind: 'base', width: 'full', title, baseId, view: 'table', field: null, columns, filter });
@@ -188,9 +196,9 @@ const number = (id: string, title: string, statuses: string[], measure: object) 
 export const rental: Builtin = {
   id: 'rental', icon: 'key', name: 'Прокат вещей, велосипедов, машин',
   about: 'Видно, что свободно, что на руках и когда вернётся. Клиент бронирует дни сам, одну вещь двоим система не отдаст. Залог, фото и оплата записаны, о возврате напомнят, а просрочку вы заметите сразу.',
-  group: 'trade', words: 'напрокат велопрокат автопрокат каршеринг самокаты мопеды квадроциклы лодки сап лыжи сноуборд коньки перфоратор леса бензопила камера объектив платье костюм прицеп палатка коляска',
+  group: 'trade', words: 'аренда напрокат велопрокат автопрокат каршеринг самокаты мопеды квадроциклы лодки сап лыжи сноуборд коньки перфоратор леса бензопила камера объектив платье костюм прицеп палатка коляска',
   fits: ['Прокат машин', 'Прокат велосипедов и самокатов', 'Аренда инструмента и техники', 'Прокат лыж и снаряжения', 'Аренда фото- и видеотехники', 'Прокат платьев и костюмов', 'Детские товары и всё для праздника'],
-  lacks: 'Цена считается за день: почасовой аренды и скидок за срок нет, сумму поправите сами. Залог только записывают, банк его не держит. Договора, страховки и слежения за машиной нет: правила своей страны добавляете вы.',
+  lacks: 'Цена считается за день: почасовой аренды и скидок за срок нет, сумму поправите сами. На странице брони клиент видит цену, залог и комплект, но не фото. Залог только записывают, банк его не держит. Договора, страховки и слежения за машиной нет: правила своей страны добавляете вы.',
   later: ['telegram', 'site', 'mail'], was: ['bases.ws_clients', 'bases.ws_bikes', 'roles.ws_master'],
   parts() {
     const v = views({

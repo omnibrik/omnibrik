@@ -110,7 +110,7 @@ async function apply(ctx: ApplyContext<Record<string, ProcessDoc>>): Promise<voi
     const p = ctx.after[key];
     const known = ctx.names.byKey('processes', key);
     if (known?.archived) {
-      await ctx.call('POST', `/processes/${known.id}/restore`);
+      await ctx.call('POST', `/processes/${known.id}/restore`, { kindId: ctx.id(p.kind) });
       await ctx.names.add('processes', key, known.id, p.name);
     }
     if (known) {

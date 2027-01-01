@@ -21,8 +21,8 @@ test('прокат: бронь по ссылке с предоплатой, вы
   assert.deepEqual(await s.issues(), []);
   const bike = await s.add('rent_things', { rth_name: 'Горный велосипед', rth_code: 'В-1', rth_price: 10_00, rth_deposit: 100_00, rth_set: 'Шлем, замок' }, manager);
   await s.add('rent_things', { rth_name: 'Старый велосипед', rth_code: 'В-2', rth_price: 5_00, rth_status: 'repair' }, manager);
-  // Вещь выбирают вместе с днём. На сломанную забронировать нельзя, занятые дни второй раз не отдают.
-  const send = (from: number, until: number, more: Data = {}) => s.link('rent_link', { rnk_name: 'Тимур', rnk_phone: '+77010000005', rnk_from: `${day(from)}|${bike}`, rnk_until: day(until), ...more });
+  // Вещь выбирают по цене и залогу, потом дни. На сломанную забронировать нельзя, занятые дни второй раз не отдают.
+  const send = (from: number, until: number, more: Data = {}) => s.link('rent_link', { rnk_name: 'Тимур', rnk_phone: '+77010000005', rnk_place: [bike], rnk_from: day(from), rnk_until: day(until), ...more });
   const first = await send(3, 5);
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.notEqual((await send(5, 6)).status, 200, 'день возврата тоже занят');
@@ -39,8 +39,8 @@ test('прокат: бронь по ссылке с предоплатой, вы
   const [pre] = await s.rows('payments');
   assert.deepEqual([pre.data.pm_what, pre.data.pm_sum, pre.data.pm_until, pre.data.rnl_pay], ['Предоплата: Горный велосипед, Тимур', 10_00, day(1), [one.id]]);
   await s.done(manager, 'просит предоплату');
-  // Срок вышел: решили подождать, потом деньги пришли, и бронь подтвердилась сама.
-  await s.skip();
+  // Срок вышел, наступило утро: решили подождать, потом деньги пришли, и бронь подтвердилась сама.
+  await s.skip(); await s.skip();
   await s.done(manager, 'предоплата не пришла', { rnh_said: 'more', rnh_day: day(2) });
   assert.deepEqual([(await byId(s, 'payments', pre.id)).pm_until, (await byId(s, 'rentals', one.id)).rnl_hold], [day(2), day(2)]);
   await s.edit('payments', pre.id, { pm_status: 'paid' }, manager);
@@ -55,8 +55,8 @@ test('прокат: бронь по ссылке с предоплатой, вы
   await s.skip();
   assert.equal((await byId(s, 'rentals', one.id)).rnl_status, 'give');
   const give = await s.task(manager, 'выдаёт: Горный велосипед, Тимур');
-  assert.match(give.title, /Шлем, замок/);
-  await s.done(manager, 'выдаёт: Горный велосипед, Тимур', { rno_went: 'yes', rno_deposit: 100_00, rno_paid: 'now', rno_total: 20_00 });
+  assert.match(give.title, /Комплект: Шлем, замок\. Залог: .*100/);
+  await s.done(manager, 'выдаёт: Горный велосипед, Тимур', { rno_went: 'yes', rno_deposit: 100_00, rnp_paid: 'now', rnp_total: 20_00 });
   const out = await byId(s, 'rentals', one.id);
   assert.deepEqual([out.rnl_status, out.rnl_deposit, out.rnl_kept, Number((await s.rows('rentals', manager)).find((x) => x.id === one.id)!.data.rnl_left), (await byId(s, 'rent_things', bike)).rth_status], ['out', 100_00, 'here', 0, 'rent']);
   assert.deepEqual(await s.money(), [['income', 10_00], ['income', 20_00]], 'залог не доход');
@@ -68,7 +68,7 @@ test('прокат: бронь по ссылке с предоплатой, вы
   await s.done(manager, 'принимает: Горный велосипед, Тимур', { rno_said: 'more', rno_day: day(6) });
   assert.deepEqual([(await byId(s, 'rentals', one.id)).rnl_until, (await byId(s, 'rentals', one.id)).rnl_sum], [day(6), 40_00]);
   // Вернули сломанным: часть залога удержали, доплату взяли, вещь ушла мастеру, а дни после возврата свободны.
-  await s.done(manager, 'принимает: Горный велосипед, Тимур', { rno_said: 'back', rno_state: 'broken', rno_broken: 'Погнут руль', rno_extra: 10_00, rno_keep: 15_00 });
+  await s.done(manager, 'принимает: Горный велосипед, Тимур', { rno_said: 'back', rno_state: 'broken', rno_broken: 'Погнут руль', rnr_paid: 'now', rnr_total: 10_00, rno_keep: 15_00 });
   const done = await byId(s, 'rentals', one.id);
   assert.deepEqual([done.rnl_status, done.rnl_kept, done.rnl_until ?? null, done.rnl_start, done.rnl_end], ['back', 'part', null, day(0), day(0)]);
   assert.deepEqual(await s.money(), [['income', 10_00], ['income', 20_00], ['income', 10_00], ['income', 15_00]]);
@@ -92,7 +92,7 @@ test('прокат: выдать сразу, просрочка, «не выда
   await go({ rnd_name: 'Игорь', rnd_phone: '+77010000007', rnd_from: day(0), rnd_until: day(0), rnd_now: true });
   const one = await last(s, 'rentals');
   assert.deepEqual([one.data.rnl_status, one.data.rnl_sum], ['give', 50_00]);
-  await s.done(manager, 'выдаёт: Kia Rio, Игорь', { rno_went: 'yes', rno_paid: 'later', rno_total: 50_00, rno_pay: day(1) });
+  await s.done(manager, 'выдаёт: Kia Rio, Игорь', { rno_went: 'yes', rnp_paid: 'later', rnp_total: 50_00, rnp_pay: day(1) });
   // Срок сегодня: клиенту писать некуда, менеджер знает. Не вернул: на следующий день звонок, молчит: знает управляющий.
   await s.tick();
   assert.ok((await s.notices(manager)).some((x) => x.startsWith('Сегодня должны вернуть: Kia Rio, Игорь')));
@@ -101,7 +101,7 @@ test('прокат: выдать сразу, просрочка, «не выда
   assert.equal((await byId(s, 'rentals', one.id)).rnl_status, 'late');
   await s.done(manager, 'узнаёт, когда вернут: Kia Rio, Игорь', { rnb_said: 'none' });
   assert.ok((await s.notices(owner)).some((x) => x.startsWith('Не вернули и не отвечают: Kia Rio, Игорь')));
-  await s.done(manager, 'принимает: Kia Rio, Игорь', { rno_said: 'back', rno_state: 'good', rno_extra: 50_00 });
+  await s.done(manager, 'принимает: Kia Rio, Игорь', { rno_said: 'back', rno_state: 'good', rnr_paid: 'now', rnr_total: 50_00 });
   assert.deepEqual([(await byId(s, 'rentals', one.id)).rnl_status, (await byId(s, 'rent_things', car)).rth_status, await s.money()], ['back', 'free', [['income', 50_00]]]);
 
   // Этому клиенту без согласия управляющего больше не выдают.
@@ -116,7 +116,7 @@ test('прокат: выдать сразу, просрочка, «не выда
   // Предоплаты нет: бронь сняли, дни свободны, ждать денег перестали.
   await go({ rnd_name: 'Света', rnd_phone: '+77010000008', rnd_from: day(4), rnd_until: day(6), rnd_pre: 50_00, rnd_hold: day(1) });
   await s.done(manager, 'просит предоплату');
-  await s.skip();
+  await s.skip(); await s.skip();
   await s.done(manager, 'предоплата не пришла', { rnh_said: 'off' });
   assert.deepEqual([(await last(s, 'rentals')).data.rnl_status, (await last(s, 'payments')).data.pm_status], ['cancel', 'cancel']);
   // Внесла и передумала: менеджер решает, сколько вернуть. Расход один.
@@ -150,7 +150,7 @@ test('жильё: бронь по ссылке, предоплата, заезд
   assert.deepEqual(await s.issues(), []);
   const flat = await s.add('rooms', { rmm_name: 'Садовая, 5', rmm_price: 100_00, rmm_guests: 4, rmm_how: 'Код домофона 12, ключ у соседей' }, owner);
   await s.add('rooms', { rmm_name: 'Дом у реки', rmm_price: 300_00, rmm_on: 'off' }, owner);
-  const send = (from: number, until: number, more: Data = {}) => s.link('stay_link', { syl_name: 'Алия', syl_phone: '+77010000010', syl_guests: 2, syl_from: `${day(from)}|${flat}`, syl_until: day(until), ...more });
+  const send = (from: number, until: number, more: Data = {}) => s.link('stay_link', { syl_name: 'Алия', syl_phone: '+77010000010', syl_guests: 2, syl_place: [flat], syl_from: day(from), syl_until: day(until), ...more });
   assert.equal((await send(2, 5)).status, 200);
   assert.notEqual((await send(4, 6)).status, 200, 'внутри чужой брони');
   assert.equal((await send(5, 7, { syl_name: 'Борис', syl_phone: '+77010000011' })).status, 200, 'в день выезда заезжает следующий');
@@ -239,7 +239,7 @@ test('жильё: гости уже здесь, не приехали, снят�
   // Предоплаты нет: бронь сняли, платёж больше не ждут, напоминать о нём не будут.
   await book({ syd_client: [(await s.rows('clients'))[0].id], syd_from: day(10), syd_until: day(12), syd_pre: 20_00, syd_hold: day(1) });
   await s.done(desk, 'просит у гостя предоплату');
-  await s.skip();
+  await s.skip(); await s.skip();
   await s.done(desk, 'гость не внёс предоплату', { syh_said: 'off' });
   assert.deepEqual([(await last(s, 'stays')).data.sty_status, (await last(s, 'payments')).data.pm_status, (await s.rows('clients')).length], ['cancel', 'cancel', 2]);
   assert.deepEqual(await s.broken(), []);

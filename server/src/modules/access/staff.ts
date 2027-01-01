@@ -17,6 +17,7 @@ import { reassignTask } from '../engine/tasks.ts';
 import { loadWorkdays, zoned } from '../engine/time.ts';
 import { tellLeftShifts } from '../shifts/self.ts';
 import { releaseDialogs } from '../talk/events.ts';
+import { tellAhead } from './ahead.ts';
 import { Limits, type Actor } from './limits.ts';
 
 export type Status = 'active' | 'blocked' | 'dismissed';
@@ -223,6 +224,7 @@ export async function setStatus(tx: Db, actor: Actor, id: string, status: Status
     await notify(tx, left.map((x) => x.id), phrase('{name} не сможет заменить вас в отпуске. Выберите другого заместителя', { name: u.name }), '/me/away');
   }
   if (status === 'dismissed') {
+    await tellAhead(tx, u, actor.id);
     await headless(tx, await tx<{ name: string }[]>`update teams set lead_id = null where lead_id = ${id} returning name`, await adminsOf(tx, actor.id));
     await tx`delete from password_slips where user_id = ${id}`;
   }

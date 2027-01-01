@@ -51,7 +51,8 @@ export class Stand {
     const t = await testApp({ empty: true });
     // У компании всегда вечер, а число то же, что по Гринвичу. Иначе ночью и утром процессы, которые ждут «сегодня в 10:00», до своего часа не доживут.
     const shift = Math.min(14, 21 - new Date().getUTCHours());
-    const zone = { timezone: shift ? `Etc/GMT${shift > 0 ? '-' : '+'}${Math.abs(shift)}` : 'UTC' };
+    // Выходных на стенде нет: напоминание «за рабочий день» не должно зависеть от того, в какой день недели запустили тест.
+    const zone = { days: [1, 2, 3, 4, 5, 6, 7], timezone: shift ? `Etc/GMT${shift > 0 ? '-' : '+'}${Math.abs(shift)}` : 'UTC' };
     await t.sql`insert into settings (key, value) values ('workdays', ${t.sql.json(zone)}) on conflict (key) do update set value = settings.value || excluded.value`;
     await refreshLang(t.sql);
     return new Stand(t);
@@ -82,7 +83,7 @@ export class Stand {
   }
   /** Все ожидания по времени закончились прямо сейчас. */
   async skip(): Promise<void> {
-    await this.t.sql`update timers set fire_at = now() where done_at is null and kind <> 'schedule'`;
+    await this.t.sql`update timers set fire_at = now() where done_at is null and kind <> 'schedule' and isfinite(fire_at)`;
     await this.rest();
   }
   /** Час расписания наступил. */
@@ -151,11 +152,11 @@ export class Stand {
     await ok(this.t.admin.post(`/processes/${made.id}/publish`, { rev }));
     return { ...made, plan };
   }
-  /** Что проверка говорит о каждом опубликованном процессе. Предупреждение про неподключённую связь честное: на него есть ветка «Не вышло». */
+  /** Что проверка говорит о каждом опубликованном процессе. Предупреждения про неподключённую связь и невыбранную валюту честные: система ещё пустая. */
   async issues(): Promise<string[]> {
     const { access } = (await loadUser(this.t.sql, this.t.admin.id))!;
     const out: string[] = [];
-    for (const p of await this.t.sql`select id, name, draft from processes where archived_at is null`) for (const i of checkDef(p.draft, await loadWorld(this.t.sql, access, p.id)).issues) if (!/подключает администратор/.test(i.text)) out.push(`${p.name}: ${i.text}`);
+    for (const p of await this.t.sql`select id, name, draft from processes where archived_at is null`) for (const i of checkDef(p.draft, await loadWorld(this.t.sql, access, p.id)).issues) if (!/подключает администратор|выберите основную валюту/.test(i.text)) out.push(`${p.name}: ${i.text}`);
     return out;
   }
 

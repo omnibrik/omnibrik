@@ -42,7 +42,7 @@ test('от заявки до возвращения: паспорта прове
   // Паспорт мужа кончается раньше, чем нужно, а у Анны срок не вписан: бронь не идёт дальше, пока не решат.
   const [anna] = await s.rows('clients');
   const oleg = await s.add('clients', { cl_name: 'Олег Ли', tv_pass: day(100) }, manager);
-  await s.done(manager, 'вписывает, что бронируем', { tb_who: [anna.id, oleg], tb_out: day(30), tb_back: day(40), tb_partner: 'Туроператор Волна', tb_price: 900_000_00, tb_cost: 800_000_00, tb_pay: day(10), tb_months: 6 });
+  await s.done(manager, 'вписывает, что бронируем', { tb_via: 'firm', tb_check: true, tb_who: [anna.id, oleg], tb_out: day(30), tb_back: day(40), tb_partner: 'Туроператор Волна', tb_price: 900_000_00, tb_cost: 800_000_00, tb_pay: day(10), tb_months: 6 });
   assert.match((await s.task(manager, 'проверяет паспорта')).title, /Срок не вписан: 1, первый кончается/);
   await s.edit('clients', anna.id, { tv_pass: day(1000) }, manager);
   await s.done(manager, 'проверяет паспорта', { tb_fine: 'again' });
@@ -50,9 +50,9 @@ test('от заявки до возвращения: паспорта прове
   await s.edit('clients', oleg, { tv_pass: day(900) }, manager);
   await s.done(manager, 'проверяет паспорта', { tb_fine: 'again' });
   // Предоплата больше цены: задача возвращается с подсказкой, счетов ещё нет.
-  await s.done(manager, 'бронирует у туроператора', { tb_yes: 'yes', tb_first: 950_000_00, tb_how: 'paid', tb_rest: day(8) });
-  assert.deepEqual([await s.rows('payments'), /Предоплата больше цены/.test((await s.task(manager, 'бронирует у туроператора')).title)], [[], true]);
-  await s.done(manager, 'бронирует у туроператора', { tb_yes: 'yes', tb_first: 300_000_00, tb_how: 'paid', tb_rest: day(8) });
+  await s.done(manager, 'бронирует и ждёт подтверждения', { tb_yes: 'yes', tb_first: 950_000_00, tb_how: 'paid', tb_rest: day(8) });
+  assert.deepEqual([await s.rows('payments'), /Предоплата больше цены/.test((await s.task(manager, 'бронирует и ждёт подтверждения')).title)], [[], true]);
+  await s.done(manager, 'бронирует и ждёт подтверждения', { tb_yes: 'yes', tb_first: 300_000_00, tb_how: 'paid', tb_rest: day(8) });
   assert.equal((await trip(s)).tr_stage, 'booked');
   assert.deepEqual((await s.rows('payments')).map((r) => [r.data.pm_what, r.data.pm_sum, r.data.pm_status, r.data.pm_until ?? null]), [['Предоплата: Море: Анна Ли', 300_000_00, 'paid', null], ['Остаток: Море: Анна Ли', 600_000_00, 'wait', day(8)]]);
   assert.deepEqual([(await trip(s)).tr_got, (await trip(s)).tr_gain], [300_000_00, 100_000_00]);
@@ -118,8 +118,8 @@ test('туроператор не подтвердил, поездку отме�
   await s.edit('clients', (await s.rows('clients'))[0].id, { tv_pass: day(2000) }, manager);
   const book = async (yes: object) => {
     await s.edit('tours', id, { tr_stage: 'book' }, manager);
-    await s.done(manager, 'вписывает, что бронируем', { tb_who: [(await s.rows('clients'))[0].id], tb_out: day(30), tb_back: day(35), tb_partner: 'Волна', tb_price: 100_000_00, tb_cost: 90_000_00, tb_pay: day(20), tb_months: 3 });
-    await s.done(manager, 'бронирует у туроператора', yes);
+    await s.done(manager, 'вписывает, что бронируем', { tb_via: 'firm', tb_check: true, tb_who: [(await s.rows('clients'))[0].id], tb_out: day(30), tb_back: day(35), tb_partner: 'Волна', tb_price: 100_000_00, tb_cost: 90_000_00, tb_pay: day(20), tb_months: 3 });
+    await s.done(manager, 'бронирует и ждёт подтверждения', yes);
   };
   await book({ tb_yes: 'no' });
   assert.deepEqual([(await trip(s)).tr_stage, (await trip(s)).tr_day, await s.rows('payments')], ['pick', day(1), []]);
@@ -131,8 +131,8 @@ test('туроператор не подтвердил, поездку отме�
   await s.move('payments', rest.id, 'pm_until', day(-2));
   await s.tick();
   assert.deepEqual((await s.rows('payments')).map((r) => r.data.pm_status), ['paid', 'cancel']);
-  await s.done(manager, 'решает, сколько вернуть туристу', { tx_sum: 30_000_00, tx_why: 'По договору' });
-  await s.done(accountant, 'возвращает туристу');
+  await s.done(manager, 'решает, сколько вернуть клиенту', { tx_sum: 30_000_00, tx_why: 'По договору' });
+  await s.done(accountant, 'возвращает клиенту');
   assert.deepEqual([await s.tasks(manager), await s.money()], [[], [['income', 40_000_00], ['expense', 30_000_00]]]);
 
   // Не доплатил, и туроператору не платим: управляющий узнаёт, расхода нет.
@@ -145,4 +145,52 @@ test('туроператор не подтвердил, поездку отме�
   assert.ok((await s.notices(owner)).some((x) => x.startsWith('Туроператору не платим')));
   assert.equal((await s.money()).length, 2);
   assert.deepEqual(await s.broken(), []);
+});
+
+test('поездку отменили: задача оплатить туроператору снята, вернуть можно не больше полученного и один раз, туроператор тоже возвращает', async () => {
+  const s = await office();
+  const { manager, accountant } = s.as;
+  const second = await s.t.user({ roles: ['manager'], name: 'Вера' });
+  await s.start('trip_new', { tc_name: 'Марат', tc_phone: '+77010000002', tc_where: 'Горы', tc_day: day(3) }, manager);
+  const [{ id }] = await s.rows('tours');
+  const book = async (more: object) => {
+    await s.edit('tours', id, { tr_stage: 'book' }, manager);
+    await s.done(manager, 'вписывает, что бронируем', { tb_via: 'firm', tb_check: false, tb_who: [(await s.rows('clients'))[0].id], tb_out: day(30), tb_back: day(35), tb_partner: 'Волна', tb_price: 60_000_00, tb_cost: 50_000_00, tb_pay: day(-1), ...more });
+    await s.done(manager, 'бронирует и ждёт подтверждения', { tb_yes: 'yes', tb_first: 60_000_00, tb_how: 'paid', tb_rest: day(2) });
+  };
+  // Подтвердили позже дня оплаты: платить нужно сегодня, а не никогда. Паспорта для этой поездки не проверяют.
+  await book({});
+  assert.equal((await trip(s)).tr_pay, day(0));
+  await s.tick();
+  await s.task(accountant, 'оплачивает туроператору Волна');
+  await s.edit('tours', id, { tr_stage: 'lost', tr_why: 'ill' }, manager);
+  assert.deepEqual([await s.tasks(accountant), (await trip(s)).tr_paid ?? null, await s.money()], [[], null, [['income', 60_000_00]]]);
+  assert.ok((await s.notices(accountant)).some((x) => x.startsWith('Туроператору не платим, поездку отменили')));
+  await s.done(manager, 'решает, сколько вернуть клиенту: Горы: Марат', { tx_sum: 500_000_00 });
+  await s.done(manager, 'Вернуть можно не больше этой суммы', { tx_sum: 60_000_00 });
+  await s.done(accountant, 'возвращает клиенту');
+  // Поездка ожила, её оплатили и снова отменили: за туриста спрашивают только новое, а туроператор возвращает своё.
+  await book({ tb_pay: day(2) });
+  await s.tick();
+  await s.done(accountant, 'оплачивает туроператору Волна', { to_sum: 50_000_00 });
+  await s.edit('tours', id, { tr_stage: 'lost', tr_why: 'ill' }, manager);
+  assert.match((await s.task(manager, 'решает, сколько вернуть клиенту')).title, /у нас его 60.000/);
+  await s.done(manager, 'решает, сколько вернуть клиенту', { tx_sum: 0 });
+  await s.done(manager, 'договаривается о возврате с туроператором Волна', { tx_gets: 45_000_00 });
+  await s.done(accountant, 'ждёт возврат от туроператора', { tx_came: true });
+  assert.deepEqual([(await s.money()).slice(2), (await trip(s)).tr_paid], [[['income', 60_000_00], ['expense', 50_000_00], ['income', 45_000_00]], false]);
+  // Чужого туриста второй менеджер не видит ни в задачах, ни в уведомлениях.
+  assert.deepEqual([await s.tasks(second), await s.notices(second), await s.broken()], [[], [], []]);
+});
+
+test('свой тур: туроператора и паспортов не спрашивают, и платить бухгалтеру некому', async () => {
+  const s = await office();
+  const { manager, accountant } = s.as;
+  await s.start('trip_new', { tc_name: 'Марат', tc_email: 'marat@example.com', tc_where: 'Обзорная экскурсия', tc_day: day(3) }, manager);
+  const [{ id }] = await s.rows('tours');
+  await s.edit('tours', id, { tr_stage: 'book' }, manager);
+  await s.done(manager, 'вписывает, что бронируем', { tb_via: 'own', tb_check: false, tb_who: [(await s.rows('clients'))[0].id], tb_out: day(2), tb_back: day(2), tb_price: 20_000_00 });
+  await s.done(manager, 'бронирует и ждёт подтверждения', { tb_yes: 'yes', tb_first: 20_000_00, tb_how: 'paid', tb_rest: day(1) });
+  await s.tick();
+  assert.deepEqual([(await trip(s)).tr_stage, await s.tasks(accountant), await s.money(), await s.broken()], ['booked', [], [['income', 20_000_00]], []]);
 });

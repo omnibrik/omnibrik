@@ -8,21 +8,21 @@ import type { Block } from '@crm/shared/section';
 import { all, approval, branch, choice, type CLEAR, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
-import { moneyRecipes } from '../recipes/money.ts';
+import { callOff, moneyRecipes } from '../recipes/money.ts';
 import { bill, onlyFor, REFUSED, someone } from '../recipes/orders.ts';
-import { aboutUs, aboutUsSet, byRole, calling, callMe, whoIs } from '../recipes/pipeline.ts';
+import { aboutUs, aboutUsSet, byRole, calling, callMe, newOne, whoIs } from '../recipes/pipeline.ts';
 import { leadBase, LEADS, leads } from '../recipes/sales.ts';
-import { count as compute, onDate, tell, withClient } from '../recipes/steps.ts';
-import { price, reply, right, split, terms } from '../recipes/terms.ts';
+import { count as compute, hiddenFrom, onDate, tell, unless, withClient } from '../recipes/steps.ts';
+import { firstPay, howToPay, price, reply, right, split, terms } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, nameOnly, paymentBase, PAYMENTS, payments, roles, ROLES, seen } from './common.ts';
-import { base, CORE, keep, lead, look, process, run, views, work, type Builtin } from './kit.ts';
+import { base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
 
 export const PROJECTS = 'bases.projects';
 const agClients = clients(client.contact, field('ag_state', 'На каком этапе', 'list', { options: [choice('talks', 'Переговоры', 'gold'), choice('works', 'Работаем', 'green'), choice('past', 'Завершили', 'slate')] }), client.from, client.last, client.agree);
 /** Проекты общие с процессом «Запуск проекта» из каталога. */
 export const agProjects: FieldDef[] = [
   field('ap_name', 'Проект', 'text', must), field('ap_client', 'Клиент', 'link', { linkBaseId: CLIENTS }), field('ap_manager', 'Ведёт', 'user'), field('ap_budget', 'Бюджет', 'money'), field('ap_until', 'Сдать до', 'date'),
-  field('ap_status', 'Статус', 'list', { options: [choice('plan', 'Готовим', 'slate'), choice('work', 'В работе', 'blue'), choice('review', 'На согласовании', 'gold'), choice('done', 'Сдан', 'green')] }),
+  field('ap_status', 'Статус', 'list', { options: [choice('plan', 'Готовим', 'slate'), choice('work', 'В работе', 'blue'), choice('review', 'На согласовании', 'gold'), choice('done', 'Сдан', 'green'), choice('cancel', 'Отменён', 'red')] }),
   field('ap_files', 'Файлы', 'file'),
 ];
 export const projectBase = (list: FieldDef[] = agProjects) => ({ ...base('Проекты', 'briefcase', 'Что делаем, для кого и к какому сроку', list), views: { po_statusam: { name: 'По статусам', type: 'board', config: { sort: [], columns: [], boardField: 'ap_status' } }, sroki: { name: 'Сроки', type: 'calendar', config: { sort: [], columns: [], dateField: 'ap_until' } } } });
@@ -30,14 +30,17 @@ const projects: FieldDef[] = [
   ...agProjects, field('apx_ask', 'О чём договорились', 'long', { hint: 'Что входит в проект. Всё остальное это доп. работа' }), field('apx_offer', 'Смета и договор', 'file'),
   field('apx_extra', 'Доп. работы на сумму', 'money', { hint: 'Складывает процесс «Работа сверх договорённости». Сами не меняйте' }), field('apx_total', 'Всего по проекту', 'formula', { resultType: 'money', expr: '{ap_budget} + {apx_extra}' }),
   field('apx_paid', 'Оплачено', 'rollup', { linkBaseId: PAYMENTS, via: 'agp_project', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'eq', 'paid')) }), field('apx_left', 'Осталось получить', 'formula', { resultType: 'money', expr: '{apx_total} - {apx_paid}' }),
+  field('apx_gave', 'Вернули клиенту', 'money', { showWhen: all(when('ap_status', 'eq', 'cancel')), hint: 'Ставит процесс «Проект отменён»' }),
 ];
-const MONEY = ['ap_budget', 'apx_offer', 'apx_extra', 'apx_total', 'apx_paid', 'apx_left'];
+/** Цена доп. работы попадёт в «Оплаты», где её видят все, кому они открыты. Поэтому здесь её прячут только от специалиста. */
+const PRICE = hiddenFrom('maker', 'manager', 'owner');
+const MONEY = ['ap_budget', 'apx_offer', 'apx_extra', 'apx_total', 'apx_paid', 'apx_left', 'apx_gave'];
 const requests: FieldDef[] = [...leads, field('agl_client', 'Карточка клиента', 'link', { linkBaseId: CLIENTS }), field('agl_sum', 'Сколько стоит', 'money'), field('agl_offer', 'Смета', 'file')];
 const bases: Record<string, FieldDef[]> = { clients: agClients, projects, leads: requests, payments: payments(field('agp_project', 'Проект', 'link', { linkBaseId: PROJECTS })) };
 
 const project = field('project', 'Проект', 'link', { ...must, linkBaseId: PROJECTS });
-/** В работе: сданный проект больше не предлагают. */
-const open = all(when('ap_status', 'ne', 'done'));
+/** В работе: сданный и отменённый проект больше не предлагают. */
+const open = all(when('ap_status', 'ne', 'done'), when('ap_status', 'ne', 'cancel'));
 const his = (at: Ref): Executor => someone(at, 'manager');
 
 /** Обращение уже в «Заявках», клиент известен: смета, согласие, проект и платежи. Одинаково у заявки по ссылке и у звонка. */
@@ -48,12 +51,12 @@ const estimate: Step[] = [
     field('agm_what', 'Название проекта', 'text', { ...must, hint: 'Так он будет называться в задачах и счетах' }), field('agm_text', 'Что сделаем', 'long', { ...must, hint: 'Этот текст прочитает клиент. Чего здесь нет, то доп. работа' }),
     ...price('agm', 'Сколько стоит'), field('agm_till', 'Когда сдадим', 'date', must), field('agm_file', 'Смета или договор', 'file'),
   ], { late: 'lead' }),
-  right('agm', 'agm_make'),
+  right('agm', 'agm_make'), howToPay('agm'),
   record('agm_offer', 'update', LEADS, CARD, { ld_status: val('talk'), agl_sum: ref('data.agm_sum'), agl_offer: ref('data.agm_file') }),
   ...terms('agm', {
     who: mine, client: 'step.agm_card.agl_client', files: ['data.agm_file'], redo: 'agm_make',
-    text: 'Здравствуйте! Подготовили предложение «{{data.agm_what}}». {{data.agm_text}}\n\nСтоимость {{data.agm_sum}}, сдадим до {{data.agm_till}}. Посмотрите и напишите, что решили.',
-    page: '«{{data.agm_what}}»: {{data.agm_text}}. Стоимость {{data.agm_sum}}, сдадим до {{data.agm_till}}. Согласны?',
+    text: 'Здравствуйте! Подготовили предложение «{{data.agm_what}}». {{data.agm_text}}\n\n{{data.agm_pay}}, всего {{data.agm_sum}}. Сдадим до {{data.agm_till}}. Посмотрите и напишите, что решили.',
+    page: '«{{data.agm_what}}»: {{data.agm_text}}. {{data.agm_pay}}, всего {{data.agm_sum}}. Сдадим до {{data.agm_till}}. Согласны?',
     ask: 'узнаёт ответ по смете: {{data.agm_what}}, {{step.agm_card.ld_name}}. {{data.agm_how}} Ссылка, где клиент ответит сам, лежит в этой заявке', news: 'Клиент ответил по смете «{{data.agm_what}}»: {{data.agm_said}}',
     no: [record('agm_lost', 'update', LEADS, CARD, { ld_status: val('lost'), ld_why: { expr: 'текст({data.agm_why})' } })],
     yes: [
@@ -63,14 +66,17 @@ const estimate: Step[] = [
       ...split('agm', { what: 'data.agm_what', client: 'step.agm_card.agl_client', more: { agp_project: ref('step.agm_open.rowId') } }),
       record('agm_state', 'update', CLIENTS, 'ref:step.agm_card.agl_client', { ag_state: val('works') }), record('agm_won', 'update', LEADS, CARD, { ld_status: val('won') }),
       notify('agm_go', mine, 'Клиент согласен, проект открыт: {{data.agm_what}}. Раздайте первые задачи, платежи уже в «Оплатах»'),
+      ...firstPay('agm', { client: 'step.agm_card.agl_client', who: mine, says: { client: 'Здравствуйте! Спасибо, начинаем работу. Первый платёж: {{data.agm_start}}, оплатить нужно до {{data.agm_by}}. Вопросы? Просто ответьте на это сообщение.', who: 'говорит клиенту о первом платеже {{data.agm_start}} до {{data.agm_by}}: {{data.agm_what}}' } }),
     ],
   }),
 ];
 /** Клиент из формы: найден по телефону или заведён, а его карточка записана в заявку. */
-const attach = (more: Record<string, Operand | typeof CLEAR> = {}): Step[] => withClient('agm', { name: 'data.agm_name', phone: 'data.agm_phone', ...(more.cl_from ? { email: 'data.agm_email' } : {}) }, (row, n) => [
+const attach = (more: Record<string, Operand | typeof CLEAR> = {}): Step[] => withClient('agm', { ...newOne('agm'), byMail: !more.cl_from }, (row, n) => [
   record(`agm_link${n}`, 'update', LEADS, CARD, { agl_client: ref(row) }), ...(n === 2 ? [record('agm_talks', 'update', CLIENTS, `ref:${row}`, { ag_state: val('talks'), ...more })] : []),
 ]);
 const lost = (why: { value?: unknown; ref?: string; expr?: string }) => ({ ld_status: val('lost'), ld_why: why.ref ? { expr: `текст({${why.ref}})` } : val('Не отвечают') });
+/** Поле счёта нужно, только когда готовый платёж не выбрали. */
+const NEWPAY = { showWhen: all(when('adb_pay', 'empty')), requiredWhen: all(when('adb_pay', 'empty')) };
 const extraWhat = (id: string): FormField[] => [field(`${id}_project`, 'Проект', 'link', { ...must, linkBaseId: PROJECTS, where: open }), field(`${id}_what`, 'Что ещё нужно сделать', 'text', must), field(`${id}_about`, 'Подробности', 'long'), field(`${id}_files`, 'Файлы', 'file')];
 /** Сдача сдвинулась вместе с новой работой. */
 const shift = (n: 1 | 2): Step => condition(`adx_shift${n}`, 'Сдача сдвигается?',
@@ -78,11 +84,11 @@ const shift = (n: 1 | 2): Step => condition(`adx_shift${n}`, 'Сдача сдв�
 
 const projectTask: ProcessDef = def({
   title: '{{data.project}}: {{data.tk_what}}', form: [project, field('tk_who', 'Кому', 'user', must), field('tk_what', 'Что сделать', 'text', must), field('tk_about', 'Подробности', 'long'), field('tk_files', 'Файлы', 'file')],
-  steps: [
+  steps: [unless('tk_live', 'Проект отменили', all(when('ap_status', 'eq', 'cancel')), [
     task('tk_do', { kind: 'ref', ref: 'data.tk_who' }, 'делает: {{data.tk_what}}', workdays(3), [field('tk_result', 'Что сделано', 'long', must), field('tk_done', 'Файлы с результатом', 'file')], { late: 'lead' }),
     approval('tk_accept', starter, 'принимает результат', workdays(1), 'tk_do'),
     notify('tk_tell', { kind: 'ref', ref: 'data.tk_who' }, 'Работа принята: {{data.tk_what}}'),
-  ],
+  ], { baseId: PROJECTS, target: 'ref:data.project', then: [notify('tk_drop', { kind: 'ref', ref: 'data.tk_who' }, 'Делать больше не нужно, проект отменили: {{data.project}}, {{data.tk_what}}'), end('tk_off', 'Проект отменили', 'ok')] })],
 });
 
 const flows = () => ({
@@ -105,24 +111,24 @@ const flows = () => ({
     def: def({
       title: 'Новый проект: {{data.agn_want}}', form: [...whoIs('agm'), field('agn_want', 'Что нужно сделать', 'text', must)],
       steps: [
-        record('agm_card', 'create', LEADS, 'source', { ld_name: { expr: 'если(пусто({data.agm_name}); {data.agm_client.cl_name}; {data.agm_name})' }, ld_phone: { expr: 'если(пусто({data.agm_phone}); {data.agm_client.cl_phone}; {data.agm_phone})' }, ld_want: ref('data.agn_want'), ld_status: val('talk') }),
+        record('agm_card', 'create', LEADS, 'source', { ld_name: { expr: 'если(пусто({data.agm_name}); {data.agm_client.cl_name}; {data.agm_name})' }, ld_phone: { expr: 'если(пусто({data.agm_phone}); {data.agm_client.cl_phone}; {data.agm_phone})' }, ld_email: { expr: 'если(пусто({data.agm_email}); {data.agm_client.cl_email}; {data.agm_email})' }, ld_want: ref('data.agn_want'), ld_status: val('talk') }),
         condition('agn_who', 'Клиент уже выбран?', branch('agn_chosen', 'Да', all(when('data.agm_client', 'filled')), record('agn_his', 'update', LEADS, 'step:agm_card', { agl_client: ref('data.agm_client') })), branch('agn_fresh', 'Нет', null, ...attach())),
         ...estimate,
       ],
     }),
   }, bases),
   project_task: process({
-    group: 'tasks', name: 'Задача по проекту', about: 'Менеджер поручает работу специалисту и принимает результат или возвращает на доработку.', icon: 'clipboard-check', kind: 'projects', def: projectTask,
+    group: 'tasks', name: 'Задача по проекту', about: 'Менеджер поручает работу специалисту и принимает результат или возвращает на доработку. Проект отменили, и задача снимается сама.', icon: 'clipboard-check', kind: 'projects', def: projectTask,
   }, bases),
   project_extra: process({
     group: 'sales', gain: 'Просьбы «ещё чуть-чуть» больше не делают бесплатно и по доброте: у каждой есть цена и согласие клиента.',
-    name: 'Работа сверх договорённости', about: 'Клиент попросил то, чего не было в смете. Менеджер решает, платно это или нет, клиент соглашается, и только потом работу начинают. Счёт и новый срок появляются сами.', icon: 'flag', kind: 'projects',
+    name: 'Работа сверх договорённости', about: 'Клиент попросил то, чего не было в смете. Менеджер решает, платно это или нет, клиент соглашается, и только потом работу начинают. Счёт и новый срок появляются сами, а цену специалист не видит.', icon: 'flag', kind: 'projects',
     def: def({
       title: 'Доп. работа: {{data.adx_what}}, {{data.adx_project}}', form: extraWhat('adx'),
       steps: [
         task('adx_price', his('data.adx_project.ap_manager'), 'решает, как делаем доп. работу: {{data.adx_what}}, {{data.adx_project}}. {{data.adx_wish}}', workdays(1), [
           field('adx_kind', 'Как делаем', 'list', { ...must, options: [choice('paid', 'За отдельную плату', 'green'), choice('free', 'Входит в договорённость', 'blue'), choice('no', 'Не делаем', 'slate')] }),
-          field('adx_sum', 'Сколько стоит', 'money', onlyFor('adx_kind', 'paid')), field('adx_days', 'На сколько дней сдвинется сдача', 'number', { default: val(0), showWhen: all(when('adx_kind', 'in', ['paid', 'free'])) }),
+          field('adx_sum', 'Сколько стоит', 'money', { ...onlyFor('adx_kind', 'paid'), ...PRICE }), field('adx_days', 'На сколько дней сдвинется сдача', 'number', { default: val(0), showWhen: all(when('adx_kind', 'in', ['paid', 'free'])) }),
         ], { late: 'lead' }),
         condition('adx_how', 'Как делаем?',
           branch('adx_off', 'Не делаем', all(when('data.adx_kind', 'eq', 'no')), notify('adx_stop', starter, 'Не делаем: {{data.adx_what}}, {{data.adx_project}}'), end('adx_none', 'Решили не делать', 'ok')),
@@ -151,6 +157,7 @@ const flows = () => ({
         // Новый срок записан раньше, чем о нём сообщат: проект не останется со старым, пока менеджер звонит.
         steps: [record('add_move', 'update', PROJECTS, 'source', { ap_until: ref('data.add_day') }), tell('add_say', 'row.ap_client', 'Здравствуйте! Проект «{{row.ap_name}}» сдадим позже, чем планировали: {{data.add_day}}. Простите за задержку. Если этот день не подходит, ответьте на это сообщение.', task('add_call', his('row.ap_manager'), 'сообщает клиенту новый срок {{data.add_day}}: {{row.ap_name}}', workdays(1)))],
       },
+      gone: [when('ap_status', 'in', ['review', 'done', 'cancel'])],
       ends: [{ id: 'fine', label: 'Успеваем', color: 'blue' }, { id: 'ready', label: 'Готово, показываем клиенту', color: 'green', set: { ap_status: val('review') } }],
     }),
   }, bases),
@@ -160,11 +167,11 @@ const flows = () => ({
     def: def({
       start: { kind: 'row', baseId: PROJECTS, on: 'change', filter: all(when('ap_status', 'eq', 'review')) }, title: 'Сдача проекта: {{row.ap_name}}',
       steps: [
-        ...reply('adc', {
+        unless('adc_live', 'Показывать уже нечего', all(when('ap_status', 'ne', 'review')), [...reply('adc', {
           who: his('row.ap_manager'), client: 'row.ap_client', files: ['row.ap_files'], text: 'Здравствуйте! Проект «{{row.ap_name}}» готов. Посмотрите, пожалуйста, и напишите, всё ли хорошо или что поправить.', page: 'Проект «{{row.ap_name}}» готов. Принимаете работу?',
           ask: 'показывает результат клиенту и узнаёт ответ: {{row.ap_name}}. {{data.adc_how}} Ссылка, где он ответит сам, лежит в этой заявке', news: 'Клиент посмотрел «{{row.ap_name}}»: {{data.adc_said}}',
           options: [choice('yes', 'Принимаю', 'green'), { ...choice('fix', 'Есть замечания', 'red'), form: [field('adc_wish', 'Что поправить', 'long', must)] }],
-        }),
+        })], { then: [end('adc_gone', 'Проект вернули в работу или отменили', 'ok')] }),
         condition('adc_ok', 'Клиент принял работу?',
           branch('adc_no', 'Нет', all(when('data.adc_said', 'eq', 'fix')), record('adc_back', 'update', PROJECTS, 'source', { ap_status: val('work') }),
             task('adc_fix', his('row.ap_manager'), 'раздаёт правки по проекту: {{row.ap_name}}. {{data.adc_wish}}', workdays(1), [], { late: 'lead' }), end('adc_again', 'Исправляем замечания', 'ok')),
@@ -178,30 +185,48 @@ const flows = () => ({
       ],
     }),
   }, bases),
-  project_bill: process({
-    group: null, name: 'Счёт по проекту', about: 'Клиент получает счёт, а вы видите его в «Оплатах», пока он не оплачен. За сроком следит система.', icon: 'receipt', kind: 'payments',
+  project_off: process({
+    group: null, name: 'Проект отменён', about: 'Поставили «Отменён», и неоплаченные счета закрываются сами: просить деньги за отменённый проект никто не будет. Клиент уже платил? Менеджер решает, сколько вернуть.', icon: 'circle-x', kind: 'payments',
     def: def({
-      title: 'Счёт: {{data.adb_project}}', form: [field('adb_project', 'Проект', 'link', { ...must, linkBaseId: PROJECTS }), field('adb_for', 'За что', 'text', must), field('adb_sum', 'Сумма', 'money', must), field('adb_until', 'Оплатить до', 'date', { ...must, default: { expr: 'плюсдней(сегодня(); 5)' } }), field('adb_file', 'Счёт⟨документ⟩', 'file')],
+      start: { kind: 'row', baseId: PROJECTS, on: 'change', filter: all(when('ap_status', 'eq', 'cancel')) }, title: 'Проект отменён: {{row.ap_name}}',
+      steps: [record('adf_mark', 'update', PROJECTS, 'source', { ap_status: val('cancel') }), ...callOff('adf', { bills: when('agp_project', 'has', { ref: 'step.adf_mark.rowId' }), base: PROJECTS, gave: 'apx_gave', who: his('row.ap_manager'), pays: role('owner'), says: { ask: 'решает, сколько вернуть клиенту: {{row.ap_name}}. Отменено, а у нас его {{data.adf_left}}. {{data.adf_note}}', give: 'возвращает клиенту {{data.adf_sum}}: {{row.ap_name}}', paid: 'Возврат: {{row.ap_name}}' } })],
+    }),
+  }, bases),
+  project_bill: process({
+    group: null, name: 'Счёт по проекту', about: 'Выберите платёж, который уже стоит в плане, приложите счёт, и клиент его получит. Второй раз те же деньги не попросят. Платежа в плане нет? Впишите новый.', icon: 'receipt', kind: 'payments',
+    def: def({
+      title: 'Счёт: {{data.adb_project}}', form: [
+        field('adb_project', 'Проект', 'link', { ...must, linkBaseId: PROJECTS, where: all(when('ap_status', 'ne', 'cancel')) }), field('adb_pay', 'Какой платёж', 'link', { linkBaseId: PAYMENTS, where: all(when('agp_project', 'has', { ref: 'data.adb_project' }), when('pm_status', 'in', ['wait', 'late'])), hint: 'Платежи по смете уже в списке. Нужного нет? Оставьте пустым и впишите новый' }),
+        field('adb_for', 'За что', 'text', NEWPAY), field('adb_sum', 'Сумма', 'money', NEWPAY), field('adb_until', 'Оплатить до', 'date', { ...NEWPAY, default: { expr: 'плюсдней(сегодня(); 5)' } }), field('adb_file', 'Счёт⟨документ⟩', 'file'),
+      ],
       steps: [
+        condition('adb_plan', 'Платёж уже в плане?',
+          branch('adb_plan_yes', 'Да', all(when('data.adb_pay', 'filled')),
+            condition('adb_has', 'Файл приложили?', branch('adb_has_yes', 'Да', all(when('data.adb_file', 'filled')), record('adb_put', 'update', PAYMENTS, 'ref:data.adb_pay', { pm_file: ref('data.adb_file') })), branch('adb_has_no', 'Нет', null)),
+            { ...tell('adb_tell', 'data.adb_project.ap_client', 'Здравствуйте! Счёт: {{data.adb_pay.pm_what}}, {{data.adb_pay.pm_sum}}. Оплатить можно до {{data.adb_pay.pm_until}}. Вопросы? Просто ответьте на это сообщение.', task('adb_give', starter, 'отправляет счёт клиенту: {{data.adb_pay.pm_what}}, {{data.adb_pay.pm_sum}}', workdays(1))), files: ['data.adb_file'] } as Step, end('adb_sent', 'Счёт отправили', 'ok')),
+          branch('adb_plan_no', 'Нет', null)),
+        { id: 'adb_was_step', kind: 'total', baseId: PAYMENTS, filter: all(when('agp_project', 'has', { ref: 'data.adb_project' }), when('pm_status', 'ne', 'cancel')), op: 'sum', of: 'pm_sum', field: field('adb_was', 'Уже выставлено', 'money') },
+        { id: 'adb_over_step', kind: 'calc', field: field('adb_over', 'Сверх суммы проекта', 'money'), expr: 'если({data.adb_project.apx_total} > 0; {data.adb_was} + {data.adb_sum} - {data.adb_project.apx_total}; 0)' },
+        condition('adb_much', 'Выходит больше, чем стоит проект?', branch('adb_much_yes', 'Да', all(when('data.adb_over', 'gt', 0)), end('adb_stop', 'Со всеми счетами вышло бы больше, чем «Всего по проекту». Выберите платёж из плана, а новую работу оформите через «Работу сверх договорённости»')), branch('adb_much_no', 'Нет', null)),
         bill('adb_bill', { what: { expr: 'текст({data.adb_project.ap_name}; ": "; {data.adb_for})' }, client: 'data.adb_project.ap_client', sum: 'data.adb_sum', until: 'data.adb_until', more: { agp_project: ref('data.adb_project'), pm_file: ref('data.adb_file') } }),
         { ...tell('adb_say', 'data.adb_project.ap_client', 'Здравствуйте! Счёт по проекту «{{data.adb_project}}»: {{data.adb_for}}, {{data.adb_sum}}. Оплатить можно до {{data.adb_until}}. Вопросы? Просто ответьте на это сообщение.', task('adb_send', starter, 'отправляет счёт клиенту: {{data.adb_project}}, {{data.adb_for}}', workdays(1))), files: ['data.adb_file'] } as Step,
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ category: 'categories.projects' }), bases, 'payment_in', 'payment_remind', 'payment_late'),
+  ...tuned(moneyRecipes({ category: 'categories.projects', carry: ['agp_project'] }), bases, 'payment_in', 'payment_remind', 'payment_late', 'payment_some', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
 const start = (...ids: string[]): Block => ({ id: 'start', kind: 'start', width: 'half', title: 'Начать', processIds: ids.map((x) => `processes.${x}`) });
 const rows = (id: string, title: string, baseId: string, view: 'table' | 'board' | 'calendar', at: string | null, columns: string[], filter = only()): Block => ({ id, kind: 'base', width: 'full', title, baseId, view, field: at, columns, filter });
-const alive = only(is('ap_status', 'ne', 'done'));
+const alive = only(is('ap_status', 'ne', 'done'), is('ap_status', 'ne', 'cancel'));
 
 export const agency: Builtin = {
   id: 'agency', icon: 'briefcase', name: 'Агентство, студия, разработка: проекты',
   about: 'От заявки до сдачи: смета и согласие клиента, платежи по частям, задачи специалистам, доплата за работу сверх договорённости. Видно, какой проект опаздывает и кто сколько ещё должен.',
   group: 'service', words: 'маркетинг реклама смм сайт программа айти it дизайн интерьер архитектор видео продакшен консалтинг студия брендинг разработчики',
   fits: ['Маркетинг и реклама', 'Разработка сайтов и программ', 'Дизайн-студия', 'Архитектор и дизайн интерьера', 'Видео и продакшен', 'Консалтинг'],
-  lacks: 'Часы по задачам здесь не считаются. Клиенту, который платит каждый месяц, подойдёт «Бухгалтерия и обслуживание по договору», а бланк договора и счёта добавит шаблон «Заказы и документы».', later: ['mail', 'telegram', 'site'], was: ['roles.head'],
+  lacks: 'Часы по задачам здесь не считаются, а процент менеджерам сам не начисляется: правило вы включаете в разделе «Мотивация». Клиенту, который платит каждый месяц, подойдёт «Бухгалтерия и обслуживание по договору», а бланк договора и счёта добавит шаблон «Заказы и документы».', later: ['mail', 'telegram', 'site'], was: ['roles.head'],
   parts() {
     const v = views({
       reports: [
@@ -209,7 +234,7 @@ export const agency: Builtin = {
           name: 'Проекты по менеджерам', about: 'Сколько проектов ведёт каждый и на какую сумму', roles: ['manager', 'owner'],
           config: report('base', PROJECTS, { view: 'table', period: period('all'), groups: [by('ap_manager'), by('ap_status')], limit: 50, measures: [count('n', 'Проектов'), calc('sum', 'Бюджет', 'sum', 'ap_budget')] }),
         },
-        { name: 'Доплаты по проектам', about: 'Сколько вы заработали на работе сверх договорённости и сколько клиент ещё должен по каждому проекту', roles: ['owner'], config: report('base', PROJECTS, { view: 'table', period: period('year'), groups: [by('ap_name')], limit: 50, measures: [calc('extra', 'Доп. работы', 'sum', 'apx_extra'), calc('left', 'Осталось получить', 'sum', 'apx_left')] }) },
+        { name: 'Доплаты по проектам', about: 'Сколько вы заработали на работе сверх договорённости и сколько клиент ещё должен по каждому проекту', roles: ['owner'], config: report('base', PROJECTS, { view: 'table', period: period('year'), filter: only(is('ap_status', 'ne', 'cancel')), groups: [by('ap_name')], limit: 50, measures: [calc('extra', 'Доп. работы', 'sum', 'apx_extra'), calc('left', 'Осталось получить', 'sum', 'apx_left')] }) },
         { name: 'Почему не начали проект', about: 'Причины, по которым клиенты отказались за последние 90 дней', roles: ['manager', 'owner'], config: report('base', LEADS, { view: 'shares', period: period('days90'), filter: only(is('ld_status', 'eq', 'lost')), groups: [by('ld_why')], measures: [count('n', 'Заявок', undefined, 'down')] }) },
         ...seen(['owner'], 'paid', 'debts'),
       ],
@@ -226,14 +251,14 @@ export const agency: Builtin = {
           name: 'Проекты в цифрах', icon: 'target', roles: ['owner'],
           blocks: [
             show('income', 'third', 'Пришло за месяц', report('base', PAYMENTS, { view: 'number', compare: 'prev', period: period('month', 'pm_paid'), filter: only(is('pm_status', 'eq', 'paid')), measures: [calc('sum', 'Пришло', 'sum', 'pm_sum')] })),
-            show('left', 'third', 'Осталось получить по проектам', report('base', PROJECTS, { view: 'number', period: period('all'), measures: [calc('sum', 'Осталось', 'sum', 'apx_left')] })), show('busy', 'third', 'Проектов в работе', report('base', PROJECTS, { view: 'number', period: period('all'), filter: alive, measures: [count('n', 'Проектов')] })),
-            rows('late', 'Опаздывают', PROJECTS, 'table', null, ['ap_name', 'ap_client', 'ap_manager', 'ap_until', 'ap_status'], { match: 'all', items: [is('ap_status', 'ne', 'done'), when('ap_until', 'lt', { ref: 'today' })] }), tasks,
+            show('left', 'third', 'Осталось получить по проектам', report('base', PROJECTS, { view: 'number', period: period('all'), filter: only(is('ap_status', 'ne', 'cancel')), measures: [calc('sum', 'Осталось', 'sum', 'apx_left')] })), show('busy', 'third', 'Проектов в работе', report('base', PROJECTS, { view: 'number', period: period('all'), filter: alive, measures: [count('n', 'Проектов')] })),
+            rows('late', 'Опаздывают', PROJECTS, 'table', null, ['ap_name', 'ap_client', 'ap_manager', 'ap_until', 'ap_status'], { match: 'all', items: [alive, when('ap_until', 'lt', { ref: 'today' })] }), tasks,
           ],
         },
       ],
     });
     return {
-      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, projects: { name: 'Оплата проектов', kind: 'income' }, ...categories('contractors') },
+      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, projects: { name: 'Оплата проектов', kind: 'income' }, ...categories('contractors', 'refunds') },
       roles: { manager: { ...ROLES.manager, about: 'Ведёт клиентов и проекты, ставит и принимает задачи' }, ...roles('maker', 'owner') },
       bases: {
         ...CORE.bases, clients: clientBase(agClients, 'Для кого работаем и на каком этапе договорённости'), projects: projectBase(projects), leads: leadBase(requests), payments: paymentBase(bases.payments),

@@ -92,8 +92,8 @@ const OWN = new Set([
 const SELF = new Set(['GET /api/motivation/users/:id/level']);
 /** Свой чат заводит каждый и в нём хозяин. Что в чужой никто не пишет, проверяет запрос к базе после обхода. */
 const CHATS = /^\w+ \/api\/(talk|chats)\//;
-/** start-many отвечает не общим отказом, а причиной по каждой строке. */
-const EMPTY = new Set(['POST /api/processes/:id/start-many']);
+/** start-many отвечает не общим отказом, а причиной по каждой строке. Правка графика, в которой нет ни одной смены, ничего не меняет, а чужую смену останавливает право на неё. */
+const EMPTY = new Set(['POST /api/processes/:id/start-many', 'POST /api/shifts/edit']);
 
 test('человек без ролей: чужое закрыто, открыто только своё и общее', async () => {
   const open: string[] = [];

@@ -89,7 +89,7 @@ test('заказ по телефону: новый клиент, самовыв�
   assert.deepEqual(await state(s), ['ready']);
   await s.done(manager, 'сообщает клиенту, что заказ можно забрать', {});
   await s.tick();
-  await s.done(manager, 'узнаёт, получил ли клиент заказ', { ogt_got: 'yes', ogt_cash: 120_00 });
+  await s.done(manager, 'узнаёт, получил ли клиент заказ', { ogt_got: 'yes', ogp_paid: 'now' });
   assert.deepEqual([await state(s), await s.money(), (await s.rows('payments')).map((p) => p.data.pm_status)], [['done'], [['income', 120_00]], ['paid']]);
   assert.deepEqual([(await s.rows('clients'))[0].data.shc_count, Number((await s.rows('clients'))[0].data.shc_sum), 'gd_cost' in (await s.rows('goods', manager))[0].data], [1, 120_00, false]);
 
@@ -155,7 +155,7 @@ test('возврат: деньги с согласия, часть товара,
   const [mug] = await s.rows('order_items');
   const back = (more: Data = {}) => s.start('order_return', { rt_order: [first], rt_line: [mug.id], rt_count: 1, rt_why: 'size', rt_want: 'money', ...more }, manager);
   await back({ rt_count: 9 });
-  assert.equal((await s.requests()).at(-1)!.result, 'Вернуть можно не больше, чем купили');
+  assert.match((await s.requests()).at(-1)!.result!, /^Вернуть можно не больше, чем купили/);
   // Управляющий не согласен: денег и остатка это не меняет.
   await back();
   await s.done(packer, 'принимает возврат: Кружка', { rt_state: 'good' });

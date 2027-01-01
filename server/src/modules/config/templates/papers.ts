@@ -5,7 +5,7 @@ import { PAPER_SAMPLES, type SampleId } from '@crm/shared/paper-samples';
 import { emptyDef, type PaperStep } from '@crm/shared/process';
 import type { Block } from '@crm/shared/section';
 import { count, only, report } from '@crm/shared/report-samples';
-import { branch, choice, field, must, notify, record, ref, starter, val } from '../../../seed/processes.ts';
+import { all, branch, choice, condition, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
 import { client, CLIENTS, clients as commonClients, INBOX } from './common.ts';
 import { base, CORE, keep, lead, look, process, run, views, work, type Builtin } from './kit.ts';
@@ -49,7 +49,10 @@ export const documents: Builtin = {
       id: 'dk_paper', kind: 'paper', paperId: 'papers.doc_contract', row: 'data.dk_order', format: 'pdf', field: field('dk_file', 'Договор', 'file'), rowField: 'do_files', consent: { to: ref('data.dk_email'), due: { n: 5, unit: 'day' } },
       branches: [
         branch('dk_yes', 'Согласен', null, record('dk_agreed', 'update', ORDERS, 'ref:data.dk_order', { do_status: val('agreed') }), notify('dk_good', starter, 'Клиент согласился с договором № {{step.dk_paper.number}}')),
-        branch('dk_no', 'Не согласился', null, record('dk_refused', 'update', ORDERS, 'ref:data.dk_order', { do_status: val('refused') }), notify('dk_bad', starter, 'Клиент не согласился с договором № {{step.dk_paper.number}}')),
+        // Не открыл письмо за пять дней: это ещё не отказ, и заказ остаётся в силе.
+        branch('dk_no', 'Не согласился', null, condition('dk_said', 'Клиент ответил?',
+          branch('dk_said_no', 'Нет', all(when('step.dk_paper.answered', 'eq', false)), task('dk_call', starter, 'звонит клиенту: ответа на договор № {{step.dk_paper.number}} нет. {{data.dk_order}}', workdays(1), [field('dk_talk', 'Что ответил клиент', 'text', { hint: 'Нужна новая ссылка? Запустите «Договор с клиентом» ещё раз' })], { late: 'lead' })),
+          branch('dk_said_yes', 'Да', null, record('dk_refused', 'update', ORDERS, 'ref:data.dk_order', { do_status: val('refused') }), notify('dk_bad', starter, 'Клиент не согласился с договором № {{step.dk_paper.number}}')))),
       ],
     };
     const own = Object.fromEntries(Object.entries(bases).map(([key, b]) => [key, base(b.name, b.icon, b.about, b.fields)]));

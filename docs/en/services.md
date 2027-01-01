@@ -21,7 +21,7 @@ A model on your own network must first be allowed by whoever runs the server: th
 
 A delivery company, a calendar or a supplier’s warehouse may have its own MCP server. Connect it, and its actions become process steps without programming.
 
-1. **Settings**, **Services**. Enter the address of the MCP server and how the service recognizes your company: by a key or by signing in.
+1. **Settings**, **External services**. Enter the address of the MCP server and how the service recognizes your company: by a key or by signing in.
 2. Tick **Which tools to allow**. New tools of the service are not turned on by themselves, and a changed one is turned off until you have looked at it.
 3. In the process builder add the step **Service tool** and fill in its fields with values from the request.
 

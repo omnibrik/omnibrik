@@ -93,6 +93,8 @@ test('праздник: заявка с сайта, смета, предопла
   assert.deepEqual([await s.broken(), await s.tasks(manager)], [[], []]);
   assert.deepEqual([Object.keys(await screens(s, manager)), Object.keys(await screens(s, host))], [['Праздники'], ['Подготовка праздников']]);
   assert.ok((await screens(s, owner))['Праздники в цифрах']);
+  // В отчёте праздники этого года, а триста дней назад почти всегда год прошлый.
+  await s.move('parties', card.id, 'pty_day', day(0));
   assert.ok((await figures(owner))['Сколько приносят праздники'].rows.length);
 });
 

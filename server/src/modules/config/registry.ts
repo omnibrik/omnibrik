@@ -39,6 +39,8 @@ export interface ApplyContext<T = unknown> {
     (ref: string | null | undefined): string | null;
   };
   name: (ref: string) => string;
+  /** Базы и поля, которые этот документ уберёт в конце: 'orders', 'payments.fields.project'. */
+  leaving: ReadonlySet<string>;
   /** Обычный маршрут системы от имени того, кто применяет: с его правами, проверками и записью в журнал. Адрес без /api. */
   call: <R = any>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, body?: unknown) => Promise<R>;
   /** Права читаются заново: их мог поменять сам документ. */

@@ -8,12 +8,12 @@ import type { Block } from '@crm/shared/section';
 import { all, any, back, branch, choice, condition, field, must, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
-import { change, classRecipes, find, groupBase, GROUPS, groups, guest, guestForm, lessonBase, LESSONS, lessons, ONCE, seatBase, SEATS, seats, TRIAL, trials, type Seat } from '../recipes/classes.ts';
+import { change, classRecipes, find, groupBase, GROUPS, groups, guest, guestForm, lessonBase, LESSONS, lessons, ONCE, oncePrice, seatBase, seatPay, SEATS, seats, TRIAL, trials, type Seat } from '../recipes/classes.ts';
 import { clientRecipes } from '../recipes/clients.ts';
-import { moneyRecipes } from '../recipes/money.ts';
+import { HOW_PAID, moneyRecipes, restForm, taken } from '../recipes/money.ts';
 import { board, calendar } from '../recipes/steps.ts';
 import { say } from '../recipes/terms.ts';
-import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, REPORTS, roles, seen, service, serviceBase, SERVICES, services } from './common.ts';
+import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, payments, REPORTS, roles, seen, service, serviceBase, SERVICES, services } from './common.ts';
 import { BOSS, except, income, owe, start, tasks } from './front.ts';
 import { base, CORE, keep, lead, look, own, process, role, run, views, work, type Builtin } from './kit.ts';
 
@@ -37,7 +37,7 @@ const passes: FieldDef[] = [
   field('pas_sum', 'Цена', 'money'),
 ];
 const bases: Record<string, FieldDef[]> = {
-  clients: members, price_list: list, groups: groups(), lessons: lessons(), passes, payments: payments(),
+  clients: members, price_list: list, groups: groups(oncePrice.group), lessons: lessons(oncePrice.lesson), passes, payments: payments(seatPay),
   attendance: seats({ how: [PASS, TRIAL, ONCE], stays: 'Купил абонемент' }, field('att_pass', 'Абонемент', 'link', { linkBaseId: PASSES, hint: 'С него спишется занятие' })),
 };
 
@@ -56,34 +56,34 @@ const usePass = ({ id, card, client: who, lesson }: Seat): Step[] => {
         branch(`${id}_which_no`, 'Нет', null))),
     branch(`${id}_pass_no`, 'Нет', null))];
 };
-/** Записан или уже отходил, а абонемента нет: новый закроет и эти занятия. */
-const without: Filter = only(is('att_kind', 'eq', 'pass'), is('att_pass', 'empty'), is('att_status', 'in', ['booked', 'came', 'missed']));
+/** Записан или уже отходил, а денег за это не видно: нет абонемента, который закроет занятие, или у разового нет цены. */
+const without: Filter = { match: 'all', items: [is('att_status', 'in', ['booked', 'came', 'missed']), { match: 'any', items: [only(is('att_kind', 'eq', 'pass'), is('att_pass', 'empty')), only(is('att_kind', 'eq', 'once'), is('att_sum', 'empty'))] }] };
+/** О чём спрашивают нового человека: без разрешения писать система никого не позовёт сама. */
+const ABOUT: ('from' | 'agree')[] = ['from', 'agree'];
 
 const flows = () => ({
   ...tuned(classRecipes({
-    how: [PASS, TRIAL, ONCE], howDesk: [PASS, TRIAL, ONCE], seated: usePass, rule: 'Если не смогу прийти, предупрежу не позже чем за 12 часов: иначе занятие спишется',
+    how: [PASS, TRIAL, ONCE], howDesk: [PASS, TRIAL, ONCE], seated: usePass, about: ABOUT, rule: 'Если не смогу прийти, предупрежу не позже чем за 12 часов: иначе занятие спишется',
     stay: { label: 'Купил абонемент', hint: 'Покупает? Оформите кнопкой «Продать абонемент»' },
-  }), bases, 'class_week', 'class_link', 'class_desk', 'class_remind', 'class_done', 'class_off', 'class_free', 'class_trial'),
+  }), bases, 'class_week', 'class_rest', 'class_moved', 'class_link', 'class_desk', 'class_remind', 'class_done', 'class_off', 'class_free', 'class_trial'),
   pass_new: process({
     group: 'sales', gain: 'Вид, срок и число занятий подставятся сами, а оплата и долг сразу видны. Дальше остаток считает система, а не тетрадь.',
     name: 'Продать абонемент', about: 'Выбрали человека и вид, и абонемент готов: срок, число занятий, оплата. Если он уже ходил без абонемента, эти занятия спишутся с нового.', icon: 'credit-card', kind: 'sales',
     def: def({
       title: 'Абонемент: {{data.psn_kind}}',
       form: [
-        ...guestForm('psn'), field('psn_kind', 'Какой абонемент', 'link', { ...must, linkBaseId: SERVICES, where: all(when('fps_days', 'gt', 0)), hint: 'Виды лежат в базе «Услуги»: там, где указано, сколько дней он действует' }), field('psn_from', 'С какого дня', 'date', { ...must, default: ref('today') }),
-        field('psn_sum', 'Сумма', 'money', { ...must, default: ref('data.psn_kind.sv_price') }), field('psn_paid', 'Оплата', 'list', { ...must, options: [choice('now', 'Оплатил сейчас', 'green'), choice('later', 'Оплатит позже', 'gold')] }),
-        field('psn_until', 'Оплатить до', 'date', { showWhen: all(when('psn_paid', 'eq', 'later')), requiredWhen: all(when('psn_paid', 'eq', 'later')) }),
+        ...guestForm('psn', false, ABOUT), field('psn_kind', 'Какой абонемент', 'link', { ...must, linkBaseId: SERVICES, where: all(when('fps_days', 'gt', 0)), hint: 'Виды лежат в базе «Услуги»: там, где указано, сколько дней он действует' }), field('psn_from', 'С какого дня', 'date', { ...must, default: ref('today') }),
+        field('psn_sum', 'Сумма', 'money', { ...must, default: ref('data.psn_kind.sv_price') }), field('psn_paid', 'Оплата', 'list', { ...must, options: HOW_PAID }), ...restForm('psn'),
       ],
       steps: [
-        ...guest('psn', { chosen: true }),
-        change('psn_prev', PASSES, all(when('pas_client', 'has', { ref: 'step.psn_one.rowId' }), when('pas_next', 'in', ['soon', 'think', 'no'])), { pas_next: val('yes') }),
+        ...guest('psn', { chosen: true, about: ABOUT }),
+        // Следующий уже куплен, даже если прежний ещё действует: продлевать его больше не предложат.
+        change('psn_prev', PASSES, { match: 'all', items: [when('pas_client', 'has', { ref: 'step.psn_one.rowId' }), any(when('pas_next', 'empty'), when('pas_next', 'ne', 'yes'))] }, { pas_next: val('yes') }),
         record('psn_card', 'create', PASSES, 'source', {
           pas_name: { expr: 'текст({step.psn_one.cl_name}; ", "; {data.psn_kind.sv_name})' }, pas_client: ref('step.psn_one.rowId'), pas_kind: ref('data.psn_kind'), pas_from: ref('data.psn_from'), pas_days: ref('data.psn_kind.fps_days'), pas_count: ref('data.psn_kind.fps_count'), pas_sum: ref('data.psn_sum'),
         }),
         change('psn_debts', SEATS, all(when('att_client', 'has', { ref: 'step.psn_one.rowId' }), when('att_kind', 'eq', 'pass'), when('att_pass', 'empty'), when('att_status', 'in', ['booked', 'came', 'missed'])), { att_pass: ref('step.psn_card.rowId') }),
-        condition('psn_money', 'Как с оплатой?',
-          branch('psn_now', 'Оплатил сейчас', all(when('data.psn_paid', 'eq', 'now')), record('psn_income', 'create', PAYMENTS, 'source', { pm_what: ref('step.psn_card.pas_name'), pm_client: ref('step.psn_one.rowId'), pm_sum: ref('data.psn_sum'), pm_status: val('paid'), pm_paid: ref('today') })),
-          branch('psn_later', 'Оплатит позже', null, record('psn_debt', 'create', PAYMENTS, 'source', { pm_what: ref('step.psn_card.pas_name'), pm_client: ref('step.psn_one.rowId'), pm_sum: ref('data.psn_sum'), pm_until: ref('data.psn_until'), pm_status: val('wait') }))),
+        taken('psn', { what: ref('step.psn_card.pas_name'), client: 'step.psn_one.rowId' }),
       ],
     }),
   }, bases),
@@ -106,11 +106,11 @@ const flows = () => ({
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
   ...tuned(clientRecipes({ asks: 'desk', after: 14, next: false, busy: 'att_ahead', text: 'Здравствуйте! Давно вас не видели. Всё в порядке? Если болеете или уехали, заморозим абонемент. А если готовы вернуться, ответьте на это сообщение, и мы подберём занятие.' }), bases, 'client_back'),
 });
 
-const week = (title: string, filter: Filter = only(is('lsn_status', 'ne', 'cancel'))): Block => ({ id: 'week', kind: 'base', width: 'full', title, baseId: LESSONS, view: 'calendar', field: 'lsn_at', columns: ['lsn_name', 'lsn_coach', 'lsn_free'], filter });
+const week = (title: string, filter: Filter = only(is('lsn_status', 'in', ['plan', 'done']))): Block => ({ id: 'week', kind: 'base', width: 'full', title, baseId: LESSONS, view: 'calendar', field: 'lsn_at', columns: ['lsn_name', 'lsn_coach', 'lsn_free'], filter });
 const table = (id: string, title: string, baseId: string, columns: string[], filter: Filter, width: Block['width'] = 'full'): Block => ({ id, kind: 'base', width, title, baseId, view: 'table', field: null, columns, filter });
 const working: Filter = { match: 'all', items: [is('pas_until', 'gte', { ref: 'today' }), any(is('pas_count', 'empty'), is('pas_left', 'gt', 0))] };
 const renew: ReportConfig = report('base', PASSES, { view: 'shares', period: period('days90', 'pas_until'), filter: only(is('pas_next', 'filled')), groups: [by('pas_next')], measures: [amount('n', 'Абонементов')] });
@@ -120,8 +120,8 @@ export const fitness: Builtin = {
   id: 'fitness', icon: 'zap', name: 'Фитнес, йога, танцы',
   about: 'Расписание на две недели вперёд составляется само, люди записываются по ссылке и видят свободные места, а занятия списываются с абонемента. Кому пора продлить и кто перестал ходить, вы узнаёте заранее.',
   group: 'beauty', words: 'фитнес студия спортзал тренажёрный зал абонемент тренировки пилатес растяжка кроссфит единоборства бокс карате бассейн плавание аквааэробика пол-дэнс зумба',
-  fits: ['Йога и пилатес', 'Студия танцев', 'Тренажёрный зал с абонементами', 'Единоборства и кроссфит', 'Бассейн и растяжка'],
-  lacks: 'Турникета и списания с карты нет: оплату отмечаете вы. Чеки печатает ваша касса, а о здоровье система только напоминает тренеру, медицинской справки она не заменяет.', later: ['telegram', 'mail', 'site'],
+  fits: ['Йога и пилатес', 'Студия танцев', 'Единоборства и кроссфит', 'Бассейн и растяжка', 'Тренажёрный зал с групповыми занятиями'],
+  lacks: 'Турникета и списания с карты нет: оплату отмечаете вы. Посещение списывается через занятие в расписании: для свободного прихода в зал заведите группу «Зал» на каждый день. Чеки печатает ваша касса, а о здоровье система только напоминает тренеру, медицинской справки она не заменяет.', later: ['telegram', 'mail', 'site'],
   examples: {
     price_list: [
       { sv_name: 'Пробное занятие', sv_minutes: 60, sv_open: true }, { sv_name: 'Разовое занятие', sv_minutes: 60, sv_open: true }, { sv_name: '4 занятия', fps_count: 4, fps_days: 30, sv_open: true }, { sv_name: '8 занятий', fps_count: 8, fps_days: 30, sv_open: true },
@@ -149,12 +149,12 @@ export const fitness: Builtin = {
         },
         {
           name: 'Мои занятия', icon: 'calendar', roles: ['coach'],
-          blocks: [week('Моё расписание', only(is('lsn_status', 'ne', 'cancel'), is('lsn_coach', 'eq', { ref: 'me' }))), tasks, table('mine', 'Кто записан ко мне', SEATS, ['att_name', 'att_lesson', 'att_kind', 'att_care'], only(is('att_status', 'eq', 'booked')))],
+          blocks: [week('Моё расписание', only(is('lsn_status', 'in', ['plan', 'done']), is('lsn_coach', 'eq', { ref: 'me' }))), tasks, table('mine', 'Кто записан ко мне', SEATS, ['att_name', 'att_lesson', 'att_kind', 'att_care'], only(is('att_status', 'eq', 'booked')))],
         },
         {
           name: 'Дела студии', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Тренеры.** Добавьте их на странице «Сотрудники» с ролью «Тренер». Ведёте сами? Дайте эту роль и себе.\n- **Абонементы.** В базе «Услуги» впишите цены, а у абонементов ещё и сколько занятий и дней.\n- **Расписание.** В базе «Группы» у каждой группы укажите тренера, места и день и время ближайшего занятия. Через минуту занятия на две недели появятся в календаре.\n- **Ссылка для клиентов.** Откройте процесс «Запись на занятие по ссылке», шаг «Старт», и поставьте ссылку на сайт и в соцсети.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
+            text('begin', '# С чего начать\n- **Тренеры.** Добавьте их на странице «Сотрудники» с ролью «Тренер». Ведёте сами? Дайте эту роль и себе.\n- **Абонементы.** В базе «Услуги» впишите цены, а у абонементов ещё и сколько занятий и дней.\n- **Расписание.** В базе «Группы» у каждой группы укажите тренера, места, цену разового и день и время ближайшего занятия. Через минуту занятия на две недели появятся в календаре.\n- **Плата тренеру.** Впишите её у группы в поле «Ведущему за занятие»: она начислится сама после каждого занятия. Пусто: ничего не начисляется.\n- **Ссылка для клиентов.** Откройте процесс «Запись на занятие по ссылке», шаг «Старт», и поставьте ссылку на сайт и в соцсети.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
             income, show('active', 'third', 'Действующих абонементов', report('base', PASSES, { view: 'number', period: period('all'), filter: working, measures: [amount('n', 'Абонементов')] })),
             show('came', 'third', 'Посещений за месяц', report('base', SEATS, { view: 'number', compare: 'prev', period: period('month', 'att_at'), filter: only(is('att_status', 'eq', 'came')), measures: [amount('n', 'Посещений')] })),
             show('renew', 'half', 'Как продлевают абонементы', renew), show('filling', 'half', 'Сколько людей на занятиях', filling), show('owes', 'half', 'Кто должен', REPORTS.debts.config),
@@ -179,7 +179,7 @@ export const fitness: Builtin = {
         // Телефонов, цен и чужих групп тренер не видит. О здоровье он знает у тех, кто записан к нему.
         coach: {
           ...v.rights('coach'), caps: ['personal'],
-          bases: { lessons: { ...look, hidden: ['lsn_group'] }, attendance: { ...own, create: false, readonly: except(bases.attendance, 'att_note'), hidden: ['att_client', 'att_pass', 'att_ring', 'att_why'] } }, kinds: { visits: { ...run('own'), start: false } },
+          bases: { lessons: { ...look, hidden: ['lsn_group', 'lsn_once'] }, attendance: { ...own, create: false, readonly: except(bases.attendance, 'att_note'), hidden: ['att_client', 'att_pass', 'att_ring', 'att_why', 'att_sum'] } }, kinds: { visits: { ...run('own'), start: false } },
         },
         owner: { ...v.rights('owner'), inbox: 'all', caps: BOSS, bases: { clients: keep, price_list: keep, groups: keep, lessons: keep, attendance: keep, passes: keep, payments: keep, staff: work }, kinds: { visits: lead, sales: lead, clients: lead, payments: lead } },
       },

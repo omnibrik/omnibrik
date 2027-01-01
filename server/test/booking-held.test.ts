@@ -1,6 +1,7 @@
 // Занятое время не теряется: ни когда заявка пишет строку, ни когда у поля меняют правила, снимают смену или объединяют карточки.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { emptyDef, type FormField, type ProcessDef } from '@crm/shared/process';
 import { checkDef } from '@crm/shared/publish';
 import { addDays } from '@crm/shared/report';
@@ -18,7 +19,7 @@ let junior: string;
 let services: Awaited<ReturnType<typeof makeBase<'Имя' | 'Минуты' | 'Мастера' | 'В каталоге'>>>;
 const S: Record<string, string> = {};
 const all = [1, 2, 3, 4, 5, 6, 7];
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = ourToday();
 const day = (n: number) => addDays(TODAY, n);
 const at = (n: number, clock: string) => `${day(n)}T${clock}:00.000Z`;
 const rules = (o: Partial<SlotRules> = {}): SlotRules => ({ ...newSlot(), hours: [{ days: all, from: '09:00', to: '18:00' }], holidays: false, notice: 0, step: 30, ...o });

@@ -25,7 +25,7 @@ Set up the field “Time”:
 - **When can people book?** **During the hours below**: days and hours. A lunch break is set with two intervals. The other answer, **While an employee is on shift**, is described [below](booking.md#hours-from-the-shift-schedule).
 - **Clients book at least this many hours ahead** and **And no further than this many days**.
 
-Create a **Calendar** view: it is handy for looking at the day.
+Create a **Calendar** view and answer the question **Opens as**: **Day**. What you can do in it is described [below](booking.md#day-and-week-in-the-calendar).
 
 ## 3. The process “Booking an appointment”
 
@@ -53,6 +53,24 @@ Someone who books after 10 a.m. for the next day gets no reminder. If that happe
 
 Email or Telegram connected? Replace the task with **Send email** or **Message to client**, and nobody has to call.
 
+## Day and week in the calendar
+
+A calendar with a date and time has three views: **Month**, **Week** and **Day**. Everyone switches them on their own, and the browser remembers it.
+
+- **Day**: each specialist has a column, even with no bookings. The height of a card shows how long the booking lasts, its colour shows the status. Hours off and the break after a booking are grey, and the red line shows the current time.
+- **Week**: seven columns, one per day. At the top you choose whose bookings to show. When there are more bookings at once than fit side by side, click the number, such as “+3”, and that day opens.
+- Click an empty spot: a form opens with the time and the specialist already filled in.
+- Drag a card to another time, day or specialist. The system won’t give away time that is taken. Made a mistake? Click **Undo**.
+- On a phone there is a list of the day instead of the grid, and finished bookings are folded. Choose a specialist, and their free time appears between the bookings.
+
+**Taken** on the grid means the specialist is busy at that time, but what with is not open to you: someone else’s booking, a booking in another table or a request that is not finished yet. The calendar gives neither the name nor the number of such bookings.
+
+The hours follow the company’s time zone, even if you look from another city. The open day is in the page address: you can send the link to a colleague, and “Back” returns to the same day.
+
+Would you like an empty spot to open a process, such as “Book a client”, and not a record? Build a [section](../admin/menu.md#a-calendar-in-a-section) with this calendar and choose the process in it. After the start the calendar stays on the same day, and the request opens from the message at the bottom.
+
+A field closed to a role is not shown in the calendar. If the service is closed, all bookings have the usual length.
+
 ## Hours from the shift schedule
 
 Do your people work in shifts? Then the hours don’t have to be kept in two places. To the question **When can people book?** answer **While an employee is on shift** and choose **Whose shifts count**:
@@ -61,6 +79,8 @@ Do your people work in shifts? Then the hours don’t have to be kept in two pla
 - **A role or team**. There are as many places at a time as there are such people on shift.
 
 The published schedule is used. Clients don’t see the draft.
+
+Anyone who can open the calendar also sees the hours when a person can be booked today and later. When that person worked before is seen only by those who can see their schedule.
 
 Is it a room or a service bay that people book, not a person? Choose it in **Who or what is being booked** and set the role or the team next to it. There will be no more bookings at a time than people on shift. If one person can handle several, turn on **There can be more bookings at a time than people on shift**.
 
@@ -114,6 +134,13 @@ A flat, a room, a car, a bicycle: people take days, not hours. There is a field 
 5. Set the shortest and the longest booking and how many days ahead a client can still cancel it.
 
 In the card, in a table cell and in the form from a link you get a calendar instead of two dates: taken days are crossed out. Two bookings of one place never overlap, even if two people send the form in the same second. A request is cancelled or a record deleted: the days are free again. In a **Calendar** view a booking stands on all its days and can be dragged as a whole.
+
+To see what is free as well, switch the calendar to **Booking grid**: flats as rows, days as columns, bookings as bars. It shows two weeks or thirty days.
+
+- Click an empty cell: a form opens with the flat and the days already filled in.
+- Drag a bar to other days or to another flat. Pull its right edge to change the last day.
+- On a check-out day the cell is split in two: some leave, others arrive. To the left of a check-in the night before is free: click there, and the booking starts the day before.
+- **Taken** with no name: these days are held by a booking you can’t see or by an unfinished request.
 
 In the process form add the same three fields, and to the question **Where to take free days from** answer “Stays: Check-in”: then bookings from the site and by phone won’t overlap. The step **Table record** must pass the check-in, the check-out and the flat.
 

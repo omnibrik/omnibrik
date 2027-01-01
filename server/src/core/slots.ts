@@ -4,7 +4,8 @@
 import { isOpenLink, limitsPeople } from '@crm/shared/choose';
 import { isEmpty, kindOf, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
-import { bookedWith, byShift, isBooked, isSlot, isStay, sameSlot, slotPick, slotProblem, stayProblem, type FreeTimes, type SlotRules, type Spot } from '@crm/shared/slots';
+import { byDays, joined, spansOf, type Agenda, type DayHours } from '@crm/shared/agenda';
+import { bookedWith, byShift, isBooked, isSlot, isStay, sameSlot, slotPick, slotProblem, stayProblem, type FreeTimes, type SlotHours, type SlotRules, type Spot } from '@crm/shared/slots';
 import type { Db } from '../db.ts';
 import { dateText, instant, loadWorkdays, minutesOf, momentText, nextDate, weekday, zoned, type Span, type Workdays } from '../modules/engine/time.ts';
 import { shiftsOf } from '../modules/shifts/duty.ts';
@@ -209,7 +210,7 @@ export async function freeTimes(db: Db, f: FieldDef, near: FieldDef[], ask: Free
   else if (ask.fixed && by) places = alone(ask.fixed);
   const who = places.length === 1 && places !== all ? places[0].id : null;
   const reply = { timezone: w.timezone, minutes, spots, who: choose || !ask.outside ? who : null };
-  const why = minutes > DAY ? TOO_LONG() : !doers ? null : !all.length ? NOBODY(service, ask.outside) : !places.length ? tr('В поле «{name}» выбран тот, кто этого не делает. Выберите другого', { name: by!.name }) : null;
+  const why = minutes > DAY ? TOO_LONG() : ask.outside && !everyone.length ? tr('Сейчас записаться нельзя. Позвоните или напишите нам') : !doers ? null : !all.length ? NOBODY(service, ask.outside) : !places.length ? tr('В поле «{name}» выбран тот, кто этого не делает. Выберите другого', { name: by!.name }) : null;
   if (why) return { ...reply, days: [], next: null, why };
   // Дальше последнего дня записи смотреть нечего: 9999 год из адреса не должен попасть в расчёт.
   const first = [ask.from && ask.from > today ? ask.from : today, nextDate(last)].sort()[0];
@@ -235,6 +236,69 @@ export async function freeTimes(db: Db, f: FieldDef, near: FieldDef[], ask: Free
     if (times.length) days.push({ date, times: times.map((x) => x.toISOString()) });
   }
   return { ...reply, days, next: until < last ? nextDate(until) : null };
+}
+
+// ——— Сетка календаря ———
+
+const USUAL = 30;
+export interface Opening extends Pick<Agenda, 'timezone' | 'minutes' | 'gap' | 'open'> {
+  /** null: записывают к строкам базы. Какие из них человеку открыты, знает тот, кто спрашивает. */
+  places: Agenda['places'] | null;
+  /** Место одно на всех. */
+  queue: Spot | null;
+  /** Записей сразу не больше, чем людей на смене: чьи это записи и часы каждого. */
+  crew: { spots: Spot[]; duty: DayHours[] } | null;
+}
+/**
+ * Часы приёма по дням и люди, которые принимают: те же, из кого выбирают свободное время. У поля без правил это рабочие часы компании.
+ * sees: чей график человеку открыт. На будущее часы нужны каждому, кто записывает, а когда работал другой, он из календаря не узнает.
+ */
+export async function opening(db: Db, f: FieldDef, near: FieldDef[], from: string, until: string, sees: (ids: string[]) => Promise<Set<string>>): Promise<Opening> {
+  const w = await loadWorkdays(db);
+  const { timezone } = w;
+  const today = zoned(new Date(), timezone).date;
+  // Сломанные правила календарю не мешают: записи в нём стоят и без них.
+  const ready = f.slot && !slotProblem(f, near) ? await readyRules(db, f, near) : null;
+  const rules = ready?.rules;
+  const days: string[] = [];
+  for (let d = from; d <= until; d = nextDate(d)) if (!(rules ? closed(rules, d, w) : w.holidays.includes(d))) days.push(d);
+  const byDay = (spans: Span[]): DayHours => {
+    const out: DayHours = {};
+    for (const p of spans.flatMap((s) => byDays(s.from, s.to, timezone))) if (days.includes(p.day)) (out[p.day] ??= []).push([p.from, p.to]);
+    return out;
+  };
+  const moment = (d: string, time: string) => (time === '24:00' ? instant(nextDate(d), '00:00', timezone) : instant(d, time, timezone)).getTime();
+  const byHours = (hours: Pick<SlotHours, 'days' | 'from' | 'to'>[]) => byDay(days.flatMap((d) => hours.filter((h) => h.days.includes(weekday(d))).map((h) => ({ from: moment(d, h.from), to: moment(d, h.to) }))));
+  const work = byHours([w]);
+  const usual = rules ? byHours(rules.hours) : work;
+  const toPeople = !!ready && (toCrew(ready) || ready.by?.type === 'user');
+  const people = toPeople ? await placesOf(db, ready) : [];
+  const crew = ready && (await crewOf(db, ready, toPeople ? people : null, instant(from, '00:00', timezone), instant(nextDate(until), '00:00', timezone)));
+  const open = from < today ? await sees((crew?.people ?? people).map((p) => p.id)) : null;
+  const own = (p: Place): DayHours => {
+    const mine = crew ? byDay(crew.spans.get(p.id) ?? []) : usual;
+    return Object.fromEntries(days.flatMap((d) => { const on = d < today && !open?.has(p.id) ? (crew ? work : usual)[d] : isAway(p, d) ? undefined : mine[d]; return on ? [[d, on]] : []; }));
+  };
+  const duty = crew?.people.map(own) ?? [];
+  const anyone = (): DayHours => Object.fromEntries(days.flatMap((d) => { const on = joined(duty.flatMap((x) => spansOf(x, d))); return on.length ? [[d, on.map((s): [number, number] => [s.from, s.to])]] : []; }));
+  const plain = JSON.stringify(usual);
+  const toRows = ready?.by?.type === 'link';
+  return {
+    timezone, minutes: rules?.minutes ?? USUAL, gap: rules?.gap ?? 0, open: crew ? anyone() : usual,
+    places: toRows ? null : ready?.by ? people.map((p) => { const on = own(p); return { id: p.id, name: p.name, ...(crew || JSON.stringify(on) !== plain ? { open: on } : {}) }; }) : [],
+    queue: ready && !ready.by && !crew ? spotOf(ready, '') : null,
+    crew: crew && ready.by?.type !== 'user' && !rules!.crowd && until >= today ? { spots: (toRows ? await placesOf(db, ready) : crew.people).map((p) => p.spot), duty } : null,
+  };
+}
+/** Сколько минут длятся записи этих строк. Занятость помнит настоящую длину, а прошедшей записи, которая время уже не держит, она считается по услуге. */
+export async function lengthsOf(db: Db, f: FieldDef, near: FieldDef[], rows: { id: string; data: RowData }[]): Promise<Map<string, number>> {
+  if (!rows.length || !f.slot || slotProblem(f, near)) return new Map();
+  const { rules, service } = await readyRules(db, f, near);
+  const held = new Map((await db<{ row_id: string; minutes: number }[]>`select row_id, minutes from slot_bookings where row_field = ${f.id} and row_id = any(${rows.map((r) => r.id)}::uuid[])`).map((x) => [x.row_id, x.minutes]));
+  const chosen = (r: { data: RowData }) => (service && rules.serviceMinutes ? idsOf(r.data[service.id]) : []);
+  const ids = [...new Set(rows.filter((r) => !held.has(r.id)).flatMap(chosen))];
+  const long = ids.length ? await db<{ id: string; long: Json }[]>`select id, data -> ${rules.serviceMinutes!} as long from rows where id = any(${ids}::uuid[])` : [];
+  return new Map(rows.map((r) => [r.id, held.get(r.id) ?? Math.min(together(long, chosen(r), rules.minutes), DAY)]));
 }
 
 // ——— Занять время ———
@@ -333,7 +397,7 @@ async function planTime(db: Db, f: FieldDef, o: ClaimAsk, w: Workdays, chain: st
   const service = await orderOf(db, f, ready, o, at, chain);
   const { who: doers, held } = service;
   const again = o.was !== undefined;
-  if (service.minutes > DAY && !again) throw taken(f, TOO_LONG(), TOO_LONG());
+  if (service.minutes > DAY && !again) throw taken(f, TOO_LONG());
   const minutes = Math.min(service.minutes, DAY);
   const able = (p: { id: string }) => !doers || (o.settled && !again) || doers.has(p.id);
   // Человек снаружи поля «к кому» обычно не видит: там стоит только то, что решили раньше. Свой выбор он присылает вместе со временем, а если поле ему открыто, то в нём.
@@ -459,7 +523,7 @@ export async function claimSlots(db: Db, o: ClaimAsk): Promise<{ data: RowData; 
       break;
     }
     if (!found && own) throw taken(f, tr('«{name}» пересекается с «{other}» в этой же записи. Выберите для них разное время', { name: f.name, other: own.name }));
-    if (!found) throw taken(f, busy, isStay(f) ? tr('Выберите другие дни') : undefined);
+    if (!found) throw taken(f, busy);
     if (by && idOf(data[by.id]) !== found.place.id) data = { ...data, [by.id]: by.type === 'link' ? [found.place.id] : found.place.id };
     const { spot } = found.place;
     claims.push({ field: f, spot, adopt: found.adopt, ...rest, about: { ...rest.about, shift: !!duty?.(spot) } });

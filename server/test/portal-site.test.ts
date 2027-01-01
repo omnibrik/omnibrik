@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { newPortalProcess, siteOrigin } from '@crm/shared/portal';
 import { pagePolicy } from '../src/core/security.ts';
 import { newSlot, type SlotRules } from '@crm/shared/slots';
@@ -27,14 +29,16 @@ class Visitor extends Browser {
 }
 const visitor = (site = SITE) => Object.assign(new Visitor(t, { ip: nextIp() }), { site });
 const daily = (o: Partial<SlotRules> = {}): SlotRules => ({ ...newSlot(), hours: [{ days: [1, 2, 3, 4, 5, 6, 7], from: '09:00', to: '12:00' }], holidays: false, notice: 0, ...o });
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 
 test('Форма и чат открываются только на разрешённых сайтах', async () => {
   const lead = await publish(t, { start: { kind: 'link' }, title: '', teams: null, form: [{ id: 'name', name: 'Имя', type: 'text', required: true }], steps: [step('task', { id: 's', who: { kind: 'user', userId: k.master.id }, action: 'звонит' })] });
+  // Заявка заканчивается сразу, и автор разрешил показать, чем: на сайте человек прочтёт это, а не «Заявка отправлена».
+  const full = await publish(t, { start: { kind: 'link' }, title: '', teams: null, form: [{ id: 'name', name: 'Имя', type: 'text', required: true }], steps: [step('end', { id: 'e', label: 'Мест нет. Вы в листе ожидания', outcome: 'ok', show: true })] });
   const [{ token }] = await t.sql<{ token: string }[]>`select token from process_links where process_id = ${lead}`;
   assert.equal((await t.app.inject({ url: `/embed/form/${token}` })).statusCode, 404, 'форму ещё не разрешили ставить на сайт');
   assert.match((await t.admin.put('/settings/portal', { ...k.settings, site: { ...k.settings.site, chat: true } })).body.error.message, /Укажите адрес сайта/);
-  await k.save({ site: { ...k.settings.site, chat: true, sites: ['Shop.Example.com/', 'https://*.partner.org'], forms: [lead], title: 'Помощь', hello: 'Здравствуйте!' } });
+  await k.save({ site: { ...k.settings.site, chat: true, sites: ['Shop.Example.com/', 'https://*.partner.org'], forms: [lead, full], title: 'Помощь', hello: 'Здравствуйте!' } });
   assert.deepEqual((await ok(t.admin.get('/settings/portal'))).settings.site.sites, [SITE, 'https://*.partner.org']);
   for (const url of ['/embed/chat', `/embed/form/${token}`]) {
     const x = await t.app.inject({ url });
@@ -49,11 +53,14 @@ test('Форма и чат открываются только на разреш
   const { check, page } = await ok(v.ask('GET', `/site/forms/${token}`));
   assert.deepEqual(page.form.map((f: any) => f.name), ['Имя']);
   const send = (body: object) => v.ask('POST', `/site/forms/${token}`, { data: { name: 'Олег' }, check, ...body });
+  const [{ token: other }] = await t.sql<{ token: string }[]>`select token from process_links where process_id = ${full}`;
+  const { check: pass } = await ok(v.ask('GET', `/site/forms/${other}`));
   await fails(send({}), 409, 'check');
   await sleep(1600);
   await fails(send({ data: {} }), 400);
   await ok(send({ trap: 'http://spam' }));
-  await ok(send({}));
+  assert.deepEqual(await ok(send({})), { ok: true }, 'работа ещё идёт, и говорить не о чем');
+  assert.deepEqual(await ok(v.ask('POST', `/site/forms/${other}`, { data: { name: 'Олег' }, check: pass })), { ok: true, said: 'Мест нет. Вы в листе ожидания' });
   await fails(send({}), 409, 'check');
   await fails(send({ check: check.replace(/^\d+/, (x: string) => String(Number(x) - 1)) }), 409, 'check');
   assert.equal((await t.sql`select 1 from requests where process_id = ${lead}`).length, 1);

@@ -8,12 +8,14 @@
 | When a table changes | A record appeared or changed, with a condition |
 | On a date in a record | 3 days before a contract ends, on a birthday, a week after a purchase |
 | On a schedule | Every few minutes or hours, on weekdays, on the last day of the month |
-| A client wrote | A message arrived in any connected channel |
+| A client wrote | A message arrived in any connected channel. You can name words: “stop” isn’t triggered by “stop-light”, while “deliver” also finds “delivery” |
 | An email arrived | In the right mailbox, with a condition on subject, text or sender |
 | From a link | Anyone opens a form without a CRM account |
 | From another service | A service sends data to the address of the process |
 
 A start on a date waits for its day. A contract was entered five days before it ends, and the reminder is set for two weeks before? Such a record is normally skipped. Turn on **Don’t skip late records**, and the request starts right away.
+
+The time can be counted in working days: a visit on Monday is mentioned on Friday. Working days and holidays are set in [general settings](general.md#working-time).
 
 ## People
 
@@ -25,8 +27,8 @@ A start on a date waits for its day. A contract was entered five days before it 
 
 **Approval** asks **What if it’s rejected?**
 
-- **Close the request**: it ends as rejected at once. This is the usual choice.
-- **Return to a step…**: the request goes back to whoever did that step, together with the reason.
+- **Close the request**: it ends as rejected at once. This is the usual choice. Employees see “Rejected” and the reason in the result. Reports and the client portal show just “Rejected”: whether the client sees the reason is set separately, in the portal settings.
+- **Return to a step…**: the request goes back to whoever did that step, together with the reason. They get the notification “Sent back for changes”. The **Return to an earlier step** step says the same when someone else’s work is returned. When people go on with their own work, it is an ordinary new task.
 - **Follow the “Rejected” branch**: the step gets a second exit on the diagram with its own steps. For example, change the record’s status to “Cancelled” and write to the client.
 
 After the steps of the “Rejected” branch the request closes as rejected: reports, the client portal and other services show it next to ordinary rejections. Parallel branches stop at that moment. If you choose **Go on**, the request continues just as it would after approval. A **Condition** step can check what was decided: the value “decision”.
@@ -40,7 +42,7 @@ After the steps of the “Rejected” branch the request closes as rejected: rep
 - **Code**: your own calculation in JavaScript. It runs apart from the system: no network, files or database. It needs the permission **Add code to processes**.
 - **AI**: read an email or a document and fill in fields. It appears when AI is turned on, see [AI in the CRM](../services.md).
 - **Conversion**: convert an amount to another currency and remember the rate.
-- **Transaction**: record income, an expense or an accrual.
+- **Transaction**: record income, an expense or an accrual. The money came yesterday and was marked today? Pick a date field under **On what day to record it?**
 - **Create document**: an invoice, a certificate of completion, a contract or a label from a [template](documents.md).
 
 ### Who owns the record
@@ -62,7 +64,7 @@ To make the owner follow a field everywhere, not only in processes, turn on **Th
 - **In parallel**: follow several branches at once. The request goes on when all or the first of them are finished.
 - **Wait**: wait for a time, a date or until a table record changes. You can set a time limit and a separate branch in case it didn’t happen. Example: [A card that moves the request](../recipes/card.md).
 - **Go back**: return the request to an earlier step.
-- **Finish**: close the request on this branch with a clear outcome.
+- **Finish**: close the request on this branch with a clear outcome. **Show this outcome to the person who submitted the request by link** tells them how it ended instead of the general “Request sent”: “You are booked” or “No seats left, you are on the waiting list”. It works when the request finishes right away.
 
 ## Time limits
 
@@ -120,11 +122,11 @@ With a filled “Failed” branch you can publish the process before email is co
 
 ## Values and formulas
 
-Any field of a request, a record or an earlier step can be put into text, a condition or a formula: **Insert value**. A step done by a person has two more values: **done by** and **done at**. Put them into a message, a document, a condition or a record field. Fields in formulas are written in curly brackets, values are separated by semicolons:
+Any field of a request, a record or an earlier step can be put into text, a condition or a formula: **Insert value**. A step done by a person has two more values: **done by** and **done at**. Put them into a message, a document, a condition or a record field. An employee field has one more value, **role**: a condition can use it to send a request different ways, for example to a doctor or to a technician. Fields in formulas are written in curly brackets, values are separated by semicolons:
 
 ```
 {Price} * {Quantity}
 if({Amount} > 100000; {Amount} * 0.05; 0)
 ```
 
-There are functions for dates (`adddays`, `addmonths`, `month`: “May 2027”, `when`: “Tue, Jan 5, 19:00”, `datetime`, `nextday`: the next Tuesday or Thursday), numbers (`round`, `max`, `min`), text and exchange rates. The full list is under the formula field.
+There are functions for dates (`adddays`, `addmonths`, `monthend`, `month`: “May 2027”, `when`: “Tue, Jan 5, 19:00”, `datetime`, `nextday`: the next Tuesday or Thursday), numbers (`round`, `max`, `min`), text and exchange rates. Inside a text, write an amount with `money(amount; currency)`: “150 000 $”. The full list is under the formula field.

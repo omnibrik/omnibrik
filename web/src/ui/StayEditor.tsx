@@ -4,7 +4,7 @@ import { Plus, X } from 'lucide-react';
 import type { FieldDef } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { newStay, stayProblem, type StayRules } from '@crm/shared/slots';
-import { LAST_DAY } from '@crm/shared/zone';
+import { LAST_DAY, ourToday } from '@crm/shared/zone';
 import { IconButton, NumberField, Radios, Select, Toggle } from './kit';
 import { Where } from './SlotEditor';
 
@@ -70,7 +70,7 @@ export function StayEditor({ field, siblings, sources = [], onAdd, onChange }: {
                 <IconButton label={tr('Убрать день')} onClick={() => set({ off: stay.off.filter((_, k) => k !== i) })}><X size={15} /></IconButton>
               </div>
             ))}
-            <button type="button" className="add" onClick={() => set({ off: [...stay.off, new Date().toISOString().slice(0, 10)] })}><Plus size={15} /> {tr('День')}</button>
+            <button type="button" className="add" onClick={() => set({ off: [...stay.off, ourToday()] })}><Plus size={15} /> {tr('День')}</button>
           </div>
           <div className="slot-pair">
             <label className="input-field"><span>{tr('Клиент бронирует не позже чем за, дней')}</span><NumberField label={tr('За сколько дней')} min={0} max={365} value={stay.notice} onChange={(notice) => set({ notice })} /></label>

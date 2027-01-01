@@ -138,7 +138,7 @@ test('ремонт: от заявки до сданного объекта, пр
     await s.done(foreman, 'прикладывает фото этапа', { rac_photo: [await photo(s, foreman)] });
     await s.done(manager, `принимает ли он этап: ${x.data.rst_name}`, { rac_said: 'yes' });
   }
-  await s.done(manager, 'сдаёт объект: Садовая 5', { rac_sure: true });
+  await s.done(manager, 'сдаёт объект: Садовая 5', { rac_sure: 'yes' });
   assert.deepEqual(await status(s, 'repair_objects', 'rob_status'), ['done']);
   assert.deepEqual((await s.rows('payments')).map((r) => r.data.pm_sum), [3_000_00, 2_000_00, 500_00]);
   assert.deepEqual([await s.broken(), await s.tasks(foreman), await s.tasks(manager), await s.tasks(owner)], [[], [], [], []]);
@@ -194,9 +194,9 @@ test('ремонт: отказ с причиной, отмена во время
 // ——— Изделия на заказ ———
 
 /** Так отвечает клиент по личной ссылке. Ссылку получает тот, кто ведёт заказ. */
-async function answer(s: Stand, yes: boolean, comment = ''): Promise<string> {
+async function answer(s: Stand, fix = ''): Promise<string> {
   const [t] = await s.t.sql`select token, title from tasks where external is not null and status = 'open'`;
-  const r = await s.t.app.inject({ method: 'POST', url: `/api/x/${t.token}`, headers: { 'x-crm': '1' }, payload: { ok: yes, ...(comment ? { comment } : {}) }, remoteAddress: '10.9.0.1' });
+  const r = await s.t.app.inject({ method: 'POST', url: `/api/x/${t.token}`, headers: { 'x-crm': '1' }, payload: { data: fix ? { mmk_ok_said: 'fix', mmk_ok_fix: fix } : { mmk_ok_said: 'yes' } }, remoteAddress: '10.9.0.1' });
   assert.equal(r.statusCode, 200, r.body);
   await s.t.settle();
   return t.title;
@@ -220,12 +220,14 @@ test('изделие на заказ: замер, расчёт, предопла
   assert.deepEqual([await s.tasks(shopfloor), await status(s, 'made_orders', 'mko_status')], [[], ['pay']]);
   await s.edit('payments', pre.id, { pm_status: 'paid' }, manager);
   assert.deepEqual(await s.money(), [['income', 4_000_00]]);
-  assert.ok((await s.notices(manager)).some((x) => /ссылк/i.test(x)), 'ссылку для клиента получает менеджер');
+  // Деньги пришли, и это видно на доске: теперь ждём ответа о размерах. Спросить может и менеджер.
+  assert.deepEqual(await status(s, 'made_orders', 'mko_status'), ['check']);
+  assert.match((await s.task(manager, 'проверяет размеры вместе с клиентом: Кухня')).title, /Написать клиенту некуда/);
   // Клиент заметил ошибку, размеры исправили, и он согласен.
-  assert.match(await answer(s, false, 'Не белая, а серая'), /Кухня 3,2 м, белая/);
-  await s.done(manager, 'исправляет размеры', { mmk_size: 'Кухня 3,2 м, серая' });
+  assert.match(await answer(s, 'Не белая, а серая'), /Кухня 3,2 м, белая/);
+  await s.done(manager, 'исправляет размеры по замечанию клиента: Кухня. Не белая, а серая', { mmk_size: 'Кухня 3,2 м, серая' });
   assert.deepEqual(await s.tasks(shopfloor), []);
-  assert.match(await answer(s, true), /серая/);
+  assert.match(await answer(s), /серая/);
   assert.deepEqual(await status(s, 'made_orders', 'mko_status'), ['make']);
 
   // Цех видит размеры и срок, но не цену, не адрес и не телефон. Мастер не видит цены.
@@ -249,20 +251,26 @@ test('изделие на заказ: замер, расчёт, предопла
   await s.done(master, 'ставит или отдаёт заказ', { mft_done: 'fix', mft_claim: 'Скол на фасаде' });
   await s.done(manager, 'решает, как исправить: Скол', { mft_plan_note: 'Заменим фасад' });
   await go(22);
-  assert.match(JSON.stringify(await s.task(master, 'ставит или отдаёт заказ')), /Получить с клиента 6.000/);
-  await s.done(master, 'ставит или отдаёт заказ', { mft_done: 'ok', mft_photo: [await photo(s, master)], mft_paid: 'now', mft_sum: 6_000_00 });
-  assert.deepEqual(await s.money(), [['income', 4_000_00], ['income', 6_000_00]]);
+  assert.match(JSON.stringify(await s.task(master, 'ставит или отдаёт заказ')), /К оплате: 6.000/);
+  await s.done(master, 'ставит или отдаёт заказ', { mft_done: 'ok', mft_photo: [await photo(s, master)], mfp_paid: 'now', mfp_total: 5_000_00, mfp_pay: day(5) });
+  // Взяли не всё: цена прежняя, остальное ждут к сроку.
+  const rest = (await s.rows('payments')).at(-1)!;
+  assert.deepEqual([rest.data.pm_what, rest.data.pm_sum, rest.data.pm_status, rest.data.pm_until, (await s.rows('made_orders'))[0].data.mko_sum], ['Остаток: Кухня', 1_000_00, 'wait', day(5), 10_000_00]);
+  await s.edit('payments', rest.id, { pm_status: 'paid' }, manager);
+  assert.deepEqual(await s.money(), [['income', 4_000_00], ['income', 5_000_00], ['income', 1_000_00]]);
   const [done] = await s.rows('made_orders');
   assert.deepEqual([done.data.mko_status, Number(done.data.mko_left), done.data.mko_warranty.slice(0, 4)], ['done', 0, String(Number(day(0).slice(0, 4)) + 2)]);
 
   // Гарантия: выезд, фото, счёт обращений. Платный ремонт тоже попадает в доход один раз.
   await s.start('made_warranty', { mwr_order: [done.id], mwr_what: 'Просела дверца' }, manager);
+  const other = await s.t.user({ roles: ['master'], name: 'Второй мастер' });
   assert.deepEqual(await status(s, 'made_orders', 'mko_status'), ['fix']);
-  await s.done(manager, 'договаривается о выезде по гарантии', { mwr_said: 'go', mwr_who: master.id, mwr_at: soon(5) });
-  await s.done(master, 'исправляет: Просела дверца', { mwr_done: 'ok', mwr_proof: [await photo(s, master)], mwr_sum: 500_00 });
+  await s.done(manager, 'договаривается о выезде по гарантии', { mwr_said: 'go', mwr_who: other.id, mwr_at: soon(5) });
+  await s.done(other, 'исправляет: Просела дверца', { mwr_done: 'ok', mwr_proof: [await photo(s, other)], mwr_sum: 500_00 });
   const [after] = await s.rows('made_orders', owner);
-  assert.deepEqual([after.data.mko_status, after.data.mko_fixes], ['done', 1]);
-  assert.deepEqual(await s.money(), [['income', 4_000_00], ['income', 6_000_00], ['income', 500_00]]);
+  // Чинил другой, а в заказе по-прежнему тот, кто ставил, и его день: по ним видно, к чьим заказам возвращаются.
+  assert.deepEqual([after.data.mko_status, after.data.mko_fixes, after.data.mko_who, after.data.mko_gwho, after.data.mko_fit === done.data.mko_fit], ['done', 1, master.id, other.id, true]);
+  assert.deepEqual((await s.money()).slice(2), [['income', 1_000_00], ['income', 500_00]]);
   assert.deepEqual([await s.broken(), await s.tasks(manager), await s.tasks(master), await s.tasks(shopfloor)], [[], [], [], []]);
 });
 
@@ -279,20 +287,29 @@ test('изделие на заказ: без замера и предоплат�
   };
   await order('Дверь');
   assert.equal((await s.rows('payments')).length, 0);
-  await answer(s, true);
+  // Клиент без мессенджера ответил по телефону.
+  await s.done(manager, 'проверяет размеры вместе с клиентом: Дверь', { mmk_ok_said: 'yes' });
   await s.done(shopfloor, 'изготавливает: Дверь', { mmk_said: 'ready' });
   await s.done(manager, 'договаривается о монтаже: Дверь', { mft_said: 'self' });
-  await s.done(manager, 'ставит или отдаёт заказ: Дверь', { mft_done: 'ok', mft_photo: [await photo(s, manager)], mft_paid: 'later' });
+  await s.done(manager, 'ставит или отдаёт заказ: Дверь', { mft_done: 'ok', mft_photo: [await photo(s, manager)], mfp_paid: 'later' });
   const [debt] = await s.rows('payments');
   assert.deepEqual([debt.data.pm_what, debt.data.pm_sum, debt.data.pm_status, debt.data.pm_until, await s.money()], ['Остаток: Дверь', 2_000_00, 'wait', day(3), []]);
   await s.move('payments', debt.id, 'pm_until', day(-2));
   await s.tick();
   await s.done(manager, 'узнаёт, когда придёт оплата', { pl_said: 'no' });
-  assert.ok((await s.notices(owner)).some((x) => x.startsWith('Клиент отказался платить')));
-  // Предоплату отменили: заказ закрыт, цех его не увидел.
+  // Платить не будут: что с долгом, решает управляющий.
+  await s.done(owner, 'решает, что с долгом', { pl_plan: 'off' });
+  assert.equal((await s.rows('payments'))[0].data.pm_status, 'cancel');
+  // Предоплаты не будет: менеджер решает, делать ли без неё. Отказ: цех заказа не увидел.
   await order('Шкаф', 500_00);
   assert.equal((await s.rows('clients')).length, 1);
-  await s.edit('payments', (await s.rows('payments'))[1].id, { pm_status: 'cancel' }, manager);
+  const pre = (await s.rows('payments'))[1].id;
+  await s.move('payments', pre, 'pm_until', day(-2));
+  await s.tick();
+  await s.done(manager, 'узнаёт, когда придёт оплата', { pl_said: 'no' });
+  await s.done(owner, 'решает, что с долгом', { pl_plan: 'off' });
+  assert.deepEqual(await status(s, 'made_orders', 'mko_status'), ['done', 'pay']);
+  await s.done(manager, 'решает, что с заказом: предоплаты не будет. Шкаф', { mmk_plan: 'off' });
   assert.deepEqual([await status(s, 'made_orders', 'mko_status'), await s.tasks(shopfloor), await s.money()], [['done', 'lost'], [], []]);
   assert.deepEqual(await s.broken(), []);
 });
@@ -306,6 +323,9 @@ test('выезд: клиент вызвал сам, мастер подтвер�
   const { dispatcher, master, owner } = s.as;
   assert.deepEqual(await s.issues(), []);
   const [visit] = await s.rows('price_list');
+  // Примеры из разных дел клиентам не видны, пока хозяин не отметил свои.
+  assert.deepEqual((await s.rows('price_list')).filter((x) => x.data.sv_open), []);
+  await s.edit('price_list', visit.id, { sv_open: true }, owner);
   // Клиент видит только свободное время. Мастер один, поэтому занятое время второму не предложат.
   const [at] = await s.open('crew_link', 'jln_at', { service: visit.id });
   const lead = (n: number, when: string) => s.link('crew_link', { jln_name: 'Анна', jln_phone: `+7701000000${n}`, jln_service: [visit.id], jln_place: 'Садовая 5', jln_need: 'Течёт кран', jln_at: when });
@@ -346,6 +366,9 @@ test('выезд: клиент вызвал сам, мастер подтвер�
   const done = (await s.rows('field_jobs', owner)).find((r) => r.id === first.id)!;
   assert.deepEqual([done.data.job_status, done.data.job_service, done.data.job_sum, done.data.job_after.length, done.data.job_before.length], ['done', [visit.id], 1_500_00, 1, 1]);
   assert.deepEqual(await s.money(), [['income', 1_500_00]]);
+  // Деньги пока у мастера: диспетчер видит это в списке и отмечает, когда он их сдал.
+  assert.equal(done.data.job_cash, 'his');
+  await s.edit('field_jobs', first.id, { job_cash: 'in' }, dispatcher);
   const [client] = await s.rows('clients');
   assert.deepEqual([client.data.cl_last, Number(client.data.job_ahead ?? 0)], [day(0), 0]);
   assert.deepEqual([await s.broken(), await s.tasks(dispatcher), await s.tasks(master)], [[], [], []]);
@@ -424,6 +447,12 @@ test('выезд по графику: диспетчер подтверждае�
   await s.tick();
   await s.done(dispatcher, 'назначает выезд по графику', { jpl_said: 'skip' });
   assert.deepEqual([await next(), (await s.rows('field_jobs')).length], [day(8), 1]);
+  // Ответили через две недели: следующий выезд всё равно впереди, иначе о нём никто бы не напомнил.
+  await s.move('regular_jobs', plan, 'reg_next', day(1));
+  await s.tick();
+  await s.move('regular_jobs', plan, 'reg_next', day(-14));
+  await s.done(dispatcher, 'назначает выезд по графику', { jpl_said: 'skip' });
+  assert.equal(await next(), day(7));
   // Ушёл: больше не спросим.
   await s.move('regular_jobs', plan, 'reg_next', day(0));
   await s.tick();
@@ -504,7 +533,7 @@ test('рейс: от заявки по ссылке до оплаты, води�
   assert.deepEqual(await s.tasks(accountant), []);
   await wake(s);
   await s.done(logist, 'собирает документы по рейсу', { fpp_said: 'got' });
-  await s.done(accountant, 'выставляет счёт клиенту', { fpp_how: 'bill' });
+  await s.done(accountant, 'выставляет счёт клиенту', { fpb_paid: 'later' });
   await s.done(accountant, 'отправляет счёт клиенту');
   const [debt] = await s.rows('payments');
   assert.deepEqual([debt.data.pm_sum, debt.data.pm_until, debt.data.pm_status, (await freight()).frt_status], [5_555_00, day(14), 'wait', 'pay']);
@@ -555,7 +584,7 @@ test('рейс чужой машиной: занятая машина, срыв 
   await s.done(logist, 'собирает документы по рейсу', { fpp_said: 'got' });
   await s.done(accountant, 'платит перевозчику: Порт → Центр');
   assert.deepEqual(await s.money(), [['expense', 2_000_00]]);
-  await s.done(accountant, 'выставляет счёт клиенту', { fpp_how: 'bill', fpp_sum: 2_900_00 });
+  await s.done(accountant, 'выставляет счёт клиенту', { fpb_paid: 'later', fpb_total: 2_900_00, fpb_rest: 'off' });
   const [debt] = await s.rows('payments');
   assert.deepEqual([debt.data.pm_sum, debt.data.pm_until, Number((await s.rows('freights'))[0].data.frt_profit)], [2_900_00, day(3), 900_00]);
   assert.ok(line.sent.some((x) => x.text.includes('Счёт за рейс Порт → Центр')));
@@ -574,7 +603,7 @@ test('рейс чужой машиной: занятая машина, срыв 
   await s.done(driver, 'загружается: Порт → Сад', { fro_said: 'ok' });
   await s.done(driver, 'выгружается: Порт → Сад', { fro_done: 'ok' });
   await s.done(logist, 'собирает документы по рейсу: Порт → Сад', { fpp_said: 'none' });
-  await s.done(accountant, 'выставляет счёт клиенту: Порт → Сад', { fpp_how: 'now' });
+  await s.done(accountant, 'выставляет счёт клиенту: Порт → Сад', { fpb_paid: 'now' });
   assert.deepEqual([(await s.rows('freights'))[3].data.frt_status, await s.money()], ['done', [['expense', 2_000_00], ['income', 3_000_00]]]);
   line.off();
   assert.deepEqual(await s.broken(), []);

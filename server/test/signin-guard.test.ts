@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import Fastify from 'fastify';
 import { trusted } from '../src/config.ts';
 import { testApp, type Client, type TestApp } from './helpers.ts';
@@ -90,7 +92,7 @@ test('без второго шага не открывается ни один �
 
 test('у роли есть время на настройку, а новый сотрудник сначала меняет временный пароль', async () => {
   const { id, b } = await person(['sales']);
-  const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  const tomorrow = addDays(ourToday(), 2);
   await rules({ [role.sales]: rule({ second: true, since: tomorrow }) });
   assert.ok(await b.inside());
   assert.equal((await ok(b.get('/me'))).secondSince, tomorrow);

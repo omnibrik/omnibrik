@@ -2,7 +2,7 @@
 // Вопросы клиентов, просьбы сотрудников и вещи компании.
 import type { FieldDef } from '@crm/shared/fields';
 import type { Executor, ProcessDef, Step } from '@crm/shared/process';
-import { all, approval, branch, choice, CLEAR, condition, field, money as operation, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
+import { all, approval, branch, choice, CLEAR, condition, end, field, money as operation, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { clientBase, CLIENTS, clients, def, kinds, roles } from '../templates/common.ts';
 import { ACCOUNT, base, CORE, role } from '../templates/kit.ts';
 import { book } from './book.ts';
@@ -17,7 +17,7 @@ export const GEAR = 'bases.gear';
 export const gear: FieldDef[] = [
   field('ger_name', 'Вещь', 'text', { ...must, hint: 'Ноутбук, ключи, инструмент, машина' }), field('ger_no', 'Инвентарный номер', 'text'), field('ger_where', 'Где находится', 'text'),
   field('ger_status', 'Статус', 'list', { initial: { value: 'free' }, options: [choice('free', 'Свободно', 'green'), choice('out', 'Выдано', 'blue'), choice('fix', 'В ремонте', 'gold'), choice('gone', 'Списано', 'slate')] }), field('ger_who', 'У кого', 'user'), field('ger_back', 'Вернуть до', 'date'),
-  field('ger_care', 'Кто обслуживает', 'user'), field('ger_next', 'Следующее обслуживание', 'date'), field('ger_months', 'Обслуживать раз в, месяцев', 'number'), field('ger_last', 'Обслужили', 'date'),
+  field('ger_care', 'Кто обслуживает', 'user'), field('ger_next', 'Следующее обслуживание', 'date'), field('ger_months', 'Обслуживать раз в, месяцев', 'number', { hint: 'Пусто, если обслужить нужно один раз' }), field('ger_last', 'Обслужили', 'date'),
 ];
 export const gearBase = () => ({ ...base('Оборудование', 'monitor', 'Что есть у компании, у кого оно и когда обслуживать', gear), views: { ...board('ger_status'), ...calendar('ger_next') } });
 const fields = { clients: clients(), tickets, gear };
@@ -63,7 +63,7 @@ export const helpdesk = book('support', () => ({
     name: 'Клиент написал', about: 'Человек написал в мессенджер или на почту, и у вопроса сразу есть ответственный и срок. Ответ уходит в ту же переписку.', icon: 'message-circle', kind: 'support', words: 'вопрос клиента обращение поддержка ответить помощь сообщение чат переписка мессенджер письмо входящие', asks: reply, def: ticket(true),
   },
   broken: {
-    name: 'Сломалось или нужно', about: 'Лампочку, принтер и доступ просят в одном месте, а не в общем чате. Видно, кто этим занят, и закрывает заявку тот, кто просил.', icon: 'wrench', kind: 'support', words: 'поломка ремонт заявка завхоз принтер компьютер доступ техника айти сисадмин хозяйство',
+    name: 'Сломалось или нужно', about: 'Лампочку, принтер и доступ просят в одном месте, а не в общем чате. Видно, кто этим занят, и закрывает заявку тот, кто просил.', icon: 'wrench', kind: 'support', every: true, words: 'поломка ремонт заявка завхоз принтер компьютер доступ техника айти сисадмин хозяйство',
     asks: { days: { name: 'За сколько рабочих дней чинить', at: 'brk_do.due.n', min: 1, max: 60 } },
     def: def({
       title: '{{data.brk_kind}}: {{data.brk_what}}',
@@ -88,9 +88,10 @@ export const helpdesk = book('support', () => ({
           field('mnt_did', 'Что сделали', 'long', must), field('mnt_state', 'Как работает', 'list', { ...must, options: [choice('good', 'Всё хорошо', 'green'), choice('fix', 'Нужен ремонт', 'red')] }), field('mnt_cost', 'Сколько нужно заплатить', 'money', { hint: 'Пусто, если платить не за что' }), field('mnt_file', 'Счёт или фото', 'file'),
         ], { late: 'lead' }), due: { ref: 'row.ger_next' } },
         // Дата сдвигается от сегодняшней: обслужили позже, и следующий раз тоже позже.
-        record('mnt_next', 'update', GEAR, 'source', { ger_last: ref('today'), ger_next: { expr: 'плюсмесяцев(сегодня(); макс({row.ger_months}; 1))' } }),
+        record('mnt_next', 'update', GEAR, 'source', { ger_last: ref('today'), ger_next: { expr: 'если({row.ger_months} > 0; плюсмесяцев(сегодня(); {row.ger_months}); "")' } }),
         condition('mnt_how', 'Нужен ремонт?', branch('mnt_bad', 'Да', all(when('data.mnt_state', 'eq', 'fix')), record('mnt_fix', 'update', GEAR, 'source', { ger_status: val('fix') }), notify('mnt_tell', role('owner'), 'Нужен ремонт: {{row.ger_name}}. {{data.mnt_did}}')), branch('mnt_good', 'Нет', null)),
         condition('mnt_paid', 'Нужно заплатить?', branch('mnt_yes', 'Да', all(when('data.mnt_cost', 'gt', 0)), task('mnt_pay', role('accountant'), 'оплачивает обслуживание, {{data.mnt_cost}}: {{row.ger_name}}', workdays(3), [], { late: 'lead' }), operation('mnt_money', 'expense', 'categories.prochie_rashody', ACCOUNT, ref('data.mnt_cost'), 'Обслуживание: {{row.ger_name}}')), branch('mnt_no', 'Нет', null)),
+        condition('mnt_more', 'Период указан?', branch('mnt_again', 'Да', all(when('row.ger_months', 'gt', 0))), branch('mnt_once', 'Нет', null, end('mnt_end', 'Обслужили. Период не указан, поэтому следующей даты нет', 'ok'))),
       ],
     }),
   },
@@ -103,12 +104,11 @@ export const helpdesk = book('support', () => ({
         // Первым шагом: одну вещь двоим сразу не выдадут.
         record('gro_give', 'update', GEAR, 'ref:data.gro_what', { ger_status: val('out'), ger_who: ref('data.gro_who'), ger_back: ref('data.gro_until') }),
         task('gro_take', { kind: 'ref', ref: 'data.gro_who' }, 'подтверждает, что вещь на руках: {{data.gro_what}}', workdays(1), [field('gro_seen', 'Всё ли в порядке', 'text')]),
+        condition('gro_dated', 'Вернуть нужно?', branch('gro_forever', 'Нет, отдали насовсем', all(when('data.gro_until', 'empty')), end('gro_end', 'Выдано насовсем', 'ok')), branch('gro_loan', 'Да', null)),
         {
           id: 'gro_both', kind: 'parallel', join: 'all', branches: [
-            branch('gro_remind', 'Напомнить', null, condition('gro_dated', 'День возврата назван?',
-              branch('gro_day', 'Да', all(when('data.gro_until', 'filled')), { id: 'gro_wait', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.gro_until', filter: all() },
-                condition('gro_still', 'Вещь ещё у него?', branch('gro_has', 'Да', all(when('data.gro_what.ger_status', 'eq', 'out'), when('data.gro_what.ger_who', 'eq', { ref: 'data.gro_who' })), notify('gro_ask', { kind: 'ref', ref: 'data.gro_who' }, 'Сегодня нужно вернуть: {{data.gro_what}}')), branch('gro_gave', 'Нет', null))),
-              branch('gro_free', 'Нет', null))),
+            branch('gro_remind', 'Напомнить', null, { id: 'gro_wait', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.gro_until', filter: all() },
+              condition('gro_still', 'Вещь ещё у него?', branch('gro_has', 'Да', all(when('data.gro_what.ger_status', 'eq', 'out'), when('data.gro_what.ger_who', 'eq', { ref: 'data.gro_who' })), notify('gro_ask', { kind: 'ref', ref: 'data.gro_who' }, 'Сегодня нужно вернуть: {{data.gro_what}}')), branch('gro_gave', 'Нет', null))),
             branch('gro_return', 'Вернуть', null,
               { ...task('gro_back', starter, 'принимает вещь назад: {{data.gro_what}}, у кого: {{data.gro_who}}', workdays(1), [
                 field('gro_said', 'В каком виде вернули', 'list', { ...must, options: [choice('good', 'Всё цело', 'green'), choice('bad', 'Повреждено', 'gold'), choice('lost', 'Потеряно', 'red')] }), field('gro_why', 'Что случилось', 'text', { showWhen: all(when('gro_said', 'ne', 'good')), requiredWhen: all(when('gro_said', 'ne', 'good')) }),

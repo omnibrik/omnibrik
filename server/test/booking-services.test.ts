@@ -1,6 +1,8 @@
 // Запись на услугу: длительность и исполнителя называет сама услуга. Записи разной длины не пересекаются, даже когда их делают сразу несколько человек.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { newSlot, type SlotRules } from '@crm/shared/slots';
 import { forgetLimits, makeBase, nextIp, ok, publish, step, testApp, type TestApp } from './portal-kit.ts';
 import { agent, all as all_ } from './agent-kit.ts';
@@ -16,7 +18,7 @@ const F: Record<string, string> = {};
 const S: Record<string, string> = {};
 const all = [1, 2, 3, 4, 5, 6, 7];
 const daily = (o: Partial<SlotRules> = {}): SlotRules => ({ ...newSlot(), hours: [{ days: all, from: '09:00', to: '12:00' }], holidays: false, notice: 0, step: 30, ...o });
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 
 before(async () => {
   t = await testApp();

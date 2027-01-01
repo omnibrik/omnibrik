@@ -7,9 +7,9 @@ import type { Block } from '@crm/shared/section';
 import { all, any, back, branch, choice, CLEAR, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
-import { moneyRecipes } from '../recipes/money.ts';
-import { aboutUs, aboutUsSet, byRole, calling, callMe, findClient, notToday } from '../recipes/pipeline.ts';
-import { onDate, tell } from '../recipes/steps.ts';
+import { mineOr, moneyRecipes } from '../recipes/money.ts';
+import { aboutUs, aboutUsSet, byRole, calling, callMe, findClient } from '../recipes/pipeline.ts';
+import { howMany, notToday, onDate, onlyMail, tell } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
 import { base, CORE, keep, lead, look, own, process, role, run, views, type Builtin } from './kit.ts';
 
@@ -38,7 +38,7 @@ const homes: FieldDef[] = [
   field('ho_deal', 'Сделка', 'list', { ...must, initial: { value: 'sell' }, options: [choice('sell', 'Продажа', 'gold'), choice('let', 'Аренда', 'blue')] }),
   field('ho_status', 'Статус', 'list', { initial: { value: 'prep' }, options: [choice('prep', 'Готовим', 'slate'), choice('open', 'Показываем', 'green'), choice('hold', 'Бронь', 'gold'), choice('done', 'Продан или сдан', 'blue'), choice('off', 'Снят⟨с показа⟩', 'red')], hint: 'Поставили «Показываем», и агенты сразу узнают, кому он подходит' }),
   field('ho_price', 'Цена', 'money'), field('ho_rooms', 'Комнат', 'number'), field('ho_size', 'Площадь', 'number'), field('ho_area', 'Район', 'text'),
-  field('ho_owner', 'Собственник', 'link', { linkBaseId: CLIENTS }), field('ho_who', 'Агент объекта', 'user', { owner: true, initial: { ref: 'me' } }), field('ho_until', 'Договор с собственником до', 'date'), field('ho_only', 'Продаём только мы', 'bool'), field('ho_hold', 'Бронь до', 'date'),
+  field('ho_owner', 'Собственник', 'link', { linkBaseId: CLIENTS }), field('ho_who', 'Агент объекта', 'user', { owner: true, initial: { ref: 'me' } }), field('ho_until', 'Договор с собственником до', 'date'), field('ho_only', 'Продаём только мы', 'bool'), field('ho_hold', 'Бронь до', 'date'), field('ho_told', 'О какой цене сообщили агентам', 'money', { hint: 'Ставит подбор покупателей. Цена станет ниже, и он сработает снова' }),
   field('ho_shown', 'Показов', 'rollup', { linkBaseId: SHOWINGS, via: 'sh_home', op: 'count', where: all(when('sh_status', 'eq', 'done')), partial: true }), field('ho_about', 'Описание', 'long'), field('ho_files', 'Фото и план', 'file'),
 ];
 const showings: FieldDef[] = [
@@ -61,7 +61,7 @@ const address = (id: string, showWhen: Filter): FormField => field(`${id}_home`,
 const SUITS: Record<string, string> = {
   hl_buy: 'Подходит клиенту {{step.hl_who.cl_name}}: {{step.hl_buy_each.ho_name}}, {{step.hl_buy_each.ho_price}}. {{step.hl_buy_each.ho_area}}', hl_rent: 'Подходит клиенту {{step.hl_who.cl_name}}: {{step.hl_rent_each.ho_name}}, {{step.hl_rent_each.ho_price}}. {{step.hl_rent_each.ho_area}}',
   hc_buy: 'Подходит клиенту {{step.hc_who.cl_name}}: {{step.hc_buy_each.ho_name}}, {{step.hc_buy_each.ho_price}}. {{step.hc_buy_each.ho_area}}', hc_rent: 'Подходит клиенту {{step.hc_who.cl_name}}: {{step.hc_rent_each.ho_name}}, {{step.hc_rent_each.ho_price}}. {{step.hc_rent_each.ho_area}}',
-  hm_sell: 'Новый объект для клиента {{step.hm_sell_each.cl_name}}: {{row.ho_name}}, {{row.ho_price}}. Бюджет клиента: до {{step.hm_sell_each.rb_budget}}. {{step.hm_sell_each.rb_want}}', hm_let: 'Новый объект для клиента {{step.hm_let_each.cl_name}}: {{row.ho_name}}, {{row.ho_price}}. Бюджет клиента: до {{step.hm_let_each.rb_budget}}. {{step.hm_let_each.rb_want}}',
+  hm_sell: 'Подходящий объект: {{row.ho_name}}, {{row.ho_price}}. Ваших покупателей под эту цену: {{data.hm_sell_count}}, например {{step.hm_sell_each.cl_name}}. Все они в «Кто что ищет»', hm_let: 'Подходящий объект: {{row.ho_name}}, {{row.ho_price}}. Ваших арендаторов под эту цену: {{data.hm_let_count}}, например {{step.hm_let_each.cl_name}}. Все они в «Кто что ищет»',
 };
 /** Подсказать агенту, что уже есть на продажу или в аренду под этот бюджет. Комнаты и район не отсекают, а только видны в тексте. */
 const suits = (id: string, n: string, side: 'buy' | 'rent'): Step => condition(`${id}_${n}`, side === 'buy' ? 'Хочет купить?' : 'Хочет снять?',
@@ -71,26 +71,50 @@ const suits = (id: string, n: string, side: 'buy' | 'rent'): Step => condition(`
   }),
   branch(`${id}_${n}_no`, 'Нет', null));
 const offered = (id: string, n: string, side: 'sell' | 'let'): Step => condition(`${id}_${n}`, side === 'sell' ? 'Хочет продать?' : 'Хочет сдать?',
-  branch(`${id}_${n}_yes`, 'Да', all(when(`data.${id}_side`, 'has', side)), { ...record(`${id}_${n}_home`, 'create', HOMES, 'source', { ho_name: ref(`data.${id}_home`), ho_owner: ref(`step.${id}_who.rowId`), ho_deal: val(side), ho_status: val('prep') }), owner: { kind: 'ref', ref: `step.${id}_who.@owner`, otherwise: starter } }),
+  branch(`${id}_${n}_yes`, 'Да', all(when(`data.${id}_side`, 'has', side)),
+    // Собственник звонит второй раз про ту же квартиру: она уже в базе.
+    { id: `${id}_${n}_find`, kind: 'record', op: 'find', baseId: HOMES, target: 'filter', set: [], filter: all(when('ho_owner', 'has', { ref: `step.${id}_who.rowId` }), when('ho_name', 'eq', { ref: `data.${id}_home` }), when('ho_deal', 'eq', side)) },
+    condition(`${id}_${n}_has`, 'Этот объект уже есть?',
+      branch(`${id}_${n}_shut`, 'Да, но он снят или продан', all(when(`step.${id}_${n}_find.ho_status`, 'in', ['done', 'off'])), record(`${id}_${n}_back`, 'update', HOMES, `ref:step.${id}_${n}_find.rowId`, { ho_status: val('prep') })),
+      branch(`${id}_${n}_kept`, 'Да', all(when(`step.${id}_${n}_find.rowId`, 'filled'))),
+      branch(`${id}_${n}_new`, 'Нет', null, { ...record(`${id}_${n}_home`, 'create', HOMES, 'source', { ho_name: ref(`data.${id}_home`), ho_owner: ref(`step.${id}_who.rowId`), ho_deal: val(side), ho_status: val('prep') }), owner: { kind: 'ref', ref: `step.${id}_who.@owner`, otherwise: starter } }))),
   branch(`${id}_${n}_no`, 'Нет', null));
-/** О чём договорились: кто ищет, тому подбираем, кто продаёт, тому заводим объект. Клиент найден шагом <id>_who. */
+/** Новый ответ, а если его нет, то, что уже записано: пустым ничего не стираем. */
+const fresh = (id: string, key: string) => ({ expr: `если(пусто({data.${id}_${key}}); {step.${id}_who.rb_${key}}; {data.${id}_${key}})` });
+/**
+ * О чём договорились: кто ищет, тому подбираем, кто продаёт, тому заводим объект. Клиент найден шагом <id>_who, и его могли вести раньше.
+ * Прежнее дело закрыто: начинаем заново. Не закрыто: новое добавляем к тому, что есть, а этап «Бронь и сделка» не трогаем.
+ */
 const agreed = (id: string): Step[] => [
+  condition(`${id}_over`, 'Прежнее дело уже закрыто?',
+    branch(`${id}_over_yes`, 'Да', all(when(`step.${id}_who.rb_stage`, 'in', ['won', 'lost'])), record(`${id}_open`, 'update', CLIENTS, `ref:step.${id}_who.rowId`, { rb_stage: CLEAR, rb_why: CLEAR, rb_side: ref(`data.${id}_side`), rb_want: ref(`data.${id}_want`) })),
+    branch(`${id}_over_no`, 'Нет', null, record(`${id}_plus`, 'update', CLIENTS, `ref:step.${id}_who.rowId`, {
+      rb_side: { expr: `текст({step.${id}_who.rb_side}; ", "; {data.${id}_side})` },
+      rb_want: { expr: `если(пусто({step.${id}_who.rb_want}) или {step.${id}_who.rb_want} = {data.${id}_want}; {data.${id}_want}; если(пусто({data.${id}_want}); {step.${id}_who.rb_want}; текст({step.${id}_who.rb_want}; ". "; {data.${id}_want})))` },
+    }))),
   condition(`${id}_seeks`, 'Ищет жильё?',
     branch(`${id}_seeks_yes`, 'Да', seeks(`data.${id}_side`),
-      record(`${id}_look`, 'update', CLIENTS, `step:${id}_who`, { rb_stage: val('look'), rb_budget: ref(`data.${id}_budget`), rb_rooms: ref(`data.${id}_rooms`), rb_area: ref(`data.${id}_area`) }),
-      { id: `${id}_most_step`, kind: 'calc', field: field(`${id}_most`, 'Смотрим объекты до', 'money'), expr: `{data.${id}_budget} * ${NEAR}` }, suits(id, 'buy', 'buy'), suits(id, 'rent', 'rent')),
+      { id: `${id}_most_step`, kind: 'calc', field: field(`${id}_most`, 'Смотрим объекты до', 'money'), expr: `${fresh(id, 'budget').expr} * ${NEAR}` },
+      record(`${id}_look`, 'update', CLIENTS, `ref:step.${id}_who.rowId`, { rb_budget: fresh(id, 'budget'), rb_rooms: fresh(id, 'rooms'), rb_area: fresh(id, 'area') }),
+      condition(`${id}_far`, 'Уже ходит на показы или в сделке?', branch(`${id}_far_yes`, 'Да', all(when(`step.${id}_who.rb_stage`, 'in', ['show', 'deal']))), branch(`${id}_far_no`, 'Нет', null, record(`${id}_stage`, 'update', CLIENTS, `ref:step.${id}_who.rowId`, { rb_stage: val('look') }))),
+      suits(id, 'buy', 'buy'), suits(id, 'rent', 'rent')),
     branch(`${id}_seeks_no`, 'Нет', null)),
   offered(id, 'sell', 'sell'), offered(id, 'let', 'let'),
 ];
+/** До этой заявки клиента в базе не было. */
+const NEW = when('step.hl_find.rowId', 'empty');
 const lostSet = (why: Operand) => ({ rb_stage: val('lost'), rb_why: why });
-/** Новый клиент или тот же самый по телефону. Дальше он всегда step.<id>_who. */
-const remember = (id: string, owner: Executor, more: Record<string, Operand> = {}): Step[] => [
-  findClient(`${id}_find`, `data.${id}_phone`),
-  condition(`${id}_known`, 'Клиент с таким телефоном уже есть?',
-    branch(`${id}_old`, 'Да', all(when(`step.${id}_find.rowId`, 'filled')), record(`${id}_again`, 'update', CLIENTS, `step:${id}_find`, { rb_side: ref(`data.${id}_side`), rb_want: ref(`data.${id}_want`) })),
-    branch(`${id}_add`, 'Нет', null, { ...record(`${id}_client`, 'create', CLIENTS, 'source', { cl_name: ref(`data.${id}_name`), cl_phone: ref(`data.${id}_phone`), rb_side: ref(`data.${id}_side`), rb_want: ref(`data.${id}_want`), ...more }), owner })),
-  findClient(`${id}_who`, `data.${id}_phone`),
+/** Новый клиент или тот же самый. Дальше он всегда step.<id>_who. Карточку того, кто уже есть, здесь не меняют: анкету мог заполнить кто угодно, поэтому сначала разговор, а потом agreed. */
+const remember = (id: string, owner: Executor, more: Record<string, Operand> = {}, mail?: string): Step[] => [
+  ...(mail ? [onlyMail(id, `data.${id}_phone`, `data.${id}_email`)] : []),
+  findClient(`${id}_find`, `data.${id}_phone`, mail),
+  condition(`${id}_known`, 'Такой клиент уже есть?',
+    branch(`${id}_old`, 'Да', all(when(`step.${id}_find.rowId`, 'filled')), condition(`${id}_kept`, 'Его уже кто-то ведёт?', branch(`${id}_kept_yes`, 'Да', all(when(`step.${id}_find.@owner`, 'filled'))), branch(`${id}_kept_no`, 'Нет', null, { ...record(`${id}_take`, 'update', CLIENTS, `ref:step.${id}_find.rowId`, {}), owner }))),
+    branch(`${id}_add`, 'Нет', null, { ...record(`${id}_client`, 'create', CLIENTS, 'source', { cl_name: ref(`data.${id}_name`), cl_phone: ref(`data.${id}_phone`), cl_email: ref(`data.${id}_email`), rb_side: ref(`data.${id}_side`), rb_want: ref(`data.${id}_want`), ...more }), owner })),
+  findClient(`${id}_who`, `data.${id}_phone`, mail),
 ];
+/** Кому подходит объект этой цены. Кто бюджета не назвал, тому подошло бы всё подряд, поэтому о таких не сообщаем. */
+const fits = (deal: 'sell' | 'let'): Condition[] => [when('rb_side', 'has', deal === 'sell' ? 'buy' : 'rent'), when('rb_stage', 'in', ['new', 'look', 'show']), when('@owner', 'filled'), when('rb_budget', 'gte', { ref: 'data.hm_from' }), when('rb_budget', 'lt', { ref: 'data.hm_to' })];
 const commission = (n: string, who: string): Step => ({
   ...record(`hd_${n}`, 'create', PAYMENTS, 'source', { pm_what: { expr: 'текст("Комиссия: "; {data.hd_home.ho_name})' }, pm_client: ref(who), pm_sum: ref('data.hd_fee'), pm_status: ref('data.hd_how'), pm_until: ref('data.hd_due') }), owner: { kind: 'ref', ref: 'step.hd_go.@by', otherwise: starter },
 });
@@ -102,12 +126,12 @@ const flows = () => ({
       start: { kind: 'link' }, title: 'Заявка: {{data.hl_name}}',
       form: [...callMe('hl'), field('hl_side', 'Что вам нужно', 'multi', { ...must, options: sides }), field('hl_budget', 'Бюджет до', 'money', { showWhen: seeks('hl_side') }), field('hl_want', 'Расскажите подробнее', 'long', { hint: 'Что ищете или что продаёте: район, комнаты, сроки' }), ...aboutUs('hl')],
       steps: [
-        ...remember('hl', realtor, { cl_email: ref('data.hl_email'), ...(aboutUsSet('hl') as Record<string, Operand>) }),
-        condition('hl_new', 'Ищет жильё?', branch('hl_new_yes', 'Да', seeks('data.hl_side'), record('hl_stage', 'update', CLIENTS, 'step:hl_who', { rb_stage: val('new'), rb_budget: ref('data.hl_budget') })), branch('hl_new_no', 'Нет', null)),
+        ...remember('hl', realtor, aboutUsSet('hl') as Record<string, Operand>),
+        condition('hl_new', 'Новый клиент ищет жильё?', branch('hl_new_yes', 'Да', { match: 'all', items: [NEW, seeks('data.hl_side')] }, record('hl_first', 'update', CLIENTS, 'ref:step.hl_who.rowId', { rb_stage: val('new'), rb_budget: ref('data.hl_budget') })), branch('hl_new_no', 'Нет', null)),
         ...calling('hl', {
-          base: CLIENTS, card: 'step:hl_who', who: agentOf('step.hl_who.@owner'), action: 'звонит по заявке: {{data.hl_name}}, {{data.hl_phone}}. {{data.hl_side}}. {{data.hl_want}}',
+          base: CLIENTS, card: 'ref:step.hl_who.rowId', who: agentOf('step.hl_who.@owner'), action: 'звонит по заявке: {{data.hl_name}}, {{data.hl_phone}}. {{data.hl_side}}. {{data.hl_want}}',
           talk: { label: 'Поговорили', form: [...wishes('hl', seeks('hl_side')), address('hl', offers('hl_side')), ...plan('hl')], set: { rb_step: ref('data.hl_step'), rb_day: ref('data.hl_day') }, steps: agreed('hl') },
-          lost: { options: REASONS, silent: 'silent', set: lostSet },
+          lost: { options: REASONS, silent: 'silent', set: lostSet, only: (silent) => (silent ? all(NEW) : any(NEW, when('step.hl_who.rb_stage', 'in', ['new', 'look', 'show']))) },
         }),
       ],
     }),
@@ -116,10 +140,10 @@ const flows = () => ({
     group: null, name: 'Новый клиент', about: 'Позвонили или пришли сами: клиент записан, покупателю сразу подобраны объекты, а объект собственника заведён. Того, кто уже есть в базе, второй раз не будет.', icon: 'user', kind: 'sales',
     def: def({
       title: 'Новый клиент: {{data.hc_name}}',
-      form: [field('hc_name', 'Как зовут', 'text', must), field('hc_phone', 'Телефон', 'phone', must), field('hc_side', 'Что нужно', 'multi', { ...must, options: sides }), ...wishes('hc', seeks('hc_side')), address('hc', offers('hc_side')), field('hc_want', 'Что важно', 'long'), ...plan('hc')],
+      form: [field('hc_name', 'Как зовут', 'text', must), field('hc_phone', 'Телефон', 'phone', { requiredWhen: all(when('hc_email', 'empty')) }), field('hc_email', 'Почта', 'email', { requiredWhen: all(when('hc_phone', 'empty')), hint: 'Нужно хотя бы одно: телефон или почта' }), field('hc_side', 'Что нужно', 'multi', { ...must, options: sides }), ...wishes('hc', seeks('hc_side')), address('hc', offers('hc_side')), field('hc_want', 'Что важно', 'long'), ...plan('hc')],
       steps: [
-        ...remember('hc', starter),
-        record('hc_plan', 'update', CLIENTS, 'step:hc_who', { rb_step: ref('data.hc_step'), rb_day: ref('data.hc_day') }), ...agreed('hc'),
+        ...remember('hc', starter, {}, 'hc'),
+        record('hc_plan', 'update', CLIENTS, 'ref:step.hc_who.rowId', { rb_step: ref('data.hc_step'), rb_day: ref('data.hc_day') }), ...agreed('hc'),
         condition('hc_his', 'Клиента ведёт другой агент?', branch('hc_his_yes', 'Да', all(when('step.hc_who.@owner', 'filled'), when('step.hc_who.@owner', 'ne', { ref: 'req.starter' })), end('hc_other', 'Этого клиента ведёт другой агент, поэтому дальше работает он', 'ok')), branch('hc_his_no', 'Нет', null)),
       ],
     }),
@@ -136,16 +160,22 @@ const flows = () => ({
     }),
   }, bases),
   home_match: process({
-    group: null, name: 'Кому подойдёт новый объект', about: 'Объект стал «Показываем», и система сама находит в базе покупателей под эту цену. Их агенты узнают в ту же минуту. Чуть дороже бюджета тоже подходит: решает агент.', icon: 'search', kind: 'sales',
+    group: null, name: 'Кому подойдёт новый объект', about: 'Объект стал «Показываем» или подешевел, и система сама находит в базе покупателей под эту цену. Каждый агент получает одно уведомление обо всех своих. Чуть дороже бюджета тоже подходит: решает агент.', icon: 'search', kind: 'sales',
     def: def({
-      start: { kind: 'row', baseId: HOMES, on: 'change', filter: all(when('ho_status', 'eq', 'open'), when('ho_price', 'filled')) }, title: 'Кому подойдёт: {{row.ho_name}}',
+      start: { kind: 'row', baseId: HOMES, on: 'change', filter: { match: 'all', items: [when('ho_status', 'eq', 'open'), when('ho_price', 'filled'), any(when('ho_told', 'empty'), when('ho_price', 'lt', { ref: 'row.ho_told' }))] } }, title: 'Кому подойдёт: {{row.ho_name}}',
       steps: [
         { id: 'hm_from_step', kind: 'calc', field: field('hm_from', 'Бюджет от', 'money'), expr: `округлить({row.ho_price} / ${NEAR}; 0)` },
+        // Цену снизили: тех, кому объект подходил и по прежней, второй раз не тревожим.
+        { id: 'hm_to_step', kind: 'calc', field: field('hm_to', 'И меньше', 'money'), expr: `если(пусто({row.ho_told}); 1000000000000; округлить({row.ho_told} / ${NEAR}; 0))` },
+        record('hm_mark', 'update', HOMES, 'source', { ho_told: ref('row.ho_price') }),
         ...(['sell', 'let'] as const).map((deal): Step => condition(`hm_${deal}`, deal === 'sell' ? 'Продаётся?' : 'Сдаётся?',
           branch(`hm_${deal}_yes`, 'Да', all(when('row.ho_deal', 'eq', deal)), {
-            id: `hm_${deal}_each`, kind: 'each', baseId: CLIENTS, order: 'new', limit: 50, sum: null,
-            filter: { match: 'all', items: [when('rb_side', 'has', deal === 'sell' ? 'buy' : 'rent'), when('rb_stage', 'in', ['new', 'look', 'show']), any(when('rb_budget', 'empty'), when('rb_budget', 'gte', { ref: 'data.hm_from' }))] },
-            branches: [branch(`hm_${deal}_one`, 'Каждый покупатель', null, notify(`hm_${deal}_say`, agentOf(`step.hm_${deal}_each.@owner`), SUITS[`hm_${deal}`]))],
+            id: `hm_${deal}_each`, kind: 'each', baseId: CLIENTS, order: 'old', limit: 1000, sum: null, filter: all(...fits(deal)),
+            // Уведомление одно на агента: его получает самый первый из подходящих клиентов этого агента, а в тексте сказано, сколько их всего.
+            branches: [branch(`hm_${deal}_one`, 'Каждый покупатель', null,
+              howMany(`hm_${deal}_before`, 'Об этом агенту уже сказали', CLIENTS, all(...fits(deal), when('@owner', 'eq', { ref: `step.hm_${deal}_each.@owner` }), when('@no', 'lt', { ref: `step.hm_${deal}_each.@no` }))),
+              condition(`hm_${deal}_first`, 'Агенту уже сказали?', branch(`hm_${deal}_told`, 'Да', all(when(`data.hm_${deal}_before`, 'gt', 0))), branch(`hm_${deal}_tell`, 'Нет', null,
+                howMany(`hm_${deal}_count`, 'Сколько его клиентов подходит', CLIENTS, all(...fits(deal), when('@owner', 'eq', { ref: `step.hm_${deal}_each.@owner` }))), notify(`hm_${deal}_say`, agentOf(`step.hm_${deal}_each.@owner`), SUITS[`hm_${deal}`]))))],
           }),
           branch(`hm_${deal}_no`, 'Нет', null))),
       ],
@@ -163,10 +193,10 @@ const flows = () => ({
     }),
   }, bases),
   home_sure: process({
-    group: null, name: 'Подтвердить показ', about: 'За сутки клиент получает сообщение о показе. Писать некуда? Агент получает задачу позвонить. Пустых поездок меньше.', icon: 'bell', kind: 'sales',
+    group: null, name: 'Подтвердить показ', about: 'За сутки клиент получает сообщение о показе, а если показ назначили позже, то сразу. Писать некуда? Агент получает задачу позвонить. Пустых поездок меньше.', icon: 'bell', kind: 'sales',
     def: def({
-      start: { kind: 'date', baseId: SHOWINGS, field: 'sh_at', shift: { n: 1, unit: 'day', dir: 'before' }, time: null, filter: all(when('sh_status', 'eq', 'wait'), when('sh_at', 'gt', { ref: 'now' })) }, title: 'Подтвердить показ: {{row.sh_name}}',
-      steps: [tell('hq_say', 'row.sh_client', 'Здравствуйте! Напоминаем о показе: {{row.sh_home}}, {{row.sh_at}}. Встречаемся на месте. Если планы изменились, ответьте на это сообщение.',
+      start: { kind: 'date', baseId: SHOWINGS, field: 'sh_at', shift: { n: 1, unit: 'day', dir: 'before' }, time: null, missed: true, filter: all(when('sh_status', 'eq', 'wait'), when('sh_at', 'gt', { ref: 'now' })) }, title: 'Подтвердить показ: {{row.sh_name}}',
+      steps: [tell('hq_say', 'row.sh_client', 'Здравствуйте! Ждём вас на показе: {{row.sh_home}}, {{row.sh_at}}. Встречаемся на месте. Если планы изменились, ответьте на это сообщение.',
         task('hq_call', agentOf('row.@owner'), 'подтверждает показ с клиентом: {{row.sh_name}}, {{row.sh_at}}', { n: 3, unit: 'hour', work: true }, [
           field('hq_said', 'Что ответил клиент', 'list', { ...must, options: [choice('yes', 'Придёт', 'green'), choice('move', 'Перенесли', 'blue'), choice('no', 'Отменил', 'red'), choice('none', 'Не дозвонились', 'gold')], hint: 'Перенесли? Поставьте новое время в карточке показа, и о нём тоже напомнят' }),
         ]),
@@ -207,7 +237,7 @@ const flows = () => ({
       title: 'Сделка: {{data.hd_home}}',
       form: [
         field('hd_home', 'Объект⟨недвижимость⟩', 'link', { ...must, linkBaseId: HOMES, where: all(when('ho_status', 'eq', 'open')) }), field('hd_client', 'Кто покупает или снимает', 'link', { ...must, linkBaseId: CLIENTS }), field('hd_price', 'О какой цене договорились', 'money', must),
-        field('hd_fee', 'Наша комиссия', 'money', must), field('hd_payer', 'Кто платит комиссию', 'list', { ...must, options: [choice('buyer', 'Покупатель или арендатор', 'blue'), choice('owner', 'Собственник', 'gold')] }), field('hd_until', 'Бронь до', 'date', must),
+        field('hd_fee', 'Наша комиссия', 'money', { ...must, hint: 'Ноль, если без комиссии' }), field('hd_payer', 'Кто платит комиссию', 'list', { ...must, options: [choice('buyer', 'Покупатель или арендатор', 'blue'), choice('owner', 'Собственник', 'gold')] }), field('hd_until', 'Бронь до', 'date', must),
       ],
       steps: [
         condition('hd_free', 'Объект ещё свободен?', branch('hd_free_yes', 'Да', all(when('data.hd_home.ho_status', 'eq', 'open'))), branch('hd_free_no', 'Нет', null, end('hd_taken', 'Этот объект уже заняли'))),
@@ -231,11 +261,11 @@ const flows = () => ({
           branch('hd_signed', 'Подписали', null)),
         record('hd_done', 'update', HOMES, 'ref:data.hd_home', { ho_status: val('done'), ho_price: ref('data.hd_price'), ho_hold: CLEAR }),
         condition('hd_glad', 'Клиент искал жильё?', branch('hd_glad_yes', 'Да', all(when('data.hd_client.rb_stage', 'filled')), record('hd_won', 'update', CLIENTS, 'ref:data.hd_client', { rb_stage: val('won') })), branch('hd_glad_no', 'Нет', null)),
-        condition('hd_pays', 'Кто платит комиссию?', branch('hd_pays_owner', 'Собственник', all(when('data.hd_payer', 'eq', 'owner')), commission('fee1', 'data.hd_home.ho_owner')), branch('hd_pays_buyer', 'Покупатель или арендатор', null, commission('fee2', 'data.hd_client'))),
+        condition('hd_pays', 'Кто платит комиссию?', branch('hd_pays_none', 'Без комиссии', all(when('data.hd_fee', 'lte', 0))), branch('hd_pays_owner', 'Собственник', all(when('data.hd_payer', 'eq', 'owner')), commission('fee1', 'data.hd_home.ho_owner')), branch('hd_pays_buyer', 'Покупатель или арендатор', null, commission('fee2', 'data.hd_client'))),
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'realtor' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: mineOr('realtor') }), bases, 'payment_in', 'payment_late', 'payment_some', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -246,7 +276,7 @@ export const realty: Builtin = {
   id: 'realty', icon: 'building-2', name: 'Агентство недвижимости',
   about: 'Объекты, покупатели, показы и комиссия в одном месте. Новый объект сам находит своих покупателей, отзыв после показа доходит до собственника, бронь не достаётся двоим, а договор с собственником не заканчивается незаметно.',
   group: 'realty', words: 'риелтор риэлтор недвижимость квартиры новостройки участки показы брокер застройщик ипотека дома коммерческая', fits: ['Риелтор, который работает один', 'Коммерческая недвижимость', 'Участки и загородные дома', 'Отдел продаж застройщика', 'Подбор жилья в аренду за комиссию'],
-  lacks: 'На сайты объявлений отсюда ничего не выгружается, чужие объявления не загружаются, собственника и документы по реестрам система не проверяет. Свою квартиру сдаёте сами? Для этого есть «Сдача в аренду».', later: ['mail', 'telegram', 'site'],
+  lacks: 'На сайты объявлений отсюда ничего не выгружается, чужие объявления не загружаются, собственника и документы по реестрам система не проверяет. Процент агентам сам не начисляется: правило вы включаете в разделе «Мотивация». Свою квартиру сдаёте сами? Для этого есть «Сдача в аренду».', later: ['mail', 'telegram', 'site'],
   parts() {
     const v = views({
       reports: [

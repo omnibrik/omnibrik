@@ -20,6 +20,17 @@ A **Section** is a page made of blocks: a table, a board, a number, a chart, my 
 2. Add blocks and arrange them on the page.
 3. Open the section to the roles that need it. It appears in their menu.
 
+### A calendar in a section
+
+Add a “Calendar” block, choose the table and the date. Then there are two questions:
+
+- **Opens as**. For a date and time it is **Month**, **Week** or **Day**, for booking by days **Month** or **Booking grid**: places as rows, days as columns. Anyone can switch the view, and their browser remembers it. Change the answer, and everyone gets the new view.
+- **What a free spot opens**. Usually it is the new record form. You can choose a process started with a button, such as “Book a client”: the time or days and who the booking is with are already filled in on its form. For this the form field has to take free time from the same table. Anyone who can’t start the process gets the record form, and if they can’t add records either, a free spot is not clickable.
+
+How to work in the calendar itself is described in the recipe [Booking an appointment](../recipes/booking.md#day-and-week-in-the-calendar).
+
+### A section instead of the home page
+
 A section can replace a role’s home page. For a manager that could be a board of orders, the plan for the month and a “New order” button.
 
 ## Reports

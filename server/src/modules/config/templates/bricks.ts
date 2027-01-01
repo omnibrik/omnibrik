@@ -27,7 +27,7 @@ export const stock: Builtin = {
   id: 'stock', icon: 'package', name: 'Склад: приход, продажа и остатки',
   about: 'Приход прибавляет остаток, продажа отнимает. Сколько бы человек ни продавали одновременно, остаток не уйдёт в минус: кому не хватило, увидит это сразу. Каждое утро управляющий узнаёт, что пора заказать.',
   group: 'addon', words: 'склад остатки учёт товар приход запас инвентаризация артикул списание касса прилавок', fits: ['К магазину', 'К мастерской: запчасти и расходники', 'К салону: материалы'],
-  lacks: 'Один склад и одна цена: партий, сроков годности и нескольких складов здесь нет. Чек покупателю печатает ваша касса.', later: ['telegram'], was: ['bases.stock_goods'],
+  lacks: 'Один склад и одна цена: партий, сроков годности и нескольких складов здесь нет. В одной продаже один товар: заказы из нескольких позиций ведёт шаблон «Магазин и заказы». Чек покупателю печатает ваша касса.', later: ['telegram'], was: ['bases.stock_goods'],
   parts() {
     const bases = { goods, stock_moves: moves };
     const v = views({
@@ -35,7 +35,7 @@ export const stock: Builtin = {
       sections: [{
         name: 'Склад', icon: 'package', roles: ['seller', 'keeper'],
         blocks: [
-          buttons('go', 'Начать', 'processes.stock_sale', 'processes.stock_arrival', 'processes.stock_off'),
+          buttons('go', 'Начать', 'processes.stock_sale', 'processes.stock_back', 'processes.stock_arrival', 'processes.stock_off'),
           show('sold', 'third', 'Продано за месяц', report('base', MOVES, { view: 'number', compare: 'prev', period: period('month'), filter: only(is('mv_kind', 'eq', 'out')), measures: [calc('sum', 'Сумма', 'sum', 'mv_sum')] })),
           show('need', 'third', 'Пора заказать', report('base', GOODS, { view: 'number', period: period('all'), filter: only(is('gd_need', 'gt', 0)), measures: [count('n', 'Товаров')] })),
           rows('goods', 'full', 'Товары', GOODS), rows('moves', 'full', 'Приход и продажи', MOVES),
@@ -43,12 +43,12 @@ export const stock: Builtin = {
       }],
     });
     return {
-      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('sales') },
+      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('sales', 'refunds') },
       roles: { seller: { name: 'Продавец', color: 'blue', about: 'Продаёт и видит остатки', hireable: true }, keeper: { name: 'Управляющий складом', color: 'teal', about: 'Принимает товар и следит за запасом', hireable: true } },
       bases: { ...CORE.bases, goods: goodsBase(goods), stock_moves: movesBase() }, kinds: STOCK_KIND,
-      processes: shelved(bases, { stock_sale: { gain: 'Продать больше, чем есть на складе, не получится, а деньги сразу попадают в финансы.' } }, 'stock_arrival', 'stock_sale', 'stock_check', 'stock_off'),
+      processes: shelved(bases, { stock_sale: { gain: 'Продать больше, чем есть на складе, не получится, а деньги сразу попадают в финансы.' } }, 'stock_arrival', 'stock_sale', 'stock_back', 'stock_check', 'stock_off'),
       rights: {
-        seller: { ...v.rights('seller'), bases: { goods: look, stock_moves: look }, processes: { stock_sale: run('own') } },
+        seller: { ...v.rights('seller'), bases: { goods: look, stock_moves: look }, processes: { stock_sale: run('own'), stock_back: run('own') } },
         keeper: { ...v.rights('keeper', true), caps: FINANCE, bases: { goods: work, stock_moves: look, staff: look }, kinds: { stock: lead } },
       },
     };

@@ -1,7 +1,7 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Подбор персонала: вакансии, кандидаты и чья сейчас очередь отвечать. База «Кандидаты» общая с процессом «Кандидат: от отклика до решения».
 // Полей о возрасте, семье, здоровье и национальности здесь нет намеренно: отбирать по ним во многих странах запрещено.
-import type { FieldDef } from '@crm/shared/fields';
+import type { Condition, FieldDef, Filter } from '@crm/shared/fields';
 import type { Executor, FormField, Operand, Ref, Step } from '@crm/shared/process';
 import { by, calc, count as amount, is, only, period, report } from '@crm/shared/report-samples';
 import type { Block } from '@crm/shared/section';
@@ -10,8 +10,8 @@ import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
 import { bill, count, onlyFor, pause, someone, untilDay } from '../recipes/orders.ts';
-import { byRole } from '../recipes/pipeline.ts';
-import { board, calendar, howMany, onDate, tell, withClient } from '../recipes/steps.ts';
+import { byRole, newOne } from '../recipes/pipeline.ts';
+import { board, calendar, hiddenFrom, howMany, onDate, onlyMail, tell, withClient } from '../recipes/steps.ts';
 import { CANDIDATES, candidates } from '../recipes/team.ts';
 import { reply } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, nameOnly, paymentBase, PAYMENTS, payments, ROLES, roles, seen } from './common.ts';
@@ -51,10 +51,21 @@ const his: Executor = { kind: 'ref', ref: 'row.apl_who', otherwise: byRole('recr
 const step = (id: string, value: string, more: Parameters<typeof record>[4] = {}): Step => record(id, 'update', APPS, 'source', { apl_step: val(value), ...more });
 /** Вежливо и сразу: молчание отпугивает хороших людей. */
 const refuse = (id: string): Step => tell(`${id}_sorry`, 'row.apl_person', 'Здравствуйте! Спасибо, что откликнулись. На эту вакансию мы выбрали другого человека. Если появится подходящая, напишем вам.', task(`${id}_ring`, his, 'вежливо сообщает об отказе: {{row.apl_name}}, {{row.apl_person.cdt_phone}}', workdays(1)));
-/** Отказ: с причиной, а человек остаётся в запасе на полгода. */
-const drop = (id: string, why: Operand, polite: boolean): Step[] => [
-  step(`${id}_no`, 'no', { apl_why: why, apl_wait: CLEAR }), record(`${id}_pool`, 'update', CANDIDATES, 'ref:row.apl_person', { cdt_status: val('keep'), rcp_next: { expr: 'плюсмесяцев(сегодня(); 6)' } }), ...(polite ? [refuse(id)] : []), end(`${id}_end`, 'Отказ', 'ok'),
-];
+/**
+ * Отказ с причиной. В запас на полгода попадает только тот, кого рекрутер решил оставить (keep) и кто разрешил хранить свои данные:
+ * будить через полгода каждого, кто не пришёл на встречу, незачем, а данные без разрешения держать нельзя. Нет keep: в запас не берём.
+ */
+const drop = (id: string, why: Operand, polite: boolean, keep?: Condition[]): Step[] => {
+  const no = (n: string): Step => record(`${id}_${n}`, 'update', CANDIDATES, 'ref:row.apl_person', { cdt_status: val('no'), rcp_next: CLEAR });
+  return [
+    step(`${id}_no`, 'no', { apl_why: why, apl_wait: CLEAR }),
+    keep ? condition(`${id}_pool`, 'Оставляем в запасе?', branch(`${id}_pool_yes`, 'Да', all(...keep, when('row.apl_person.rcp_agree', 'eq', true)), record(`${id}_kept`, 'update', CANDIDATES, 'ref:row.apl_person', { cdt_status: val('keep'), rcp_next: { expr: 'плюсмесяцев(сегодня(); 6)' } })), branch(`${id}_pool_no`, 'Нет', null, no('off'))) : no('off'),
+    ...(polite ? [refuse(id)] : []), end(`${id}_end`, 'Отказ', 'ok'),
+  ];
+};
+/** Отметка рекрутера рядом с причиной отказа. */
+const keepIt = (id: string, showWhen: Filter): FormField => field(`${id}_keep`, 'Оставить в запасе', 'bool', { showWhen, hint: 'Через полгода система напомнит о нём. Сработает, если в карточке человека стоит «Разрешил хранить данные»' });
+const kept = (id: string): Condition[] => [when(`data.${id}_keep`, 'eq', true)];
 
 // ——— Отклик: сам по ссылке или записал рекрутер ———
 const vacancy = (more: Partial<FormField> = {}): FormField => field('hrl_job', 'Вакансия', 'link', { ...must, linkBaseId: JOBS, where: all(when('vac_status', 'eq', 'search')), ...more });
@@ -66,11 +77,12 @@ const card = (n: 1 | 2 | 3, person: Ref, name: Ref): Step[] => [
   { ...record(`hrl_app${n}`, 'create', APPS, 'source', { apl_name: { expr: `текст({${name}}; ": "; {data.hrl_job.vac_name})` }, apl_person: ref(person), apl_job: ref('data.hrl_job'), apl_step: val('new'), apl_wait: val('we') }), owner: { kind: 'ref', ref: 'data.hrl_job.vac_who', otherwise: byRole('recruiter') } } as Step,
 ];
 const person = (from: Record<string, ReturnType<typeof ref> | ReturnType<typeof val>>) => ({ cdt_job: ref('data.hrl_job.vac_name'), cdt_about: ref('data.hrl_text'), cdt_file: ref('data.hrl_file'), rcp_pay: ref('data.hrl_pay'), rcp_ready: ref('data.hrl_ready'), ...from });
-/** Кандидат с таким телефоном уже был: берём его карточку, а не заводим вторую. */
-const byPhone = (from: Parameters<typeof person>[0]): Step[] => [
-  { id: 'hrl_find', kind: 'record', op: 'find', baseId: CANDIDATES, target: 'filter', filter: all(when('cdt_phone', 'eq', { ref: 'data.hrl_phone' })), set: [] },
+/** Кандидат с таким телефоном уже был: берём его карточку, а не заводим вторую. mail: телефона могло и не быть, тогда ищем по почте. */
+const byPhone = (from: Parameters<typeof person>[0], mail = false): Step[] => [
+  ...(mail ? [onlyMail('hrl', 'data.hrl_phone', 'data.hrl_email')] : []),
+  { id: 'hrl_find', kind: 'record', op: 'find', baseId: CANDIDATES, target: 'filter', set: [], filter: { match: 'any', items: [all(when('cdt_phone', 'filled'), when('cdt_phone', 'eq', { ref: 'data.hrl_phone' })), ...(mail ? [all(when('cdt_email', 'filled'), when('cdt_email', 'eq', { ref: 'data.hrl_mail' }))] : [])] } },
   condition('hrl_known', 'Человек уже есть в базе?',
-    branch('hrl_old', 'Да', all(when('step.hrl_find.rowId', 'filled')), condition('hrl_fresh', 'Прислал новое резюме?', branch('hrl_fresh_yes', 'Да', all(when('data.hrl_file', 'filled')), record('hrl_update', 'update', CANDIDATES, 'step:hrl_find', { cdt_file: ref('data.hrl_file') })), branch('hrl_fresh_no', 'Нет', null)), ...card(1, 'step.hrl_find.rowId', 'step.hrl_find.cdt_name')),
+    branch('hrl_old', 'Да', all(when('step.hrl_find.rowId', 'filled')), condition('hrl_fresh', 'Прислал новое резюме?', branch('hrl_fresh_yes', 'Да', all(when('data.hrl_file', 'filled')), record('hrl_update', 'update', CANDIDATES, 'ref:step.hrl_find.rowId', { cdt_file: ref('data.hrl_file') })), branch('hrl_fresh_no', 'Нет', null)), ...card(1, 'step.hrl_find.rowId', 'step.hrl_find.cdt_name')),
     branch('hrl_new', 'Нет', null, { ...record('hrl_person', 'create', CANDIDATES, 'source', { cdt_name: ref('data.hrl_name'), cdt_phone: ref('data.hrl_phone'), cdt_email: ref('data.hrl_email'), cdt_status: val('new'), ...person(from) }), owner: { kind: 'ref', ref: 'data.hrl_job.vac_who', otherwise: byRole('recruiter') } } as Step, ...card(2, 'step.hrl_person.rowId', 'step.hrl_person.cdt_name'))),
 ];
 
@@ -84,6 +96,9 @@ const verdict: FormField[] = [field('hrs_said', 'Ответ', 'list', { ...must,
 const forClient = all(when('row.apl_job.vac_client', 'filled'));
 const fresh = all(when('hrv_for', 'eq', 'client'), when('hrv_client', 'empty'));
 const theirs = all(when('hrv_for', 'eq', 'client'));
+const noOther = (x: string): Filter => all(when('hrv_for', 'eq', 'client'), when('hrv_client', 'empty'), when(`hrv_${x}`, 'empty'));
+/** Рекрутер читает все заявки о подборе, но сколько и как платит заказчик, видят только те, кто с ним договаривается. */
+const boss = hiddenFrom('recruiter', 'manager', 'owner');
 
 const flows = () => ({
   vacancy_new: process({
@@ -92,9 +107,9 @@ const flows = () => ({
       title: 'Новая вакансия: {{data.hrv_what}}',
       form: [
         field('hrv_for', 'Для кого ищем', 'list', { ...must, options: [choice('client', 'Для заказчика', 'violet'), choice('own', 'В свою компанию', 'blue')] }), field('hrv_client', 'Заказчик', 'link', { linkBaseId: CLIENTS, showWhen: theirs, hint: 'Обратился впервые? Оставьте пустым и впишите название' }),
-        field('hrv_name', 'Название заказчика', 'text', { showWhen: fresh, requiredWhen: fresh }), field('hrv_phone', 'Телефон', 'phone', { showWhen: fresh, requiredWhen: fresh }),
+        field('hrv_name', 'Название заказчика', 'text', { showWhen: fresh, requiredWhen: fresh }), field('hrv_phone', 'Телефон', 'phone', { showWhen: fresh, requiredWhen: noOther('email'), ...boss }), field('hrv_email', 'Почта', 'email', { showWhen: fresh, requiredWhen: noOther('phone'), ...boss, hint: 'Нужно хотя бы одно: телефон или почта' }),
         field('hrv_what', 'Кого ищем', 'text', { ...must, hint: 'Название вакансии, его видит кандидат' }), field('hrv_terms', 'Город, график и оплата', 'text', { ...must, hint: 'Это тоже видит кандидат' }), field('hrv_need', 'Что нужно уметь', 'long', { hint: 'Три вещи, без которых нельзя' }),
-        field('hrv_count', 'Сколько людей нужно', 'number', { ...must, default: val(1) }), field('hrv_until', 'Закрыть до', 'date'), field('hrv_fee', 'Наше вознаграждение за одного', 'money', { showWhen: theirs }), field('hrv_days', 'Гарантия, дней', 'number', { showWhen: theirs, default: val(90) }), field('hrv_who', 'Рекрутер', 'user', must),
+        field('hrv_count', 'Сколько людей нужно', 'number', { ...must, default: val(1) }), field('hrv_until', 'Закрыть до', 'date'), field('hrv_fee', 'Наше вознаграждение за одного', 'money', { showWhen: theirs, requiredWhen: theirs, ...boss, hint: 'По этой сумме выставится счёт. Ноль, если без оплаты' }), field('hrv_days', 'Гарантия, дней', 'number', { showWhen: theirs, default: val(90) }), field('hrv_who', 'Рекрутер', 'user', must),
       ],
       steps: [
         {
@@ -102,7 +117,7 @@ const flows = () => ({
             vac_name: ref('data.hrv_what'), vac_client: ref('data.hrv_client'), vac_terms: ref('data.hrv_terms'), vac_need: ref('data.hrv_need'), vac_count: ref('data.hrv_count'), vac_until: ref('data.hrv_until'), vac_fee: ref('data.hrv_fee'), vac_days: ref('data.hrv_days'), vac_status: val('search'), vac_open: val(true),
           }), owner: { kind: 'ref', ref: 'data.hrv_who', otherwise: starter },
         } as Step,
-        condition('hrv_first', 'Заказчик новый?', branch('hrv_first_yes', 'Да', all(when('data.hrv_name', 'filled')), ...withClient('hrv', { name: 'data.hrv_name', phone: 'data.hrv_phone' }, (row, n) => [record(`hrv_link${n}`, 'update', JOBS, 'step:hrv_job', { vac_client: ref(row) })])), branch('hrv_first_no', 'Нет', null)),
+        condition('hrv_first', 'Заказчик новый?', branch('hrv_first_yes', 'Да', all(when('data.hrv_name', 'filled')), ...withClient('hrv', newOne('hrv'), (row, n) => [record(`hrv_link${n}`, 'update', JOBS, 'step:hrv_job', { vac_client: ref(row) })])), branch('hrv_first_no', 'Нет', null)),
         task('hrv_go', { kind: 'ref', ref: 'data.hrv_who', otherwise: byRole('recruiter') }, 'начинает поиск: {{data.hrv_what}}. Сначала посмотрите тех, кто в запасе, потом разместите вакансию со ссылкой на анкету', workdays(1)),
       ],
     }),
@@ -121,10 +136,11 @@ const flows = () => ({
       title: 'Кандидат на вакансию: {{data.hrl_job}}',
       form: [
         vacancy(), field('hrl_who', 'Кандидат', 'link', { linkBaseId: CANDIDATES, hint: 'Ещё не в базе? Оставьте пустым и впишите имя' }),
-        ...[field('hrl_name', 'Как зовут', 'text'), field('hrl_phone', 'Телефон', 'phone')].map((f) => ({ ...f, showWhen: all(when('hrl_who', 'empty')), requiredWhen: all(when('hrl_who', 'empty')) })),
-        ...[field('hrl_email', 'Почта', 'email'), ...about, field('hrl_from', 'Откуда пришёл', 'list', { options: FROM })].map((f) => ({ ...f, showWhen: all(when('hrl_who', 'empty')) })),
+        field('hrl_name', 'Как зовут', 'text', { showWhen: all(when('hrl_who', 'empty')), requiredWhen: all(when('hrl_who', 'empty')) }), field('hrl_phone', 'Телефон', 'phone', { showWhen: all(when('hrl_who', 'empty')), requiredWhen: all(when('hrl_who', 'empty'), when('hrl_email', 'empty')) }),
+        field('hrl_email', 'Почта', 'email', { showWhen: all(when('hrl_who', 'empty')), requiredWhen: all(when('hrl_who', 'empty'), when('hrl_phone', 'empty')), hint: 'Нужно хотя бы одно: телефон или почта' }),
+        ...[...about, field('hrl_from', 'Откуда пришёл', 'list', { options: FROM })].map((f) => ({ ...f, showWhen: all(when('hrl_who', 'empty')) })),
       ],
-      steps: [condition('hrl_which', 'Кандидат уже выбран?', branch('hrl_chosen', 'Да', all(when('data.hrl_who', 'filled')), ...card(3, 'data.hrl_who', 'data.hrl_who.cdt_name')), branch('hrl_typed', 'Нет', null, ...byPhone({ rcp_from: ref('data.hrl_from') })))],
+      steps: [condition('hrl_which', 'Кандидат уже выбран?', branch('hrl_chosen', 'Да', all(when('data.hrl_who', 'filled')), ...card(3, 'data.hrl_who', 'data.hrl_who.cdt_name')), branch('hrl_typed', 'Нет', null, ...byPhone({ rcp_from: ref('data.hrl_from') }, true)))],
     }),
   }, bases),
   apply_talk: process({
@@ -134,10 +150,11 @@ const flows = () => ({
       steps: [
         task('hrt_call', his, 'смотрит резюме и говорит с человеком: {{row.apl_name}}, {{row.apl_person.cdt_phone}}', workdays(1), [
           field('hrt_said', 'Что решили', 'list', { ...must, options: [choice('show', 'Подходит, показываем', 'green'), choice('keep', 'Хороший, но не сюда: в запас', 'gold'), choice('no', 'Не подходит', 'red')] }), field('hrt_note', 'Вывод для того, кто решает', 'long', { ...onlyFor('hrt_said', 'show'), hint: 'Опыт, сильные стороны, сколько хочет получать. Телефон и фамилию не пишите' }), field('hrt_why', 'Почему', 'list', { ...onlyFor('hrt_said', 'no'), options: WHY }),
+          field('hrt_rule', 'Человек разрешил хранить его данные', 'bool', { ...onlyFor('hrt_said', 'keep'), onlyYes: true, default: ref('row.apl_person.rcp_agree'), hint: 'Без разрешения в запас не берут: спросите его' }),
         ], { late: 'lead' }),
         condition('hrt_what', 'Что решили?',
           branch('hrt_show', 'Показываем', all(when('data.hrt_said', 'eq', 'show')), step('hrt_go', 'show', { apl_note: ref('data.hrt_note'), apl_wait: val('client') })),
-          branch('hrt_keep', 'В запас', all(when('data.hrt_said', 'eq', 'keep')), step('hrt_kept', 'keep', { apl_wait: CLEAR }), record('hrt_pool', 'update', CANDIDATES, 'ref:row.apl_person', { cdt_status: val('keep'), rcp_next: { expr: 'плюсмесяцев(сегодня(); 6)' } }), refuse('hrt')),
+          branch('hrt_keep', 'В запас', all(when('data.hrt_said', 'eq', 'keep')), step('hrt_kept', 'keep', { apl_wait: CLEAR }), record('hrt_pool', 'update', CANDIDATES, 'ref:row.apl_person', { cdt_status: val('keep'), rcp_agree: val(true), rcp_next: { expr: 'плюсмесяцев(сегодня(); 6)' } }), refuse('hrt')),
           branch('hrt_no', 'Не подходит', null, ...drop('hrx', ref('data.hrt_why'), true))),
       ],
     }),
@@ -156,35 +173,40 @@ const flows = () => ({
           branch('hrs_for_no', 'Нет', null, task('hrs_look', role('owner'), 'решает, встретиться ли с кандидатом: {{row.apl_name}}. {{row.apl_note}}', workdays(2), verdict, { late: 'lead' }))),
         condition('hrs_what', 'Хотят встретиться?',
           branch('hrs_later', 'Нужно подумать', all(when('data.hrs_said', 'eq', 'think')), untilDay('hrs_rest', 'data.hrs_day'), condition('hrs_live', 'Кандидат ещё ждёт?', branch('hrs_live_no', 'Нет', all(when('row.apl_step', 'ne', 'show')), end('hrs_stop', 'Кандидат уже не ждёт', 'ok')), branch('hrs_live_yes', 'Да', null, back('hrs_retry', 'hrs_for')))),
-          branch('hrs_no', 'Нет', all(when('data.hrs_said', 'eq', 'no')), record('hrs_note', 'update', APPS, 'source', { apl_said: ref('data.hrs_why') }), notify('hrs_tell', his, 'Не подошёл: {{row.apl_name}}. {{data.hrs_why}}'), ...drop('hrsn', val('pass'), true)),
+          branch('hrs_no', 'Нет', all(when('data.hrs_said', 'eq', 'no')), record('hrs_note', 'update', APPS, 'source', { apl_said: ref('data.hrs_why') }), notify('hrs_tell', his, 'Не подошёл: {{row.apl_name}}. {{data.hrs_why}}'), ...drop('hrsn', val('pass'), true, [])),
           branch('hrs_yes', 'Да', null,
             record('hrs_turn', 'update', APPS, 'source', { apl_wait: val('person') }),
             task('hrs_plan', his, 'договаривается о собеседовании: {{row.apl_name}}, {{row.apl_person.cdt_phone}}. Удобно: {{data.hrs_when}}', workdays(1), [
-              field('hrs_deal', 'Что сказал кандидат', 'list', { ...must, options: [choice('ok', 'Договорились', 'green'), choice('no', 'Отказался', 'red')] }), field('hrs_at', 'Когда собеседование', 'datetime', onlyFor('hrs_deal', 'ok')), field('hrs_place', 'Где встречаются', 'text', { ...onlyFor('hrs_deal', 'ok'), hint: 'Адрес или ссылка на звонок' }), field('hrs_cause', 'Почему отказался', 'list', { ...onlyFor('hrs_deal', 'no'), options: WHY }),
+              field('hrs_deal', 'Что сказал кандидат', 'list', { ...must, options: [choice('ok', 'Договорились', 'green'), choice('no', 'Отказался', 'red')] }), field('hrs_at', 'Когда собеседование', 'datetime', onlyFor('hrs_deal', 'ok')), field('hrs_place', 'Где встречаются', 'text', { ...onlyFor('hrs_deal', 'ok'), hint: 'Адрес или ссылка на звонок' }), field('hrs_cause', 'Почему отказался', 'list', { ...onlyFor('hrs_deal', 'no'), options: WHY }), keepIt('hrs', all(when('hrs_deal', 'eq', 'no'))),
             ], { late: 'lead' }),
-            condition('hrs_agreed', 'Договорились?', branch('hrs_agreed_no', 'Нет', all(when('data.hrs_deal', 'eq', 'no')), ...drop('hrs_self', ref('data.hrs_cause'), false)), branch('hrs_agreed_yes', 'Да', null, step('hrs_set', 'meet', { apl_meet: ref('data.hrs_at'), apl_place: ref('data.hrs_place'), apl_wait: val('person') }))))),
+            condition('hrs_agreed', 'Договорились?', branch('hrs_agreed_no', 'Нет', all(when('data.hrs_deal', 'eq', 'no')), ...drop('hrs_self', ref('data.hrs_cause'), false, kept('hrs'))), branch('hrs_agreed_yes', 'Да', null, step('hrs_set', 'meet', { apl_meet: ref('data.hrs_at'), apl_place: ref('data.hrs_place'), apl_wait: val('person') }))))),
       ],
     }),
   }, bases),
   apply_meet: process({
-    group: null, name: 'Собеседование', about: 'За день кандидат получает напоминание, где и когда его ждут. Через три часа после встречи рекрутер узнаёт мнение обеих сторон, пока всё свежо.', icon: 'calendar', kind: 'hiring',
+    group: null, name: 'Напомнить о собеседовании', about: 'За день кандидат получает напоминание, где и когда его ждут. Писать некуда? Ему звонит рекрутер.', icon: 'bell', kind: 'hiring',
     def: def({
-      start: { kind: 'date', baseId: APPS, field: 'apl_meet', shift: { n: 1, unit: 'day', dir: 'before' }, time: '10:00', missed: true, filter: all(when('apl_step', 'eq', 'meet')) }, title: 'Собеседование: {{row.apl_name}}',
+      start: { kind: 'date', baseId: APPS, field: 'apl_meet', shift: { n: 1, unit: 'day', dir: 'before' }, time: '10:00', missed: true, filter: all(when('apl_step', 'eq', 'meet'), when('apl_meet', 'gt', { ref: 'now' })) }, title: 'Собеседование скоро: {{row.apl_name}}',
       steps: [
-        count('hrm_day', 'Какая встреча', 'datetime', { expr: '{row.apl_meet}' }),
         tell('hrm_say', 'row.apl_person', 'Здравствуйте! Напоминаем о собеседовании: {{row.apl_meet}}, {{row.apl_place}}. Планы изменились? Ответьте на это сообщение.', task('hrm_call', his, 'напоминает о собеседовании {{row.apl_meet}}: {{row.apl_name}}, {{row.apl_person.cdt_phone}}', { n: 4, unit: 'hour', work: true })),
-        { id: 'hrm_wait', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.hrm_day', filter: all() }, pause('hrm_rest', { n: 3, unit: 'hour' }),
-        condition('hrm_live', 'Встреча была?', branch('hrm_live_no', 'Нет', { match: 'any', items: [when('row.apl_step', 'ne', 'meet'), when('row.apl_meet', 'ne', { ref: 'data.hrm_day' })] }, end('hrm_stop', 'Встречу отменили или перенесли', 'ok')), branch('hrm_live_yes', 'Да', null)),
+      ],
+    }),
+  }, bases),
+  apply_met: process({
+    group: null, name: 'Как прошло собеседование', about: 'Через три часа после встречи рекрутер узнаёт мнение обеих сторон, пока всё свежо. Записали встречу задним числом? Спросит сразу.', icon: 'clipboard-check', kind: 'hiring',
+    def: def({
+      start: { kind: 'date', baseId: APPS, field: 'apl_meet', shift: { n: 3, unit: 'hour', dir: 'after' }, time: null, missed: true, filter: all(when('apl_step', 'eq', 'meet')) }, title: 'Собеседование: {{row.apl_name}}',
+      steps: [
         record('hrm_turn', 'update', APPS, 'source', { apl_wait: val('client') }),
         task('hrm_ask', his, 'узнаёт у обеих сторон, как прошло собеседование: {{row.apl_name}}, {{row.apl_person.cdt_phone}}', workdays(1), [
           field('hrm_said', 'Чем закончилось', 'list', { ...must, options: [choice('take', 'Берут, кандидат согласен', 'green'), choice('more', 'Ещё одна встреча', 'gold'), choice('no', 'Не берут', 'red'), choice('self', 'Кандидат отказался или не пришёл', 'slate')] }), field('hrm_text', 'Что сказали', 'long'),
-          field('hrm_first', 'Первый рабочий день', 'date', onlyFor('hrm_said', 'take')), field('hrm_at', 'Когда встреча', 'datetime', onlyFor('hrm_said', 'more')), field('hrm_place', 'Где встречаются', 'text', { ...onlyFor('hrm_said', 'more'), default: ref('row.apl_place') }), field('hrm_why', 'Почему', 'list', { showWhen: all(when('hrm_said', 'in', ['no', 'self'])), requiredWhen: all(when('hrm_said', 'in', ['no', 'self'])), options: WHY }),
+          field('hrm_first', 'Первый рабочий день', 'date', onlyFor('hrm_said', 'take')), field('hrm_at', 'Когда встреча', 'datetime', onlyFor('hrm_said', 'more')), field('hrm_place', 'Где встречаются', 'text', { ...onlyFor('hrm_said', 'more'), default: ref('row.apl_place') }), field('hrm_why', 'Почему', 'list', { showWhen: all(when('hrm_said', 'in', ['no', 'self'])), requiredWhen: all(when('hrm_said', 'in', ['no', 'self'])), options: WHY }), keepIt('hrm', all(when('hrm_said', 'in', ['no', 'self']))),
         ], { late: 'lead' }),
         record('hrm_note', 'update', APPS, 'source', { apl_said: ref('data.hrm_text') }),
         condition('hrm_what', 'Чем закончилось?',
           branch('hrm_take', 'Берут', all(when('data.hrm_said', 'eq', 'take')), step('hrm_offer', 'offer', { apl_day: ref('data.hrm_first'), apl_wait: val('person') })),
           branch('hrm_more', 'Ещё одна встреча', all(when('data.hrm_said', 'eq', 'more')), record('hrm_next', 'update', APPS, 'source', { apl_meet: ref('data.hrm_at'), apl_place: ref('data.hrm_place'), apl_wait: val('person') })),
-          branch('hrm_self', 'Кандидат отказался', all(when('data.hrm_said', 'eq', 'self')), ...drop('hrms', ref('data.hrm_why'), false)), branch('hrm_no', 'Не берут', null, ...drop('hrmn', ref('data.hrm_why'), true))),
+          branch('hrm_self', 'Кандидат отказался', all(when('data.hrm_said', 'eq', 'self')), ...drop('hrms', ref('data.hrm_why'), false, kept('hrm'))), branch('hrm_no', 'Не берут', null, ...drop('hrmn', ref('data.hrm_why'), true, kept('hrm')))),
       ],
     }),
   }, bases),
@@ -194,19 +216,25 @@ const flows = () => ({
       start: { kind: 'date', baseId: APPS, field: 'apl_day', shift: { n: 0, unit: 'day', dir: 'after' }, time: '11:00', missed: true, filter: all(when('apl_step', 'eq', 'offer')) }, title: 'Первый день: {{row.apl_name}}',
       steps: [
         task('hrd_ask', his, 'проверяет, вышел ли человек на работу: {{row.apl_name}}, {{row.apl_person.cdt_phone}}', workdays(1), [
-          field('hrd_said', 'Человек вышел?', 'list', { ...must, options: [choice('yes', 'Вышел', 'green'), choice('later', 'Выйдет позже', 'gold'), choice('no', 'Не выйдет', 'red')] }), field('hrd_day', 'Когда выйдет', 'date', onlyFor('hrd_said', 'later')), field('hrd_why', 'Почему', 'list', { ...onlyFor('hrd_said', 'no'), options: WHY }),
+          field('hrd_said', 'Человек вышел?', 'list', { ...must, options: [choice('yes', 'Вышел', 'green'), choice('later', 'Выйдет позже', 'gold'), choice('no', 'Не выйдет', 'red')] }), field('hrd_day', 'Когда выйдет', 'date', onlyFor('hrd_said', 'later')), field('hrd_why', 'Почему', 'list', { ...onlyFor('hrd_said', 'no'), options: WHY }), keepIt('hrd', all(when('hrd_said', 'eq', 'no'))),
         ], { late: 'lead' }),
         condition('hrd_what', 'Человек вышел?',
-          branch('hrd_later', 'Позже', all(when('data.hrd_said', 'eq', 'later')), record('hrd_move', 'update', APPS, 'source', { apl_day: ref('data.hrd_day') }), end('hrd_wait', 'Выйдет позже', 'ok')), branch('hrd_no', 'Нет', all(when('data.hrd_said', 'eq', 'no')), ...drop('hrdn', ref('data.hrd_why'), false)), branch('hrd_yes', 'Да', null)),
+          branch('hrd_later', 'Позже', all(when('data.hrd_said', 'eq', 'later')), record('hrd_move', 'update', APPS, 'source', { apl_day: ref('data.hrd_day') }), end('hrd_wait', 'Выйдет позже', 'ok')), branch('hrd_no', 'Нет', all(when('data.hrd_said', 'eq', 'no')), ...drop('hrdn', ref('data.hrd_why'), false, kept('hrd'))), branch('hrd_yes', 'Да', null)),
         step('hrd_done', 'start', { apl_safe: { expr: 'если({row.apl_job.vac_days} > 0; плюсдней({row.apl_day}; {row.apl_job.vac_days}); "")' }, apl_wait: CLEAR }), record('hrd_person', 'update', CANDIDATES, 'ref:row.apl_person', { cdt_status: val('take'), rcp_next: CLEAR }),
         // Поле «Ещё нужно» пересчитается чуть позже, поэтому людей считаем здесь.
         howMany('hrd_count', 'Сколько вышло', APPS, all(when('apl_job', 'has', { ref: 'row.apl_job' }), when('apl_step', 'in', ['start', 'safe']))),
         condition('hrd_full', 'Вакансия заполнена?', branch('hrd_full_yes', 'Да', all(when('data.hrd_count', 'gte', { ref: 'row.apl_job.vac_count' })), record('hrd_close', 'update', JOBS, 'ref:row.apl_job', { vac_status: val('done'), vac_closed: ref('today') }), notify('hrd_tell', his, 'Вакансия закрыта: {{row.apl_job}}. Ответьте остальным кандидатам')), branch('hrd_full_no', 'Нет', null)),
         condition('hrd_pay', 'Нужен счёт?',
           branch('hrd_free', 'Замена по гарантии', all(when('row.apl_job.vac_free', 'gt', 0)), { id: 'hrd_used', kind: 'record', op: 'update', baseId: JOBS, target: 'ref:row.apl_job', filter: all(), set: [{ fieldId: 'vac_free', op: 'sub', value: val(1) }] }, notify('hrd_gift', role('manager'), 'Замена по гарантии вышла на работу, счёта нет: {{row.apl_name}}')),
+          // Заказчик есть, а суммы нет: человек уже вышел, поэтому молчать об этом нельзя.
+          branch('hrd_blank', 'Сумму не вписали', all(when('row.apl_job.vac_client', 'filled'), when('row.apl_job.vac_fee', 'empty')),
+            task('hrd_price', role('manager'), 'вписывает, сколько заказчик платит за человека: {{row.apl_name}}, {{row.apl_job.vac_client}}', workdays(1), [field('hrd_fee', 'Наше вознаграждение за одного', 'money', { ...must, ...boss, hint: 'По этой сумме выставится счёт. Ноль, если без оплаты' })], { late: 'lead' }),
+            record('hrd_put', 'update', JOBS, 'ref:row.apl_job', { vac_fee: ref('data.hrd_fee') }), back('hrd_retry', 'hrd_pay')),
           branch('hrd_bill', 'Да', all(when('row.apl_job.vac_client', 'filled'), when('row.apl_job.vac_fee', 'gt', 0)),
-            bill('hrd_card', { what: { expr: 'текст("Подбор: "; {row.apl_name})' }, client: 'row.apl_job.vac_client', sum: 'row.apl_job.vac_fee', days: 5, more: { rcp_app: ref('step.hrd_done.rowId') } }),
-            tell('hrd_say', 'row.apl_job.vac_client', 'Здравствуйте! Сегодня к вам вышел сотрудник на вакансию «{{row.apl_job}}». Счёт за подбор: {{row.apl_job.vac_fee}}, оплатить можно до {{step.hrd_card.pm_until}}. Через неделю спросим, всё ли хорошо.', task('hrd_send', role('manager'), 'отправляет счёт заказчику: {{row.apl_name}}, {{row.apl_job.vac_fee}}', workdays(1)))),
+            // Сумма лежит в закрытом поле: рекрутер видит эту заявку, но в текстах на её месте пусто.
+            { id: 'hrd_sum_step', kind: 'calc', field: field('hrd_sum', 'Счёт на сумму', 'money', boss), expr: '{row.apl_job.vac_fee} + 0' },
+            bill('hrd_card', { what: { expr: 'текст("Подбор: "; {row.apl_name})' }, client: 'row.apl_job.vac_client', sum: 'data.hrd_sum', days: 5, more: { rcp_app: ref('step.hrd_done.rowId') } }),
+            tell('hrd_say', 'row.apl_job.vac_client', 'Здравствуйте! Сегодня к вам вышел сотрудник на вакансию «{{row.apl_job}}». Счёт за подбор: {{data.hrd_sum}}, оплатить можно до {{step.hrd_card.pm_until}}. Через неделю спросим, всё ли хорошо.', task('hrd_send', role('manager'), 'отправляет счёт заказчику: {{row.apl_name}}, {{data.hrd_sum}}', workdays(1)))),
           branch('hrd_none', 'Нет', null)),
       ],
     }),
@@ -246,7 +274,7 @@ const flows = () => ({
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ carry: ['rcp_app'] }), bases, 'payment_in', 'payment_late', 'payment_some', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -261,7 +289,7 @@ export const recruitment: Builtin = {
   about: 'Видно, кто из кандидатов на каком этапе и кто сейчас держит ответ: вы, заказчик или сам человек. Каждому отвечают за рабочий день, счёт уходит в первый день работы, а гарантия и хорошие люди из запаса не забыты.',
   group: 'service', words: 'кадровое агентство рекрутер рекрутинг hr найм вакансия вакансии резюме кандидаты соискатели хедхантинг персонал сотрудников массовый набор',
   fits: ['Кадровое агентство', 'Найм в свою компанию', 'Массовый набор', 'Няни, сиделки и домашний персонал', 'Модельное и актёрское агентство'],
-  lacks: 'Сайты с вакансиями сами сюда не подключаются: на них вы даёте ссылку на анкету. Полей о возрасте, семье и здоровье нет намеренно. Сколько хранить данные кандидатов, решают законы вашей страны.', later: ['mail', 'telegram', 'site'],
+  lacks: 'Сайты с вакансиями сами сюда не подключаются: на них вы даёте ссылку на анкету. Полей о возрасте, семье и здоровье нет намеренно. Сколько хранить данные кандидатов, решают законы вашей страны. Процент рекрутерам сам не начисляется: правило вы включаете в разделе «Мотивация».', later: ['mail', 'telegram', 'site'],
   parts() {
     const v = views({
       reports: [

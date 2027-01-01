@@ -5,6 +5,8 @@ import { locale, tr } from '@crm/shared/i18n';
 import { count } from '@crm/shared/plural';
 import { api, useGet, useSend } from '../../app/api';
 import { useCan } from '../../app/session';
+import { say } from '../../ui/toast';
+import { restoredText, type RestoredBase } from './data';
 import { Dialog, Empty, Icon, IconPicker, Loading, PageHead, Picker, Radios, TextField } from '../../ui/kit';
 
 interface ListReply {
@@ -67,7 +69,7 @@ export function BaseList() {
   const manages = useCan('bases');
   const { data, error } = useGet<ListReply>('/bases');
   const [creating, setCreating] = useState(false);
-  const restore = useSend((id: string) => api.post(`/bases/${id}/restore`), { refresh: ['/bases', '/directory'], done: tr('База возвращена') });
+  const restore = useSend((id: string) => api.post<RestoredBase>(`/bases/${id}/restore`), { refresh: ['/bases', '/directory'], onDone: (r) => say(restoredText(r)) });
   if (error) return <Empty title={tr('Базы не загрузились')} text={error.message} />;
   if (!data) return <Loading />;
   const button = (

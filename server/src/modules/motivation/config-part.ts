@@ -13,7 +13,7 @@ import { collection } from '../config/describe.ts';
 import { defWorld } from '../config/parts/processes.ts';
 import { registerConfigPart, type ApplyContext, type ConfigPart, type ReadContext } from '../config/registry.ts';
 import { keepPeople } from '../views/config-part.ts';
-import { filter, keys, loadGrades, loadOptions, processesOf } from './rules.ts';
+import { filter, keys, loadGrades, loadOptions, processesOf, twice } from './rules.ts';
 
 const name = (max: number) => z.string().trim().min(1).max(max).describe('Название');
 const about = z.string().trim().max(2000).default('').describe('Описание');
@@ -106,6 +106,7 @@ class Refs {
     return first ?? c;
   }
   refusals = (def: CommissionDef) => paidRefusals(def, this.options);
+  twice = (def: CommissionDef) => twice(def, this.options);
   filter = (f: Filter, over: { processes: string[]; kinds: string[] }): Filter => ({ ...f, items: f.items.map((x) => (isGroup(x) ? this.filter(x, over) : this.condition(x, over))) });
   ref = (field: string, over: { processes: string[]; kinds: string[] }): string => this.condition({ id: '', field, op: 'filled' }, over).field;
   expr = (text: string, over: { processes: string[]; kinds: string[] }): string => text.replace(/\{([^{}]+)\}/g, (_, r: string) => `{${this.ref(r.trim(), over)}}`);
@@ -146,6 +147,7 @@ async function commissionBody(ctx: ApplyContext<any>, r: Commission, old: Commis
     ...x, filter: keepPeople(refs.filter(r.filter, x), old?.filter, lost), who: r.who, steps: r.steps, how: r.how, of: r.of.map((f) => refs.ref(f, x)), expr: refs.expr(r.formula, x), rate: r.rate, lineId: ctx.id(r.line),
     rates: Object.fromEntries(r.rates.map((y) => [ctx.id(y.grade), y.rate])), currency: r.currency, limit: r.limit, limitCurrency: r.limitCurrency, from: r.from, to: r.to,
   };
+  for (const text of refs.twice(def)) ctx.warn('note', tr('Правило «{name}». {text}', { name: r.name, text }));
   for (const x of refs.refusals(def)) ctx.warn('note', tr('Правило «{name}». {text}. Если так нельзя, добавьте условие по решению на этом шаге', { name: r.name, text: refusalText(x) }));
   return { name: r.name, def };
 }

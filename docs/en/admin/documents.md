@@ -23,4 +23,6 @@ Numbers go in order, each template has its own counter. A rebuilt document keeps
 
 You can send the client a link: they open the document, get a code and answer whether they agree. The mark with the date is printed on a separate page.
 
+No answer by the due date? The process moves on with the value **client replied** set to “no”, so silence isn’t taken for a refusal: add a condition and call.
+
 > This is a simple confirmation by code, not a qualified electronic signature. Where the law requires one, use an e-signature service.

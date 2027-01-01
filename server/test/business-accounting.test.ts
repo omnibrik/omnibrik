@@ -168,3 +168,34 @@ test('права, вопрос без доплаты, отказ от допла
   await s.skip();
   assert.deepEqual([await s.tasks(owner), await s.broken()], [[], []]);
 });
+
+test('счёт отменили и вернули день: он выставлен заново вместе с доплатой; после паузы работы не просят вписать снова; новый клиент виден тому, кто отвечает', async () => {
+  const s = await office();
+  const { maker, owner } = s.as;
+  const late = await owner.post(`/processes/${await s.process('service_new')}/start`, { data: { svn_name: 'Бар', svn_phone: '+77010000005', svn_who: maker.id, svn_fee: 1_000_00, svn_bill: day(9), svn_until: day(-1) } });
+  await s.rest();
+  assert.ok(late.status < 300);
+  assert.match((await s.requests()).at(-1)!.result!, /Этот договор уже закончился/);
+  await s.start('service_new', { svn_name: 'Кофейня', svn_phone: '+77010000001', svn_who: maker.id, svn_fee: 50_000_00, svn_bill: day(9) }, owner);
+  await s.done(maker, 'вписывает регулярные работы', { sva_said: 'add', sva_work: 'Зарплата', sva_next: day(60), sva_months: 1, sva_days: 7 });
+  await s.done(maker, 'Уже добавлено: 1', { sva_said: 'done' });
+  const [client] = await s.rows('clients');
+  await s.add('service_works', { swk_name: 'Справка', swk_client: [client.id], swk_kind: 'extra', swk_status: 'done', swk_sum: 10_000_00 }, owner);
+  const date = day(-1);
+  await s.edit('clients', client.id, { svc_bill: date }, owner);
+  await s.tick();
+  const bills = async () => (await s.rows('payments')).map((r) => [r.data.pm_sum, r.data.pm_status, r.data.svc_month]);
+  assert.deepEqual(await bills(), [[60_000_00, 'wait', date]]);
+  // Ошиблись в плате: счёт отменили, день вернули, и новый счёт снова с доплатой.
+  await s.edit('payments', (await s.rows('payments'))[0].id, { pm_status: 'cancel' }, owner);
+  assert.deepEqual((await s.rows('service_works')).map((r) => [!!r.data.swk_billed, r.data.swk_month ?? null]), [[false, null]]);
+  await s.edit('clients', client.id, { svc_fee: 55_000_00, svc_bill: date }, owner);
+  await s.tick();
+  assert.deepEqual(await bills(), [[60_000_00, 'cancel', date], [65_000_00, 'wait', date]]);
+  await s.edit('clients', client.id, { svc_state: 'pause' }, owner);
+  await s.edit('clients', client.id, { svc_state: 'on' }, owner);
+  assert.deepEqual((await s.tasks(maker)).filter((x) => x.title.includes('регулярные работы')), []);
+  await s.link('service_ask', { svq_name: 'Новый', svq_phone: '+77010000009', svq_ask: 'Сколько стоит?' });
+  assert.deepEqual((await s.rows('clients', maker)).map((r) => r.data.cl_name).sort(), ['Кофейня', 'Новый']);
+  assert.deepEqual(await s.broken(), []);
+});

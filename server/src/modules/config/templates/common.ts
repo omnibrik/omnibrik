@@ -86,6 +86,8 @@ export const visit = {
   was: field('vi_was', 'На какое время было', 'datetime', { hint: 'Ставит отмена: само время снова свободно' }),
   /** Для процента и отчётов: visitRecipes({ sum: true }) пишет сюда сумму визита. */
   sum: field('vi_sum', 'Сумма', 'money', { hint: 'Ставит процесс «Визит закончен»' }),
+  /** Второй раз итог не запишут, даже если время потом поправили. Отметка отдельная: статус и время человек меняет и сам. */
+  closed: field('vi_closed', 'Итог записан', 'bool', { hint: 'Ставит процесс «Визит закончен», один раз' }),
   earned: field('vi_earned', 'Начислено исполнителю', 'money', { hint: 'Ставит процесс «Процент с визита», один раз' }),
   done: field('vi_done', 'Что сделано', 'long', { personal: true, hint: 'Чтобы помнить к следующему разу' }),
   files: field('vi_files', 'Фото и файлы', 'file', { personal: true }),
@@ -95,7 +97,7 @@ export const visit = {
  * serviceWho: ['ключ поля'] ограничит услугу теми, кто её делает.
  */
 export const visitTime = (rules: Partial<SlotRules> = {}): FieldDef => field('vi_at', 'Время', 'datetime', { slot: { ...newSlot(), step: 30, service: 'vi_service', serviceMinutes: 'sv_minutes', ...rules } });
-export const visits = (time: FieldDef = visitTime(), ...more: FieldDef[]): FieldDef[] => mix([visit.name, visit.client, visit.service, ...(time.slot?.by === visit.master.id ? [visit.master] : []), time, visit.status], more, [visit.note, visit.was]);
+export const visits = (time: FieldDef = visitTime(), ...more: FieldDef[]): FieldDef[] => mix([visit.name, visit.client, visit.service, ...(time.slot?.by === visit.master.id ? [visit.master] : []), time, visit.status], more, [visit.note, visit.was, visit.closed]);
 export const visitBase = (list: FieldDef[] = visits(), about = 'Кто, когда и на что записан') => ({
   ...base('Записи', 'calendar', about, list), views: { kalendar: { name: 'Календарь', type: 'calendar', config: { sort: [], columns: [], dateField: 'vi_at' } }, po_statusam: { name: 'По статусам', type: 'board', config: { sort: [], columns: [], boardField: 'vi_status' } } },
 });
@@ -130,8 +132,8 @@ export const pay = {
   promise: field('pm_promise', 'Обещал оплатить', 'date'),
   how: field('pm_how', 'Чем заплатил', 'list', { options: [choice('cash', 'Наличные', 'green'), choice('card', 'Карта', 'blue'), choice('transfer', 'Перевод', 'violet')] }),
   file: field('pm_file', 'Счёт и подтверждение', 'file'),
-  /** По этой отметке, а не по дате оплаты видно, что доход уже в финансах: дату человек вписывает и сам. */
-  booked: field('pm_booked', 'Доход записан', 'bool', { hint: 'Ставит процесс «Оплата пришла», когда записал доход в финансы. Сами её не меняйте' }),
+  /** Сколько уже попало в финансы. По ней, а не по дате оплаты видно, что доход записан, и по ней же видно, что сумму потом поправили. */
+  booked: field('pm_booked', 'Записано в доход', 'money', { hint: 'Ставит процесс «Оплата пришла»: столько попало в финансы. Сами не меняйте' }),
 };
 export const payments = (...more: FieldDef[]): FieldDef[] => mix([pay.what, pay.client, pay.sum, pay.until, pay.status, pay.paid, pay.promise], more, [pay.file, pay.booked]);
 export const paymentBase = (list: FieldDef[] = payments(), about = 'Кто, за что и до какого числа должен заплатить') => ({

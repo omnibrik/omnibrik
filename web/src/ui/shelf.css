@@ -29,6 +29,9 @@
 .sc-head h2, .sc-in h2 { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
 .sc-head p { margin-top: 4px; }
 .sc-in h3 { margin-bottom: 7px; font-size: 14px; font-weight: 600; }
+.sc-in h4 { margin: 14px 0 6px; color: var(--ink-2); font-size: 13px; font-weight: 500; }
+.sc-in h3 + h4 { margin-top: 0; }
+.sc-in h4 + .hint { margin: -2px 0 8px; }
 .sc-list { display: grid; gap: 7px; }
 .sc-list > li { overflow-wrap: anywhere; }
 .sc-list b { font-weight: 500; }

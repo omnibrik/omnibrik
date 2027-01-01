@@ -4,7 +4,7 @@ import type { FieldDef } from '@crm/shared/fields';
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { visitClient, visitRecipes } from '../recipes/visits.ts';
+import { visitClient, visitRecipes, type VisitOptions } from '../recipes/visits.ts';
 import {
   categories, client, clientBase, clients, INBOX, kinds, nameOnly, paymentBase, payments, REPORTS, roles, seen, service, serviceBase, services, visit, visitBase, visits, visitTime,
 } from './common.ts';
@@ -19,20 +19,21 @@ const book = visits(
 );
 const money = payments();
 const bases: Record<string, FieldDef[]> = { clients: guests, price_list: list, visits: book, payments: money };
+const visiting: VisitOptions = {
+  sum: true, every: true, lost: true, from: true, rule: 'Если не смогу прийти, предупрежу не позже чем за сутки', recall: 'Здравствуйте! Прошло время с вашего визита, и пора повторить. Ответьте на это сообщение, и мы подберём удобное время.',
+};
 const flows = () => ({
-  ...tuned(visitRecipes({
-    sum: true, every: true, lost: true, rule: 'Если не смогу прийти, предупрежу не позже чем за сутки', recall: 'Здравствуйте! Прошло время с вашего визита, и пора повторить. Ответьте на это сообщение, и мы подберём удобное время.',
-  }), bases, 'visit_link', 'visit_desk', 'visit_remind', 'visit_close', 'visit_cancel', 'visit_again', 'visit_share'),
-  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(visitRecipes(visiting), bases, 'visit_link', 'visit_desk', 'visit_remind', 'visit_close', 'visit_cancel', 'visit_again', 'visit_share'),
+  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 export const salon: Builtin = {
   id: 'salon', icon: 'scissors', name: 'Салон красоты, маникюр, барбершоп',
   about: 'Клиенты записываются сами по ссылке: выбирают услугу, мастера и свободное время. Система напоминает о визите, считает процент мастеру и подсказывает, кого пора позвать снова.',
-  group: 'beauty', words: 'ногти нейл стрижка парикмахер барбер борода брови ресницы шугаринг депиляция визажист стилист косметология татуаж солярий студия красоты',
+  group: 'beauty', words: 'ногти нейл стрижка парикмахер барбер борода брови ресницы шугаринг депиляция визажист стилист косметология татуаж солярий студия красоты запись клиентов онлайн-запись',
   fits: ['Маникюр и педикюр', 'Парикмахерская', 'Барбершоп', 'Брови и ресницы', 'Эпиляция', 'Массаж и СПА', 'Кабинет косметолога', 'Тату и перманентный макияж'],
-  lacks: 'Кассы здесь нет: чеки печатает ваша программа. Абонементов и курсов на несколько сеансов нет. Часы записи одни на всех, а свой график каждому мастеру включают в поле «Время». Налоги своей страны вы вписываете сами.',
-  later: ['telegram', 'site', 'mail'],
+  lacks: 'Кассы здесь нет: чеки печатает ваша программа, а возврат денег вы проводите в «Финансах» сами. Абонементов и курсов на несколько сеансов нет. Часы записи одни на всех, а свой график каждому мастеру включают в поле «Время». Налоги своей страны вы вписываете сами.',
+  later: ['telegram', 'site', 'mail'], visits: { who: 'master', whose: 'К мастеру', options: visiting, bases },
   examples: {
     price_list: [
       { sv_name: 'Женская стрижка', sv_minutes: 60, sv_open: true, sv_again: 45 }, { sv_name: 'Мужская стрижка', sv_minutes: 45, sv_open: true, sv_again: 28 }, { sv_name: 'Стрижка и борода', sv_minutes: 75, sv_open: true, sv_again: 28 },
@@ -49,7 +50,7 @@ export const salon: Builtin = {
         {
           name: 'Дела салона', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Мастера.** Добавьте их на странице «Сотрудники» с ролью «Мастер»: пока их нет, записаться не к кому. Принимаете сами? Дайте эту роль и себе.\n- **Услуги.** Впишите цены и укажите, кто что делает: клиенту предложат только этих мастеров.\n- **Часы.** Записаться можно каждый день с 10:00 до 20:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для клиентов.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку в профиль соцсети и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
+            text('begin', '# С чего начать\n- **Мастера.** Добавьте их на странице «Сотрудники» с ролью «Мастер»: пока их нет, записаться не к кому. Принимаете сами? Дайте эту роль и себе.\n- **Услуги.** Впишите цены и укажите, кто что делает: клиенту предложат только этих мастеров.\n- **Процент мастеру.** Впишите его у услуги в поле «Исполнителю, %»: он начислится сам, когда отмечено, что клиент пришёл. Пусто: ничего не начисляется.\n- **Часы.** Записаться можно каждый день с 10:00 до 20:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для клиентов.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку в профиль соцсети и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
             income, month('came', 'Визитов за месяц'), missed,
             show('masters', 'half', 'Кто сколько принял', REPORTS.masters.config), show('debts', 'half', 'Кто должен', REPORTS.debts.config), jobs(),
           ],
@@ -63,7 +64,7 @@ export const salon: Builtin = {
         visits: visitBase(book, 'Кто, когда, на что и к какому мастеру записан'), payments: paymentBase(money),
       },
       rights: {
-        desk: { ...v.rights('desk'), inbox: 'all', bases: { clients: work, price_list: { ...look, hidden: ['sv_share'] }, visits: { ...work, hidden: ['vi_earned'] }, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { visits: run('all'), payments: { ...run('all'), start: false } } },
+        desk: { ...v.rights('desk'), inbox: 'all', bases: { clients: work, price_list: { ...look, hidden: ['sv_share'] }, visits: { ...work, hidden: ['vi_earned'], readonly: ['vi_closed'] }, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { visits: run('all'), payments: { ...run('all'), start: false } } },
         // Телефонов мастер не видит: с ними клиенты уходят вместе с ним. Аллергии видит и дописывает.
         master: {
           ...v.rights('master'), caps: ['personal'],

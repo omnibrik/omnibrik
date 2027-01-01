@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { after, test } from 'node:test';
+import type { RuleRow } from '@crm/shared/motivation';
 import { day, ok, phone, Stand, type Data } from './business-kit.ts';
 
 const stands: Stand[] = [];
@@ -25,6 +26,16 @@ const earned = async (s: Stand): Promise<[string, number][]> => {
   assert.deepEqual(rows.filter((r) => r.problem), []);
   return rows.map((r) => [r.user_id, Number(r.amount)]);
 };
+/** Процент назначает хозяин. Пока он этого не сделал, правило выключено, без ставки, и включить его так нельзя. */
+const percent = async (s: Stand, name: string, rate: number): Promise<void> => {
+  const { owner } = s.as;
+  const rule = ((await ok(owner.get('/motivation/rules'))) as RuleRow[]).find((r) => r.name === name)!;
+  assert.deepEqual([rule.active, rule.rateless, rule.broken, rule.warn], [false, true, null, null]);
+  assert.match(rule.text, /… %/);
+  assert.equal((await owner.post(`/motivation/rules/${rule.id}/on`)).status, 400);
+  await ok(owner.patch(`/motivation/rules/${rule.id}`, { name, def: { ...rule.def, rate }, ready: true }));
+  await ok(owner.post(`/motivation/rules/${rule.id}/on`));
+};
 const last = async (s: Stand, base: string): Promise<Data> => (await s.rows(base)).at(-1)!.data;
 const row = async (s: Stand, base: string, name: string, value: string): Promise<{ id: string; data: Data }> => (await s.rows(base)).find((x) => x.data[name] === value)!;
 
@@ -38,8 +49,12 @@ test('авто: запись по ссылке, осмотр, согласие �
   assert.deepEqual(await s.issues(), []);
   const [diag, wash] = [await row(s, 'price_list', 'sv_name', 'Диагностика'), await row(s, 'price_list', 'sv_name', 'Мойка кузова')];
   const bays = await s.rows('bays');
+  await percent(s, 'Процент мастеру с машины', 30);
   assert.deepEqual([bays.length, diag.data.aus_bay.length, wash.data.aus_bay], [4, 2, [bays.find((x) => x.data.bay_name === 'Мойка')!.id]], 'примеры связаны с постами');
 
+  // Примеры из разных сервисов клиентам не видны, пока хозяин не отметил свои.
+  assert.deepEqual((await s.rows('price_list')).filter((x) => x.data.sv_open), []);
+  for (const x of [diag, wash]) await s.edit('price_list', x.id, { sv_open: true }, owner);
   // Диагностику делают на двух постах: третий на то же время не встанет, а мойка свободна.
   const times = await s.open('car_link', 'crl_at', { service: diag.id });
   const at = times.at(-1)!;
@@ -105,10 +120,10 @@ test('авто: запись по ссылке, осмотр, согласие �
   assert.deepEqual([(await last(s, 'car_orders')).aor_sum, (await last(s, 'car_orders')).aor_status], [45_000_00, 'work']);
   await s.done(master, 'делает: Toyota Camry', { cro_said: 'done', cro_did: 'Стойка заменена' });
   await s.done(receiver, 'звонит клиенту, что машина готова');
-  // Дороже, чем согласовали, взять нельзя. Дешевле можно.
+  // Дороже, чем согласовали, взять нельзя. Дешевле можно: система спросит, скидка это или долг.
   await s.done(receiver, 'отдаёт машину и берёт оплату', { cro_paid: 'now', cro_total: 50_000_00 });
   assert.match((await s.task(receiver, 'отдаёт машину и берёт оплату')).title, /больше, чем согласовали/);
-  await s.done(receiver, 'отдаёт машину и берёт оплату', { cro_paid: 'now', cro_total: 44_000_00, cro_next: day(180), cro_plan: 'Замена масла' });
+  await s.done(receiver, 'отдаёт машину и берёт оплату', { cro_paid: 'now', cro_total: 44_000_00, cro_rest: 'off', cro_next: day(180), cro_plan: 'Замена масла' });
   const done = await last(s, 'car_orders');
   assert.deepEqual([done.aor_status, done.aor_sum, done.aor_work, done.aor_master, done.aor_did], ['out', 44_000_00, 14_000_00, master.id, 'Стойка заменена']);
   assert.deepEqual(await s.money(), [['expense', 25_000_00], ['income', 44_000_00]], 'доход ровно один');
@@ -127,6 +142,7 @@ test('авто: мойка без записи, неявка, отмена, от
   const { receiver, master, owner } = s.as;
   const [diag, wash] = [await row(s, 'price_list', 'sv_name', 'Диагностика'), await row(s, 'price_list', 'sv_name', 'Мойка кузова')];
   await s.edit('price_list', wash.id, { sv_price: 5_000_00 }, owner);
+  await percent(s, 'Процент мастеру с машины', 30);
   // Приехали без записи: цена берётся из услуги, осмотр и согласие не нужны.
   await s.start('car_desk', { crd_name: 'Анна', crd_phone: '+77010000002', crd_car: 'Kia Rio', crd_plate: '123BBB', crd_service: [wash.id], crd_when: 'now', crd_how: 'known', crd_master: master.id }, receiver);
   assert.deepEqual([(await last(s, 'car_orders')).aor_status, (await last(s, 'car_orders')).aor_sum], ['work', 5_000_00]);
@@ -150,16 +166,20 @@ test('авто: мойка без записи, неявка, отмена, от
   await s.edit('car_orders', second.id, { aor_status: 'cancel' }, receiver);
   const off = (await s.rows('car_orders')).find((x) => x.id === second.id)!.data;
   assert.deepEqual([off.aor_at ?? null, off.aor_was], [null, at]);
-  // Не приехал: назавтра о нём напомнят. Машина уже записана снова? Тогда не звонят.
+  // Не приехал: ему перезванивают сразу, а план по машине, который там уже лежал, цел.
+  await s.edit('cars', kia.id, { crs_next: day(40), crs_plan: 'Замена ремня' }, receiver);
   await book();
   const third = (await s.rows('car_orders')).at(-1)!;
   await s.move('car_orders', third.id, 'aor_at', -0.1);
   await s.tick();
   await s.done(receiver, 'встречает машину: Kia Rio', { crm_said: 'no' });
-  assert.deepEqual([(await last(s, 'car_orders')).aor_status, (await row(s, 'cars', 'crs_plate', '123BBB')).data.crs_next], ['missed', day(1)]);
+  const plan = (await row(s, 'cars', 'crs_plate', '123BBB')).data;
+  assert.deepEqual([(await last(s, 'car_orders')).aor_status, plan.crs_next, plan.crs_plan], ['missed', day(40), 'Замена ремня']);
+  await s.done(receiver, 'перезванивает тому, кто не приехал: Kia Rio, 123BBB, Диагностика');
+  // Пора на обслуживание: зовут, а клиент просит позвонить позже.
   await s.move('cars', kia.id, 'crs_next', day(0));
   await s.tick();
-  await s.done(receiver, 'зовёт на обслуживание: Kia Rio, 123BBB. Были записаны и не приехали: Диагностика', { crn_said: 'later', crn_day: day(9) });
+  await s.done(receiver, 'зовёт на обслуживание: Kia Rio, 123BBB. Замена ремня', { crn_said: 'later', crn_day: day(9) });
   assert.equal((await row(s, 'cars', 'crs_plate', '123BBB')).data.crs_next, day(9));
 
   // Отказался от ремонта: машину возвращают, за осмотр берут, а о работе напомнят. Процента мастеру нет.
@@ -198,6 +218,7 @@ test('сервисный центр: вопрос по ссылке, приём,
   const s = await keep(Stand.of('service_center', ['receiver', 'master', 'owner'], { noon: true }));
   const { receiver, master, owner } = s.as;
   assert.deepEqual(await s.issues(), []);
+  await percent(s, 'Процент мастеру с ремонта', 30);
   assert.equal((await s.link('fix_link', { fxk_name: 'Дана', fxk_phone: '+77010000003', fxk_device: 'iPhone 13', fxk_broken: 'Разбит экран' })).status, 200);
   // Не дозвонились, потом договорились. Перенесла день, потом принесла.
   await s.done(receiver, 'отвечает о ремонте: iPhone 13', { fxk_said: 'none' });
@@ -281,7 +302,10 @@ test('сервисный центр: цена известна сразу, за�
   await s.done(receiver, 'берёт оплату и отдаёт', { fxo_paid: 'now', fxo_total: 2_000_00 });
   assert.deepEqual([(await last(s, 'ws_repairs')).wr_price, (await s.money()).length], [2_000_00, 2]);
 
-  // Отказ после осмотра: вещь вернули, код стёрт, осмотр оплачен, процента нет.
+  // Процент никто не назначал: за готовые ремонты мастеру ничего не начислено.
+  assert.deepEqual(await earned(s), []);
+
+  // Отказ после осмотра: вещь вернули, код стёрт, осмотр оплачен.
   await take('Кофемашина', { fxt_how: 'look', fxt_code: '99', fxt_master: master.id });
   await s.done(master, 'осматривает: № ', { fxo_todo: 'Менять насос' });
   await s.done(receiver, 'считает цену ремонта', { fxo_work: 5_000_00, fxo_until: day(1) });

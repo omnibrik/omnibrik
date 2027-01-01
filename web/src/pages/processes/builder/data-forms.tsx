@@ -81,7 +81,8 @@ export function RecordForm({ step }: { step: RecordStep }) {
     ...((start.kind === 'row' || start.kind === 'client' || start.kind === 'date') && start.baseId === baseId ? [{ value: 'source', label: start.kind === 'client' ? tr('Строка клиента') : tr('Строка, с которой началась заявка') }] : []),
     ...(allSteps(steps).some((s) => s.kind === 'issue' && s.baseId === baseId) ? [{ value: 'issued', label: tr('Выданные строки') }] : []),
     ...allSteps(steps).filter((s) => s.kind === 'record' && s.id !== step.id && s.baseId === baseId).map((s) => ({ value: `step:${s.id}`, label: tr('Из шага «{n}»', { n: joinParts(sentence(s, ctx)) }) })),
-    ...ctx.values.filter((v) => v.field.type === 'link' && v.field.linkBaseId === baseId && v.group !== 'step').map((v) => ({ value: `ref:${v.ref}`, label: tr('Из поля «{name}»', { name: v.field.name }) })),
+    // Одна строка из шага, который нашёл несколько, встречается в готовых шаблонах: её видно, пока она выбрана.
+    ...ctx.values.filter((v) => v.field.type === 'link' && v.field.linkBaseId === baseId && (v.group !== 'step' || step.target === `ref:${v.ref}`)).map((v) => ({ value: `ref:${v.ref}`, label: tr('Из поля «{name}»', { name: v.field.name }) })),
     { value: 'filter', label: tr('Найти по условию') },
   ];
   const targets = targetsIn(step.baseId);
@@ -200,6 +201,11 @@ export function MoneyForm({ step }: { step: MoneyStep }) {
           onChange={(v) => move({ currency: v === 'auto' ? null : v.startsWith('ref:') ? { ref: v.slice(4) } : { value: v } })} />
         {step.op !== 'accrual' && mayDiffer && <RateSet value={step.rateSetId ?? null} onChange={(rateSetId) => set({ rateSetId })} />}
       </Field>
+      {step.op !== 'accrual' && (
+        <Field q={tr('Каким днём провести?')} hint={tr('Пусто: сегодня. Если месяц уже закрыт, тоже сегодня')}>
+          <OperandField field={{ id: 'day', name: tr('День операции'), type: 'date' }} value={step.day ?? null} onChange={(day) => set({ day }, 'day')} />
+        </Field>
+      )}
       <Field q={tr('Комментарий к операции')}>
         <TemplateField label={tr('Комментарий')} placeholder={tr('Например, Оплата заказа')} value={step.comment} onChange={(comment) => set({ comment }, 'comment')} />
       </Field>

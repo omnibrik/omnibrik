@@ -1,6 +1,8 @@
 // Владельцу важнее всего, чтобы агент мог всё, что главный администратор. Здесь агент с полным доступом проживает день компании: каждое действие делает настоящий клиент MCP, а итог сверяется с тем, что видит человек.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { getOperation } from '../src/core/operations.ts';
 import { agent, all, testApp, type AgentClient, type TestApp } from './agent-kit.ts';
 import { buildCompany } from './check-outside-world.ts';
@@ -22,8 +24,8 @@ const op = async (id: string, input: object = {}): Promise<any> => {
   assert.ok(!r.failed, `${id} ${JSON.stringify(input).slice(0, 300)}: ${r.text}`);
   return r.data ?? r.text;
 };
-const today = new Date().toISOString().slice(0, 10);
-const plus = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const today = ourToday();
+const plus = (days: number) => addDays(ourToday(), days);
 const month = today.slice(0, 7);
 
 test('люди и команды: принять, перевести, повысить, отпустить, закрыть вход, уволить, вернуть', async () => {

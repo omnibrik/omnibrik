@@ -66,9 +66,9 @@ test('собственник позвонил сам: объект заведё�
   await s.done(realtor, 'связывается с клиентом: Марат. Осмотреть', { hn_said: 'rest' });
   // Объект готов: покупателя с подходящим бюджетом узнаёт его агент, а не все подряд.
   await s.edit('homes', home.id, { ho_price: 21_000_000_00, ho_rooms: 2, ho_until: day(60), ho_status: 'open' }, realtor);
-  const news = (await s.notices(second)).filter((x) => x.startsWith('Новый объект для клиента'));
-  assert.deepEqual([news.length, /Олег: Сатпаева 5/.test(news[0])], [1, true]);
-  assert.ok(!(await s.notices(realtor)).some((x) => x.startsWith('Новый объект')));
+  const news = (await s.notices(second)).filter((x) => x.startsWith('Подходящий объект'));
+  assert.deepEqual([news.length, /Сатпаева 5.*под эту цену: 1, например Олег/.test(news[0])], [1, true]);
+  assert.ok(!(await s.notices(realtor)).some((x) => x.startsWith('Подходящий объект')));
   // Чужой объект агент поправить не может.
   assert.notEqual((await second.patch(`/rows/${home.id}`, { version: 2, data: await s.keyed('homes', { ho_price: 1 }) })).status, 200);
   // Договор: за две недели задача агенту объекта. Продлили, и через новый срок спросят снова. Не продлили: снят.

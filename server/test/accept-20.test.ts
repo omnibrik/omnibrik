@@ -3,6 +3,7 @@
 // Потом роли с узкими правами пробуют чужое изменить каждым маршрутом, который что-то меняет, и сверяется вся база.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { emptyReport } from '@crm/shared/report';
 import { routesOf } from './audit-kit.ts';
 import { add, base, everyPage, idsFor, hire, lead, ok, publish, role, start, starter, task, testApp, type Client, type Known, type Person, type TestApp } from './accept-kit.ts';
@@ -63,7 +64,7 @@ before(async () => {
     keep('task', (await ok(by.get('/tasks'))).find((x: any) => x.requestId === r).id);
   }
   keep('process', (await ok(t.admin.post('/processes', { kindId: kinds.sales, name: 'Ещё не вышел', def: { ...(await ok(t.admin.get(`/processes/${await t.id('processes', 'Процесс вида sales')}`))).def, title: 'метка-черновик-процесса' } }))).id);
-  await ok(t.admin.post('/finance/operations', { kind: 'income', accountId: keep('money', await t.id('accounts', 'Основной')), categoryId: keep('money', await t.id('categories', 'Прочие доходы')), amount: '10', date: new Date().toISOString().slice(0, 10), comment: 'метка-операция' }));
+  await ok(t.admin.post('/finance/operations', { kind: 'income', accountId: keep('money', await t.id('accounts', 'Основной')), categoryId: keep('money', await t.id('categories', 'Прочие доходы')), amount: '10', date: ourToday(), comment: 'метка-операция' }));
   keep('money', (await ok(t.admin.get('/finance/operations'))).items[0].id);
   await ok(t.admin.post('/secrets', { name: 'Ключ сервиса', value: 'metka-sekret' }));
   const chat = keep('chat', (await ok(other.post('/chats/direct', { userId: quiet.id }))).id);
@@ -75,7 +76,7 @@ before(async () => {
   for (const id of [other.id, quiet.id, t.admin.id]) keep('user', id);
   for (const r of ['admin', 'findir', 'Без прав']) keep('role', await t.id('roles', r));
   keep('team', await t.id('teams', 'Команда 2'));
-  keep('month', new Date().toISOString().slice(0, 7));
+  keep('month', ourToday().slice(0, 7));
   keep('money', 'USD');
   for (const b of known.base) for (const f of (await ok(t.admin.get(`/bases/${b}/structure`))).fields.slice(0, 2)) keep('field', f.id);
 });

@@ -71,13 +71,15 @@ Then add it to `BUILTIN` in `templates/index.ts`. The order there is the order i
 | `id` | Latin letters. Never changes after a release |
 | `name`, `about` | The name and a sentence or two about what will happen |
 | `group` | A group from `BUSINESS_GROUPS`: `trade`, `beauty`, `health`, `learning`, `craft`, `auto`, `realty`, `service`, `travel`, `solo`, `addon` |
-| `words` | Ordinary words separated by spaces: what people call this business. The search understands endings and typos |
+| `words` | Ordinary words separated by spaces: what people call this business. The search understands endings and typos. A whole word ranks above the beginning of a word, the name and `words` above `fits`. No need to repeat words from the name |
 | `fits` | Who else it suits. If the search matched one of these, the person sees that line |
 | `lacks` | What is not here. Be honest: cash register, taxes, mandatory forms of a country |
 | `examples` | Example records, see [below](#example-records) |
 | `later` | What to connect later: `mail`, `telegram`, `sms`, `site`, `pay` |
 | `was` | Former addresses of your tables and roles if you changed them: `['bases.ws_clients']` |
 | `hidden` | An address that shows the template was installed before. With it only such companies see the template |
+| `narrow` | A narrow business with common words in its name: it ranks below the usual ones in the search |
+| `visits` | Its own share in the booking processes, see [below](#two-businesses-side-by-side) |
 
 ## Example records
 
@@ -120,10 +122,10 @@ Look into `recipes` before you write a process. Does one fit as it is? `processe
 
 | Function | Processes | What you can set |
 |---|---|---|
-| `visitRecipes` | `visit_link` booking by link, `visit_desk` book a client, `visit_remind` reminder, `visit_close` visit finished and paid, `visit_missed` no-show, `visit_cancel` a cancellation frees the time, `visit_again` time to come again, `visit_share` the provider’s share | Roles, one specialist or several, your own questions (`ask`), your own fields and steps at the end of a visit (`close`), the cancellation rule (`rule`), `quiet`: no names in titles, `family`: one phone for a family, `askDesk`: a question for staff only, `sum`: the amount in the appointment itself, no share without it, `every`: the next visit day from the service, `lost`: a no-show is invited the next day by `visit_again`, `booked`: what to do right after the booking, for example add a pet’s card |
-| `classRecipes` | `class_week` the schedule fills itself, `class_link` class booking by link, `class_desk` book into a class, `class_remind` reminder, `class_done` who was absent and pay for the class, `class_off` class canceled, `class_free` a seat from the waiting list, `class_trial` follow-up after a trial | Roles, how people come (`how`), `family`: a child is booked, `queue`: waiting list, `seated`: what to do once the seat is taken (find a pass), `roster`: permanent group members, `mark`: your own fields and steps after a class |
+| `visitRecipes` | `visit_link` booking by link, `visit_desk` book a client, `visit_remind` reminder, `visit_close` visit finished and paid, `visit_missed` no-show, `visit_cancel` a cancellation frees the time, `visit_again` time to come again, `visit_share` the provider’s share | Roles, one specialist or several, your own questions (`ask`), your own fields and steps at the end of a visit (`close`), the cancellation rule (`rule`), `quiet`: no names in titles, `family`: one phone for a family, `askDesk`: a question for staff only, `sum`: the amount in the appointment itself, no share without it, `every`: the next visit day from the service, `lost`: a no-show is invited the next day by `visit_again`, `from`: ask how they found you, `cash`: who sees the payment in the request, `boss`: who decides whose pay it is when the specialist has left, `booked`: what to do right after the booking, for example add a pet’s card |
+| `classRecipes` | `class_week` the schedule fills itself, `class_rest` group break, `class_moved` class moved, `class_link` class booking by link, `class_desk` book into a class, `class_remind` reminder, `class_done` who was absent and pay for the class, `class_off` class canceled, `class_free` a seat from the waiting list, `class_trial` follow-up after a trial | Roles, how people come (`how`), `family`: a child is booked, `queue`: waiting list, `seated`: what to do once the seat is taken (find a pass), `roster`: permanent group members, `mark`: your own fields and steps after a class, `about`: ask how they found you and whether you may write. The price of a single visit is in the fields `oncePrice.group` and `oncePrice.lesson`, and `seatPay` in payments remembers its bill |
 | `salesRecipes` | `lead_new` new enquiry, `lead_stuck` stuck enquiry | Who answers and how fast, your own questions (`ask`), what to create once agreed (`won`) |
-| `moneyRecipes` | `payment_in` payment received, `payment_remind` reminder, `payment_late` overdue, `payment_parts` installments, `payment_ok` expense approval | Roles, income category, `refused`: what to do if the client won’t pay |
+| `moneyRecipes` | `payment_in` payment received, `payment_fix` payment corrected, `payment_remind` reminder, `payment_late` overdue, `payment_parts` installments, `payment_some` part of a bill was paid, `payment_ok` expense approval | Roles, income category, `refused`: what to do once the operations manager cancels the bill, `carry`: your own payment fields that move to the remaining part, `parts`: your own amounts that are split together with the bill, `asks: mineOr('manager')`: whoever looks after the client asks about the debt |
 | `clientRecipes` | `client_back` win back a client, `review_ask` ask for a review | Roles, after how many days, the text, `booked`: skip those already booked |
 | `supportRecipes` | `complaint` complaint | Roles |
 
@@ -131,13 +133,19 @@ Bookings need a few client fields, there is a ready set: `clients(...visitClient
 
 The pieces these processes are made of are in `recipes/steps.ts`:
 
-- `withClient` finds a client by phone or adds a new one;
+- `withClient` finds a client by phone or adds a new one. With `whoIs(id)` in the form and `newOne(id)` an email alone is enough;
+- `seenBy('manager', 'owner')` hides a request field from everyone else, `hiddenFrom('maker', 'manager', 'owner')` only from the person who does the work: use it when the amount later goes to “Payments”, where others see it too. Put an amount that not everyone may see into such a field: in a `{{row.…}}` text everyone who sees the task reads it;
 - `tell` writes to the client, and when there is nowhere to write, gives a person a task. With it the template works on the first day, without email or messengers;
 - `invite` and `callBack` invite a client again, by message or by phone;
-- `onDate` watches a date in any table: a contract, a membership, a policy, the next call on a deal. It needs the table, the field, the time and the possible answers. A new date starts the process again;
+- `onDate` watches a date in any table: a contract, a membership, a policy, the next call on a deal. It needs the table, the field, the time and the possible answers. A new date starts the process again. The same date in the same record does not work twice, so today in a “Later” answer becomes tomorrow. In your own steps write a date with `notToday('data.<field>')`;
 - `fromLimit` asks for approval of large amounts only, `LIMIT` asks what counts as large;
+- `unless` withdraws a task when it is no longer needed: the visit was moved, the result came. In `onDate` it is `gone`;
+- `taken` with the options `HOW_PAID` and the fields `restForm` from `recipes/money.ts` records a payment in full, in part or as a debt;
+- a “Find” step can find several records: `step:<id>` changes all of them, `ref:step.<id>.rowId` only the first one;
 - `howMany` counts records of a table, `count` works out a formula. The answer is in `data.<id>`;
 - `board` and `calendar` give a new table a board and a calendar.
+
+Open a calendar in a section ready for work: `calendar: 'day'` or `'week'` for bookings with a time, `calendar: 'plan'` (the booking grid) for booking by days. The `config` of a table view understands the same key. A free spot in the block opens the process from `processId: 'processes.visit_desk'`: its time field has to take the rules from this calendar (`same`), and then the time and the specialist are already in the form. A view that does not suit the field, or a process that is not started with a button, is refused with the reason.
 
 ```ts
 term: process({
@@ -164,30 +172,47 @@ The library also has processes without options. Take them as they are and bring 
 | `care.ts` | `client_start` first steps, `refund` refund, `birthday_client` birthday | `returns` `rfn_` |
 | `events.ts` | `intake` questionnaire, `event_join` and `event_remind` event, `waitlist` waiting list | `intake_forms` `itk_`, `happenings` `hpn_`, `event_guests` `egu_`, `waiting_list` `wtl_` |
 | `classes.ts` | the `class_*` processes from the table above | `groups` `grp_`, `lessons` `lsn_`, `attendance` `att_` |
+| `classes.ts`, `asSchool` | the same for studies: `lesson_*`. A school and a studio live side by side and do not get in each other’s way | `school_groups` `scg_`, `school_lessons` `scl_`, `school_journal` `scj_` |
 
 Does the business repair things or rent them out by the day? The path of an order is put together from ready pieces:
 
 | File | Functions | Where to look |
 |---|---|---|
-| `fixing.ts` | `fixFields` order fields, `intake` and `accepted` drop-off, `fixFlow` inspection, price, client approval, work, handover and payment, `partFields` and `partFlow` ordering a part | `auto.ts`, `service_center.ts` |
-| `bookings.ts` | `bookFields` and `payFor` booking fields, `bookByLink` and `bookByHand` booking free days, `holdFlow` deposit by a date, `freeFlow` cancellation and refund, `longer` extension, `take` and `takeForm` payment | `rental.ts`, `stay.ts` |
+| `fixing.ts` | `fixFields` order fields, `intake` and `accepted` drop-off, `fixFlow` inspection, price, client approval, work, handover and payment, `paidFor` and `advance` deposit, `partFields` and `partFlow` ordering a part | `auto.ts`, `service_center.ts` |
+| `bookings.ts` | `bookFields` and `payFor` booking fields, `bookByLink` and `bookByHand` booking free days, `holdFlow` deposit by a date, `freeFlow` cancellation and refund, `longer` extension, `payFrom` what to pass to `settle` | `rental.ts`, `stay.ts` |
 
 - The fields have the same names, only the prefix changes: `wr_status`, `aor_status`. Put your own fields and questions next to them.
+- Booked days are held until the client has missed three calls. Then an employee decides whether to keep holding them or release them: the text of that task is `silent`.
 - `turn: true` in `Days` means the next guest can check in on the check-out day. In a rental that day is taken.
-- The commission rule takes the technician’s percentage from `data.<prefix>_share`: that is the work without parts.
+- The commission rule takes the technician’s percentage from `data.<prefix>_share`: that is the work without parts. Ship the rule itself with `active: false` and no rate: nobody is paid anything until the manager enters a percentage. Remind them on their first screen.
 
 Does the business sell products? Stock is shared by all templates, so only the steps from `recipes/goods.ts` change it:
 
 | Function | What it does | Where to look |
 |---|---|---|
-| `goodsRecipes` | Ready-made processes: `stock_arrival` receiving, `stock_sale` sale, `stock_off` write-off, `stock_check` what to reorder | `shop.ts`, `bricks.ts` |
+| `goodsRecipes` | Ready-made processes: `stock_arrival` receiving, `stock_sale` sale, `stock_back` return from a buyer, `stock_off` write-off, `stock_check` what to reorder | `shop.ts`, `bricks.ts` |
 | `lineFields`, `lineForm`, `addLines` | A table of order items, five “product and quantity” rows in the form, and saving them to the order | `shop.ts` |
 | `reserve` | Sets products aside and calculates the total. Not enough stock: an employee decides whether to wait, ship without it or cancel | `shop.ts`, `wholesale.ts` |
 | `giveLines`, `giveBack` | Puts a whole order or a single item back on the shelf | `shop.ts` |
-| `payFirst`, `dropPay` | Waits for payment until a given day. On cancellation the bill is dropped, and an employee decides about money already taken | `wholesale.ts`, `events.ts` |
+| `payFirst` | Waits for payment until a given day | `wholesale.ts` |
 
 - A product with empty stock isn’t counted: a cake made to order is set aside without a count.
+- Tell `lineFields` which orders can still get a product. Otherwise someone adds one to an order that has been sent, and the total doesn’t change.
 - The price is saved to the order when it is placed. A new price list doesn’t change old orders.
+
+Does the client pay when the work is done or when they collect the item? The money is settled by pieces from `recipes/orders.ts`:
+
+| Function | What it does | See it in |
+|---|---|---|
+| `owes`, `settleForm`, `settle` | How much is left, the payment fields in a task, and the settlement: paid, will pay later, paid in part, got a discount. If there is already a bill, that bill changes, so income is never recorded twice | `auto.ts`, `stay.ts`, `custom_made.ts` |
+| `askPay` | Asks for payment, and if the money has already arrived, marks it in the same task | `events.ts`, `photo.ts` |
+| `toPay` | The amount in a message. Nothing to pay? Not a word about money | `service_center.ts`, `custom_made.ts` |
+| `dropPay` | On cancellation the bill is dropped, and an employee decides about money already taken | `repair.ts`, `events.ts` |
+| `callOff` from `recipes/money.ts` | Canceling work that is paid in parts: unpaid bills are closed, and a refund can’t exceed what was received or be made twice | `sales.ts`, `travel.ts`, `agency.ts`, `law.ts` |
+| `spendOn`, `spendFix` | An order’s expense and its correction | `logistics.ts`, `repair.ts` |
+
+- An order can be canceled at any step. Wrap the work in `unless`, and the tasks close by themselves. Warn whoever was expecting the visit, and add `dropPay`.
+- `firm: true` in `settleForm` keeps the price as it is: no discount, the rest becomes a debt. Use it when a technician takes the payment on site.
 
 Need an invoice, a contract or a delivery note? `papers: samplePapers({ source: 'bases.zz_orders', bases: { … } }, { zz_invoice: { sample: 'invoice', name: 'Счёт за заказ', about: '…' } })` from `templates/paperwork.ts` builds the document for your tables. People print it with the **Documents** button in the record. Put the table with order items first in `bases`: the document’s table comes from it.
 
@@ -198,12 +223,27 @@ The client has to agree and pays in parts or every month? Use `recipes/terms.ts`
 | `terms` | Terms for the client: “I agree”, “needs time”, “needs changes”, “no”. They answer by a personal link, or an employee records their words: whoever is first gives the answer | `agency.ts`, `law.ts` |
 | `reply` | The same with your own answer options | `recruitment.ts` |
 | `price`, `right`, `split` | Fields for the advance and the parts, a check of the numbers, and the invoices in “Payments”. Together they give exactly the full amount | `agency.ts`, `law.ts` |
+| `howToPay`, `firstPay` | How to pay, in one sentence before the client agrees, and the first payment right after | `agency.ts`, `law.ts` |
 | `nextMonth` | The next date in a month or several. The 31st does not turn into the 28th for good | `accounting.ts`, `rent.ts` |
 | `say` | A message to the client. Whether it was sent is known to the employee’s task from `{{data.<id>_how}}` | `law.ts` |
 
 - Mark a monthly invoice with the date it is issued for, and look for a row with that date before a new one. Then there is never a second invoice.
 - Move the date in the record first, then give the task to a person: while they are busy, the new date already stands.
 - A rollup field is recalculated a little later than the step. Need the number right away? Count the rows with `howMany`.
+
+## Two businesses side by side
+
+Booking processes have the same keys in all templates. A salon was installed, then a clinic: “Visit finished” is already there, and it is the salon’s. For the doctor to get the conclusion too, a template names its share:
+
+```ts
+visits: { who: 'doctor', whose: 'К врачу', options: visiting, bases },
+```
+
+`visiting` holds the same options as `visitRecipes`. If nobody changed the process by hand, the installation builds it again for both: questions and options add up, and each business gets its own steps only after visits to people with the `who` role. Was it changed? The process stays as it is, and the person sees a line about it before installing.
+
+- Someone who works alone needs other options next to a neighbour: write them in `beside`. See `solo_practice.ts`.
+- What cannot be told apart is not merged: two templates where a doctor sees people, or a booking that requires something of its own, like the pet’s name at a vet clinic. A warning stays there.
+- Ordinary processes have a condition on a role too: `when('row.vi_master.@role', 'has', 'roles.doctor')`.
 
 ## A process for the library
 
@@ -245,12 +285,14 @@ export const keep = book('support', () => keepRecipes(), fields, () => ({
 | `def` | The start, the form and the steps, in the same short notation as in templates |
 | `asks` | Numbers and times that differ from company to company, see [below](#ask-for-a-number) |
 | `hands` | Tables a role edits by hand when it is part of its task: `{ packer: ['stock_counts'] }`. A new role gets this permission right away |
+| `every` | Any employee presses the button: the catalog offers to open the process to all roles right away |
+| `first` | What to set up for the process to work when its steps do not show it. The catalog names the rest itself: people in roles, services for clients, the currency, the process this one starts |
 
 The group is the first parameter of `book`: `sales`, `visits`, `clients`, `money`, `stock`, `people`, `papers`, `quality`, `support`, `tasks`. The last parameter holds the tables, roles, categories and accounts the steps refer to.
 
 The function with options lets a template take the same process with another role. Role names are usually enough.
 
-In a template a process has its own fields for the catalog: `group` (required, `null` keeps it out of the catalog), `gain` (a sentence of benefit when `about` says something else) and the same `asks` and `hands`.
+In a template a process has its own fields for the catalog: `group` (required, `null` keeps it out of the catalog), `gain` (a sentence of benefit when `about` says something else) and the same `asks`, `hands`, `every`, `first` and `words`. `self` is for a process the system starts instead of a person: write when that happens, and the catalog does not ask who gets the button.
 
 ### Ask for a number
 
@@ -278,7 +320,8 @@ Never name such a number in `about`: people enter their own, and the description
 - Field keys start with their own two-letter prefix and are never repeated: not in another table, nor among steps and form fields. `cl_`, `sv_`, `gd_`, `pm_`, `vi_` are taken by the shared tables, `ld_`, `rw_`, `cp_`, `ab_`, `tm_`, `de_` and every prefix from the table above by the tables in `recipes`.
 - A condition on a list names the option by its key: `when('vi_status', 'eq', 'came')`. A company has other keys, the catalog finds its option by the label.
 - Before a process creates a record in a shared table, it looks for one: a `record` step with `op: 'find'` and a condition on the phone. Otherwise a second enquiry makes a second client, and in a table with a unique field the request stops. See `lead_new` in `recipes/sales.ts`.
-- “Only once” is marked by a separate field that only the process sets, like `pm_booked` in payments. People change dates and statuses themselves.
+- “Only once” is marked by a separate field that only the process sets, like `pm_booked` in payments: it holds the amount that went to income, and shows if the payment was corrected later. People change dates and statuses themselves.
+- When a person who came by link has to read the outcome, finish with `say` from `seed/processes.ts`: “You are booked. See you soon”.
 - Clients are written to with `tell`: the “Failed” branch holds a task for a person. Otherwise the process cannot be published until email is connected.
 - In delicate matters names, health and reasons stay out of request titles and notifications: they show on a phone screen.
 - A start on a date gets `missed: true` when a record entered late must not be skipped.
@@ -294,13 +337,14 @@ Never name such a number in `about`: people enter their own, and the description
 cd server
 node --test test/config-templates.test.ts
 node --test test/config-together.test.ts
-node --test test/catalog.test.ts
+node --test test/config-pairs-*.test.ts
+node --test test/catalog*.test.ts
 node --test test/templates-catalog.test.ts
 ```
 
-The first installs every template into an empty system and publishes its processes. The second installs all pairs and compares addresses. The third creates every catalog process in an empty system and in a system with similar tables of its own. The fourth looks at the cards and the search. Your template gets into all four by itself.
+The first installs hidden templates and runs requests. The second compares addresses and names. The third installs every template into an empty system, publishes its processes and then tries all the others on top. The fourth creates every catalog process in an empty system, in a system with similar tables of its own and with no answers at all. The fifth looks at the cards and the search. Your template gets into all of them by itself.
 
-The fifth test is yours to write: `test/business-<group>.test.ts`. In it every process runs to the end with people in the right roles, not with the administrator. The stand for it is `test/business-kit.ts`, a sample is `test/business-common.test.ts`:
+The last test is yours to write: `test/business-<group>.test.ts`. In it every process runs to the end with people in the right roles, not with the administrator. The stand for it is `test/business-kit.ts`, a sample is `test/business-common.test.ts`:
 
 ```ts
 const s = await Stand.of('solo_practice', ['practitioner', 'helper'], { examples: true });

@@ -16,6 +16,7 @@ import { blockMode, needBlock } from '../cabinet/rules.ts';
 import { needFresh } from '../auth/session.ts';
 import { atomic } from '../engine/run.ts';
 import { loadWorkdays, zoned } from '../engine/time.ts';
+import { aheadOf } from './ahead.ts';
 import { awayToday, changeAway } from './away.ts';
 import { Limits } from './limits.ts';
 import { cardData, cardOf, changeUser, createUser, isPeer, lockUser, LOGIN, resetPassword, setStatus, type Status } from './staff.ts';
@@ -136,7 +137,7 @@ export default async function users(app: FastifyInstance) {
       (select count(*) from dialogs where assignee_id = ${id} and status = 'open') as dialogs,
       (select count(*) from shifts where user_id = ${id} and day >= ${zoned(new Date(), (await loadWorkdays(sql)).timezone).date}::date) as shifts,
       array(select p.name from processes p where p.archived_at is null and ${id} = any(coalesce(p.owner_ids, array[p.created_by])) and not exists (select 1 from users x where x.id = any(coalesce(p.owner_ids, array[p.created_by])) and x.id <> ${id} and x.status = 'active') order by p.name) as owns`;
-    return { tasks: w.tasks, rows: w.rows, leads: w.leads, dialogs: w.dialogs, shifts: w.shifts, owns: w.owns };
+    return { tasks: w.tasks, rows: w.rows, leads: w.leads, dialogs: w.dialogs, shifts: w.shifts, owns: w.owns, ahead: (await aheadOf(sql, id)).map(({ baseId, name, n }) => ({ baseId, name, n })) };
   });
   /** Карточка в базе «Сотрудники» для того, у кого её ещё нет. */
   app.post('/users/:id/card', async (req) => {

@@ -88,7 +88,13 @@ test('рассылка: только с согласия, давно не был
   assert.equal(tel.sent.length, 3);
   // Анна ответила «стоп»: отметка снята, ей ответили, и в следующей рассылке её уже нет. Незнакомый номер ищет человек.
   const write = async (address: string, text: string, n: number) => { await s.t.sql.begin((tx) => receive(tx, { channel: 'probe', address, name: 'Анна', text, externalId: `in-${n}` } as never)); await s.rest(); };
-  await write('+77010000001', 'Стоп, пожалуйста', 1);
+  // «Стоп-сигнал» и «стопка» не просьба, а длинное сообщение сначала читает человек.
+  await write('+77010000001', 'Не горит стоп-сигнал, можно записаться?', 10);
+  assert.equal((await s.requests()).some((r) => r.process === 'mailing_stop'), false);
+  await write('+77010000001', 'Не горит стоп, можно записаться?', 11);
+  await s.done(manager, 'просит ли клиент больше не писать? Анна', { mls_said: 'no' });
+  assert.deepEqual([(await s.rows('clients')).find((r) => r.data.cl_name === 'Анна')!.data.cl_agree, tel.sent.length], [true, 3]);
+  await write('+77010000001', 'СТОП', 1);
   assert.equal((await s.rows('clients')).find((r) => r.data.cl_name === 'Анна')!.data.cl_agree ?? false, false, JSON.stringify(await s.requests()));
   assert.match(tel.sent.at(-1)!.text, /^Хорошо, новостей больше не будет/);
   await write('+77010000099', 'Отписаться', 2);

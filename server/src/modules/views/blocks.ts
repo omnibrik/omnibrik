@@ -1,5 +1,7 @@
 // Блоки страницы раздела. Новый блок: registerBlock здесь или в своём модуле, тип в shared/src/section.ts и показ в web/src/pages/sections/blocks.tsx.
 import { z } from 'zod';
+import { calendarModes, calendarName, CALENDARS } from '@crm/shared/agenda';
+import { kindOf } from '@crm/shared/fields';
 import { live, mark, tr } from '@crm/shared/i18n';
 import { blocksOf, type BaseBlock, type Block, type CalculatorBlock, type FormBlock, type InboxBlock, type ReportBlock, type RequestsBlock, type StartBlock, type TasksBlock, type TextBlock } from '@crm/shared/section';
 import { buildsCalculators, calculatorVisible, inboxScope, processGrant } from '@crm/shared/rights';
@@ -86,6 +88,11 @@ export async function visibleBlocks(db: Db, user: SessionUser, layout: unknown):
   return out;
 }
 
+/** Может ли человек сам начать этот процесс кнопкой. */
+async function starts(db: Db, user: SessionUser, id: string): Promise<boolean> {
+  const p = await published(db, id);
+  return !!p && !p.isBlock && p.def.start.kind === 'button' && processGrant(user.access, p.id, p.kindId).start;
+}
 const seesAll = (s: Sight, list: (string | null)[]) => list.every((id) => !id || id.startsWith('@') || s.fields.some((x) => x.id === id));
 
 registerBlock<BaseBlock>({
@@ -94,16 +101,29 @@ registerBlock<BaseBlock>({
     baseId: ref.describe('База'), view: z.enum(['table', 'board', 'calendar']).default('table').describe('Вид. table: таблица, board: доска, calendar: календарь'),
     filter: filterSchema.default({ match: 'all', items: [] }).describe('Условие отбора. Поля этой базы'), field: ref.describe('Поле. Для доски список, для календаря дата'),
     columns: z.array(ids).max(30).default([]).describe('Какие поля показать. Пусто: первые поля базы'),
+    calendar: z.enum(CALENDARS).nullable().optional().describe('Каким открыть календарь. month: месяц; week: неделя и day: день по часам, для поля datetime; plan: шахматка, места по строкам и дни по столбцам, для брони по дням. null или нет значения: месяц. Человек может переключить сам'),
+    processId: ids.nullable().optional().describe('Что открывает свободное место календаря. Процесс с запуском кнопкой: в его форме уже стоят время или дни и к кому запись, если они берутся из этого поля (slot.same, stay.same). null: форма новой строки. Кому процесс закрыт, получит форму строки'),
   },
   async sight(db, user, b) {
     if (!b.baseId) return null;
     const s = await openBase(db, user, b.baseId, 'view');
-    return seesAll(s, [...fieldsInFilter(b.filter), b.view === 'table' ? null : b.field]) ? { ...b, columns: b.columns.filter((id) => seesAll(s, [id])) } : null;
+    if (!seesAll(s, [...fieldsInFilter(b.filter), b.view === 'table' ? null : b.field])) return null;
+    return { ...b, columns: b.columns.filter((id) => seesAll(s, [id])), ...(b.processId && !(await starts(db, user, b.processId)) ? { processId: null } : {}) };
   },
   async check(db, user, b) {
     if (!b.baseId) return;
     const s = await openBase(db, user, b.baseId, 'view');
     if (!seesAll(s, [...fieldsInFilter(b.filter), b.field, ...b.columns])) throw bad('Одного из полей в базе больше нет, либо оно вам недоступно');
+    if (b.view !== 'calendar') return;
+    const f = s.fields.find((x) => x.id === b.field);
+    const modes = f ? calendarModes(kindOf(f), s.fields.some((x) => x.id === f.stay?.until)) : [];
+    if (f && b.calendar && !modes.includes(b.calendar)) throw bad(tr('Вид «{mode}» полю «{name}» не подходит. Для него есть: {list}', { mode: calendarName(b.calendar), name: f.name, list: modes.map(calendarName).join(', ') }));
+    if (!b.processId) return;
+    // Процесс из архива вернётся, а черновик опубликуют. Пока этого нет, свободное место открывает форму строки.
+    const [known] = await db<{ name: string }[]>`select name from processes where id = ${b.processId}`;
+    if (!known) throw bad('Процесса, который открывает свободное место, нет. Выберите другой');
+    const p = await published(db, b.processId);
+    if (p && (p.isBlock || p.def.start.kind !== 'button')) throw bad(tr('Процесс «{name}» запускают не кнопкой: свободное место календаря его не откроет. Выберите другой', { name: p.name }));
   },
 });
 
@@ -138,10 +158,7 @@ registerBlock<StartBlock>({
   kind: 'start', about: mark('Кнопки запуска процессов'), schema: { processIds: z.array(ids).max(12).default([]).describe('Процессы. Кнопку видит тот, кому разрешён запуск') },
   async sight(db, user, b) {
     const open: string[] = [];
-    for (const id of b.processIds) {
-      const p = await published(db, id);
-      if (p && !p.isBlock && p.def.start.kind === 'button' && processGrant(user.access, p.id, p.kindId).start) open.push(id);
-    }
+    for (const id of b.processIds) if (await starts(db, user, id)) open.push(id);
     return open.length ? { ...b, processIds: open } : null;
   },
 });

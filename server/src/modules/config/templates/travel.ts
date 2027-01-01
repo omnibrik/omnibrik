@@ -8,9 +8,9 @@ import { all, any, back, branch, choice, condition, end, field, money, must, not
 import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { clientRecipes } from '../recipes/clients.ts';
-import { moneyRecipes } from '../recipes/money.ts';
-import { aboutUs, aboutUsSet, byHand, byRole, callMe, inquiry, notToday, whoIs } from '../recipes/pipeline.ts';
-import { onDate, tell } from '../recipes/steps.ts';
+import { callOff, mineOr, moneyRecipes } from '../recipes/money.ts';
+import { aboutUs, aboutUsSet, byHand, byRole, callMe, inquiry, whoIs } from '../recipes/pipeline.ts';
+import { notToday, onDate, tell, unless } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, nameOnly, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
 import { ACCOUNT, base, CORE, keep, lead, look, own, process, role, run, views, work, type Builtin } from './kit.ts';
 
@@ -34,6 +34,7 @@ const trips: FieldDef[] = [
   field('tr_partner', 'Туроператор', 'text'), field('tr_price', 'Цена для туриста', 'money'), field('tr_cost', 'Платим туроператору', 'money'), field('tr_gain', 'Наш доход', 'formula', { resultType: 'money', expr: '{tr_price} - {tr_cost}' }),
   field('tr_pay', 'Оплатить туроператору до', 'date'), field('tr_paid', 'Туроператору оплачено', 'bool', { hint: 'Ставит процесс, когда расход записан в финансы' }),
   field('tr_got', 'Турист заплатил', 'rollup', { linkBaseId: PAYMENTS, via: 'tr_of', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'eq', 'paid')), partial: true }),
+  field('tr_gave', 'Вернули туристу', 'money', { showWhen: lost, hint: 'Ставит процесс «Поездка отменена»' }),
   field('tr_first', 'Первый паспорт кончается', 'rollup', { via: 'tr_who', op: 'min', of: 'tv_pass', partial: true }), field('tr_blank', 'Без срока паспорта', 'rollup', { via: 'tr_who', op: 'count', where: all(when('tv_pass', 'empty')), partial: true, hint: 'У скольких туристов срок не вписан' }),
   field('tr_why', 'Почему отказ', 'list', { showWhen: lost, requiredWhen: lost, options: REASONS }), field('tr_feel', 'Как прошла поездка', 'long'), field('tr_lead', 'Кто ведёт', 'user', { owner: true, initial: { ref: 'me' } }),
 ];
@@ -46,6 +47,9 @@ const wish = (id: string) => ({ tr_people: ref(`data.${id}_people`), tr_need: { 
 const bill = (id: string, what: string, sum: string, more: Parameters<typeof record>[4]): Step => ({
   ...record(id, 'create', PAYMENTS, 'source', { pm_what: { expr: `текст("${what}: "; {row.tr_name})` }, pm_client: ref('row.tr_client'), tr_of: ref('step.tb_save.rowId'), pm_sum: ref(sum), ...more }), owner: { kind: 'ref', ref: 'row.@owner', otherwise: starter },
 });
+/** Эти поля нужны, только когда поездку собирает туроператор, а паспорта, только когда их проверяют. */
+const firm = { showWhen: all(when('tb_via', 'eq', 'firm')), requiredWhen: all(when('tb_via', 'eq', 'firm')) };
+const checked = all(when('tb_check', 'eq', true));
 const again = { tr_stage: val('pick'), tr_day: { expr: 'плюсдней(сегодня(); 1)' } };
 
 const flows = () => ({
@@ -76,19 +80,20 @@ const flows = () => ({
     }),
   }, bases),
   trip_book: process({
-    group: null, name: 'Бронь и график оплат', about: 'Менеджер вписывает туристов, даты и цены. Система проверяет сроки паспортов до оплаты, а не в аэропорту. Туроператор подтвердил, и предоплата с остатком сами встают в «Оплаты».', icon: 'badge-check', kind: 'sales',
+    group: null, name: 'Бронь и график оплат', about: 'Менеджер вписывает туристов, даты и цены. Система проверяет сроки паспортов до оплаты, а не в аэропорту. Бронь подтвердили, и предоплата с остатком сами встают в «Оплаты».', icon: 'badge-check', kind: 'sales',
     def: def({
       start: { kind: 'row', baseId: TRIPS, on: 'change', filter: all(when('tr_stage', 'eq', 'book')) }, title: 'Бронь: {{row.tr_name}}',
       steps: [
         task('tb_fill', manager, 'вписывает, что бронируем: {{row.tr_name}}', workdays(1), [
+          field('tb_via', 'Кто организует поездку', 'list', { ...must, default: val('firm'), options: [choice('firm', 'Туроператор', 'blue'), choice('own', 'Мы сами', 'green')] }), field('tb_check', 'Проверить сроки паспортов', 'bool', { default: val(true), hint: 'Для экскурсии по городу это не нужно' }),
           field('tb_who', 'Кто едет', 'link', { ...must, linkBaseId: CLIENTS, default: ref('row.tr_who'), hint: 'Все туристы. Срок паспорта впишите в карточке каждого' }), field('tb_out', 'Вылет', 'date', { ...must, default: ref('row.tr_out') }), field('tb_back', 'Возвращение', 'date', { ...must, default: ref('row.tr_back') }),
-          field('tb_partner', 'Туроператор', 'text', { ...must, default: ref('row.tr_partner') }), field('tb_price', 'Цена для туриста', 'money', { ...must, default: ref('row.tr_price') }), field('tb_cost', 'Платим туроператору', 'money', { ...must, default: ref('row.tr_cost') }), field('tb_pay', 'Оплатить туроператору до', 'date', must),
-          field('tb_months', 'Запас после возвращения, месяцев', 'number', { ...must, default: val(6), hint: 'Сколько ещё должен действовать паспорт. Это решает страна поездки: проверьте её правила' }),
+          field('tb_price', 'Цена для туриста', 'money', { ...must, default: ref('row.tr_price') }), field('tb_partner', 'Туроператор', 'text', { ...firm, default: ref('row.tr_partner') }), field('tb_cost', 'Платим туроператору', 'money', { ...firm, default: ref('row.tr_cost') }), field('tb_pay', 'Оплатить туроператору до', 'date', firm),
+          field('tb_months', 'Запас после возвращения, месяцев', 'number', { showWhen: checked, requiredWhen: checked, default: val(6), hint: 'Сколько ещё должен действовать паспорт. Это решает страна поездки: проверьте её правила' }),
         ], { late: 'lead' }),
         record('tb_save', 'update', TRIPS, 'source', { tr_who: ref('data.tb_who'), tr_out: ref('data.tb_out'), tr_back: ref('data.tb_back'), tr_partner: ref('data.tb_partner'), tr_price: ref('data.tb_price'), tr_cost: ref('data.tb_cost'), tr_pay: ref('data.tb_pay') }),
         { id: 'tb_need_step', kind: 'calc', field: field('tb_need', 'Нужный срок', 'date'), expr: 'плюсмесяцев({data.tb_back}; {data.tb_months})' },
         condition('tb_pass', 'Паспорта подходят?',
-          branch('tb_bad', 'Нет', any(when('row.tr_blank', 'gt', 0), when('row.tr_first', 'lt', { ref: 'data.tb_need' })),
+          branch('tb_bad', 'Нет', { match: 'all', items: [when('data.tb_check', 'eq', true), any(when('row.tr_blank', 'gt', 0), when('row.tr_first', 'lt', { ref: 'data.tb_need' }))] },
             task('tb_look', manager, 'проверяет паспорта: нужны до {{data.tb_need}}. Срок не вписан: {{row.tr_blank}}, первый кончается: {{row.tr_first}}. {{row.tr_name}}', workdays(1), [
               field('tb_fine', 'Что с паспортами', 'list', { ...must, options: [choice('again', 'Сроки вписаны, проверить ещё раз', 'blue'), choice('allow', 'С такими паспортами пустят', 'green'), choice('stop', 'Пока не бронируем', 'red')] }),
             ], { late: 'lead' }),
@@ -97,28 +102,29 @@ const flows = () => ({
               branch('tb_stop', 'Пока не бронируем', all(when('data.tb_fine', 'eq', 'stop')), record('tb_pause', 'update', TRIPS, 'source', again), end('tb_paused', 'Бронь отложили из-за паспортов')),
               branch('tb_allow', 'Пустят', null))),
           branch('tb_good', 'Да', null)),
-        task('tb_ask', manager, 'бронирует у туроператора и ждёт подтверждения: {{row.tr_name}}, цена {{data.tb_price}}. {{data.tb_note}}', workdays(2), [
-          field('tb_yes', 'Туроператор подтвердил?', 'list', { ...must, options: [choice('yes', 'Да', 'green'), choice('no', 'Нет, подбираем другое', 'red')] }),
+        task('tb_ask', manager, 'бронирует и ждёт подтверждения: {{row.tr_name}}, цена {{data.tb_price}}. {{data.tb_note}}', workdays(2), [
+          field('tb_yes', 'Бронь подтвердили?', 'list', { ...must, options: [choice('yes', 'Да', 'green'), choice('no', 'Нет, подбираем другое', 'red')] }),
           field('tb_first', 'Предоплата', 'money', { showWhen: all(when('tb_yes', 'eq', 'yes')), requiredWhen: all(when('tb_yes', 'eq', 'yes')), hint: 'Не больше цены. Платят сразу всё? Впишите всю сумму' }),
           field('tb_how', 'Предоплату внесли?', 'list', { showWhen: all(when('tb_yes', 'eq', 'yes')), requiredWhen: all(when('tb_yes', 'eq', 'yes')), options: [choice('paid', 'Оплачено', 'green'), choice('wait', 'Ждём', 'gold')] }),
           field('tb_soon', 'Предоплата до', 'date', { showWhen: all(when('tb_yes', 'eq', 'yes'), when('tb_how', 'eq', 'wait')), requiredWhen: all(when('tb_yes', 'eq', 'yes'), when('tb_how', 'eq', 'wait')) }),
-          field('tb_rest', 'Остаток до', 'date', { showWhen: all(when('tb_yes', 'eq', 'yes')), requiredWhen: all(when('tb_yes', 'eq', 'yes')), hint: 'Раньше дня, когда вы платите туроператору' }),
+          field('tb_rest', 'Остаток до', 'date', { showWhen: all(when('tb_yes', 'eq', 'yes')), requiredWhen: all(when('tb_yes', 'eq', 'yes')), hint: 'Платите туроператору? Тогда раньше этого дня' }),
         ], { late: 'lead' }),
-        condition('tb_sure', 'Туроператор подтвердил?', branch('tb_no', 'Нет', all(when('data.tb_yes', 'eq', 'no')), record('tb_return', 'update', TRIPS, 'source', again), end('tb_other', 'Туроператор не подтвердил, подбираем другое')), branch('tb_booked', 'Да', null)),
+        condition('tb_sure', 'Бронь подтвердили?', branch('tb_no', 'Нет', all(when('data.tb_yes', 'eq', 'no')), record('tb_return', 'update', TRIPS, 'source', again), end('tb_other', 'Бронь не подтвердили, подбираем другое')), branch('tb_booked', 'Да', null)),
         { id: 'tb_left_step', kind: 'calc', field: field('tb_left', 'Остаток', 'money'), expr: '{data.tb_price} - {data.tb_first}' },
         condition('tb_sums', 'Суммы сходятся?',
           branch('tb_wrong', 'Нет', any(when('data.tb_left', 'lt', 0), when('data.tb_first', 'lt', 0)), { id: 'tb_note_step', kind: 'calc', field: field('tb_note', 'Подсказка', 'text'), expr: '"Предоплата больше цены, проверьте суммы."' }, back('tb_fix', 'tb_ask')), branch('tb_right', 'Да', null)),
         condition('tb_some', 'Есть предоплата?', branch('tb_some_yes', 'Да', all(when('data.tb_first', 'gt', 0)), bill('tb_bill1', 'Предоплата', 'data.tb_first', { pm_status: ref('data.tb_how'), pm_until: ref('data.tb_soon') })), branch('tb_some_no', 'Нет', null)),
         condition('tb_more', 'Есть остаток?', branch('tb_more_yes', 'Да', all(when('data.tb_left', 'gt', 0)), bill('tb_bill2', 'Остаток', 'data.tb_left', { pm_status: val('wait'), pm_until: ref('data.tb_rest') })), branch('tb_more_no', 'Нет', null)),
-        record('tb_done', 'update', TRIPS, 'source', { tr_stage: val('booked') }),
+        // Подтверждения ждали дольше, чем думали, и день оплаты уже прошёл: платить нужно сегодня, иначе бронь снимут.
+        record('tb_done', 'update', TRIPS, 'source', { tr_stage: val('booked'), tr_pay: { expr: 'если(пусто({data.tb_pay}); ""; если(дней(сегодня(); {data.tb_pay}) < 0; сегодня(); {data.tb_pay}))' } }),
       ],
     }),
   }, bases),
   trip_pay: process({
-    group: null, name: 'Оплатить туроператору', about: 'За три дня до срока бухгалтер получает задачу оплатить. Турист заплатил не всё? Сначала менеджер собирает доплату. Бронь не снимут, а расход попадёт в финансы.', icon: 'credit-card', kind: 'payments',
+    group: null, name: 'Оплатить туроператору', about: 'За три дня до срока бухгалтер получает задачу оплатить. Турист заплатил не всё? Сначала менеджер собирает доплату. Бронь не снимут, а расход попадёт в финансы. Поездку отменили, и задача снимается.', icon: 'credit-card', kind: 'payments',
     def: def({
-      start: { kind: 'date', baseId: TRIPS, field: 'tr_pay', shift: { n: 3, unit: 'day', dir: 'before' }, time: '09:00', missed: true, filter: all(when('tr_stage', 'in', ['booked', 'ready']), when('tr_paid', 'eq', false)) }, title: 'Оплатить туроператору: {{row.tr_name}}',
-      steps: [
+      start: { kind: 'date', baseId: TRIPS, field: 'tr_pay', shift: { n: 3, unit: 'day', dir: 'before' }, time: '09:00', missed: true, filter: all(when('tr_stage', 'in', ['booked', 'ready']), when('tr_paid', 'eq', false), when('tr_cost', 'gt', 0)) }, title: 'Оплатить туроператору: {{row.tr_name}}',
+      steps: [unless('to_live', 'Поездку отменили', all(when('tr_stage', 'eq', 'lost')), [
         condition('to_short', 'Туристы заплатили достаточно?',
           branch('to_short_no', 'Нет', any(when('row.tr_got', 'empty'), when('row.tr_got', 'lt', { ref: 'row.tr_cost' })),
             task('to_get', manager, 'собирает доплату: туроператору нужно {{row.tr_cost}} до {{row.tr_pay}}, турист заплатил {{row.tr_got}}. {{row.tr_name}}', workdays(1), [field('to_said', 'Чем закончилось', 'list', { ...must, options: [choice('got', 'Турист доплатил', 'green'), choice('own', 'Платим из своих денег', 'gold'), choice('stop', 'Туроператору не платим', 'red')], hint: 'Оплату туриста отметьте в базе «Оплаты»' })], { late: 'lead' }),
@@ -128,7 +134,7 @@ const flows = () => ({
         money('to_money', 'expense', 'categories.operators', ACCOUNT, ref('data.to_sum'), '{{row.tr_partner}}: {{row.tr_name}}'),
         record('to_mark', 'update', TRIPS, 'source', { tr_paid: val(true), tr_cost: ref('data.to_sum') }),
         notify('to_tell', manager, 'Туроператору оплачено: {{row.tr_name}}'),
-      ],
+      ], { then: [notify('to_drop', role('accountant'), 'Туроператору не платим, поездку отменили: {{row.tr_name}}'), end('to_off', 'Поездку отменили', 'ok')] })],
     }),
   }, bases),
   trip_out: process({
@@ -161,22 +167,26 @@ const flows = () => ({
     }),
   }, bases),
   trip_off: process({
-    group: null, name: 'Поездка отменена', about: 'Поставили «Отказ», и неоплаченные счета туриста закрываются сами: просить деньги за отменённую поездку никто не будет. Уже платил? Менеджер решает, сколько вернуть.', icon: 'circle-x', kind: 'payments',
+    group: null, name: 'Поездка отменена', about: 'Поставили «Отказ», и неоплаченные счета туриста закрываются сами: просить деньги за отменённую поездку никто не будет. Уже платил? Менеджер решает, сколько вернуть. Заплатили туроператору? Деньги просят назад и у него.', icon: 'circle-x', kind: 'payments',
     def: def({
       start: { kind: 'row', baseId: TRIPS, on: 'change', filter: all(when('tr_stage', 'eq', 'lost')) }, title: 'Поездка отменена: {{row.tr_name}}',
       steps: [
         record('tx_mark', 'update', TRIPS, 'source', { tr_stage: val('lost') }),
-        { ...record('tx_bills', 'update', PAYMENTS, 'filter', { pm_status: val('cancel') }), filter: all(when('tr_of', 'has', { ref: 'step.tx_mark.rowId' }), when('pm_status', 'in', ['wait', 'late'])) } as Step,
-        condition('tx_paid', 'Турист уже платил?',
-          branch('tx_paid_yes', 'Да', all(when('row.tr_got', 'gt', 0)),
-            task('tx_back', manager, 'решает, сколько вернуть туристу: {{row.tr_name}}. Он заплатил {{row.tr_got}}', workdays(2), [field('tx_sum', 'Возвращаем', 'money', { ...must, hint: 'Ноль, если по договору ничего' }), field('tx_why', 'Почему столько', 'text')], { late: 'lead' }),
-            condition('tx_some', 'Есть что вернуть?', branch('tx_some_yes', 'Да', all(when('data.tx_sum', 'gt', 0)), task('tx_do', role('accountant'), 'возвращает туристу {{data.tx_sum}}: {{row.tr_name}}', workdays(2), [field('tx_doc', 'Подтверждение оплаты', 'file')], { late: 'lead' }), money('tx_money', 'expense', 'categories.refunds', ACCOUNT, ref('data.tx_sum'), 'Возврат: {{row.tr_name}}')), branch('tx_some_no', 'Нет', null))),
-          branch('tx_paid_no', 'Нет', null)),
+        { id: 'tx_both', kind: 'parallel', join: 'all', branches: [
+          branch('tx_guest', 'Деньги туриста', null, ...callOff('tx', { bills: when('tr_of', 'has', { ref: 'step.tx_mark.rowId' }), base: TRIPS, gave: 'tr_gave', who: manager, pays: role('accountant'), says: { ask: 'решает, сколько вернуть клиенту: {{row.tr_name}}. Отменено, а у нас его {{data.tx_left}}. {{data.tx_note}}', give: 'возвращает клиенту {{data.tx_sum}}: {{row.tr_name}}', paid: 'Возврат: {{row.tr_name}}' } })),
+          branch('tx_firm', 'Деньги у туроператора', null, condition('tx_sent', 'Туроператору уже заплатили?',
+            branch('tx_sent_yes', 'Да', all(when('row.tr_paid', 'eq', true)),
+              task('tx_ask', manager, 'договаривается о возврате с туроператором {{row.tr_partner}}: {{row.tr_name}}. Мы заплатили {{row.tr_cost}}', workdays(2), [field('tx_gets', 'Сколько вернёт туроператор', 'money', { ...must, hint: 'Ноль, если по условиям ничего' })], { late: 'lead' }),
+              // Отметка снимается: если туриста забронируют снова, новому туроператору тоже нужно заплатить.
+              record('tx_free', 'update', TRIPS, 'source', { tr_paid: val(false) }),
+              condition('tx_gets_any', 'Туроператор что-то вернёт?', branch('tx_gets_yes', 'Да', all(when('data.tx_gets', 'gt', 0)), task('tx_wait', role('accountant'), 'ждёт возврат от туроператора {{row.tr_partner}}, {{data.tx_gets}}: {{row.tr_name}}', workdays(10), [field('tx_came', 'Деньги пришли', 'bool', { ...must, onlyYes: true })], { late: 'lead' }), money('tx_income', 'income', 'categories.prochie_dohody', ACCOUNT, ref('data.tx_gets'), 'Вернул туроператор {{row.tr_partner}}: {{row.tr_name}}')), branch('tx_gets_no', 'Нет', null))),
+            branch('tx_sent_no', 'Нет', null))),
+        ] },
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'manager' }), bases, 'payment_in', 'payment_remind', 'payment_late'),
-  ...tuned(clientRecipes({ asks: 'manager', after: 270, next: false, busy: 'tv_active', text: 'Здравствуйте! Скоро пора думать о новом отпуске. Подобрать варианты с учётом того, что вам понравилось в прошлый раз? Просто ответьте на это сообщение.' }), bases, 'client_back'),
+  ...tuned(moneyRecipes({ asks: mineOr('manager'), carry: ['tr_of'] }), bases, 'payment_in', 'payment_remind', 'payment_late', 'payment_some', 'payment_fix'),
+  ...tuned(clientRecipes({ asks: mineOr('manager'), after: 270, next: false, busy: 'tv_active', text: 'Здравствуйте! Скоро пора думать о новом отпуске. Подобрать варианты с учётом того, что вам понравилось в прошлый раз? Просто ответьте на это сообщение.' }), bases, 'client_back'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -186,8 +196,8 @@ const booked = is('tr_stage', 'in', ['booked', 'ready', 'back']);
 export const travel: Builtin = {
   id: 'travel', icon: 'plane', name: 'Туристическое агентство',
   about: 'Поездка от заявки до возвращения, и каждая дата под присмотром: когда отправить варианты, до какого дня доплатить, когда платить туроператору, вылет и срок паспорта. Через несколько месяцев система напомнит предложить следующий отпуск.',
-  group: 'travel', words: 'турагентство туризм туры турфирма отпуск путёвки экскурсии путешествия вылет отель круиз паломничество виза туроператор', fits: ['Групповые и авторские туры', 'Экскурсии', 'Паломнические поездки', 'Детские лагеря', 'Визовая помощь для поездок'],
-  lacks: 'Поиска туров, цен туроператоров и покупки билетов здесь нет: вы подбираете там, где привыкли, а сюда вписываете выбранное. Договор и обязательные документы своей страны вы готовите сами.', later: ['mail', 'telegram', 'site'],
+  group: 'travel', words: 'турагентство туризм туры турфирма отпуск путёвки экскурсии путешествия вылет отель круиз паломничество виза туроператор', fits: ['Авторские туры', 'Экскурсии под заказ', 'Паломнические поездки', 'Туры для компаний'],
+  lacks: 'Поиска туров, цен туроператоров и покупки билетов здесь нет: вы подбираете там, где привыкли, а сюда вписываете выбранное. Группы на одну дату, где заканчиваются места, здесь тоже нет: для них возьмите из каталога процесс «Запись на мероприятие». Процент менеджерам сам не начисляется: правило вы включаете в разделе «Мотивация». Договор и обязательные документы своей страны вы готовите сами.', later: ['mail', 'telegram', 'site'],
   parts() {
     const v = views({
       reports: [

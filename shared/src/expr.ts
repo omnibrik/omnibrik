@@ -3,6 +3,7 @@
 // Аргументы разделяются точкой с запятой, дробная часть пишется через точку или запятую.
 import type { Json } from './fields.ts';
 import { lang, type Lang, live, locale, recall, tr } from './i18n.ts';
+import { formatMoney, mainCurrency, toMinor } from './money.ts';
 import { instant, zoned } from './zone.ts';
 
 export class ExprError extends Error {
@@ -26,7 +27,7 @@ interface Token {
 
 /** Второе имя каждого слова формулы. Работают оба на любом языке, внутри остаётся русское. */
 const ENGLISH: Record<string, string> = {
-  если: 'if', округлить: 'round', мин: 'min', макс: 'max', сумма: 'sum', модуль: 'abs', дней: 'days', плюсдней: 'adddays', плюсмесяцев: 'addmonths', месяц: 'month', когда: 'when', датавремя: 'datetime', ближайший: 'nextday', сегодня: 'today', пусто: 'empty',
+  если: 'if', округлить: 'round', мин: 'min', макс: 'max', сумма: 'sum', модуль: 'abs', дней: 'days', плюсдней: 'adddays', плюсмесяцев: 'addmonths', конецмесяца: 'monthend', деньги: 'money', месяц: 'month', когда: 'when', датавремя: 'datetime', ближайший: 'nextday', сегодня: 'today', пусто: 'empty',
   курс: 'rate', конвертация: 'convert', текст: 'text', и: 'and', или: 'or', не: 'not', да: 'yes', нет: 'no',
 };
 // без перевода: это слова самих формул
@@ -235,9 +236,20 @@ export const FUNCTIONS: Record<string, Fn> = live({
   дней: { args: [2, 2], about: 'дней(с даты; по дату)', run: ([a, b], _, env) => day(dateOf(b, env)) - day(dateOf(a, env)) },
   плюсдней: { args: [2, 2], about: 'плюсдней(дата; сколько дней)', run: ([d, n], _, env) => shiftDate(dateOf(d, env), Math.trunc(num(n)), 0) },
   плюсмесяцев: { args: [2, 2], about: 'плюсмесяцев(дата; сколько месяцев)', run: ([d, n], _, env) => shiftDate(dateOf(d, env), 0, Math.trunc(num(n))) },
+  конецмесяца: {
+    args: [1, 1], about: 'конецмесяца(дата) последний день этого месяца',
+    run: ([d], _, env) => {
+      const at = shiftDate(dateOf(d, env), 0, 0);
+      return at === null ? null : shiftDate(shiftDate(`${String(at).slice(0, 8)}01`, 0, 1), -1, 0);
+    },
+  },
   месяц: {
     args: [1, 1], about: 'месяц(дата) словами, например «май 2027»',
     run: ([d], _, env) => (d === null || d === '' ? null : new Date(day(dateOf(d, env)) * 86_400_000).toLocaleDateString(locale(), { timeZone: 'UTC', month: 'long', year: 'numeric' }).replace(/\s*г\.$/, '')),
+  },
+  деньги: {
+    args: [1, 2], about: 'деньги(сумма; валюта) словами, например «150 000 $»',
+    run: ([x, code]) => (x === null || x === '' ? null : formatMoney(toMinor(num(x), code ? String(code) : mainCurrency()), code ? String(code) : mainCurrency())),
   },
   когда: {
     args: [1, 1], about: 'когда(дата) словами, например «вт, 5 янв., 19:00»',

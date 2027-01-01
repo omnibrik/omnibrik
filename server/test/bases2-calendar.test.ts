@@ -1,6 +1,8 @@
 // Календарь в телефоне: личная ссылка .ics.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { toIcs } from '@crm/shared/ics';
 import { NO_RULE } from '@crm/shared/signin';
 import { publish, start } from './bricks-kit.ts';
@@ -17,7 +19,7 @@ before(async () => {
 });
 after(() => t.close());
 
-const day = (shift: number) => new Date(Date.now() + shift * 86_400_000).toISOString().slice(0, 10);
+const day = (shift: number) => addDays(ourToday(), shift);
 const view = async (c: Client, name: string, field: string, more: object = {}) => ok(await c.post(`/bases/${visits.id}/views`, { name, type: 'calendar', shared: c === t.admin, config: { dateField: visits.f[field], ...more } })).id as string;
 const link = async (c: Client, body: object = {}): Promise<string> => new URL(ok(await c.post('/calendar/link', body)).url).pathname;
 /** Календарь приходит без cookie: только по адресу. */

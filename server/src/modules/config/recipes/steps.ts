@@ -2,6 +2,7 @@
 // Куски процессов, которые повторяются почти в каждом деле: найти клиента, написать ему, позвать снова.
 import type { Condition, Filter } from '@crm/shared/fields';
 import type { DateStart, Due, Executor, FormField, Operand, ProcessDef, Ref, Step } from '@crm/shared/process';
+import type { FieldSight } from '@crm/shared/sight';
 import { all, any, back, branch, choice, CLEAR, condition, end, field, must, record, ref, task, when, workdays } from '../../../seed/processes.ts';
 import { CLIENTS, def } from '../templates/common.ts';
 import { over, type Ask } from '../templates/kit.ts';
@@ -11,18 +12,28 @@ import { over, type Ask } from '../templates/kit.ts';
  * then: что сделать дальше, со ссылкой на строку клиента. Вызывается для каждой ветки, поэтому к своим id шагов добавляйте n.
  * family: одним телефоном пользуются несколько человек (дети, пациенты семьи, питомцы): клиент тот же, только если совпало и имя.
  * more: что ещё записать новому клиенту. Карточку того, кто уже есть, эти ответы не меняют.
+ * Телефона нет: искать не по чему, заводится новая карточка. byMail: телефон спрашивали не обязательно, и без него клиента ищут по почте.
  */
-export function withClient(id: string, who: { name: Ref; phone: Ref; email?: Ref; note?: Ref; family?: boolean; more?: Record<string, Operand> }, then: (client: Ref, n: 1 | 2) => Step[] = () => []): Step[] {
-  const same: Condition[] = [when('cl_phone', 'eq', { ref: who.phone }), ...(who.family ? [when('cl_name', 'eq', { ref: who.name })] : [])];
+export function withClient(id: string, who: { name: Ref; phone: Ref; email?: Ref; note?: Ref; family?: boolean; byMail?: boolean; more?: Record<string, Operand> }, then: (client: Ref, n: 1 | 2) => Step[] = () => []): Step[] {
+  const same: Condition[] = [when('cl_phone', 'filled'), when('cl_phone', 'eq', { ref: who.phone }), ...(who.family ? [when('cl_name', 'eq', { ref: who.name })] : [])];
+  const mail = who.byMail && who.email;
   return [
-    { id: `${id}_find`, kind: 'record', op: 'find', baseId: CLIENTS, target: 'filter', filter: all(...same), set: [] },
-    condition(`${id}_known`, 'Клиент с таким телефоном уже есть?',
+    ...(mail ? [onlyMail(id, who.phone, mail)] : []),
+    { id: `${id}_find`, kind: 'record', op: 'find', baseId: CLIENTS, target: 'filter', filter: mail ? { match: 'any', items: [all(...same), sameMail(id)] } : all(...same), set: [] },
+    condition(`${id}_known`, mail ? 'Такой клиент уже есть?' : 'Клиент с таким телефоном уже есть?',
       branch(`${id}_old`, 'Да', all(when(`step.${id}_find.rowId`, 'filled')), ...then(`step.${id}_find.rowId`, 1)),
       branch(`${id}_add`, 'Нет', null,
         record(`${id}_client`, 'create', CLIENTS, 'source', { cl_name: ref(who.name), cl_phone: ref(who.phone), ...(who.email ? { cl_email: ref(who.email) } : {}), ...(who.note ? { cl_note: ref(who.note) } : {}), ...who.more }),
         ...then(`step.${id}_client.rowId`, 2))),
   ];
 }
+/** Почта для поиска: она нужна, только когда телефона нет. Одна почта на двоих людей с разными телефонами ещё не делает их одним клиентом. */
+export const onlyMail = (id: string, phone: Ref, email: Ref): Step => ({ id: `${id}_mail_step`, kind: 'calc', field: field(`${id}_mail`, 'Почта для поиска', 'text'), expr: `если(пусто({${phone}}); {${email}}; "")` });
+export const sameMail = (id: string): Filter => all(when('cl_email', 'filled'), when('cl_email', 'eq', { ref: `data.${id}_mail` }));
+/** Кому видно поле заявки: этим ролям, тому, кто его заполнил, и самому клиенту. Остальным, кто видит заявку, его нет совсем. */
+export const seenBy = (...keys: string[]): { see: FieldSight } => ({ see: { who: [{ who: 'filler', show: 'full' }, { who: 'client', show: 'full' }, ...keys.map((k) => ({ who: `role:roles.${k}` as const, show: 'full' as const }))], rest: 'none' } });
+/** Закрыто от одной роли. Остальные видят эту сумму и в базе: бухгалтеру она нужна в «Оплатах». keys: кому открыто, даже если у человека есть и закрытая роль. */
+export const hiddenFrom = (role: string, ...keys: string[]): { see: FieldSight } => ({ see: { who: [...seenBy(...keys).see.who, { who: `role:roles.${role}`, show: 'none' }], rest: 'full' } });
 /**
  * Написать клиенту, а если писать некуда, поставить задачу человеку. Так процесс работает с первого дня: каналы подключают потом.
  * to: ссылка на строку клиента (row.vi_client). Нет значения: клиент той строки, с которой началась заявка.
@@ -30,14 +41,27 @@ export function withClient(id: string, who: { name: Ref; phone: Ref; email?: Ref
 export const tell = (id: string, to: Ref | null, text: string, ...otherwise: Step[]): Step => ({
   id, kind: 'message', ...(to ? { to } : {}), text, files: [], wait: false, reply: null, due: null, branches: [branch(`${id}_sent`, 'Отправлено', null), branch(`${id}_no`, 'Не вышло', null, ...otherwise)],
 });
+/**
+ * Пока steps ждут человека, дело может отпасть: визит перенесли, питомца не стало. Тогда открытая задача снимается сама, и звонить по ней уже никто не будет.
+ * gone: что для этого должно стать верным в строке запуска, а с baseId и target в другой (target: 'ref:row.pet_link'). then: что сделать тогда, обычно end. Без него заявка идёт дальше.
+ */
+export const unless = (id: string, asked: string, gone: Filter, steps: Step[], o: { baseId?: string; target?: string; then?: Step[] } = {}): Step => ({
+  id, kind: 'parallel', join: 'first', branches: [
+    // Эта ветка первая: если дело отпало ещё до начала, задачи не появится совсем.
+    branch(`${id}_off`, asked, null, { id: `${id}_seen`, kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, filter: gone, ...(o.baseId ? { baseId: o.baseId, target: o.target } : {}) }, ...(o.then ?? [])),
+    branch(`${id}_on`, 'Задача ещё нужна', null, ...steps),
+  ],
+});
 /** Что сделать после разговора: назвал день (в поле «Когда напомнить») или вопрос закрыт. */
 export interface After {
   later: Step[];
   done: Step[];
 }
+/** Следующая дата не раньше завтра: сегодняшняя задача уже была, и второй раз за день она не придёт. */
+export const notToday = (day: string): Operand => ({ expr: `если(дней(сегодня(); {${day}}) < 1; плюсдней(сегодня(); 1); {${day}})` });
 /** День лежит в карточке клиента, а напомнит о нём процесс visit_again. Без него берите waitHere. */
 const inCard = (id: string): After => ({
-  later: [record(`${id}_next`, 'update', CLIENTS, 'source', { cl_next: ref(`data.${id}_day`) })], done: [record(`${id}_off`, 'update', CLIENTS, 'source', { cl_next: CLEAR, cl_why: CLEAR })],
+  later: [record(`${id}_next`, 'update', CLIENTS, 'source', { cl_next: notToday(`data.${id}_day`) })], done: [record(`${id}_off`, 'update', CLIENTS, 'source', { cl_next: CLEAR, cl_why: CLEAR })],
 });
 /** Заявка сама дождётся названного дня и спросит ещё раз. came: как понять, что клиент за это время пришёл сам. */
 export const waitHere = (came: Condition[]) => (id: string): After => ({
@@ -102,6 +126,8 @@ export interface OnDate {
   time?: string;
   /** Какие строки ещё в работе. */
   open: Condition[];
+  /** Когда дело отпало: открытая задача снимается сама. Обычно то же, что и open, только наоборот. */
+  gone?: Condition[];
   title: string;
   who: Executor;
   ask: string;
@@ -120,16 +146,17 @@ export interface OnDate {
 export function onDate(id: string, o: OnDate): ProcessDef {
   const said = `${id}_said`;
   const day = `${id}_day`;
-  const [first, ...rest] = [{ ...o.next, form: [field(day, o.next.day, 'date', must), ...(o.next.form ?? [])], set: { [o.field]: ref(`data.${day}`), ...o.next.set } }, ...o.ends] as Outcome[];
+  const [first, ...rest] = [{ ...o.next, form: [field(day, o.next.day, 'date', must), ...(o.next.form ?? [])], set: { [o.field]: o.shift.n ? ref(`data.${day}`) : notToday(`data.${day}`), ...o.next.set } }, ...o.ends] as Outcome[];
   const every = [first, ...rest];
   const only = (x: Outcome) => all(when(said, 'eq', x.id));
+  const ask = task(`${id}_ask`, o.who, o.ask, o.due ?? workdays(1), [
+    field(said, o.question[0], 'list', { ...must, options: every.map((x) => choice(x.id, x.label, x.color)) }),
+    ...every.flatMap((x) => (x.form ?? []).map(({ required, ...f }) => ({ ...f, showWhen: only(x), ...(required ? { requiredWhen: only(x) } : {}) }))),
+  ], { late: 'lead' });
   return def({
     start: { kind: 'date', baseId: o.base, field: o.field, shift: o.shift, time: o.time ?? '10:00', missed: true, filter: all(...o.open) }, title: o.title,
     steps: [
-      task(`${id}_ask`, o.who, o.ask, o.due ?? workdays(1), [
-        field(said, o.question[0], 'list', { ...must, options: every.map((x) => choice(x.id, x.label, x.color)) }),
-        ...every.flatMap((x) => (x.form ?? []).map(({ required, ...f }) => ({ ...f, showWhen: only(x), ...(required ? { requiredWhen: only(x) } : {}) }))),
-      ], { late: 'lead' }),
+      ...(o.gone ? [unless(`${id}_still`, 'Уже не нужно', any(...o.gone), [ask], { then: [end(`${id}_drop`, 'Уже не нужно', 'ok')] })] : [ask]),
       condition(`${id}_what`, o.question[1], ...every.map((x, i) => branch(`${id}_${x.id}`, x.label, i < every.length - 1 ? all(when(`data.${said}`, 'eq', x.id)) : null, ...(x.steps ?? []), ...(x.set ? [record(`${id}_${x.id}_set`, 'update', o.base, 'source', x.set)] : [])))),
     ],
   });

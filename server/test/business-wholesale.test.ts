@@ -114,7 +114,7 @@ test('опт: новый покупатель, длинный заказ, опл
   const [flour, rice] = await s.rows('trade_items');
   const complain = (more: Data) => s.start('trade_claim', { wcl_order: [order.id], wcl_line: [flour.id], wcl_why: 'less', wcl_count: 1, wcl_want: 'less', ...more }, manager);
   await complain({ wcl_count: 9 });
-  assert.equal((await s.requests()).at(-1)!.result, 'Больше, чем отгрузили. Проверьте количество');
+  assert.match((await s.requests()).at(-1)!.result!, /^Больше, чем отгрузили/);
   // Отгрузили верно: ничего не меняется.
   await complain({});
   await s.done(packer, 'проверяет претензию: Мука', { wcl_right: 'no', wcl_note: 'Есть подпись' });

@@ -152,14 +152,14 @@ async function withoutBroken(tx: Db, u: SessionUser, names: Names, live: Docs, n
     }
   }
   doc.sections = sections;
-  const rules = await tx<{ id: string; name: string; def: CommissionDef }[]>`select r.id, r.name, v.def from commission_rules r join commission_rule_versions v on v.rule_id = r.id and v.version = r.version where r.archived_at is null order by r.position`;
+  const rules = await tx<{ id: string; name: string; active: boolean; def: CommissionDef }[]>`select r.id, r.name, r.active, v.def from commission_rules r join commission_rule_versions v on v.rule_id = r.id and v.version = r.version where r.archived_at is null order by r.position`;
   if (!rules.length) return doc;
   const [options, grades] = await Promise.all([loadOptions(tx, true), loadGrades(tx)]);
   const paid = { ...doc.commissionRules };
   for (const r of rules) {
     // Остальные процессы правила работают: копия получит его только с ними.
     const def = tidy({ ...r.def, processes: r.def.processes.filter((x) => options.processes.some((p) => p.id === x)), kinds: r.def.kinds.filter((x) => options.kinds.some((k) => k.id === x)) }, grades);
-    const why = Object.values(troubles(def, options, grades))[0];
+    const why = Object.values(troubles(def, options, grades, r.active))[0];
     if (!why) continue;
     notes.push(tr('Правило комиссий «{name}» не вошло в копию: оно не работает и сейчас. {why}', { name: r.name, why }));
     delete paid[names.key('commissionRules', r.id)!];

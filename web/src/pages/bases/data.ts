@@ -4,6 +4,7 @@ import { useMemo, useRef } from 'react';
 import {
   AlignLeft, Banknote, Calculator, Calendar, CalendarClock, Coins, CornerDownRight, Hash, Link, Link2, List, ListChecks, LockKeyhole, Mail, Paperclip, Phone, Sigma, ToggleLeft, Type, User, Users, type LucideIcon,
 } from 'lucide-react';
+import type { CalendarMode } from '@crm/shared/agenda';
 import { hrefOf, isMasked, kindOf, ownerFieldOf, SYSTEM_FIELDS, toHuman, type FieldDef, type FieldType, type Filter, type Json, type RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
 import { ownZone } from '@crm/shared/zone';
@@ -59,6 +60,8 @@ export interface ViewConfig {
   columns: ColumnConfig[];
   boardField?: string | null;
   dateField?: string | null;
+  /** Каким открыть календарь. Нет значения: месяц. */
+  calendar?: CalendarMode | null;
 }
 export type ViewType = 'table' | 'board' | 'calendar';
 export interface View {
@@ -82,6 +85,8 @@ export interface QueryReply {
   total: number;
   groups?: Group[];
   labels: Labels;
+  /** Сколько минут длятся записи на время, если об этом спросили. */
+  lengths?: Record<string, number>;
   /** Предел просмотров: часть строк не показана. */
   limit?: { text: string; shown: number; asked: number };
 }
@@ -225,3 +230,7 @@ export async function downloadFile(url: string, body: object): Promise<void> {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }
+
+/** Базу вернули из корзины. lost: поля, которые брали значения из базы, которой больше нет: они остались в корзине. */
+export interface RestoredBase { ok: true; lost: string[] }
+export const restoredText = ({ lost }: RestoredBase): string => (lost.length ? tr('База возвращена. В корзине остались поля, которым больше неоткуда брать значения: {list}', { list: lost.join(', ') }) : tr('База возвращена'));

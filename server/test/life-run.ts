@@ -115,6 +115,8 @@ export async function live(w: World, plan: Plan): Promise<{ moments: number; fau
     await Promise.all(jobs);
     // Момент длится секунду, а утро в жизни часы: расписание, которое уже пора начать, успевает начаться до следующего прыжка.
     if (!L.alive().length) await reborn;
+    // Даты из строк проверяются раз в полминуты. Не подождать их здесь, и на занятом компьютере часы перепрыгнут через неделю, за которую поздравляют опоздавших.
+    await until('даты проверены', 15, async () => !(await L.sql`select 1 from date_checks c join processes p on p.id = c.process_id where p.archived_at is null and c.until < now() - interval '3 minutes' limit 1`.catch(() => [1])).length).catch(() => {});
     await until('расписания начались', 15, async () => !(await L.sql`select 1 from timers t join processes p on p.id = t.process_id where t.kind = 'schedule' and t.done_at is null and t.fire_at <= now() limit 1`.catch(() => [1])).length).catch(() => {});
     await seen(w);
     if (w.step % plan.every === 0 || at === moments.at(-1)) {

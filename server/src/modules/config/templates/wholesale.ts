@@ -1,7 +1,7 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Опт и поставки: у каждого покупателя своя цена, отсрочка и предел долга. Заказ откладывает товар, должнику без согласия не отгружают, а о следующем заказе напоминают сами.
 // «Клиенты», «Товары», «Оплаты» и движение склада общие с магазином. Заказы свои: у опта другие этапы, цены и сроки.
-import type { FieldDef } from '@crm/shared/fields';
+import type { FieldDef, Filter } from '@crm/shared/fields';
 import type { Executor, FormField, ProcessDef, Ref, Step } from '@crm/shared/process';
 import { calc, count as amount, is, only, period, report } from '@crm/shared/report-samples';
 import type { Block } from '@crm/shared/section';
@@ -9,13 +9,14 @@ import { all, any, approval, branch, choice, CLEAR, condition, end, field, money
 import { own as show, text } from '../../views/samples.ts';
 import { recipe, tuned } from '../recipes/book.ts';
 import { workHours } from '../recipes/fixing.ts';
-import { addLines, dropPay, giveBack, giveLines, goodsRecipes, lineFields, lineForm, listed, MOVES, moves, movesBase, payFirst, piece, reserve, SOLD, STOCK_KIND, totalLines, type LinePrice, type Lines } from '../recipes/goods.ts';
+import { addLines, giveBack, giveLines, goodsRecipes, lineFields, lineForm, listed, MOVES, moves, movesBase, payFirst, piece, reserve, SOLD, STOCK_KIND, totalLines, type LinePrice, type Lines } from '../recipes/goods.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { count } from '../recipes/orders.ts';
-import { whoIs } from '../recipes/pipeline.ts';
-import { board, calendar, howMany, onDate, tell, withClient } from '../recipes/steps.ts';
+import { count, dropPay } from '../recipes/orders.ts';
+import { newOne, whoIs } from '../recipes/pipeline.ts';
+import { board, calendar, howMany, onDate, sameMail, tell, withClient } from '../recipes/steps.ts';
 import { stock as supply } from '../recipes/stock.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, good, GOODS, goods, goodsBase, INBOX, kinds, nameOnly, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
+import { owe } from './front.ts';
 import { ACCOUNT, base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
 import { samplePapers } from './paperwork.ts';
 
@@ -29,7 +30,7 @@ const buyers = clients(
   client.contact, client.address, client.tax,
   field('whs_price', 'Какая цена', 'list', { initial: { value: 'small' }, options: [choice('usual', 'Обычная', 'slate'), choice('small', 'Оптовая', 'blue'), choice('large', 'Крупный опт', 'violet')], hint: 'По ней посчитаются заказы этого покупателя' }),
   field('whs_days', 'Отсрочка, дней', 'number', { hint: 'Сколько дней после отгрузки ждём оплату. Пусто: оплата в день отгрузки' }), field('whs_limit', 'Предел долга', 'money', { hint: 'Больше этой суммы в долг не отгружаем без согласия управляющего. Пусто: предела нет' }),
-  field('whs_debt', 'Должен сейчас', 'rollup', { linkBaseId: PAYMENTS, via: 'pm_client', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'in', ['wait', 'late'])) }), field('whs_late', 'Из них просрочено', 'rollup', { linkBaseId: PAYMENTS, via: 'pm_client', op: 'sum', of: 'pm_sum', where: late }),
+  field('whs_debt', 'Должен сейчас', 'rollup', { linkBaseId: PAYMENTS, via: 'pm_client', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'in', ['wait', 'late'])), hint: 'По выставленным счетам. К пределу система прибавит и заказы в долг, которые ещё собирают' }), field('whs_late', 'Из них просрочено', 'rollup', { linkBaseId: PAYMENTS, via: 'pm_client', op: 'sum', of: 'pm_sum', where: late }),
   field('whs_every', 'Заказывает раз в, дней', 'number', { hint: 'Через столько дней после отгрузки менеджеру придёт задача позвонить. Пусто: не напоминать' }), field('whs_next', 'Когда ждём заказ', 'date', { hint: 'Ставит процесс после каждой отгрузки' }),
   client.last,
 );
@@ -49,7 +50,7 @@ const orders: FieldDef[] = [
   field('wso_sent', 'Когда отгрузили', 'date'), field('wso_track', 'Номер накладной или отправления', 'text'), field('wso_photo', 'Подписанная накладная', 'file'), field('wso_paid', 'Оплачено', 'rollup', { linkBaseId: PAYMENTS, via: 'wso_bill', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'eq', 'paid')) }),
   field('wso_note', 'Пожелания', 'long'),
 ];
-const items = lineFields(ITEMS, ORDERS,
+const items = lineFields(ITEMS, ORDERS, all(when('wso_status', 'eq', 'new')),
   field('wsi_small', 'Оптовая цена в прайсе', 'lookup', { via: 'wsi_goods', of: 'whg_small', partial: true }), field('wsi_large', 'Крупный опт в прайсе', 'lookup', { via: 'wsi_goods', of: 'whg_large', partial: true }),
   field('wsi_back', 'По претензии, штук', 'number', { hint: 'Ставит процесс «Недовоз или брак»' }), field('wsi_why', 'Что было не так', 'list', { options: WRONG }));
 const bases: Record<string, FieldDef[]> = { goods: stockGoods, clients: buyers, trade_orders: orders, trade_items: items, payments: payments(field('wso_bill', 'За какой оптовый заказ', 'link', { linkBaseId: ORDERS })), stock_moves: moves };
@@ -84,20 +85,27 @@ const agree: Step = condition('wor_known', 'Условия уже известн
   branch('wor_known_yes', 'Да', all(when('row.wso_deal', 'filled'))),
   branch('wor_known_no', 'Нет', null,
     task('wor_fill', manager, 'дополняет заказ и подтверждает условия: {{row.wso_client}}, {{row.wso_what}}', workHours(4), [
-      field('wor_name', 'Заказ', 'text', { ...must, default: ref('row.wso_what'), hint: 'Остальные товары впишите на странице «Оптовые заказы», в блоке «Добавить товар в заказ»' }), field('wor_deal', 'Как платит', 'list', { ...must, options: DEAL }),
+      field('wor_name', 'Заказ', 'text', { ...must, default: ref('row.wso_what'), hint: 'Остальные товары впишите на странице «Оптовые заказы», в блоке «Добавить товар в новый заказ»' }), field('wor_deal', 'Как платит', 'list', { ...must, options: DEAL }),
       field('wor_term', 'Отсрочка, дней', 'number', { showWhen: all(when('wor_deal', 'eq', 'after')), default: ref('row.wso_client.whs_days') }), field('wor_until', 'Отгрузить до', 'date', { default: ref('row.wso_until') }),
     ], { late: 'lead' }),
     set('wor_agreed', { wso_what: ref('data.wor_name'), wso_deal: ref('data.wor_deal'), wso_days: ref('data.wor_term'), wso_until: ref('data.wor_until') })));
 const his = (...s: string[]) => all(when('pm_client', 'has', { ref: 'row.wso_client' }), when('pm_status', 'in', s));
-/** Долг считается сейчас, а не по числу в карточке: оно отстаёт на несколько секунд. */
+const sumOf = (id: string, name: string, baseId: string, filter: Filter, of: string): Step => ({ id: `${id}_step`, kind: 'total', baseId, filter, op: 'sum', of, field: field(id, name, 'money') });
+const mine = (...more: Filter['items']): Filter => ({ match: 'all', items: [when('wso_client', 'has', { ref: 'row.wso_client' }), ...more] });
+/**
+ * Долг считается сейчас, а не по числу в карточке: оно отстаёт на несколько секунд. Счёт появляется только после отгрузки, поэтому заказы в долг, которые ещё собирают, прибавляются сами.
+ * Счёт вперёд долгом не считается: этот товар ещё у нас.
+ */
 const credit: Step = condition('wcr_need', 'Отгружаем в долг?',
   branch('wcr_need_yes', 'Да', all(when('row.wso_deal', 'eq', 'after')),
-    { id: 'wcr_debt_step', kind: 'total', baseId: PAYMENTS, filter: his('wait', 'late'), op: 'sum', of: 'pm_sum', field: field('wcr_debt', 'Уже должен', 'money') }, howMany('wcr_late', 'Просроченных платежей', PAYMENTS, his('late')), count('wcr_after', 'Долг вместе с этим заказом', 'money', { expr: '{data.wcr_debt} + {row.wso_sum}' }),
+    sumOf('wcr_bills', 'Счета ждут оплаты', PAYMENTS, his('wait', 'late'), 'pm_sum'), sumOf('wcr_first', 'Из них вперёд, ещё не отгружены', ORDERS, mine(when('wso_status', 'eq', 'pay')), 'wso_sum'),
+    sumOf('wcr_going', 'Другие заказы в долг, ещё не отгружены', ORDERS, mine(when('wso_deal', 'eq', 'after'), when('wso_status', 'in', ['ask', 'pack']), when('@no', 'ne', { ref: 'row.@no' })), 'wso_sum'),
+    count('wcr_debt', 'Уже должен', 'money', { expr: 'макс({data.wcr_bills} - {data.wcr_first}; 0) + {data.wcr_going}' }), howMany('wcr_late', 'Просроченных платежей', PAYMENTS, his('late')), count('wcr_after', 'Долг вместе с этим заказом', 'money', { expr: '{data.wcr_debt} + {row.wso_sum}' }),
     condition('wcr_risk', 'Долг просрочен или больше предела?',
       branch('wcr_risk_yes', 'Да', { match: 'any', items: [when('data.wcr_late', 'gt', 0), all(when('row.wso_client.whs_limit', 'filled'), when('data.wcr_after', 'gt', { ref: 'row.wso_client.whs_limit' }))] },
         set('wcr_ask_on', { wso_status: val('ask') }),
         {
-          ...approval('wcr_ok', role('owner'), 'решает, отгружать ли в долг: {{row.wso_client}}, заказ на {{row.wso_sum}}, уже должен {{data.wcr_debt}}, просроченных платежей: {{data.wcr_late}}', workdays(1)), afterReject: 'next',
+          ...approval('wcr_ok', role('owner'), 'решает, отгружать ли в долг: {{row.wso_client}}, заказ на {{row.wso_sum}}, уже должен {{data.wcr_debt}} вместе с заказами в сборке, просроченных платежей: {{data.wcr_late}}', workdays(1)), afterReject: 'next',
           branches: [
             branch('wcr_ok_yes', 'Подтверждено', null),
             branch('wcr_ok_no', 'Отказ', null,
@@ -164,8 +172,8 @@ const orderNew: ProcessDef = def({
         { id: 'whn_last', kind: 'record', op: 'find', baseId: ORDERS, target: 'filter', filter: all(when('wso_client', 'has', { ref: 'data.whn_client' }), when('wso_status', 'ne', 'cancel')), set: [] },
         condition('whn_had', 'Заказ уже был?', branch('whn_had_yes', 'Да', all(when('step.whn_last.rowId', 'filled'))), branch('whn_had_no', 'Нет', null, end('whn_none', 'У этого покупателя ещё не было заказов. Подайте заявку ещё раз и выберите товары')))),
       branch('whn_repeat_no', 'Нет', null)),
-    condition('whn_who', 'Покупатель уже выбран?', branch('whn_who_yes', 'Да', all(when('data.whn_client', 'filled'))), branch('whn_who_no', 'Нет', null, ...withClient('whnc', { name: 'data.whn_name', phone: 'data.whn_phone', more: { cl_address: ref('data.whn_address'), whs_price: val('small') } }))),
-    { id: 'whn_buyer', kind: 'record', op: 'find', baseId: CLIENTS, target: 'filter', filter: any(when('@no', 'eq', { ref: 'data.whn_client.@no' }), when('cl_phone', 'eq', { ref: 'data.whn_phone' })), set: [] },
+    condition('whn_who', 'Покупатель уже выбран?', branch('whn_who_yes', 'Да', all(when('data.whn_client', 'filled'))), branch('whn_who_no', 'Нет', null, ...withClient('whnc', { ...newOne('whn'), more: { cl_address: ref('data.whn_address'), whs_price: val('small') } }))),
+    { id: 'whn_buyer', kind: 'record', op: 'find', baseId: CLIENTS, target: 'filter', filter: { match: 'any', items: [when('@no', 'eq', { ref: 'data.whn_client.@no' }), when('cl_phone', 'eq', { ref: 'data.whn_phone' }), sameMail('whnc')] }, set: [] },
     priceOf('whn_level', 'step.whn_buyer'),
     record('whn_card', 'create', ORDERS, 'source', {
       wso_what: { expr: `если({data.whn_again}; {step.whn_last.wso_what}; ${listed('whn')})` }, wso_client: ref('step.whn_buyer.rowId'), wso_status: val('new'), wso_until: ref('data.whn_until'), wso_deal: ref('data.whn_deal'), wso_days: ref('data.whn_days'), wso_address: ref('data.whn_address'), wso_again: ref('step.whn_last.rowId'), wso_note: ref('data.whn_note'),
@@ -186,6 +194,8 @@ const orderOff: ProcessDef = def({
 
 const LINE = 'data.wcl_line';
 const less = all(when('data.wcl_want', 'eq', 'less'));
+/** Претензия не подтвердилась: по этим штукам снова можно обратиться. */
+const wclFree = (id: string): Step => ({ ...record(id, 'update', ITEMS.base, `ref:${LINE}`, {}), set: [{ fieldId: 'wsi_back', op: 'sub', value: ref('data.wcl_count') }] });
 const tracked = (id: string, ...yes: Step[]): Step => condition(id, 'Остаток этого товара ведут?', branch(`${id}_yes`, 'Да', all(when(`${LINE}.wsi_goods`, 'filled'), when(`${LINE}.wsi_left`, 'filled')), ...yes), branch(`${id}_no`, 'Нет', null));
 const claim: ProcessDef = def({
   title: '{{data.wcl_why}}: {{data.wcl_line}}, {{data.wcl_order}}',
@@ -194,21 +204,23 @@ const claim: ProcessDef = def({
     field('wcl_why', 'Что не так', 'list', { ...must, options: WRONG }), field('wcl_count', 'Сколько штук', 'number', must), field('wcl_want', 'Чего хочет покупатель', 'list', { ...must, options: [choice('more', 'Довезти или заменить', 'blue'), choice('less', 'Уменьшить счёт', 'gold')] }), field('wcl_photo', 'Фото', 'file'),
   ],
   steps: [
-    count('wcl_rest', 'По скольким ещё можно', 'number', { expr: `{${LINE}.wsi_count} - {${LINE}.wsi_back}` }),
-    condition('wcl_much', 'Столько отгружали?', branch('wcl_much_no', 'Нет', any(when('data.wcl_count', 'gt', { ref: 'data.wcl_rest' }), when('data.wcl_count', 'lte', 0)), end('wcl_stop', 'Больше, чем отгрузили. Проверьте количество')), branch('wcl_much_yes', 'Да', null)),
+    condition('wcl_some', 'Количество больше нуля?', branch('wcl_some_no', 'Нет', all(when('data.wcl_count', 'lte', 0)), end('wcl_empty', 'Количество должно быть больше нуля')), branch('wcl_some_yes', 'Да', null)),
+    // Отметка ставится сразу: пока склад проверяет, вторую претензию на те же штуки не примут.
+    { ...record('wcl_hold', 'update', ITEMS.base, `ref:${LINE}`, {}), set: [{ fieldId: 'wsi_back', op: 'add', value: ref('data.wcl_count') }, { fieldId: 'wsi_why', value: ref('data.wcl_why') }] },
+    condition('wcl_much', 'Столько отгружали?', branch('wcl_much_no', 'Нет', all(when('step.wcl_hold.wsi_back', 'gt', { ref: `${LINE}.wsi_count` })), wclFree('wcl_undo'), end('wcl_stop', 'Больше, чем отгрузили. Проверьте количество: возможно, эта претензия уже есть')), branch('wcl_much_yes', 'Да', null)),
     task('wcl_look', role('packer'), 'проверяет претензию: {{data.wcl_line}}, {{data.wcl_count}} шт., {{data.wcl_why}}. {{data.wcl_order}}', workdays(1), [
       field('wcl_right', 'Покупатель прав?', 'list', { ...must, options: [choice('yes', 'Да', 'green'), choice('no', 'Нет, отгрузили верно', 'red')] }), field('wcl_back', 'Вернулось на полку, штук', 'number', { showWhen: all(when('wcl_right', 'eq', 'yes')), hint: 'Целый товар, который можно продать. Недовезённый тоже: он остался у вас' }), field('wcl_note', 'Что выяснили', 'long'),
     ], { late: 'lead', view: ['data.wcl_photo'] }),
-    condition('wcl_true', 'Покупатель прав?', branch('wcl_true_no', 'Нет', all(when('data.wcl_right', 'eq', 'no')), task('wcl_sorry', starter, 'объясняет покупателю, что отгрузили верно: {{data.wcl_order}}, {{data.wcl_line}}. {{data.wcl_note}}', workdays(1)), end('wcl_wrong', 'Отгрузили верно', 'ok')), branch('wcl_true_yes', 'Да', null)),
+    condition('wcl_true', 'Покупатель прав?', branch('wcl_true_no', 'Нет', all(when('data.wcl_right', 'eq', 'no')), wclFree('wcl_true_free'), task('wcl_sorry', starter, 'объясняет покупателю, что отгрузили верно: {{data.wcl_order}}, {{data.wcl_line}}. {{data.wcl_note}}', workdays(1)), end('wcl_wrong', 'Отгрузили верно', 'ok')), branch('wcl_true_yes', 'Да', null)),
     condition('wcl_shelf', 'Что-то вернулось на полку?', branch('wcl_shelf_yes', 'Да', all(when('data.wcl_back', 'gt', 0)), tracked('wcl_stock', ...giveBack('wclb', `${LINE}.wsi_goods`, ref('data.wcl_back'), `${LINE}.wsi_name`))), branch('wcl_shelf_no', 'Нет', null)),
     count('wcl_sum', 'Сколько это стоит', 'money', { expr: `{${LINE}.wsi_price} * {data.wcl_count}` }),
     condition('wcl_how', 'Чего хочет покупатель?',
       branch('wcl_less', 'Уменьшить счёт', less,
-        { ...approval('wcl_ok', role('owner'), 'решает, насколько уменьшить счёт: {{data.wcl_order}}, {{data.wcl_line}}, {{data.wcl_count}} шт., {{data.wcl_sum}}. {{data.wcl_note}}', workdays(1)), form: [field('wcl_minus', 'На сколько уменьшить', 'money', { ...must, default: ref('data.wcl_sum') })], branches: [branch('wcl_ok_yes', 'Подтверждено', null), branch('wcl_ok_no', 'Отказ', null, task('wcl_no_say', starter, 'объясняет покупателю, почему счёт не уменьшили: {{data.wcl_order}}, {{data.wcl_line}}', workdays(1)))] },
+        { ...approval('wcl_ok', role('owner'), 'решает, насколько уменьшить счёт: {{data.wcl_order}}, {{data.wcl_line}}, {{data.wcl_count}} шт., {{data.wcl_sum}}. {{data.wcl_note}}', workdays(1)), form: [field('wcl_minus', 'На сколько уменьшить', 'money', { ...must, default: ref('data.wcl_sum') })], branches: [branch('wcl_ok_yes', 'Подтверждено', null), branch('wcl_ok_no', 'Отказ', null, wclFree('wcl_ok_free'), task('wcl_no_say', starter, 'объясняет покупателю, почему счёт не уменьшили: {{data.wcl_order}}, {{data.wcl_line}}', workdays(1)))] },
         { id: 'wcl_bill', kind: 'record', op: 'find', baseId: PAYMENTS, target: 'filter', filter: all(when('wso_bill', 'has', { ref: 'data.wcl_order' }), when('pm_status', 'in', ['wait', 'late'])), set: [] },
         condition('wcl_owes', 'Счёт ещё не оплачен?',
-          branch('wcl_owes_part', 'Да, вычесть часть', all(when('step.wcl_bill.rowId', 'filled'), when('step.wcl_bill.pm_sum', 'gt', { ref: 'data.wcl_minus' })), { ...record('wcl_cut', 'update', PAYMENTS, 'step:wcl_bill', {}), set: [{ fieldId: 'pm_sum', op: 'sub', value: ref('data.wcl_minus') }] }),
-          branch('wcl_owes_all', 'Да, платить больше нечего', all(when('step.wcl_bill.rowId', 'filled')), record('wcl_zero', 'update', PAYMENTS, 'step:wcl_bill', { pm_status: val('cancel') })),
+          branch('wcl_owes_part', 'Да, вычесть часть', all(when('step.wcl_bill.rowId', 'filled'), when('step.wcl_bill.pm_sum', 'gt', { ref: 'data.wcl_minus' })), { ...record('wcl_cut', 'update', PAYMENTS, 'ref:step.wcl_bill.rowId', {}), set: [{ fieldId: 'pm_sum', op: 'sub', value: ref('data.wcl_minus') }] }),
+          branch('wcl_owes_all', 'Да, платить больше нечего', all(when('step.wcl_bill.rowId', 'filled')), record('wcl_zero', 'update', PAYMENTS, 'ref:step.wcl_bill.rowId', { pm_status: val('cancel') })),
           branch('wcl_owes_no', 'Нет', null, task('wcl_pay', manager, 'возвращает деньги покупателю: {{data.wcl_order}}, {{data.wcl_minus}}', workdays(2), [field('wcl_doc', 'Подтверждение', 'file')], { late: 'lead' }), money('wcl_out', 'expense', 'categories.refunds', ACCOUNT, ref('data.wcl_minus'), 'Претензия: {{data.wcl_line}}, {{data.wcl_order}}'))),
         tell('wcl_say', 'data.wcl_order.wso_client', 'Здравствуйте! Вы были правы: {{data.wcl_line}}, {{data.wcl_count}} шт. Уменьшили сумму на {{data.wcl_minus}}. Простите за неудобства.', task('wcl_call', starter, 'сообщает покупателю, что сумма меньше на {{data.wcl_minus}}: {{data.wcl_order}}', workHours(4)))),
       branch('wcl_more', 'Довезти или заменить', null,
@@ -221,7 +233,6 @@ const claim: ProcessDef = def({
         }),
         task('wcl_bring', role('packer'), 'довозит товар: {{data.wcl_line}}, {{data.wcl_count}} шт., {{data.wcl_order.wso_address}}', workdays(2), [field('wcl_track', 'Номер накладной', 'text')], { late: 'lead' }),
         tell('wcl_say2', 'data.wcl_order.wso_client', 'Здравствуйте! Отгрузили то, чего не хватало: {{data.wcl_line}}, {{data.wcl_count}} шт. Простите за неудобства.', task('wcl_call2', starter, 'сообщает покупателю, что недостающее отгрузили: {{data.wcl_order}}, {{data.wcl_line}}', workHours(4))))),
-    { ...record('wcl_mark', 'update', ITEMS.base, `ref:${LINE}`, {}), set: [{ fieldId: 'wsi_back', op: 'add', value: ref('data.wcl_count') }, { fieldId: 'wsi_why', value: ref('data.wcl_why') }] },
   ],
 });
 
@@ -236,13 +247,13 @@ const flows = () => ({
     name: 'Пора заказать снова', about: 'У каждого покупателя свой ритм заказов. Подошёл день, а заказа нет: менеджеру приходит задача узнать, что привезти.', icon: 'repeat', kind: 'sales', def: nextOrder,
   }, bases),
   trade_claim: process({
-    group: 'sales', gain: 'Претензия разобрана за день, а счёт уменьшают только с согласия управляющего.',
+    group: 'sales', gain: 'Претензия разобрана за день, а счёт уменьшают только с согласия управляющего.', words: 'рекламация претензия возврат брак недостача',
     name: 'Недовоз или брак', about: 'Покупателю не довезли, привезли не то или с браком. Склад проверяет, а дальше товар довозят или уменьшают счёт.', icon: 'triangle-alert', kind: 'sales', def: claim,
   }, bases),
   trade_off: process({ group: null, name: 'Оптовый заказ отменили', about: 'Отложенный товар сам возвращается в остаток, счёт больше не ждут, а если покупатель уже заплатил, менеджеру придёт задача вернуть деньги.', icon: 'circle-x', kind: 'sales', def: orderOff }, bases),
   purchase: { ...(recipe(supply, 'purchase').purchase as object), kind: 'kinds.stock' },
   ...tuned(goodsRecipes({ keeper: 'owner' }), bases, 'stock_arrival', 'stock_check'),
-  ...tuned(moneyRecipes({ category: 'categories.sales' }), bases, 'payment_in', 'payment_remind', 'payment_late'),
+  ...tuned(moneyRecipes({ category: 'categories.sales', carry: ['wso_bill'] }), bases, 'payment_in', 'payment_some', 'payment_remind', 'payment_late', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -267,10 +278,10 @@ export const wholesale: Builtin = {
         {
           name: 'Оптовые заказы', icon: 'truck', roles: ['manager'],
           blocks: [
-            tasks, start('trade_order_new', 'trade_claim'), rows('board', 'Заказы', ORDERS, 'board', 'wso_status', ['wso_what', 'wso_client', 'wso_sum', 'wso_until']),
-            { id: 'add', kind: 'form', width: 'half', title: 'Добавить товар в заказ', baseId: ITEMS.base, fields: ['wsi_order', 'wsi_goods', 'wsi_count'] },
+            tasks, start('trade_order_new', 'trade_claim', 'payment_some'), rows('board', 'Заказы', ORDERS, 'board', 'wso_status', ['wso_what', 'wso_client', 'wso_sum', 'wso_until']),
+            { id: 'add', kind: 'form', width: 'half', title: 'Добавить товар в новый заказ', baseId: ITEMS.base, fields: ['wsi_order', 'wsi_goods', 'wsi_count'] },
             { ...rows('soon', 'Скоро ждём заказ', CLIENTS, 'table', null, ['cl_name', 'whs_next', 'cl_last'], only(is('whs_next', 'soon', 7))), width: 'half' },
-            rows('late', 'Просроченные оплаты', PAYMENTS, 'table', null, ['pm_client', 'pm_what', 'pm_sum', 'pm_until'], only(is('pm_status', 'eq', 'late'))), rows('price', 'Прайс', GOODS, 'table', null, PRICES.slice(0, 6), only(is('gd_status', 'ne', 'off'))),
+            owe, rows('price', 'Прайс', GOODS, 'table', null, PRICES.slice(0, 6), only(is('gd_status', 'ne', 'off'))),
           ],
         },
         {
@@ -285,7 +296,7 @@ export const wholesale: Builtin = {
             show('late', 'third', 'Из них просрочено', report('base', PAYMENTS, { view: 'number', period: period('all'), filter: only(is('pm_status', 'eq', 'late')), measures: [calc('sum', 'Просрочено', 'sum', 'pm_sum', undefined, 'down')] })),
             tasks, start('purchase'), rows('debtors', 'Кто должен', CLIENTS, 'table', null, ['cl_name', 'whs_debt', 'whs_late', 'whs_limit', 'whs_days'], only(is('whs_debt', 'gt', 0))), need,
             show('months', 'full', 'Отгрузки по месяцам', report('base', ORDERS, { view: 'bars', compare: 'prev', period: period('year', 'wso_sent'), filter: only(is('wso_status', 'in', ['sent', 'done'])), groups: [{ field: 'wso_sent', step: 'month' }], measures: [calc('sum', 'На сумму', 'sum', 'wso_sum')] })),
-            text('begin', '# С чего начать\n- **Люди.** На странице «Сотрудники» дайте роль «Менеджер» тому, кто ведёт покупателей, и «Склад» тому, кто отгружает. Работаете один? Возьмите обе роли себе.\n- **Прайс.** Загрузите товары из файла: обычная цена, оптовая и для крупного опта. Пустая цена значит, что берётся соседняя. Остаток впишите один раз, дальше его меняют приход и заказы.\n- **Покупатели.** В карточке отметьте, какая у покупателя цена, отсрочка, предел долга и как часто он заказывает.\n- **Долги, которые уже есть.** Впишите их в «Оплаты» со статусом «Ждём»: по ним считается предел.\n- **Счёт и накладная.** Их делают кнопкой «Документы» в карточке заказа. Реквизиты впишите в настройках компании.\n\nВсё готово? Удалите этот блок.'),
+            text('begin', '# С чего начать\n- **Люди.** На странице «Сотрудники» дайте роль «Менеджер» тому, кто ведёт покупателей, и «Склад» тому, кто отгружает. Работаете один? Возьмите обе роли себе.\n- **Прайс.** Загрузите товары из файла: обычная цена, оптовая и для крупного опта. Пустая цена значит, что берётся соседняя. Остаток впишите один раз, дальше его меняют приход и заказы.\n- **Покупатели.** В карточке отметьте, какая у покупателя цена, отсрочка, предел долга и как часто он заказывает.\n- **Долги, которые уже есть.** Впишите их в «Оплаты» со статусом «Ждём»: по ним считается предел.\n- **Деньги.** Пришла оплата? Менеджер ставит «Оплачено» в списке «Кто ещё не заплатил». Заплатили часть: кнопка «Оплатили часть счёта».\n- **Счёт и накладная.** Их делают кнопкой «Документы» в карточке заказа. Реквизиты впишите в настройках компании.\n\nВсё готово? Удалите этот блок.'),
           ],
         },
       ],
@@ -304,7 +315,7 @@ export const wholesale: Builtin = {
       rights: {
         manager: {
           ...v.rights('manager'), inbox: 'all', kinds: { sales: run('all'), payments: run('own') },
-          bases: { clients: { ...work, readonly: ['whs_limit'] }, trade_orders: work, trade_items: { ...work, remove: 'all' }, goods: { ...look, hidden: ['gd_cost'] }, payments: work, stock_moves: look },
+          bases: { clients: { ...work, readonly: ['whs_limit'] }, trade_orders: work, trade_items: { ...work, remove: 'all' }, goods: { ...look, hidden: ['gd_cost'] }, payments: { ...work, readonly: ['pm_booked'] }, stock_moves: look },
         },
         packer: {
           ...v.rights('packer'), kinds: { sales: run('own'), stock: run('all') },

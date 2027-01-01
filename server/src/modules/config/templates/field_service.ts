@@ -11,8 +11,8 @@ import { tuned } from '../recipes/book.ts';
 import { clientRecipes } from '../recipes/clients.ts';
 import { moneyRecipes } from '../recipes/money.ts';
 import { bill, cash, onlyFor, showFor, someone } from '../recipes/orders.ts';
-import { callMe, whoIs } from '../recipes/pipeline.ts';
-import { board, calendar, tell, withClient } from '../recipes/steps.ts';
+import { callMe, newOne, whoIs } from '../recipes/pipeline.ts';
+import { board, calendar, tell, unless, withClient } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, payments, REPORTS, ROLES, roles, seen, service, serviceBase, SERVICES, services } from './common.ts';
 import { BOSS, income, owe, start, tasks } from './front.ts';
 import { base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
@@ -29,7 +29,7 @@ const jobs: FieldDef[] = [
     initial: { value: 'wait' }, options: [choice('wait', 'Назначен', 'gold'), choice('sure', 'Клиент ждёт', 'blue'), choice('done', 'Сделано', 'green'), choice('more', 'Нужен ещё выезд', 'orange'), choice('cancel', 'Отменён', 'slate')],
   }),
   field('job_before', 'Фото до', 'file'), field('job_after', 'Фото после', 'file'), field('job_did', 'Что сделано', 'long'), field('job_sum', 'Сумма', 'money', { hint: 'Ставит процесс, когда выезд закончен' }),
-  field('job_plan', 'По графику', 'link', { linkBaseId: REGULAR, hint: 'Если это выезд к постоянному клиенту' }), field('job_was', 'На какое время было', 'datetime', { hint: 'Ставит отмена: само время снова свободно' }),
+  field('job_cash', 'Деньги у мастера', 'list', { options: [choice('his', 'Взял у клиента', 'gold'), choice('in', 'Сдал вам', 'green')], hint: 'Мастер взял оплату на месте. Передал её вам? Поставьте «Сдал вам»' }), field('job_plan', 'По графику', 'link', { linkBaseId: REGULAR, hint: 'Если это выезд к постоянному клиенту' }), field('job_was', 'На какое время было', 'datetime', { hint: 'Ставит отмена: само время снова свободно' }),
 ];
 const regular: FieldDef[] = [
   field('reg_name', 'Что делаем', 'text', { ...must, hint: 'Уборка офиса, обслуживание кондиционеров' }), field('reg_client', 'Клиент', 'link', { linkBaseId: CLIENTS }), field('reg_service', 'Услуга', 'link', { linkBaseId: SERVICES }), field('reg_place', 'Адрес', 'text', must),
@@ -64,6 +64,8 @@ const order = (id: 'jln' | 'jnw', outside: boolean): FormField[] => [
   field(`${id}_service`, 'Что нужно сделать', 'link', { ...must, linkBaseId: SERVICES, ...(outside ? { where: all(when('sv_open', 'eq', true)), outside: { show: ['sv_price', 'sv_minutes'] } } : {}) }), field(`${id}_who`, 'Кто едет', 'user', outside ? {} : { hint: 'Пусто: поедет любой свободный мастер' }),
   field(`${id}_at`, 'Когда приехать', 'datetime', { ...must, ...slot(id) }), field(`${id}_place`, 'Адрес', 'text', must), field(`${id}_need`, 'Что случилось и что важно', 'long', { hint: 'Марка и модель, животные, парковка' }), field(`${id}_photo`, 'Фото', 'file'),
 ];
+/** Выезд отменили в карточке: напоминать и отчитываться больше не о чем, и отменённый выезд сам не оживёт. */
+const alive = (id: string, ...steps: Step[]): Step => unless(`${id}_alive`, 'Выезд отменили', all(when('job_status', 'eq', 'cancel')), steps, { then: [end(`${id}_over`, 'Выезд отменили', 'ok')] });
 const parallel = (id: string, ...branches: ReturnType<typeof branch>[]): Step => ({ id, kind: 'parallel', branches, join: 'all' });
 const flows = () => ({
   crew_link: process({
@@ -80,7 +82,7 @@ const flows = () => ({
       title: 'Выезд: {{data.jnw_service}}, {{data.jnw_place}}', form: [...whoIs('jnw'), ...order('jnw', false), field('jnw_entry', 'Как попасть', 'secret', { hint: 'Код домофона, где ключ' })],
       steps: [condition('jnw_known_yet', 'Клиент уже выбран?',
         branch('jnw_chosen', 'Да', all(when('data.jnw_client', 'filled')), ...booked('jnw', 'data.jnw_client.cl_phone')('data.jnw_client', 3)),
-        branch('jnw_new', 'Нет', null, ...withClient('jnw', { name: 'data.jnw_name', phone: 'data.jnw_phone' }, booked('jnw', 'data.jnw_phone'))))],
+        branch('jnw_new', 'Нет', null, ...withClient('jnw', newOne('jnw'), booked('jnw', 'data.jnw_phone'))))],
     }),
   }, bases),
   crew_remind: process({
@@ -88,7 +90,7 @@ const flows = () => ({
     name: 'Завтра выезд', about: 'За сутки клиент получает сообщение, а мастер подтверждает, что приедет. Не может: диспетчер сразу ищет замену. Писать клиенту некуда: ему звонят.', icon: 'bell', kind: 'visits',
     def: def({
       start: { kind: 'date', baseId: JOBS, field: 'job_at', shift: { n: 1, unit: 'day', dir: 'before' }, time: null, filter: all(when('job_status', 'eq', 'wait'), when('job_at', 'gt', { ref: 'now' })) }, title: 'Завтра выезд: {{row.job_name}}, {{row.job_place}}',
-      steps: [
+      steps: [alive('jrm',
         parallel('jrm_both',
           branch('jrm_client', 'Клиент', null, tell('jrm_say', 'row.job_client', 'Здравствуйте! Напоминаем: мастер приедет {{row.job_at}}, {{row.job_place}}. Если планы изменились, ответьте на это сообщение.',
             task('jrm_call', desk, 'напоминает клиенту о выезде: {{row.job_place}}, {{row.job_at}}, {{row.job_phone}}', { n: 3, unit: 'hour', work: true }, [
@@ -96,7 +98,7 @@ const flows = () => ({
             ]),
             condition('jrm_what', 'Что ответил клиент?',
               branch('jrm_yes', 'Ждёт', all(when('data.jrm_said', 'eq', 'yes')), record('jrm_sure', 'update', JOBS, 'source', { job_status: val('sure') })),
-              branch('jrm_no', 'Отменил', all(when('data.jrm_said', 'eq', 'no')), record('jrm_free', 'update', JOBS, 'source', { job_status: val('cancel'), ...freed }), notify('jrm_off', doer, 'Выезд отменили: {{row.job_name}}, {{row.job_place}}')),
+              branch('jrm_no', 'Отменил', all(when('data.jrm_said', 'eq', 'no')), record('jrm_off', 'update', JOBS, 'source', { job_status: val('cancel') })),
               branch('jrm_rest', 'Остальное', null)))),
           branch('jrm_master', 'Мастер', null,
             task('jrm_ok', doer, 'подтверждает выезд: {{row.job_name}}, {{row.job_place}}, {{row.job_at}}', { n: 4, unit: 'hour', work: true }, [
@@ -107,7 +109,7 @@ const flows = () => ({
                 task('jrm_find', desk, 'ищет замену: {{row.job_name}}, {{row.job_place}}, {{row.job_at}}. Причина: {{data.jrm_why}}', { n: 2, unit: 'hour', work: true }, trip('jrm_new', CARD, must), { late: 'lead' }),
                 record('jrm_change', 'update', JOBS, 'source', { job_service: ref('data.jrm_new_service'), job_who: ref('data.jrm_new_who'), job_at: ref('data.jrm_new_at') }), notify('jrm_tell', { kind: 'ref', ref: 'data.jrm_new_who' }, 'Новый выезд: {{row.job_name}}, {{row.job_place}}, {{row.job_at}}')),
               branch('jrm_swap_yes', 'Да', null)))),
-      ],
+      )],
     }),
   }, bases),
   crew_done: process({
@@ -115,7 +117,7 @@ const flows = () => ({
     name: 'Отчёт о выезде и оплата', about: 'Когда подошло время, мастер получает задачу: что сделано, фото до и после, заплатил ли клиент. Не получилось или нужна деталь: диспетчер договаривается о новом дне.', icon: 'camera', kind: 'jobs',
     def: def({
       start: { kind: 'date', baseId: JOBS, field: 'job_at', shift: { n: 0, unit: 'min', dir: 'after' }, time: null, missed: true, filter: all(when('job_status', 'in', ['wait', 'sure'])) }, title: 'Выезд: {{row.job_name}}, {{row.job_place}}',
-      steps: [
+      steps: [alive('jdn',
         task('jdn_go', doer, 'едет и отмечает, что сделано: {{row.job_name}}, {{row.job_place}}, {{row.job_at}}, {{row.job_phone}}', workdays(1), [
           field('jdn_said', 'Чем закончилось', 'list', { ...must, options: [choice('done', 'Сделано', 'green'), choice('more', 'Нужно приехать ещё раз', 'gold'), choice('fail', 'Не попали: никого нет или отказались', 'red')] }),
           field('jdn_did', 'Что сделано', 'long', { ...showFor('jdn_said', 'done', 'more'), requiredWhen: all(when('jdn_said', 'in', ['done', 'more'])) }), field('jdn_rest', 'Что ещё нужно: деталь, время', 'long', onlyFor('jdn_said', 'more')), field('jdn_why', 'Что случилось', 'text', onlyFor('jdn_said', 'fail')),
@@ -129,7 +131,7 @@ const flows = () => ({
             condition('jdn_shot', 'Есть фото до работы?', branch('jdn_shot_yes', 'Да', all(when('data.jdn_before', 'filled')), record('jdn_keep', 'update', JOBS, 'source', { job_before: ref('data.jdn_before') })), branch('jdn_shot_no', 'Нет', null)),
             condition('jdn_known', 'Клиент указан?', branch('jdn_known_yes', 'Да', all(when('row.job_client', 'filled')), record('jdn_last', 'update', CLIENTS, 'ref:row.job_client', { cl_last: ref('today') })), branch('jdn_known_no', 'Нет', null)),
             condition('jdn_money', 'Как с оплатой?',
-              branch('jdn_now', 'Заплатил мастеру', all(when('data.jdn_paid', 'eq', 'now'), when('data.jdn_sum', 'gt', 0)), cash('jdn_cash', { what: ref('row.job_name'), client: 'row.job_client', sum: 'data.jdn_sum' })),
+              branch('jdn_now', 'Заплатил мастеру', all(when('data.jdn_paid', 'eq', 'now'), when('data.jdn_sum', 'gt', 0)), cash('jdn_cash', { what: ref('row.job_name'), client: 'row.job_client', sum: 'data.jdn_sum' }), record('jdn_purse', 'update', JOBS, 'source', { job_cash: val('his') })),
               branch('jdn_office', 'Заплатит компании', all(when('data.jdn_paid', 'eq', 'office')),
                 task('jdn_price', desk, 'выставляет оплату: {{row.job_name}}, {{row.job_client}}', workdays(1), [field('jdn_total', 'Сумма', 'money', { ...must, default: ref('row.job_service.sv_price') }), field('jdn_until', 'Оплатить до', 'date', must)], { late: 'lead' }),
                 record('jdn_worth', 'update', JOBS, 'source', { job_sum: ref('data.jdn_total') }), bill('jdn_bill', { what: ref('row.job_name'), client: 'row.job_client', sum: 'data.jdn_total', until: 'data.jdn_until' })),
@@ -142,7 +144,7 @@ const flows = () => ({
             condition('jdn_again', 'Едем снова?',
               branch('jdn_go_yes', 'Да', all(when('data.jdn_plan', 'eq', 'go')), record('jdn_back', 'update', JOBS, 'source', { job_status: val('wait'), job_service: ref('data.jdn_new_service'), job_who: ref('data.jdn_new_who'), job_at: ref('data.jdn_new_at') }), notify('jdn_tell', { kind: 'ref', ref: 'data.jdn_new_who' }, 'Новый выезд: {{row.job_name}}, {{row.job_place}}, {{row.job_at}}')),
               branch('jdn_go_no', 'Нет', null, record('jdn_off', 'update', JOBS, 'source', { job_status: val('cancel') }))))),
-      ],
+      )],
     }),
   }, bases),
   crew_cancel: process({
@@ -167,14 +169,14 @@ const flows = () => ({
               job_status: val('sure'), job_plan: ref('step.jpl_move.rowId'),
             }),
             notify('jpl_tell', { kind: 'ref', ref: 'data.jpl_who' }, 'Новый выезд: {{row.reg_name}}, {{row.reg_place}}, {{data.jpl_at}}')),
-          branch('jpl_skip', 'В этот раз пропускаем', all(when('data.jpl_said', 'eq', 'skip')), record('jpl_next', 'update', REGULAR, 'source', { reg_next: { expr: 'плюсдней({row.reg_next}; {row.reg_every})' } })),
+          branch('jpl_skip', 'В этот раз пропускаем', all(when('data.jpl_said', 'eq', 'skip')), record('jpl_next', 'update', REGULAR, 'source', { reg_next: { expr: 'если(плюсдней({row.reg_next}; {row.reg_every}) > сегодня(); плюсдней({row.reg_next}; {row.reg_every}); плюсдней(сегодня(); {row.reg_every}))' } })),
           branch('jpl_pause', 'Пауза', all(when('data.jpl_said', 'eq', 'pause')), record('jpl_wait', 'update', REGULAR, 'source', { reg_status: val('pause'), reg_next: CLEAR })),
           branch('jpl_off', 'Больше не нужно', null, record('jpl_stop', 'update', REGULAR, 'source', { reg_status: val('off'), reg_next: CLEAR }))),
       ],
     }),
   }, bases),
   ...tuned(clientRecipes({ asks: 'dispatcher', after: 120, next: false, busy: 'job_ahead', text: 'Здравствуйте! Давно у вас не были. Если нужна наша помощь, ответьте на это сообщение, и мы подберём удобное время.' }), bases, 'client_back'),
-  ...tuned(moneyRecipes({ asks: 'dispatcher' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'dispatcher' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const trips = (id: string, title: string, columns: string[]): Block => ({ id, kind: 'base', width: 'full', title, baseId: JOBS, view: 'calendar', field: 'job_at', columns, filter: only(is('job_status', 'ne', 'cancel')) });
@@ -188,8 +190,8 @@ export const fieldService: Builtin = {
   lacks: 'Места мастера на карте, маршрутов и работы без интернета здесь нет. Материалы со склада сами не списываются. Допуски на газ, лифты и сигнализацию у каждой страны свои: их проверяете вы.', later: ['telegram', 'site', 'mail'],
   examples: {
     price_list: [
-      { sv_name: 'Вызов мастера и осмотр', sv_minutes: 60, sv_open: true }, { sv_name: 'Мелкий ремонт по дому', sv_minutes: 120, sv_open: true }, { sv_name: 'Сантехника: течь, засор, смеситель', sv_minutes: 90, sv_open: true }, { sv_name: 'Электрика: розетка, свет, щиток', sv_minutes: 60, sv_open: true },
-      { sv_name: 'Чистка кондиционера', sv_minutes: 90, sv_open: true }, { sv_name: 'Уборка квартиры', sv_minutes: 180, sv_open: true }, { sv_name: 'Генеральная уборка', sv_minutes: 360, sv_open: true }, { sv_name: 'Мытьё окон', sv_minutes: 120, sv_open: true }, { sv_name: 'Химчистка дивана', sv_minutes: 120, sv_open: true },
+      { sv_name: 'Вызов мастера и осмотр', sv_minutes: 60 }, { sv_name: 'Мелкий ремонт по дому', sv_minutes: 120 }, { sv_name: 'Сантехника: течь, засор, смеситель', sv_minutes: 90 }, { sv_name: 'Электрика: розетка, свет, щиток', sv_minutes: 60 },
+      { sv_name: 'Чистка кондиционера', sv_minutes: 90 }, { sv_name: 'Уборка квартиры', sv_minutes: 180 }, { sv_name: 'Генеральная уборка', sv_minutes: 360 }, { sv_name: 'Мытьё окон', sv_minutes: 120 }, { sv_name: 'Химчистка дивана', sv_minutes: 120 },
     ],
   },
   parts() {
@@ -202,7 +204,7 @@ export const fieldService: Builtin = {
       sections: [
         {
           name: 'Диспетчерская', icon: 'calendar', roles: ['dispatcher'],
-          blocks: [tasks, start('Начать', 'crew_new'), trips('day', 'Кто куда едет', ['job_name', 'job_place', 'job_who', 'job_status']), list('again', 'Нужен ещё выезд', JOBS, ['job_name', 'job_place', 'job_phone', 'job_did', 'job_was'], only(is('job_status', 'eq', 'more'))), owe],
+          blocks: [tasks, start('Начать', 'crew_new'), trips('day', 'Кто куда едет', ['job_name', 'job_place', 'job_who', 'job_status']), list('again', 'Нужен ещё выезд', JOBS, ['job_name', 'job_place', 'job_phone', 'job_did', 'job_was'], only(is('job_status', 'eq', 'more'))), list('purse', 'Деньги ещё у мастеров', JOBS, ['job_name', 'job_who', 'job_sum', 'job_at', 'job_cash'], only(is('job_cash', 'eq', 'his'))), owe],
         },
         { name: 'Мои выезды', icon: 'map-pin', roles: ['master'], blocks: [trips('day', 'Куда ехать', ['job_name', 'job_place', 'job_phone', 'job_status']), tasks] },
         {
@@ -213,7 +215,7 @@ export const fieldService: Builtin = {
             trips('day', 'Кто куда едет', ['job_name', 'job_place', 'job_who', 'job_status']), show('debts', 'half', 'Кто должен', REPORTS.debts.config), tasks,
             list('regular', 'Постоянные выезды', REGULAR, ['reg_name', 'reg_client', 'reg_place', 'reg_every', 'reg_next', 'reg_who', 'reg_status']),
             list('prices', 'Услуги: цены и время', SERVICES, ['sv_name', 'sv_price', 'sv_minutes', 'sv_open']),
-            text('begin', '# С чего начать\n- **Услуги.** Впишите цены и сколько минут занимает каждая: по ним считается свободное время.\n- **Люди.** Дайте мастерам и уборщикам роль «Мастер», иначе клиент по ссылке не увидит свободного времени.\n- **Постоянные клиенты.** Впишите их в «Постоянные выезды» с датой следующего выезда.\n- **Ссылка.** Адрес формы лежит в процессе «Вызвать мастера по ссылке».'),
+            text('begin', '# С чего начать\n- **Услуги.** В списке примеры из разных дел. Удалите лишние, остальным впишите цены и минуты. Отметьте «Показывать клиентам» у тех, на которые можно вызвать мастера самим.\n- **Люди.** Дайте мастерам и уборщикам роль «Мастер», иначе клиент по ссылке не увидит свободного времени.\n- **Постоянные клиенты.** Впишите их в «Постоянные выезды» с датой следующего выезда.\n- **Ссылка.** Адрес формы лежит в процессе «Вызвать мастера по ссылке».\n- **Деньги.** Мастер взял оплату на месте? Выезд стоит в списке «Деньги ещё у мастеров», пока диспетчер не поставит «Сдал вам».'),
           ],
         },
       ],
@@ -226,9 +228,9 @@ export const fieldService: Builtin = {
         field_jobs: { ...base('Выезды', 'map-pin', 'Куда, когда и кто едет, что сделано', jobs), views: { ...calendar('job_at'), ...board('job_status') } }, regular_jobs: { ...base('Постоянные выезды', 'repeat', 'К кому ездим по графику и когда следующий раз', regular), views: calendar('reg_next') },
       },
       rights: {
-        dispatcher: { ...v.rights('dispatcher'), inbox: 'all', kinds: { visits: run('all'), jobs: run('all'), clients: run('own'), payments: run('own') }, bases: { clients: work, price_list: look, field_jobs: { ...work, reveal: 'all' }, regular_jobs: { ...work, reveal: 'all' }, payments: work } },
+        dispatcher: { ...v.rights('dispatcher'), inbox: 'all', kinds: { visits: run('all'), jobs: run('all'), clients: run('own'), payments: run('own') }, bases: { clients: work, price_list: look, field_jobs: { ...work, reveal: 'all' }, regular_jobs: { ...work, reveal: 'all' }, payments: { ...work, readonly: ['pm_booked'] } } },
         // Адрес, телефон на месте и код мастер видит только у своих выездов. Цен и карточек клиентов у него нет.
-        master: { ...v.rights('master'), bases: { field_jobs: { ...look, view: 'own', reveal: 'own', hidden: ['job_client', 'job_sum', 'job_plan'] } } },
+        master: { ...v.rights('master'), bases: { field_jobs: { ...look, view: 'own', reveal: 'own', hidden: ['job_client', 'job_sum', 'job_cash', 'job_plan'] } } },
         owner: { ...v.rights('owner', true), inbox: 'all', caps: BOSS, kinds: { visits: lead, jobs: lead, clients: lead, payments: lead }, bases: { clients: keep, price_list: keep, field_jobs: keep, regular_jobs: keep, payments: keep, staff: look } },
       },
     };

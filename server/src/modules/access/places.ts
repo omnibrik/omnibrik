@@ -1,5 +1,6 @@
 // Где названы роль и команда, кроме процессов. Без них там останется пустое место, и люди молча потеряют доступ или обязанность.
 import { tr } from '@crm/shared/i18n';
+import { stays } from '../../core/base-fields.ts';
 import type { Db } from '../../db.ts';
 
 /**
@@ -18,8 +19,8 @@ export async function placesOf(db: Db, roleId: string): Promise<string[]> {
     union all select 'server', '' from settings where key = 'server' and value -> 'warn' -> 'roles' ? ${roleId}
     union all select 'report', name from reports where archived_at is null and schedule -> 'roleIds' ? ${roleId}
     union all select 'deduct', name from deductions where role_id = ${roleId}
-    union all select 'slot', f.name from fields f join bases b on b.id = f.base_id and b.archived_at is null where f.archived_at is null and f.config -> 'slot' -> 'roles' ? ${roleId}
-    union all select 'people', f.name from fields f join bases b on b.id = f.base_id and b.archived_at is null where f.archived_at is null and f.config -> 'people' -> 'roles' ? ${roleId}
+    union all select 'slot', f.name from fields f join bases b on b.id = f.base_id and b.archived_at is null where ${stays(db)} and f.config -> 'slot' -> 'roles' ? ${roleId}
+    union all select 'people', f.name from fields f join bases b on b.id = f.base_id and b.archived_at is null where ${stays(db)} and f.config -> 'people' -> 'roles' ? ${roleId}
     order by 1, 2 limit 50`;
   return list.map((x) => placeText(x.kind, x.name));
 }

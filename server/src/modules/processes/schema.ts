@@ -96,7 +96,7 @@ const step: z.ZodType<Step> = z.lazy(() => z.discriminatedUnion('kind', [
     ...common, kind: z.literal('record'), op: z.enum(['create', 'update', 'find']), baseId: id.nullable(), target: z.string().max(80), filter,
     set: z.array(recordValue).max(200), branches: branches.optional(), owner: who.optional(),
   }),
-  z.object({ ...common, kind: z.literal('money'), op: z.enum(['income', 'expense', 'accrual']), categoryId: id.nullable(), accountId: id.nullable(), amount: operand.nullable(), currency: operand.nullable().optional(), rateSetId: id.nullable().optional(), who, comment: text }),
+  z.object({ ...common, kind: z.literal('money'), op: z.enum(['income', 'expense', 'accrual']), categoryId: id.nullable(), accountId: id.nullable(), amount: operand.nullable(), currency: operand.nullable().optional(), rateSetId: id.nullable().optional(), who, day: operand.nullable().optional(), comment: text }),
   z.object({ ...common, kind: z.literal('calc'), field, expr: text }),
   z.object({
     ...common, kind: z.literal('convert'), amount: operand.nullable(), from: operand.nullable(), to: operand.nullable(),
@@ -146,7 +146,7 @@ const step: z.ZodType<Step> = z.lazy(() => z.discriminatedUnion('kind', [
   }),
   z.object({ ...common, kind: z.literal('total'), baseId: id.nullable(), filter, op: z.enum(['count', 'sum', 'avg', 'min', 'max', 'first', 'last']), of: id.nullable().default(null), order: ref.optional(), rates, field }),
   z.object({ ...common, kind: z.literal('goto'), target: id.nullable() }),
-  z.object({ ...common, kind: z.literal('end'), label: short, outcome: z.enum(['ok', 'fail']) }),
+  z.object({ ...common, kind: z.literal('end'), label: short, outcome: z.enum(['ok', 'fail']), show: z.boolean().optional() }),
 ])) as z.ZodType<Step>;
 
 export function readHttpStep(value: unknown): HttpStep {
@@ -182,7 +182,7 @@ const start = z.discriminatedUnion('kind', [
     n: whole(10_000).optional(), days: z.array(z.number().int().min(1).max(7)).max(7).optional(), last: z.boolean().optional(), workdays: z.boolean().optional(),
   }),
   z.object({
-    kind: z.literal('date'), baseId: id.nullable(), field: z.string().max(60), shift: z.object({ n: z.number().int().min(0).max(100_000), unit: z.enum(['min', 'hour', 'day', 'week', 'month']), dir: z.enum(['before', 'after']) }),
+    kind: z.literal('date'), baseId: id.nullable(), field: z.string().max(60), shift: z.object({ n: z.number().int().min(0).max(100_000), unit: z.enum(['min', 'hour', 'day', 'workday', 'week', 'month']), dir: z.enum(['before', 'after']) }),
     time: time.nullable(), yearly: z.boolean().optional(), missed: z.boolean().optional(), filter,
   }),
   z.object({ kind: z.literal('link') }),

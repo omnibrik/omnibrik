@@ -5,7 +5,7 @@ import { conditionReady, filterFields, isDyn, isGroup, kindOf, OPS, parseNumber,
 import { refusals } from '@crm/shared/flow';
 import { tr } from '@crm/shared/i18n';
 import { digitsOf, isCurrency, mainCurrency, toMajor, toMinor } from '@crm/shared/money';
-import { HOW, RATE_REF, WHO, type CommissionDef, type How, type MotivationNames, type RuleOptions, type Who } from '@crm/shared/motivation';
+import { alreadyPaid, HOW, payTrace, RATE_REF, rateless, twiceText, WHO, type CommissionDef, type How, type MotivationNames, type RuleOptions, type Who } from '@crm/shared/motivation';
 import type { ProcessDef } from '@crm/shared/process';
 import { can } from '@crm/shared/rights';
 import { allSteps, locate } from '@crm/shared/tree';
@@ -70,6 +70,8 @@ export async function loadOptions(db: Db, personal: boolean): Promise<RuleOption
     db`select * from fields where archived_at is null order by position, created_at`,
   ]);
   const byBase = Map.groupBy(fields, (f) => f.base_id as string);
+  const trace = (p: Record<string, any>) => payTrace({ id: p.id, name: p.name, kindId: p.kind_id, def: p.def });
+  const paying = processes.filter((p) => p.published !== null).map(trace).filter((p) => p.accrues);
   const world = { base: (x: string) => byBase.get(x)?.map(toField), baseName: (x: string) => bases.find((b) => b.id === x)?.name as string | undefined, action: getAction, stepName };
   return {
     canAddProcess: false,
@@ -80,11 +82,13 @@ export async function loadOptions(db: Db, personal: boolean): Promise<RuleOption
       // Условие «не платить за отказ» смотрит на решение и на то, проходила ли заявка этот шаг.
       const about = new Set([...refused.flatMap((r) => filterFields({ match: 'all', items: [r.ok] })), ...allSteps(def.steps).filter((s) => s.kind === 'approval' && s.branches).map((s) => `step.${s.id}.decision`)]);
       const values = processValues(def, world).filter((v) => (['data', 'row', 'req'].includes(v.group) || about.has(v.ref)) && !v.inside && v.ref.includes('.') && v.field.type !== 'file' && (personal || !v.field.personal));
+      const paid = paying.length ? alreadyPaid(trace(p), paying).map((x) => x.name) : [];
       const promotes = !!promotionFields(def) && allSteps(def.steps).some((s) => s.kind === 'action' && s.action === 'grade.set');
       return {
         id: p.id, key: p.key, name: p.name, kindId: p.kind_id, fields: values.map((v) => v.field),
         steps: allSteps(def.steps).filter((s) => s.kind === 'task' || s.kind === 'approval' || s.kind === 'calculator').map((s) => ({ id: s.id, name: stepName(s) })),
         ...(refused.length ? { refusals: refused.map(({ stepId, ...r }) => ({ ...r, step: stepName(locate(def.steps, stepId)!.step) })) } : {}),
+        ...(paid.length ? { paid } : {}),
         promotes: p.published !== null && promotes, ...(p.published === null && promotes ? { promotesLater: true as const } : {}),
       };
     }),
@@ -93,6 +97,9 @@ export async function loadOptions(db: Db, personal: boolean): Promise<RuleOption
 export const isMoney = (f: FieldDef): boolean => kindOf(f) === 'money';
 /** Процессы, на которые правило действует прямо сейчас. */
 export const processesOf = (o: RuleOptions, x: { processes: string[]; kinds: string[] }) => o.processes.filter((p) => x.processes.includes(p.id) || x.kinds.includes(p.kindId));
+
+/** Что начислит за то же самое второй раз, словами. */
+export const twice = (def: Pick<CommissionDef, 'processes' | 'kinds'>, o: RuleOptions): string[] => [...new Set(processesOf(o, def).flatMap((p) => p.paid ?? []))].map(twiceText);
 
 export interface Grades {
   lines: { id: string; name: string }[];
@@ -121,8 +128,8 @@ const conditions = (f: Filter): { field: string; ready: boolean; ref: string | n
   f.items.flatMap((x) => (isGroup(x) ? conditions(x) : [{ field: x.field, ready: conditionReady(x), ref: isDyn(x.value) ? x.value.ref : null }]));
 const NOW = ['today', 'now'];
 
-/** Что в правиле не так: { поле: понятный текст }. Пусто: правило можно включать. */
-export function troubles(def: CommissionDef, o: RuleOptions, g: Grades): Record<string, string> {
+/** Что в правиле не так: { поле: понятный текст }. Пусто: правило можно включать. ready = false: его только готовят, и ставки пока может не быть. */
+export function troubles(def: CommissionDef, o: RuleOptions, g: Grades, ready = true): Record<string, string> {
   const out: Record<string, string> = {};
   const list = processesOf(o, def);
   const known = new Map(list.flatMap((p) => p.fields.map((f) => [f.id, f])));
@@ -156,7 +163,7 @@ export function troubles(def: CommissionDef, o: RuleOptions, g: Grades): Record<
     const strange = wrong ? null : exprRefs(def.expr).find((x) => x !== RATE_REF && !known.has(x));
     if (wrong) out.expr = wrong;
     else if (strange) out.expr = tr('Поля «{name}» нет в выбранных процессах', { name: strange });
-  } else if (!out.rate && rates.every((r) => r === 0)) out.rate = tr('Напишите ставку');
+  } else if (ready && !out.rate && rateless(def)) out.rate = tr('Напишите ставку');
   if (def.lineId && !g.lines.some((l) => l.id === def.lineId)) out.lineId = tr('Этой линейки уровней больше нет');
   if (def.limit !== null && def.limit <= 0) out.limit = tr('Предел должен быть больше нуля');
   if (def.from && def.to && def.from > def.to) out.to = tr('Правило заканчивается раньше, чем начинается');
@@ -170,10 +177,10 @@ export function tidy(def: CommissionDef, g: Grades): CommissionDef {
     rates: Object.fromEntries(Object.entries(def.rates).filter(([x]) => own.has(x))), limitCurrency: def.limit === null ? null : def.limitCurrency,
   };
 }
-export async function checkRule(db: Db, user: SessionUser, raw: CommissionDef): Promise<CommissionDef> {
+export async function checkRule(db: Db, user: SessionUser, raw: CommissionDef, ready = true): Promise<CommissionDef> {
   const g = await loadGrades(db);
   const def = tidy(raw, g);
-  const wrong = troubles(def, await loadOptions(db, can(user.access, 'personal')), g);
+  const wrong = troubles(def, await loadOptions(db, can(user.access, 'personal')), g, ready);
   if (Object.keys(wrong).length) throw bad(tr('Проверьте правило: {text}', { text: Object.values(wrong)[0] }), wrong);
   return def;
 }

@@ -10,7 +10,7 @@ import { afresh, type Sql } from '../../db.ts';
 import { published, type Published } from './defs.ts';
 import { atomic } from './run.ts';
 import { startAuto } from './start.ts';
-import { dateText, instant, loadWorkdays, momentText, nextDate, zoned, type Workdays } from './time.ts';
+import { dateText, instant, loadWorkdays, momentText, nextDate, weekday, zoned, type Workdays } from './time.ts';
 import { Values } from './values.ts';
 
 const BATCH = 50;
@@ -26,6 +26,14 @@ function addMonths(date: string, n: number): string {
   const first = new Date(Date.UTC(y, m - 1 + n, 1));
   const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   return isoDay(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, last)));
+}
+/** На столько рабочих дней раньше или позже. Сам день может быть любым: перед воскресеньем последний рабочий день это пятница. */
+function addWorkdays(date: string, n: number, w: Workdays): string {
+  for (let [left, i] = [Math.abs(n), 0]; left && i < 4000; i++) {
+    date = nextDate(date, Math.sign(n));
+    if (w.days.includes(weekday(date)) && !w.holidays.includes(date)) left--;
+  }
+  return date;
 }
 const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 
@@ -45,6 +53,7 @@ function momentOf(s: DateStart, value: string, w: Workdays, year?: number): Date
   const n = s.shift.dir === 'before' ? -s.shift.n : s.shift.n;
   const { unit } = s.shift;
   if (unit === 'month') date = addMonths(date, n);
+  else if (unit === 'workday') date = addWorkdays(date, n, w);
   else if (unit === 'week' || unit === 'day') date = nextDate(date, n * (unit === 'week' ? 7 : 1));
   const minutes = Math.floor(own.minutes);
   const time = s.time ?? `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
@@ -60,6 +69,8 @@ function reach(s: DateStart, from: Date, to: Date, w: Workdays): [string, string
   const move = (at: Date, spare: number) => {
     if (s.shift.unit === 'min' || s.shift.unit === 'hour') return zoned(new Date(at.getTime() + back * (s.shift.unit === 'min' ? 60_000 : 3_600_000) + spare * DAY), w.timezone).date;
     const { date } = zoned(new Date(at.getTime() + spare * DAY), w.timezone);
+    // Ближний край выходные не сдвигают: «за день» до субботы это пятница.
+    if (s.shift.unit === 'workday') return (spare < 0) === (back > 0) ? date : addWorkdays(date, back, w);
     return s.shift.unit === 'month' ? addMonths(date, back) : nextDate(date, back * (s.shift.unit === 'week' ? 7 : 1));
   };
   // У месяцев разная длина: 28 февраля срабатывают и 28, и 31 января.

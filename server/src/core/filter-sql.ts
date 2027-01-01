@@ -70,13 +70,14 @@ function one(db: Db, t: Fragment, fields: FieldDef[], c: Condition, resolve: (re
   }
   const contains = (value: Json) => q(db`${t}.data @> ${db.json({ [f.id]: value } as never)}`);
 
-  if (c.op === 'in') {
-    const list = (Array.isArray(e) ? e : [e]).map(String);
-    return column ? q(db`${v}::text = any(${list})`) : q(db`(${t}.data ->> ${f.id}) = any(${list})`);
-  }
+  // Эти значения хранятся списком: подходит любое общее, как в holds().
   if (kind === 'multi' || kind === 'link' || kind === 'file') {
     const list = Array.isArray(e) ? e : [e];
     return q(db`(${list.map((x, i) => (i ? db`or ${contains([x])}` : contains([x])))})`);
+  }
+  if (c.op === 'in') {
+    const list = (Array.isArray(e) ? e : [e]).map(String);
+    return column ? q(db`${v}::text = any(${list})`) : q(db`(${t}.data ->> ${f.id}) = any(${list})`);
   }
   if (c.op === 'has') return q(db`${v}::text ilike ${like(String(e))}`);
   if (c.op === 'soon') {

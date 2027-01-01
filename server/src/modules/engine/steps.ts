@@ -15,7 +15,7 @@ import { getAction } from '../../core/actions.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { AppError, bad } from '../../core/errors.ts';
 import { whereSql } from '../../core/filter-sql.ts';
-import { addAccrual, postOperation } from '../../core/ledger.ts';
+import { addAccrual, openDay, postOperation } from '../../core/ledger.ts';
 import { rateBook, rateNow } from '../../core/rates.ts';
 import { createRow, holdBase, loadBase, loadRow, rowTitle, tellOwners, updateRow, type Given, type RowRecord, type Source } from '../../core/rows.ts';
 import { afresh, type Db } from '../../db.ts';
@@ -54,8 +54,6 @@ export const stepName = (s: Step): string => {
   const text = stepTemplate(s);
   return text.includes('{{') ? text.replace(/\{\{[^{}]*\}\}/g, '…') : text;
 };
-/** Чем закончилась заявка, которой отказали. */
-export const refusedText = (s: Step): string => tr('Отказ: {step}', { step: stepName(s) });
 /** Почему по ссылке на исполнителя шага никого нет. */
 export function undone(def: ProcessDef, ref: string): string {
   const step = locate(def.steps, doerStep(ref) ?? '')?.step;
@@ -155,6 +153,8 @@ export async function execute(run: Run, token: Token, step: Step): Promise<void>
       await run.log('parallel', tr('Работа разделилась: {n} {n|ветка|ветки|веток}', { n: step.branches.length }), { stepId: step.id });
       return run.fork(token, step);
     case 'wait':
+      // После ожидания прежние слова исполнителя уже не причина возврата.
+      delete run.state.said;
       return wait(run, token, step);
     case 'notify': {
       const text = await values.fill(step.text);
@@ -197,9 +197,10 @@ export async function execute(run: Run, token: Token, step: Step): Promise<void>
     case 'goto': {
       const target = run.step(step.target ?? '');
       await run.log('return_to', tr('Заявка возвращена на шаг «{target}»', { target: stepName(target) }), { stepId: step.id, comment: run.state.said });
-      return run.jump(token, step.target, run.state.said);
+      return run.jump(token, step.target, run.state.said, run.state.saidBy ?? null);
     }
     case 'end':
+      if (step.show) run.said = stepName(step);
       return run.close(step.outcome === 'ok' ? 'done' : 'failed', stepName(step));
   }
 }
@@ -417,7 +418,8 @@ async function money(run: Run, step: MoneyStep): Promise<void> {
   const [account] = await db<{ name: string; currency: string }[]>`select name, currency from accounts where id = ${step.accountId} and archived_at is null`;
   if (!account) throw bad('Выбранного счёта больше нет');
   const { amount, currency } = sumOf(run, step.amount, code, account.currency, step.currency);
-  const id = await postOperation(db, { kind: step.op, accountId: step.accountId, amount, currency, rateSetId: step.rateSetId, categoryId: step.categoryId, teamId: run.teamId, requestId: run.id, comment, userId });
+  const day = step.day ? await values.operand(step.day, { id: 'day', name: tr('День операции'), type: 'date' }) : null;
+  const id = await postOperation(db, { kind: step.op, ...(typeof day === 'string' ? { date: await openDay(db, day) } : {}), accountId: step.accountId, amount, currency, rateSetId: step.rateSetId, categoryId: step.categoryId, teamId: run.teamId, requestId: run.id, comment, userId });
   const [op] = await db<{ amount: number; rate: number | null }[]>`select amount, rate from operations where id = ${id}`;
   run.steps[step.id] = { operationId: id, amount: op.amount };
   const whole = formatMoney(amount, currency);

@@ -8,7 +8,7 @@ const stands: Stand[] = [];
 const office = async (): Promise<Stand> => { const x = await Stand.of('insurance', ['insurer', 'owner']); stands.push(x); return x; };
 after(async () => { for (const s of stands) await s.close(); });
 const policy = async (s: Stand, n = 0) => (await s.rows('policies'))[n].data;
-const PAPER = { ib_firm: 'Волна', ib_no: 'A-100', ib_from: day(0), ib_until: day(20), ib_price: 80_000_00, ib_fee: 12_000_00, ib_due: day(10) };
+const PAPER = { ib_firm: 'Волна', ib_no: 'A-100', ib_from: day(0), ib_until: day(364), ib_price: 80_000_00, ib_fee: 12_000_00, ib_due: day(10) };
 
 test('от заявки до продления: полис оформлен, за месяц до конца задача, новый заполнен данными прошлого, комиссия в финансах один раз', async () => {
   const s = await office();
@@ -28,6 +28,8 @@ test('от заявки до продления: полис оформлен, з
   await s.done(insurer, 'оформляет полис', { ...PAPER, ib_until: day(-3) });
   assert.match((await s.task(insurer, 'оформляет полис')).title, /раньше первого/);
   await s.done(insurer, 'оформляет полис', PAPER);
+  // Год почти прошёл.
+  await s.move('policies', id, 'ip_until', day(20));
   assert.deepEqual([(await policy(s)).ip_status, (await policy(s)).ip_firm, (await policy(s)).ip_until, (await policy(s)).ip_due], ['on', 'Волна', day(20), day(10)]);
   assert.equal((await s.rows('clients'))[0].data.ip_count, 1);
 
@@ -123,5 +125,52 @@ test('страховой случай: по ссылке и от агента, �
   assert.equal((await s.rows('claims'))[1].data.ic_status, 'no');
   // Выплата клиенту это не деньги агентства.
   assert.deepEqual([await s.money(), (await s.rows('claims', owner)).length], [[], 2]);
+  assert.deepEqual(await s.broken(), []);
+});
+
+test('случай от незнакомого телефона: агент видит, куда звонить, и открывает карточку клиента', async () => {
+  const s = await office();
+  const { insurer } = s.as;
+  assert.equal((await s.link('claim_link', { ik_name: 'Марат', ik_phone: '+77010000099', ik_when: day(0), ik_what: 'Разбили стекло' })).status, 200);
+  assert.match((await s.task(insurer, 'звонит клиенту и объясняет')).title, /Случай: Марат, .*77010000099/);
+  assert.deepEqual((await s.rows('clients', insurer)).map((r) => r.data.cl_name), ['Марат']);
+  // Тот же клиент без ответственного, например из старой таблицы: его тоже отдают агенту.
+  await s.t.sql`update rows set owner_id = null where base_id = ${await s.base('clients')}`;
+  await s.link('claim_link', { ik_name: 'Марат', ik_phone: '+77010000099', ik_when: day(0), ik_what: 'Ещё раз' });
+  assert.equal((await s.rows('clients', insurer)).length, 1);
+  assert.deepEqual(await s.broken(), []);
+});
+
+test('короткий полис продлевать не просят, кончившийся не принимают, срок нового как у прошлого, исправленная комиссия доходит до финансов', async () => {
+  const s = await office();
+  const { insurer, owner } = s.as;
+  const make = async (kind: string, name: string, phone: string, dates: object, fee = 0) => {
+    await s.start('policy_new', { im_name: name, im_phone: phone, im_kind: kind, im_how: 'make' }, insurer);
+    await s.done(insurer, `оформляет полис`, { ib_firm: 'Щит', ib_price: 10_000_00, ib_fee: fee, ...(fee ? { ib_due: day(5) } : {}), ...dates });
+    return (await s.rows('policies')).at(-1)!.id;
+  };
+  const trip = await make('trip', 'Анна', '+77010000011', { ib_from: day(0), ib_until: day(6) });
+  await s.tick();
+  assert.deepEqual(await s.tasks(insurer), []);
+  await s.move('policies', trip, 'ip_until', day(-1));
+  await wake(s);
+  assert.equal((await s.rows('policies'))[0].data.ip_status, 'over');
+  // Полис, который кончился вчера, не вносят: продлить его уже нельзя.
+  await s.start('policy_new', { im_name: 'Олег', im_email: 'oleg@example.com', im_kind: 'car', im_how: 'make' }, insurer);
+  const yesterday = { ib_firm: 'Щит', ib_from: day(-180), ib_until: day(-1), ib_price: 10_000_00, ib_fee: 1_000_00, ib_due: day(5) };
+  await s.done(insurer, 'оформляет полис', yesterday);
+  await s.done(insurer, 'или уже прошёл', { ...yesterday, ib_until: day(3) });
+  const old = (await s.rows('policies')).at(-1)!;
+  await s.tick();
+  await s.done(insurer, 'предлагает продлить', { ir_said: 'yes' });
+  const next = (await s.rows('policies')).at(-1)!.data;
+  const months = Math.round((Date.parse(next.ip_until) - Date.parse(day(3))) / 86_400_000 / 30.4368);
+  assert.deepEqual([next.ip_from, months], [day(4), 6]);
+  // Комиссию отметили, потом нашли ошибку в сумме.
+  await s.edit('policies', old.id, { ip_got: true });
+  assert.deepEqual(await s.money(), [['income', 1_000_00]]);
+  await s.edit('policies', old.id, { ip_fee: 800_00 });
+  await s.done(owner, 'исправляет комиссию', { iw_done: true });
+  assert.equal((await s.rows('policies')).find((r) => r.id === old.id)!.data.ip_booked, 800_00);
   assert.deepEqual(await s.broken(), []);
 });

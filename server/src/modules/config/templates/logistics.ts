@@ -4,13 +4,13 @@ import type { FieldDef } from '@crm/shared/fields';
 import type { Operand, Step } from '@crm/shared/process';
 import { by, calc, count as amount, is, only, period, report } from '@crm/shared/report-samples';
 import type { Block } from '@crm/shared/section';
-import { all, back, branch, choice, CLEAR, condition, end, field, hours, money, must, notify, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
+import { all, any, back, branch, choice, CLEAR, condition, end, field, hours, money, must, notify, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { clientRecipes } from '../recipes/clients.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { bill, cash, count, onlyFor, orderByHand, orderByLink, pause, REFUSED, showFor, someone, spendOn, untilDay, type NewOrder } from '../recipes/orders.ts';
-import { board, calendar, howMany, onDate, tell } from '../recipes/steps.ts';
+import { count, dropPay, onlyFor, orderByHand, orderByLink, owedFields, owes, pause, REFUSED, selfRow, settle, settleForm, showFor, someone, spendFix, spendOn, untilDay, type NewOrder } from '../recipes/orders.ts';
+import { board, calendar, howMany, onDate, tell, unless } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, REPORTS, roles, seen } from './common.ts';
 import { BOSS, except, income, owe, start, tasks } from './front.ts';
 import { ACCOUNT, base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
@@ -28,7 +28,7 @@ const freights: FieldDef[] = [
     initial: { value: 'find' },
     options: [choice('find', 'Ищем машину', 'gold'), choice('plan', 'Назначен', 'violet'), choice('road', 'В пути', 'blue'), choice('there', 'Ждём документы', 'orange'), choice('pay', 'Ждём оплату', 'teal'), choice('done', 'Закрыт', 'green'), choice('lost', 'Отказ', 'red')],
   }),
-  field('frt_price', 'Ставка клиенту', 'money'), field('frt_carrier', 'Платим перевозчику', 'money', { hint: 'Для своей машины оставьте пустым' }), field('frt_spent', 'Потрачено в рейсе', 'money', { hint: 'Складывает процесс «Расход рейса». Сами не меняйте' }),
+  field('frt_price', 'Ставка клиенту', 'money'), ...owedFields('frt_price', { paid: 'frt_paid', left: 'frt_left', link: 'frt_pay' }), field('frt_carrier', 'Платим перевозчику', 'money', { hint: 'Для своей машины оставьте пустым' }), field('frt_spent', 'Потрачено в рейсе', 'money', { hint: 'Складывает процесс «Расход рейса». Сами не меняйте' }),
   field('frt_profit', 'Заработали', 'formula', { resultType: 'money', expr: '{frt_price} - {frt_carrier} - {frt_spent}' }), field('frt_photo', 'Фото груза', 'file'), field('frt_paper', 'Накладная', 'file'), field('frt_note', 'Простой и замечания', 'long'),
   field('frt_manager', 'Кто ведёт', 'user'), field('frt_why', 'Почему отказ', 'list', { options: REFUSED, showWhen: all(when('frt_status', 'eq', 'lost')) }),
 ];
@@ -49,7 +49,8 @@ const his = someone('row.frt_manager', 'logist');
 const driver = someone('row.frt_driver', 'logist');
 const books = role('accountant');
 const status = (id: string, x: string, more: Record<string, Operand | typeof CLEAR> = {}): Step => record(id, 'update', FREIGHTS, 'source', { frt_status: val(x), ...more });
-const paid = { frt_pay: ref('step.fpp_self.rowId') };
+/** От рейса отказались: открытые задачи по нему снимаются, и отменённый рейс сам не поедет. */
+const alive = (id: string, steps: Step[], then: Step[] = [], ...also: string[]): Step => unless(`${id}_alive`, 'Рейс отменили', all(when('frt_status', 'in', ['lost', ...also])), steps, { then: [...then, end(`${id}_over`, 'Рейс отменили')] });
 const intake = (id: 'fln' | 'fnw', manager?: Operand): NewOrder => ({
   base: FREIGHTS, title: '', thanks: 'Спасибо! Мы подберём машину и свяжемся с вами',
   ask: [field(`${id}_from`, 'Откуда', 'text', { ...must, hint: 'Адрес погрузки' }), field(`${id}_to`, 'Куда', 'text', { ...must, hint: 'Адрес выгрузки' }), field(`${id}_cargo`, 'Что везём', 'text', { ...must, hint: 'Вес, объём, сколько мест' }), field(`${id}_load`, 'Когда забрать', 'datetime', must)],
@@ -57,6 +58,8 @@ const intake = (id: 'fln' | 'fnw', manager?: Operand): NewOrder => ({
     frt_name: { expr: `текст({data.${id}_from}; " → "; {data.${id}_to})` }, frt_client: ref(client), frt_cargo: ref(`data.${id}_cargo`), frt_from: ref(`data.${id}_from`), frt_to: ref(`data.${id}_to`), frt_load: ref(`data.${id}_load`), frt_status: val('find'), ...(manager ? { frt_manager: manager } : {}),
   }),
 });
+/** По каким рейсам тратят и где это складывается. */
+const spent = { base: FREIGHTS, label: 'Рейс', where: all(when('frt_status', 'in', ['plan', 'road', ...carried])), total: 'frt_spent', boss: 'owner' };
 /** Водитель получает задачу вечером накануне, а не ночью. */
 const eve = count('fro_day', 'Накануне погрузки', 'date', { expr: 'плюсдней({row.frt_load}; -1)' });
 const flows = () => ({
@@ -71,7 +74,7 @@ const flows = () => ({
     name: 'Найти машину на рейс', about: 'Логист подбирает машину, договаривается о ставке и датах. У клиента просрочена оплата: сначала решает управляющий. Машина уже занята в эти дни: система предупредит.', icon: 'truck', kind: 'sales',
     def: def({
       start: { kind: 'row', baseId: FREIGHTS, on: 'change', filter: all(when('frt_status', 'eq', 'find')) }, title: 'Машина на рейс: {{row.frt_name}}',
-      steps: [
+      steps: [alive('fnd', [
         condition('fnd_debt', 'У клиента есть просроченные оплаты?',
           branch('fnd_debt_yes', 'Да', all(when('row.frt_client', 'filled'), when('row.frt_client.frc_late', 'gt', 0)),
             task('fnd_boss', role('owner'), 'решает, везти ли клиенту с просроченной оплатой: {{row.frt_client}}, {{row.frt_name}}', { n: 4, unit: 'hour', work: true }, [field('fnd_ok', 'Что решили', 'list', { ...must, options: [choice('yes', 'Везём', 'green'), choice('no', 'Не везём, пока не заплатят', 'red')] })], { late: 'lead' }),
@@ -102,7 +105,7 @@ const flows = () => ({
           frt_truck: ref('data.fnd_truck'), frt_load: ref('data.fnd_load'), frt_unload: ref('data.fnd_unload'), frt_price: ref('data.fnd_price'), frt_carrier: ref('data.fnd_carrier'), frt_people: ref('data.fnd_people'), frt_manager: ref('step.fnd_ask.@by'),
         }),
         tell('fnd_say', 'row.frt_client', 'Здравствуйте! Рейс подтверждён: {{row.frt_name}}. Погрузка {{row.frt_load}}, машина {{row.frt_truck}}.', notify('fnd_mute', his, 'Подтверждение клиенту не ушло: {{row.frt_name}}. Назовите ему день погрузки и машину сами')),
-      ],
+      ])],
     }),
   }, bases),
   freight_road: process({
@@ -110,7 +113,7 @@ const flows = () => ({
     name: 'Погрузка и выгрузка', about: 'Накануне погрузки водитель получает задачу с адресом, а на месте отмечает, что загрузился, а потом, что выгрузил, с фото накладной. О задержке сразу знает логист, о доставке клиент.', icon: 'map-pin', kind: 'jobs',
     def: def({
       start: { kind: 'row', baseId: FREIGHTS, on: 'change', filter: all(when('frt_status', 'eq', 'plan')) }, title: 'Рейс: {{row.frt_name}}',
-      steps: [
+      steps: [alive('fro', [
         notify('fro_tell', driver, 'Новый рейс: {{row.frt_name}}, погрузка {{row.frt_load}}'), eve,
         condition('fro_far', 'До погрузки больше дня?',
           branch('fro_far_yes', 'Да', all(when('data.fro_day', 'gt', { ref: 'today' })), untilDay('fro_wait', 'data.fro_day'), pause('fro_evening', hours(17)), { ...eve, id: 'fro_look' },
@@ -147,7 +150,7 @@ const flows = () => ({
         status('fro_end', 'there', { frt_paper: ref('data.fro_paper') }),
         condition('fro_whose', 'Клиент указан?', branch('fro_whose_yes', 'Да', all(when('row.frt_client', 'filled')), record('fro_last', 'update', CLIENTS, 'ref:row.frt_client', { cl_last: ref('today') })), branch('fro_whose_no', 'Нет', null)),
         tell('fro_say', 'row.frt_client', 'Здравствуйте! Груз доставлен: {{row.frt_name}}. Спасибо, что выбрали нас.', task('fro_report', his, 'сообщает клиенту, что груз доставлен: {{row.frt_name}}', { n: 2, unit: 'hour', work: true })),
-      ],
+      ], [notify('fro_halt', driver, 'Не едем, рейс сняли: {{row.frt_name}}, погрузка {{row.frt_load}}')], 'find')],
     }),
   }, bases),
   freight_papers: process({
@@ -155,7 +158,7 @@ const flows = () => ({
     name: 'Документы и оплата рейса', about: 'Груз сдан: логист собирает документы, бухгалтер выставляет счёт со сроком по договору клиента и платит перевозчику. Рейс закрывается, когда клиент заплатил.', icon: 'receipt', kind: 'payments',
     def: def({
       start: { kind: 'row', baseId: FREIGHTS, on: 'change', filter: all(when('frt_status', 'eq', 'there')) }, title: 'Документы и оплата: {{row.frt_name}}',
-      steps: [
+      steps: [alive('fpp', [
         task('fpp_docs', his, 'собирает документы по рейсу: {{row.frt_name}}, {{row.frt_truck}}', workdays(5), [
           field('fpp_said', 'Документы', 'list', { ...must, options: [choice('got', 'Получили', 'green'), choice('none', 'Для этого рейса не нужны', 'slate'), choice('wait', 'Ещё не пришли', 'gold')] }), field('fpp_scan', 'Скан накладной', 'file', showFor('fpp_said', 'got')),
         ], { late: 'lead' }),
@@ -165,18 +168,20 @@ const flows = () => ({
         {
           id: 'fpp_both', kind: 'parallel', join: 'all', branches: [
             branch('fpp_in', 'Клиент', null,
-              task('fpp_bill', books, 'выставляет счёт клиенту: {{row.frt_name}}, {{row.frt_client}}', workdays(1), [
-                field('fpp_how', 'Как платит клиент', 'list', { ...must, options: [choice('bill', 'По счёту', 'blue'), choice('now', 'Уже заплатил', 'green'), choice('free', 'Платить не нужно', 'slate')] }),
-                field('fpp_sum', 'Сумма', 'money', { ...showFor('fpp_how', 'bill', 'now'), requiredWhen: all(when('fpp_how', 'in', ['bill', 'now'])), default: ref('row.frt_price'), hint: 'Ставка и всё, о чём договорились сверх неё' }),
-                field('fpp_until', 'Оплатить до', 'date', { ...onlyFor('fpp_how', 'bill'), default: { expr: 'плюсдней(сегодня(); макс({row.frt_client.frc_delay}; 3))' }, hint: 'Посчитано по отсрочке из карточки клиента' }), field('fpp_file', 'Счёт', 'file', showFor('fpp_how', 'bill')),
-              ], { late: 'lead', view: ['row.frt_price', 'row.frt_note', 'row.frt_paper'] }),
-              condition('fpp_money', 'Как платит клиент?',
-                branch('fpp_now', 'Уже заплатил', all(when('data.fpp_how', 'eq', 'now'), when('data.fpp_sum', 'gt', 0)), record('fpp_real', 'update', FREIGHTS, 'source', { frt_price: ref('data.fpp_sum') }), cash('fpp_cash', { what: ref('row.frt_name'), client: 'row.frt_client', sum: 'data.fpp_sum', more: paid })),
-                branch('fpp_wait', 'По счёту', all(when('data.fpp_how', 'eq', 'bill')),
-                  record('fpp_agreed', 'update', FREIGHTS, 'source', { frt_price: ref('data.fpp_sum') }), bill('fpp_debt', { what: ref('row.frt_name'), client: 'row.frt_client', sum: 'data.fpp_sum', until: 'data.fpp_until', more: { ...paid, pm_file: ref('data.fpp_file') } }),
-                  { ...tell('fpp_send', 'row.frt_client', 'Здравствуйте! Счёт за рейс {{row.frt_name}}: {{data.fpp_sum}}, оплатить до {{data.fpp_until}}. Спасибо!', task('fpp_hand', books, 'отправляет счёт клиенту: {{row.frt_client}}, {{row.frt_name}}', workdays(1))), files: ['data.fpp_file'] } as Step,
+              owes('fpb', 'row.frt_left'), task('fpp_bill', books, 'выставляет счёт клиенту: {{row.frt_name}}, {{row.frt_client}}', workdays(1), [
+                ...settleForm('fpb', 'row.frt_left', {
+                  always: true, hint: 'Ставка и всё, о чём договорились сверх неё', labels: { now: 'Уже заплатил', later: 'По счёту', none: 'Платить не нужно' }, day: { expr: 'плюсдней(сегодня(); макс({row.frt_client.frc_delay}; 3))' },
+                }),
+                field('fpp_file', 'Счёт', 'file', { showWhen: any(when('fpb_paid', 'eq', 'later'), when('fpb_rest', 'eq', 'wait')) }),
+              ], { late: 'lead', view: ['row.frt_price', 'row.frt_paid', 'row.frt_note', 'row.frt_paper'] }),
+              ...settle('fpb', { base: FREIGHTS, target: 'source', order: 'step.fpp_self.rowId', sum: 'frt_price', worth: 'row.frt_price', link: 'frt_pay', what: ref('row.frt_name'), client: 'row.frt_client' }),
+              { id: 'fpp_debt', kind: 'record', op: 'find', baseId: PAYMENTS, target: 'filter', filter: all(when('frt_pay', 'has', { ref: 'step.fpp_self.rowId' }), when('pm_status', 'in', ['wait', 'late'])), set: [] },
+              condition('fpp_money', 'Ждём оплату?',
+                branch('fpp_wait', 'Да', all(when('step.fpp_debt.rowId', 'filled')),
+                  record('fpp_put', 'update', PAYMENTS, 'step:fpp_debt', { pm_file: ref('data.fpp_file') }),
+                  { ...tell('fpp_send', 'row.frt_client', 'Здравствуйте! Счёт за рейс {{row.frt_name}}: {{step.fpp_put.pm_sum}}, оплатить до {{step.fpp_put.pm_until}}. Спасибо!', task('fpp_hand', books, 'отправляет счёт клиенту: {{row.frt_client}}, {{row.frt_name}}', workdays(1))), files: ['data.fpp_file'] } as Step,
                   { id: 'fpp_came', kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, filter: all(when('pm_status', 'in', ['paid', 'cancel'])), baseId: PAYMENTS, target: 'step:fpp_debt', rows: 'all', within: null }),
-                branch('fpp_free', 'Платить не нужно', null))),
+                branch('fpp_free', 'Нет', null))),
             branch('fpp_out', 'Перевозчик', null,
               condition('fpp_hired', 'Платим перевозчику?',
                 branch('fpp_hired_yes', 'Да', all(when('row.frt_carrier', 'gt', 0)),
@@ -186,29 +191,40 @@ const flows = () => ({
           ],
         },
         status('fpp_done', 'done'),
-      ],
+      ])],
+    }),
+  }, bases),
+  freight_off: process({
+    group: null, name: 'Отмена рейса', about: 'Поставили «Отказ»: водитель узнаёт об этом сразу, его задачи снимаются, а неоплаченный счёт больше не ждут. Клиент уже заплатил? Бухгалтер решает, сколько вернуть.', icon: 'circle-x', kind: 'payments',
+    def: def({
+      start: { kind: 'row', baseId: FREIGHTS, on: 'change', filter: all(when('frt_status', 'eq', 'lost')) }, title: 'Отмена рейса: {{row.frt_name}}',
+      steps: [selfRow('ffo_self', FREIGHTS), ...dropPay('ffo', { order: 'step.ffo_self.rowId', link: 'frt_pay', who: books, ask: 'решает, вернуть ли деньги за отменённый рейс: {{row.frt_name}}, заплатили {{data.ffo_paid}}', comment: 'Возврат: {{row.frt_name}}' })],
     }),
   }, bases),
   freight_cost: process({
     group: null, name: 'Расход рейса', about: 'Топливо, дорога, стоянка, грузчики: сумма и фото чека. Расход сразу попадает в финансы и в заработок по рейсу, а потраченные свои деньги вернут.', icon: 'receipt', kind: 'jobs',
     def: spendOn({
-      base: FREIGHTS, label: 'Рейс', where: all(when('frt_status', 'in', ['plan', 'road', ...carried])), total: 'frt_spent', boss: 'owner',
+      ...spent, cap: 'frt_price',
       kinds: [
         { id: 'fuel', label: 'Топливо', color: 'orange', category: 'categories.transport' }, { id: 'road', label: 'Дорога и стоянка', color: 'blue', category: 'categories.transport' }, { id: 'hands', label: 'Грузчики', color: 'violet', category: 'categories.contractors' },
         { id: 'fix', label: 'Ремонт в пути и другое', color: 'slate', category: 'categories.transport' },
       ],
     }),
   }, bases),
+  freight_cost_fix: process({
+    group: null, name: 'Исправить расход рейса', about: 'Ошиблись в сумме чека: лишнее сразу уходит из расходов рейса, а управляющий поправит и финансы.', icon: 'receipt', kind: 'jobs', def: spendFix(spent),
+  }, bases),
   truck_papers: process({
     group: 'papers', gain: 'Машина не выйдет в рейс с просроченной страховкой.',
-    name: 'Документы машины заканчиваются', about: 'За две недели до срока логист получает задачу: продлить документы или больше не ставить машину в рейсы.', icon: 'file-text', kind: 'paperwork',
+    name: 'Документы машины заканчиваются', about: 'Заранее, до срока, логист получает задачу: продлить документы или больше не ставить машину в рейсы.', icon: 'file-text', kind: 'paperwork',
+    asks: { days: { name: 'За сколько дней до срока напомнить', at: 'start.shift.n', max: 90 } },
     def: onDate('tkp', {
       base: TRUCKS, field: 'trk_until', shift: { n: 14, unit: 'day', dir: 'before' }, open: [when('trk_status', 'eq', 'on')], title: 'Документы машины: {{row.trk_name}}', who: role('logist'), ask: 'продлевает документы машины: {{row.trk_name}}, действуют до {{row.trk_until}}', due: workdays(5), question: ['Что с документами', 'Документы продлили?'],
       next: { id: 'next', label: 'Продлили', color: 'green', day: 'Новая дата' }, ends: [{ id: 'off', label: 'Машина больше не ездит', color: 'slate', set: { trk_status: val('off') } }],
     }),
   }, bases),
   ...tuned(clientRecipes({ asks: 'logist', after: 30, next: false, busy: 'frc_going', text: 'Здравствуйте! Давно не возили для вас. Планируете перевозки в ближайшее время? Ответьте на это сообщение, и мы подберём машину.' }), bases, 'client_back'),
-  ...tuned(moneyRecipes({ asks: 'accountant' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'accountant' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const trips = (id: string, title: string, view: 'table' | 'board' | 'calendar', at: string | null, columns: string[], ...where: ReturnType<typeof is>[]): Block => ({ id, kind: 'base', width: 'full', title, baseId: FREIGHTS, view, field: at, columns, filter: only(...where) });
@@ -230,9 +246,9 @@ export const logistics: Builtin = {
       sections: [
         {
           name: 'Рейсы и заявки', icon: 'truck', roles: ['logist'],
-          blocks: [tasks, start('Начать', 'freight_new', 'freight_cost'), trips('board', 'Где какой рейс', 'board', 'frt_status', ['frt_name', 'frt_client', 'frt_load', 'frt_truck'], is('frt_status', 'in', [...going, 'there'])), trips('loads', 'Погрузки', 'calendar', 'frt_load', ['frt_name', 'frt_truck', 'frt_driver', 'frt_status'], is('frt_status', 'ne', 'lost')), show('debts', 'half', 'Кто должен', REPORTS.debts.config)],
+          blocks: [tasks, start('Начать', 'freight_new', 'freight_cost', 'freight_cost_fix'), trips('board', 'Где какой рейс', 'board', 'frt_status', ['frt_name', 'frt_client', 'frt_load', 'frt_truck'], is('frt_status', 'in', [...going, 'there'])), trips('loads', 'Погрузки', 'calendar', 'frt_load', ['frt_name', 'frt_truck', 'frt_driver', 'frt_status'], is('frt_status', 'ne', 'lost')), show('debts', 'half', 'Кто должен', REPORTS.debts.config)],
         },
-        { name: 'Мои рейсы', icon: 'map-pin', roles: ['driver'], blocks: [tasks, start('Потратили в рейсе', 'freight_cost'), trips('mine', 'Куда ехать', 'table', null, ['frt_name', 'frt_load', 'frt_from', 'frt_unload', 'frt_to', 'frt_people', 'frt_status'], is('frt_status', 'in', ['plan', 'road']))] },
+        { name: 'Мои рейсы', icon: 'map-pin', roles: ['driver'], blocks: [tasks, start('Потратили в рейсе', 'freight_cost', 'freight_cost_fix'), trips('mine', 'Куда ехать', 'table', null, ['frt_name', 'frt_load', 'frt_from', 'frt_unload', 'frt_to', 'frt_people', 'frt_status'], is('frt_status', 'in', ['plan', 'road']))] },
         { name: 'Счета за рейсы', icon: 'receipt', roles: ['accountant'], blocks: [tasks, owe, trips('papers', 'Ждём документы', 'table', null, ['frt_name', 'frt_client', 'frt_unload', 'frt_truck', 'frt_price', 'frt_carrier', 'frt_manager'], is('frt_status', 'eq', 'there'))] },
         {
           name: 'Перевозки в цифрах', icon: 'layout-dashboard', roles: ['owner'],
@@ -240,13 +256,13 @@ export const logistics: Builtin = {
             income, show('earned', 'third', 'Заработали на рейсах за месяц', report('base', FREIGHTS, { view: 'number', compare: 'prev', period: period('month', 'frt_unload'), filter: only(is('frt_status', 'in', carried)), measures: [calc('sum', 'Заработали', 'sum', 'frt_profit')] })),
             show('going', 'third', 'Рейсов в работе', report('base', FREIGHTS, { view: 'number', period: period('all'), filter: only(is('frt_status', 'in', going)), measures: [amount('n', 'Рейсов')] })),
             tasks, show('debts', 'half', 'Кто должен', REPORTS.debts.config), trips('board', 'Где какой рейс', 'board', 'frt_status', ['frt_name', 'frt_client', 'frt_truck', 'frt_profit'], is('frt_status', 'in', [...going, 'there', 'pay'])),
-            text('begin', '# С чего начать\n- **Машины и перевозчики.** Впишите свои машины и постоянных перевозчиков, укажите водителя и срок документов.\n- **Люди.** Дайте водителям роль «Водитель»: они увидят только свои рейсы и без ставок.\n- **Клиенты.** Поставьте отсрочку оплаты: по ней считается срок каждого счёта.\n- **Ссылка.** Адрес формы лежит в процессе «Заявка на перевозку», его можно поставить на сайт.'),
+            text('begin', '# С чего начать\n- **Машины и перевозчики.** Впишите свои машины и постоянных перевозчиков, укажите водителя и срок документов.\n- **Люди.** Дайте водителям роль «Водитель»: они увидят только свои рейсы и без ставок.\n- **Клиенты.** Поставьте отсрочку оплаты: по ней считается срок каждого счёта.\n- **Ссылка.** Адрес формы лежит в процессе «Заявка на перевозку», его можно поставить на сайт.\n- **Деньги.** Пришла оплата? Бухгалтер ставит «Оплачено» в списке «Кто ещё не заплатил», и доход запишется сам.'),
           ],
         },
       ],
     });
     return {
-      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service', 'transport', 'contractors') }, kinds: kinds('sales', 'jobs', 'payments', 'paperwork', 'clients'), inbox: INBOX, processes: flows(),
+      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service', 'transport', 'contractors', 'refunds') }, kinds: kinds('sales', 'jobs', 'payments', 'paperwork', 'clients'), inbox: INBOX, processes: flows(),
       roles: {
         logist: { name: 'Логист', color: 'orange', about: 'Принимает заявки, ищет машины, ведёт рейсы и собирает документы', hireable: true }, driver: { name: 'Водитель', color: 'blue', about: 'Отмечает погрузку и выгрузку, прикладывает фото и чеки', hireable: true }, ...roles('accountant', 'owner'),
       },
@@ -257,8 +273,8 @@ export const logistics: Builtin = {
       rights: {
         logist: { ...v.rights('logist'), inbox: 'all', kinds: { sales: run('all'), jobs: run('all'), clients: run('own'), payments: run('own'), paperwork: run('own') }, bases: { clients: work, freights: work, trucks: work, payments: look } },
         // Водителю нужны адрес, груз, время и телефон на месте. Кто клиент, какая ставка и что заработали, он не видит.
-        driver: { ...v.rights('driver'), processes: { freight_cost: run('own') }, bases: { freights: { ...look, view: 'own', hidden: except(freights, 'frt_name', 'frt_cargo', 'frt_from', 'frt_to', 'frt_people', 'frt_load', 'frt_unload', 'frt_truck', 'frt_status', 'frt_photo', 'frt_paper', 'frt_driver') } } },
-        accountant: { ...v.rights('accountant'), caps: ['finance_view', 'finance_operate'], kinds: { payments: run('own') }, bases: { clients: { ...look, edit: 'all' }, freights: look, trucks: { ...look, hidden: ['trk_phone', 'trk_docs'] }, payments: work } },
+        driver: { ...v.rights('driver'), processes: { freight_cost: run('own'), freight_cost_fix: run('own') }, bases: { freights: { ...look, view: 'own', hidden: except(freights, 'frt_name', 'frt_cargo', 'frt_from', 'frt_to', 'frt_people', 'frt_load', 'frt_unload', 'frt_truck', 'frt_status', 'frt_photo', 'frt_paper', 'frt_driver') } } },
+        accountant: { ...v.rights('accountant'), caps: ['finance_view', 'finance_operate'], kinds: { payments: run('own') }, bases: { clients: { ...look, edit: 'all' }, freights: look, trucks: { ...look, hidden: ['trk_phone', 'trk_docs'] }, payments: { ...work, readonly: ['pm_booked'] } } },
         owner: { ...v.rights('owner', true), inbox: 'all', caps: BOSS, kinds: { sales: lead, jobs: lead, payments: lead, paperwork: lead, clients: lead }, bases: { clients: keep, freights: keep, trucks: keep, payments: keep, staff: look } },
       },
     };

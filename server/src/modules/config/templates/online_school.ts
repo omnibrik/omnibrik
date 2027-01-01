@@ -35,7 +35,7 @@ const studies: FieldDef[] = [
   field('sdy_status', 'Статус', 'list', {
     initial: { value: 'new' }, options: [choice('new', 'Оформляем', 'slate'), choice('wait', 'Ждём оплату', 'gold'), choice('on', 'Учится', 'green'), choice('pause', 'Пауза', 'blue'), choice('done', 'Закончил', 'violet'), choice('off', 'Бросил', 'red'), choice('no', 'Не оплатил', 'slate')],
   }),
-  field('sdy_curator', 'Куратор', 'user', { owner: true }), field('sdy_url', 'Где уроки', 'lookup', { via: 'sdy_stream', of: 'flw_url' }), field('sdy_due', 'Ждём работу до', 'date', { hint: 'Сдал вовремя? Поставьте следующий срок. Не сдал? Через два дня куратор получит задачу' }),
+  field('sdy_curator', 'Куратор', 'user', { owner: true }), field('sdy_url', 'Где уроки', 'lookup', { via: 'sdy_stream', of: 'flw_url' }), field('sdy_from', 'Старт потока', 'lookup', { via: 'sdy_stream', of: 'flw_from' }), field('sdy_due', 'Ждём работу до', 'date', { hint: 'Сдал вовремя? Поставьте следующий срок. Не сдал? Через два дня куратор получит задачу' }),
   field('sdy_works', 'Сдано работ', 'number'), field('sdy_price', 'Сумма', 'money'), field('sdy_done', 'Закончил или ушёл', 'date'), field('sdy_why', 'Почему бросил', 'list', { options: QUIT }), field('sdy_file', 'Сертификат', 'file'), field('sdy_note', 'Заметка', 'long'),
 ];
 const inquiries = [...leads, field('sdy_want', 'Какой курс', 'link', { linkBaseId: STREAMS })];
@@ -46,10 +46,14 @@ const curator = (at: string): Executor => ({ kind: 'ref', ref: at, otherwise: { 
 const onlyGo = (said: string, list: ReturnType<typeof price>) => list.map(({ required, ...f }) => ({ ...f, showWhen: all(when(said, 'eq', 'go')), ...(required ? { requiredWhen: all(when(said, 'eq', 'go')) } : {}) }));
 const has = (id: string, more: Filter['items']): Filter => ({ match: 'all', items: [when('sdy_stream', 'has', { ref: `step.${id}.rowId` }), ...more] });
 const learning = when('sdy_status', 'in', ['on', 'pause']);
+/** Поток ещё не начался. */
+const AHEAD = 'не пусто({row.sdy_pay.sdy_from}) и {row.sdy_pay.sdy_from} > сегодня()'; // без перевода: формула
+/** Взносы этого ученика, которых ещё ждут. */
+const unpaid: Filter = all(when('sdy_pay', 'has', { ref: 'step.oqt_self.rowId' }), when('pm_status', 'in', ['wait', 'late']));
 
 const flows = () => ({
   ...tuned(salesRecipes({
-    ask: {
+    agree: true, ask: {
       form: [field('ln_stream', 'Какой курс интересует', 'link', { linkBaseId: STREAMS, where: all(when('flw_status', 'eq', 'open')), outside: { show: ['flw_from', 'flw_price', 'flw_free'] }, hint: 'Ещё не решили? Оставьте пустым, мы подскажем' })], set: { sdy_want: 'ln_stream' },
     },
     // Договорились: менеджер сразу получает задачу оформить ученика на поток.
@@ -89,15 +93,20 @@ const flows = () => ({
       steps: [
         condition('oop_first', 'Доступ уже открыт?', branch('oop_old', 'Да', all(when('row.sdy_pay.sdy_status', 'ne', 'wait')), end('oop_end', 'Доступ открыт раньше', 'ok')), branch('oop_new', 'Нет', null)),
         record('oop_on', 'update', STUDIES, 'ref:row.sdy_pay', { sdy_status: val('on') }),
-        task('oop_give', curator('row.sdy_pay.sdy_curator'), 'открывает доступ к урокам и знакомится: {{row.sdy_pay}}', { n: 4, unit: 'hour', work: true }, [field('oop_due', 'Когда ждём первую работу', 'date', { default: { expr: 'плюсдней(сегодня(); 7)' }, hint: 'Заданий нет? Оставьте пустым' })], { late: 'lead', view: [] }),
+        // Поток ещё не начался: первую работу ждут через неделю после старта, а не после оплаты.
+        task('oop_give', curator('row.sdy_pay.sdy_curator'), 'открывает доступ к урокам и знакомится: {{row.sdy_pay}}', { n: 4, unit: 'hour', work: true }, [field('oop_due', 'Когда ждём первую работу', 'date', { default: { expr: `плюсдней(если(${AHEAD}; {row.sdy_pay.sdy_from}; сегодня()); 7)` }, hint: 'Считается от старта потока. Заданий нет? Оставьте пустым' })], { late: 'lead', view: [] }),
         record('oop_set', 'update', STUDIES, 'ref:row.sdy_pay', { sdy_due: ref('data.oop_due') }),
-        tell('oop_say', 'row.pm_client', 'Здравствуйте! Оплата пришла, доступ открыт. Уроки здесь: {{step.oop_on.sdy_url}}. Появятся вопросы? Просто ответьте на это сообщение.', task('oop_call', curator('row.sdy_pay.sdy_curator'), 'отправляет ученику ссылку на уроки: {{row.sdy_pay}}, {{row.pm_client.cl_phone}}', workdays(1))),
+        condition('oop_link', 'Ссылка на уроки есть?',
+          branch('oop_has', 'Да', all(when('row.sdy_pay.sdy_url', 'filled')), { id: 'oop_start_step', kind: 'calc', field: field('oop_start', 'Когда старт', 'text'), expr: 'если(не пусто({row.sdy_pay.sdy_from}) и {row.sdy_pay.sdy_from} > сегодня(); текст("начинаем "; когда({row.sdy_pay.sdy_from})); "можно начинать")' },
+            tell('oop_say', 'row.pm_client', 'Здравствуйте! Оплата пришла, доступ открыт ({{data.oop_start}}). Уроки здесь: {{row.sdy_pay.sdy_url}}. Появятся вопросы? Просто ответьте на это сообщение.', task('oop_call', curator('row.sdy_pay.sdy_curator'), 'отправляет ученику ссылку на уроки: {{row.sdy_pay}}, {{row.pm_client.cl_phone}}', workdays(1)))),
+          branch('oop_none', 'Нет', null, task('oop_add', curator('row.sdy_pay.sdy_curator'), 'отправляет ученику ссылку на уроки и вписывает её в базе «Потоки»: {{row.sdy_pay}}, {{row.pm_client.cl_phone}}', workdays(1)))),
       ],
     }),
   }, bases),
   course_lag: process({
     group: 'clients', gain: 'Отставший узнаёт о помощи раньше, чем решит бросить: кто бросил, тот просит деньги назад и не купит следующий курс.',
     name: 'Ученик отстал', about: 'Срок работы прошёл, а её нет: куратор узнаёт, что мешает. Нужно время? Новый срок. Пауза? Напомнят в день возвращения. Бросил? Останется причина.', icon: 'clock', kind: 'clients',
+    asks: { days: { name: 'Через сколько дней после срока спросить', at: 'start.shift.n', max: 60 } },
     def: onDate('olg', {
       base: STUDIES, field: 'sdy_due', shift: { n: 2, unit: 'day', dir: 'after' }, open: [learning], title: 'Отстал: {{row.sdy_name}}', who: curator('row.sdy_curator'), ask: 'узнаёт, что с работой: {{row.sdy_name}}, {{row.sdy_client.cl_phone}}', question: ['Что с работой', 'Что с работой?'],
       next: { id: 'more', label: 'Нужно ещё время', color: 'gold', day: 'Новый срок', set: { sdy_status: val('on') } },
@@ -108,6 +117,22 @@ const flows = () => ({
         },
         { id: 'pause', label: 'Нужна пауза', color: 'blue', form: [field('olg_back', 'Когда вернётся', 'date', must)], set: { sdy_status: val('pause'), sdy_due: ref('data.olg_back') } },
         { id: 'off', label: 'Бросил', color: 'red', form: [field('olg_why', 'Почему', 'list', { ...must, options: QUIT })], set: { sdy_status: val('off'), sdy_why: ref('data.olg_why'), sdy_due: CLEAR, sdy_done: ref('today') } },
+      ],
+    }),
+  }, bases),
+  course_quit: process({
+    group: 'money', gain: 'Ученик бросил, а ему ещё три месяца напоминают о взносах? Здесь менеджер сначала решает, что с деньгами.',
+    name: 'Бросил курс: что со взносами', about: 'Отметили «Бросил», и взносы сразу перестают ждать: ученику о них не напомнят. Менеджер решает, отменить их или платить дальше.', icon: 'receipt', kind: 'sales',
+    def: def({
+      start: { kind: 'row', baseId: STUDIES, on: 'change', filter: all(when('sdy_status', 'eq', 'off')) }, title: 'Бросил курс: {{row.sdy_name}}',
+      steps: [
+        self('oqt_self', STUDIES), howMany('oqt_n', 'Взносов не оплачено', 'bases.payments', unpaid),
+        condition('oqt_any', 'Остались взносы?', branch('oqt_none', 'Нет', all(when('data.oqt_n', 'eq', 0)), end('oqt_stop', 'Взносов не осталось', 'ok')), branch('oqt_some', 'Да', null)),
+        change('oqt_hold', 'bases.payments', unpaid, { pm_status: val('cancel') }),
+        task('oqt_ask', role('manager'), 'решает, что со взносами: {{row.sdy_name}} бросает курс. Не оплачено взносов: {{data.oqt_n}}. {{row.sdy_client}}, {{row.sdy_client.cl_phone}}', workdays(2), [
+          field('oqt_said', 'Что решили', 'list', { ...must, options: [choice('off', 'Платить больше не будет', 'slate'), choice('keep', 'Платит по договору дальше', 'gold')], hint: 'Нужно вернуть деньги? Поставьте оплаченному взносу «Отменено»: управляющий получит задачу провести возврат' }),
+        ], { late: 'lead' }),
+        condition('oqt_what', 'Платит дальше?', branch('oqt_keep', 'Да', all(when('data.oqt_said', 'eq', 'keep')), record('oqt_back', 'update', 'bases.payments', 'step:oqt_hold', { pm_status: val('wait') })), branch('oqt_off', 'Нет', null)),
       ],
     }),
   }, bases),
@@ -128,12 +153,12 @@ const flows = () => ({
     }),
   }, bases),
   ...tuned(moneyRecipes({
-    asks: 'manager',
+    asks: 'manager', carry: ['sdy_pay'],
     // Отказался платить: место снова свободно, остальных взносов не ждут, а куратор закрывает доступ.
     refused: [condition('pl_study', 'Это взнос за курс?', branch('pl_study_yes', 'Да', all(when('row.sdy_pay', 'filled')),
       record('pl_study_off', 'update', STUDIES, 'ref:row.sdy_pay', { sdy_status: val('no'), sdy_done: ref('today'), sdy_due: CLEAR }), change('pl_study_rest', 'bases.payments', { match: 'all', items: [when('sdy_pay', 'has', { ref: 'row.sdy_pay' }), any(when('pm_status', 'eq', 'wait'), when('pm_status', 'eq', 'late'))] }, { pm_status: val('cancel') }),
       notify('pl_study_tell', curator('row.sdy_pay.sdy_curator'), 'Взносов больше не будет, закройте доступ к урокам: {{row.sdy_pay}}')), branch('pl_study_no', 'Нет', null))],
-  }), bases, 'payment_in', 'payment_remind', 'payment_late'),
+  }), bases, 'payment_in', 'payment_remind', 'payment_late', 'payment_fix'),
   ...tuned(clientRecipes({ asks: 'manager', after: 5, next: false, busy: 'sdy_now', text: 'Здравствуйте! Поздравляем с окончанием курса! Расскажите в ответ, что было самым полезным. А если хотите учиться дальше, подберём следующий курс.' }), bases, 'client_back'),
 });
 

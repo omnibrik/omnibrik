@@ -1,6 +1,8 @@
 // Отчёты: права смотрящего, валюты, периоды, воронка, записи за числом, выгрузка и рассылка.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import ExcelJS from 'exceljs';
 import { emptyReport, type ReportConfig, type ReportResult } from '@crm/shared/report';
 import { runTicks } from '../src/core/events.ts';
@@ -18,7 +20,7 @@ const ok = <T extends { status: number; body: any }>(r: T): any => {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 };
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 const report = (of: string | null, more: Partial<ReportConfig> = {}, source = 'base'): ReportConfig => ({ ...emptyReport(source, of), period: { field: null, kind: 'all' }, ...more });
 const count = { id: 'n', name: 'Сколько', fn: 'count', field: null } as const;
 const sum = { id: 's', name: 'Сумма', fn: 'sum', field: 'd_sum' } as const;

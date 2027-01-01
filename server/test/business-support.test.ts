@@ -148,7 +148,9 @@ test('обслуживание: заранее, с оплатой, новая д
   assert.ok((await s.notices(owner)).some((x) => x === 'Нужен ремонт: Станок. Стучит'));
   const [cool, bench] = await s.rows('gear');
   const months = (iso: string) => (new Date(iso).getUTCFullYear() - new Date(day(0)).getUTCFullYear()) * 12 + new Date(iso).getUTCMonth() - new Date(day(0)).getUTCMonth();
-  assert.deepEqual([months(cool.data.ger_next), cool.data.ger_last, months(bench.data.ger_next), bench.data.ger_status], [6, day(0), 1, 'fix']);
+  // Период не указан: даты наугад нет, и об этом сказано в итоге.
+  assert.deepEqual([months(cool.data.ger_next), cool.data.ger_last, bench.data.ger_next ?? null, bench.data.ger_last, bench.data.ger_status], [6, day(0), null, day(0), 'fix']);
+  assert.ok((await results(s)).some(([, text]) => text === 'Обслужили. Период не указан, поэтому следующей даты нет'));
   assert.deepEqual([await s.money(), (await s.requests()).length, await s.broken()], [[['expense', 50_00]], 2, []]);
 });
 
@@ -175,11 +177,17 @@ test('вещь: свободную выдали, напомнили, верну�
   await s.skip();
   assert.equal((await s.notices(user)).filter((x) => x.startsWith('Сегодня нужно вернуть')).length, 1);
   await s.edit('gear', item, { ger_status: 'free' });
-  await give();
+  await give({ gro_until: day(5) });
   await s.done(user, 'вещь на руках');
   await s.done(author, 'принимает вещь назад', { gro_said: 'lost', gro_why: 'Забыл в такси' });
   assert.equal((await state())[0], 'gone');
+  await s.skip();
   const told = await s.notices(owner);
   assert.ok(told.some((x) => x.startsWith('Вернули повреждённым: Ноутбук')) && told.some((x) => x.startsWith('Потеряли: Ноутбук')));
-  assert.deepEqual([(await results(s)).map((x) => x[0]), await s.broken()], [['done', 'done', 'done'], []]);
+  // Отдали насовсем: вещь числится за человеком, и возвращать её никого не просят.
+  await s.add('gear', { ger_name: 'Ключ', ger_status: 'free' });
+  await s.start('gear_out', { gro_what: [(await s.rows('gear'))[1].id], gro_who: user.id }, author);
+  await s.done(user, 'вещь на руках');
+  assert.deepEqual([await s.tasks(author), (await s.rows('gear'))[1].data.ger_status], [[], 'out']);
+  assert.deepEqual([(await results(s)).map((x) => x[0]), (await results(s)).at(-1)![1], await s.broken()], [['done', 'done', 'done', 'done'], 'Выдано насовсем', []]);
 });

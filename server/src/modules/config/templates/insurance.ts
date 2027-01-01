@@ -6,8 +6,8 @@ import { by, calc, count, is, only, period, report } from '@crm/shared/report-sa
 import type { Block } from '@crm/shared/section';
 import { all, any, back, branch, choice, CLEAR, condition, end, field, money, must, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
-import { aboutUs, aboutUsSet, byHand, byRole, callMe, inquiry, notToday, whoIs } from '../recipes/pipeline.ts';
-import { onDate, tell, withClient } from '../recipes/steps.ts';
+import { aboutUs, aboutUsSet, byHand, byRole, callMe, inquiry, whoIs } from '../recipes/pipeline.ts';
+import { notToday, onDate, tell, withClient } from '../recipes/steps.ts';
 import { client, clientBase, CLIENTS, clients, def, INBOX, kinds, roles } from './common.ts';
 import { ACCOUNT, base, CORE, keep, lead, look, own, process, role, run, views, type Builtin } from './kit.ts';
 
@@ -25,10 +25,10 @@ const people = clients(
 );
 const policies: FieldDef[] = [
   field('ip_name', 'Полис', 'text', { ...must, hint: 'Например, машина, Ким' }), field('ip_client', 'Клиент', 'link', { linkBaseId: CLIENTS }), field('ip_kind', 'Вид', 'list', { options: KIND }), field('ip_what', 'Что застраховано', 'text', { hint: 'Машина и номер, адрес, кто едет' }),
-  field('ip_status', 'Статус', 'list', { initial: { value: 'ask' }, options: [choice('ask', 'Считаем', 'gold'), choice('make', 'Оформляем', 'blue'), choice('on', 'Действует', 'green'), choice('next', 'Продлён', 'teal'), choice('off', 'Не продлили', 'slate'), choice('lost', 'Отказ', 'red')] }),
-  field('ip_day', 'Когда связаться', 'date', { showWhen: all(when('ip_status', 'eq', 'ask')), hint: 'В этот день придёт задача' }), field('ip_firm', 'Страховая компания', 'text'), field('ip_no', 'Номер полиса', 'text'), field('ip_from', 'Действует с', 'date'), field('ip_until', 'Действует до', 'date'), field('ip_price', 'Стоимость', 'money'),
+  field('ip_status', 'Статус', 'list', { initial: { value: 'ask' }, options: [choice('ask', 'Считаем', 'gold'), choice('make', 'Оформляем', 'blue'), choice('on', 'Действует', 'green'), choice('next', 'Продлён', 'teal'), choice('over', 'Закончился', 'brown'), choice('off', 'Не продлили', 'slate'), choice('lost', 'Отказ', 'red')] }),
+  field('ip_day', 'Когда связаться', 'date', { showWhen: all(when('ip_status', 'eq', 'ask')), hint: 'В этот день придёт задача' }), field('ip_firm', 'Страховая компания', 'text'), field('ip_no', 'Номер полиса', 'text'), field('ip_from', 'Действует с', 'date'), field('ip_until', 'Действует до', 'date'), field('ip_term', 'Срок, дней', 'formula', { resultType: 'number', expr: 'если(пусто({ip_from}) или пусто({ip_until}); ""; дней({ip_from}; {ip_until}) + 1)' }), field('ip_price', 'Стоимость', 'money'),
   field('ip_part', 'Следующий взнос', 'date', { hint: 'Пусто, если всё оплачено сразу' }), field('ip_part_sum', 'Сумма взноса', 'money'),
-  field('ip_fee', 'Наша комиссия', 'money', { hint: 'Или ваш доход, если клиент платит вам' }), field('ip_due', 'Комиссию ждём до', 'date'), field('ip_got', 'Комиссия получена', 'bool'), field('ip_booked', 'Комиссия записана', 'bool', { hint: 'Ставит процесс, когда записал доход в финансы. Сами её не меняйте' }),
+  field('ip_fee', 'Наша комиссия', 'money', { hint: 'Или ваш доход, если клиент платит вам' }), field('ip_due', 'Комиссию ждём до', 'date'), field('ip_got', 'Комиссия получена', 'bool'), field('ip_booked', 'Записано в доход', 'money', { hint: 'Ставит процесс «Комиссия пришла»: столько попало в финансы. Сами не меняйте' }),
   field('ip_why', 'Почему отказались', 'list', { showWhen: gone, requiredWhen: gone, options: REASONS }), field('ip_who', 'Кто ведёт полис', 'user', { owner: true, initial: { ref: 'me' } }), field('ip_file', 'Файл полиса', 'file', { personal: true }),
 ];
 const claims: FieldDef[] = [
@@ -84,7 +84,7 @@ const flows = () => ({
           field('ib_part', 'Следующий взнос', 'date', { hint: 'Пусто, если всё оплачено сразу' }), field('ib_part_sum', 'Сумма взноса', 'money', { showWhen: all(when('ib_part', 'filled')), requiredWhen: all(when('ib_part', 'filled')) }),
           field('ib_fee', 'Наша комиссия', 'money', { ...must, default: ref('row.ip_fee'), hint: 'Ноль, если комиссии нет' }), field('ib_due', 'Комиссию ждём до', 'date', { showWhen: all(when('ib_fee', 'gt', 0)), requiredWhen: all(when('ib_fee', 'gt', 0)) }), field('ib_file', 'Файл полиса', 'file', { personal: true }),
         ], { late: 'lead' }),
-        condition('ib_right', 'Даты по порядку?', branch('ib_wrong', 'Нет', all(when('data.ib_until', 'lte', { ref: 'data.ib_from' })), { id: 'ib_note_step', kind: 'calc', field: field('ib_note', 'Подсказка', 'text'), expr: '"Последний день раньше первого, проверьте даты."' }, back('ib_fix', 'ib_fill')), branch('ib_fine', 'Да', null)),
+        condition('ib_right', 'Даты по порядку?', branch('ib_wrong', 'Нет', any(when('data.ib_until', 'lte', { ref: 'data.ib_from' }), when('data.ib_until', 'lt', { ref: 'today' })), { id: 'ib_note_step', kind: 'calc', field: field('ib_note', 'Подсказка', 'text'), expr: '"Последний день раньше первого или уже прошёл. Такой полис не продлить, впишите даты нового."' }, back('ib_fix', 'ib_fill')), branch('ib_fine', 'Да', null)),
         record('ib_done', 'update', POLICIES, 'source', {
           ip_status: val('on'), ip_firm: ref('data.ib_firm'), ip_no: ref('data.ib_no'), ip_from: ref('data.ib_from'), ip_until: ref('data.ib_until'), ip_price: ref('data.ib_price'), ip_part: ref('data.ib_part'), ip_part_sum: ref('data.ib_part_sum'), ip_fee: ref('data.ib_fee'), ip_due: ref('data.ib_due'), ip_file: ref('data.ib_file'),
         }),
@@ -92,10 +92,15 @@ const flows = () => ({
     }),
   }, bases),
   policy_renew: process({
-    group: null, name: 'Пора продлевать', about: 'За месяц до конца агент получает задачу с данными прошлого полиса. Продлевает? Новый полис уже заполнен, остаётся проверить. Ушёл? Видно, почему.', icon: 'repeat', kind: 'sales',
+    group: null, name: 'Пора продлевать', about: 'За месяц до конца агент получает задачу с данными прошлого полиса. Продлевает? Новый полис на тот же срок уже заполнен, остаётся проверить. Ушёл? Видно, почему. Полис на поездку продлевать не просят: он закрывается сам.', icon: 'repeat', kind: 'sales',
     def: def({
       start: { kind: 'date', baseId: POLICIES, field: 'ip_until', shift: { n: 30, unit: 'day', dir: 'before' }, time: '09:00', missed: true, filter: all(when('ip_status', 'eq', 'on')) }, title: 'Продлить: {{row.ip_name}}, до {{row.ip_until}}',
       steps: [
+        condition('ir_short', 'Полис на поездку или совсем короткий?',
+          branch('ir_short_yes', 'Да', { match: 'any', items: [when('row.ip_kind', 'eq', 'trip'), all(when('row.ip_term', 'lt', 60), when('row.ip_kind', 'ne', 'service'), when('row.ip_kind', 'ne', 'licence'))] },
+            { id: 'ir_end_step', kind: 'calc', field: field('ir_end', 'День после полиса', 'date'), expr: 'плюсдней({row.ip_until}; 1)' }, waitDay('ir_past', 'data.ir_end'),
+            condition('ir_same', 'Полис не поменяли?', branch('ir_same_yes', 'Да', all(when('row.ip_status', 'eq', 'on'), when('row.ip_until', 'lt', { ref: 'today' })), record('ir_over', 'update', POLICIES, 'source', { ip_status: val('over') })), branch('ir_same_no', 'Нет', null)), end('ir_bye', 'Короткий полис закончился', 'ok')),
+          branch('ir_short_no', 'Нет', null)),
         task('ir_ask', agent, 'предлагает продлить: {{row.ip_name}}, действует до {{row.ip_until}}. {{row.ip_what}}. {{row.ip_firm}}, {{row.ip_price}}', workdays(3), [
           field('ir_said', 'Что решил клиент', 'list', { ...must, options: [choice('yes', 'Продлевает', 'green'), choice('later', 'Думает', 'gold'), choice('no', 'Не продлевает', 'red')] }),
           field('ir_day', 'Когда спросить снова', 'date', { showWhen: all(when('ir_said', 'eq', 'later')), requiredWhen: all(when('ir_said', 'eq', 'later')), hint: 'До последнего дня полиса' }),
@@ -107,7 +112,7 @@ const flows = () => ({
           branch('ir_no', 'Не продлевает', all(when('data.ir_said', 'eq', 'no')), record('ir_off', 'update', POLICIES, 'source', { ip_status: val('off'), ip_why: ref('data.ir_why') })),
           branch('ir_yes', 'Продлевает', null,
             { ...record('ir_new', 'create', POLICIES, 'source', {
-              ip_name: ref('row.ip_name'), ip_client: ref('row.ip_client'), ip_kind: ref('row.ip_kind'), ip_what: ref('row.ip_what'), ip_firm: ref('row.ip_firm'), ip_price: ref('row.ip_price'), ip_fee: ref('row.ip_fee'), ip_from: { expr: 'плюсдней({row.ip_until}; 1)' }, ip_until: { expr: 'плюсмесяцев({row.ip_until}; 12)' }, ip_status: val('make'),
+              ip_name: ref('row.ip_name'), ip_client: ref('row.ip_client'), ip_kind: ref('row.ip_kind'), ip_what: ref('row.ip_what'), ip_firm: ref('row.ip_firm'), ip_price: ref('row.ip_price'), ip_fee: ref('row.ip_fee'), ip_from: { expr: 'плюсдней({row.ip_until}; 1)' }, ip_until: { expr: 'плюсмесяцев({row.ip_until}; если(пусто({row.ip_term}); 12; макс(округлить({row.ip_term} / 30.4368; 0); 1)))' }, ip_status: val('make'),
             }), owner: agent },
             record('ir_old', 'update', POLICIES, 'source', { ip_status: val('next') }))),
       ],
@@ -130,8 +135,18 @@ const flows = () => ({
   policy_fee: process({
     group: null, name: 'Комиссия пришла', about: 'Отметили «Комиссия получена», и доход сам попал в финансы. Один раз, сколько бы ни меняли полис.', icon: 'wallet', kind: 'payments',
     def: def({
-      start: { kind: 'row', baseId: POLICIES, on: 'change', filter: all(when('ip_got', 'eq', true), when('ip_booked', 'eq', false), when('ip_fee', 'gt', 0)) }, title: 'Комиссия: {{row.ip_name}}, {{row.ip_fee}}',
-      steps: [record('ie_mark', 'update', POLICIES, 'source', { ip_booked: val(true) }), money('ie_money', 'income', 'categories.commission', ACCOUNT, ref('row.ip_fee'), '{{row.ip_firm}}: {{row.ip_name}}')],
+      start: { kind: 'row', baseId: POLICIES, on: 'change', filter: all(when('ip_got', 'eq', true), when('ip_booked', 'empty'), when('ip_fee', 'gt', 0)) }, title: 'Комиссия: {{row.ip_name}}, {{row.ip_fee}}',
+      steps: [record('ie_mark', 'update', POLICIES, 'source', { ip_booked: ref('row.ip_fee') }), money('ie_money', 'income', 'categories.commission', ACCOUNT, ref('row.ip_booked'), '{{row.ip_firm}}: {{row.ip_name}}')],
+    }),
+  }, bases),
+  policy_fee_fix: process({
+    group: null, name: 'Комиссию исправили', about: 'Доход уже в финансах, а сумму в полисе поменяли или отметку «Комиссия получена» сняли: управляющий получает задачу поправить и финансы. Отчёты не разойдутся.', icon: 'circle-x', kind: 'payments',
+    def: def({
+      start: { kind: 'row', baseId: POLICIES, on: 'change', filter: { match: 'all', items: [when('ip_booked', 'filled'), any(when('ip_got', 'eq', false), when('ip_fee', 'ne', { ref: 'row.ip_booked' }))] } }, title: 'Комиссию исправили: {{row.ip_name}}',
+      steps: [
+        task('iw_fix', role('owner'), 'исправляет комиссию: {{row.ip_name}}. В финансах {{row.ip_booked}}, а в полисе теперь {{row.ip_fee}}, получена: {{row.ip_got}}', workdays(1), [field('iw_done', 'В финансах исправлено', 'bool', { ...must, onlyYes: true, hint: 'В «Финансах» отмените прежний доход и запишите верный' })], { late: 'lead' }),
+        condition('iw_what', 'Комиссия получена?', branch('iw_yes', 'Да', all(when('row.ip_got', 'eq', true)), record('iw_sum', 'update', POLICIES, 'source', { ip_booked: ref('row.ip_fee') })), branch('iw_no', 'Нет', null, record('iw_clear', 'update', POLICIES, 'source', { ip_booked: CLEAR }))),
+      ],
     }),
   }, bases),
   policy_fee_late: process({
@@ -147,10 +162,12 @@ const flows = () => ({
     def: def({
       start: { kind: 'link' }, title: 'Страховой случай: {{data.ik_name}}', form: [field('ik_name', 'Как вас зовут', 'text', must), field('ik_phone', 'Телефон', 'phone', { ...must, hint: 'Тот, который знает ваш агент' }), field('ik_when', 'Когда случилось', 'date', must), field('ik_what', 'Что случилось', 'long', { ...must, personal: true }), field('ik_files', 'Фото', 'file', { personal: true })],
       steps: [
-        ...withClient('ik', { name: 'data.ik_name', phone: 'data.ik_phone' }, (row, n) => [{
+        ...withClient('ik', { name: 'data.ik_name', phone: 'data.ik_phone' }, (row, n) => [({
           ...record(`ik_card${n}`, 'create', CLAIMS, 'source', { ic_name: { expr: 'текст("Случай: "; {data.ik_name})' }, ic_client: ref(row), ic_when: ref('data.ik_when'), ic_what: ref('data.ik_what'), ic_files: ref('data.ik_files'), ic_status: val('new') }),
           owner: n === 1 ? { kind: 'ref', ref: 'step.ik_find.@owner', otherwise: byRole('insurer') } : byRole('insurer'),
-        }]),
+        } as Step),
+        // Клиента отдаём тому же агенту: иначе звонить за час просят, а телефона он не видит.
+        { ...record(`ik_his${n}`, 'update', CLIENTS, `ref:${row}`, {}), owner: { kind: 'ref', ref: `step.ik_card${n}.@owner`, otherwise: byRole('insurer') } } as Step]),
         end('ik_end', 'Мы получили ваше сообщение. Агент скоро позвонит. Ничего не выбрасывайте и сфотографируйте всё вокруг', 'ok'),
       ],
     }),
@@ -160,7 +177,7 @@ const flows = () => ({
     def: def({
       start: { kind: 'row', baseId: CLAIMS, on: 'create', filter: all(when('ic_status', 'eq', 'new')) }, title: 'Страховой случай: {{row.ic_name}}',
       steps: [
-        task('ia_call', agent, 'звонит клиенту и объясняет, что делать: {{row.ic_name}}', { n: 1, unit: 'hour', work: true }, [
+        task('ia_call', agent, 'звонит клиенту и объясняет, что делать: {{row.ic_name}}, {{row.ic_client.cl_phone}}', { n: 1, unit: 'hour', work: true }, [
           field('ia_policy', 'Полис', 'link', { linkBaseId: POLICIES, default: ref('row.ic_policy') }), field('ia_until', 'Подать в компанию до', 'date', { ...must, hint: 'Этот срок написан в условиях полиса' }), field('ia_docs', 'Каких документов не хватает', 'long'),
         ], { late: 'lead' }),
         record('ia_save', 'update', CLAIMS, 'source', { ic_policy: ref('data.ia_policy'), ic_until: ref('data.ia_until'), ic_docs: ref('data.ia_docs'), ic_status: val('docs') }),
@@ -189,7 +206,7 @@ export const insurance: Builtin = {
   id: 'insurance', icon: 'shield', name: 'Страховой агент и всё, что продлевают',
   about: 'Все полисы с датами окончания в одном месте. За месяц до конца приходит задача продлить, и новый полис уже заполнен данными прошлого. Взносы, страховые случаи и комиссия компаний не теряются.',
   group: 'service', words: 'страхование страховка страховой полис каско автострахование продление полисов пролонгация брокер страховщик', fits: ['Страховой агент и брокер', 'Договоры на годовое обслуживание', 'Продление лицензий и подписок'],
-  lacks: 'Цены страховых компаний система не считает и полисы у них не выпускает: вы оформляете там, где привыкли, а сюда вписываете готовое. Решение о выплате принимает страховая компания.', later: ['mail', 'telegram', 'site'],
+  lacks: 'Цены страховых компаний система не считает и полисы у них не выпускает: вы оформляете там, где привыкли, а сюда вписываете готовое. Решение о выплате принимает страховая компания. Процент агентам сам не начисляется: правило вы включаете в разделе «Мотивация».', later: ['mail', 'telegram', 'site'],
   parts() {
     const v = views({
       reports: [

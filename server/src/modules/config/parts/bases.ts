@@ -4,7 +4,7 @@ import { formulaDeps, usesRate } from '@crm/shared/formula';
 import { HIDDEN, isObj, same, type Obj } from '@crm/shared/config/doc';
 import { COLORS } from '@crm/shared/directory';
 import { mayInitial, MINE, renameRefs } from '@crm/shared/choose';
-import { FIELD_TYPES, filterFields, isGathered, isGroup, isMasked, MASK_TYPES, MAX_MASK, mayLead, OPS, ROLLUPS, SYSTEM_FIELDS, urlFieldOf, type FieldDef, type FieldType, type Filter, type Json, type Op, type PeopleRule, type RollupOp } from '@crm/shared/fields';
+import { FIELD_TYPES, filterFields, isComputed, isGathered, isGroup, isMasked, MASK_TYPES, MAX_MASK, mayLead, OPS, ROLLUPS, SYSTEM_FIELDS, urlFieldOf, type FieldDef, type FieldType, type Filter, type Json, type Op, type PeopleRule, type RollupOp } from '@crm/shared/fields';
 import { later, mark, tr } from '@crm/shared/i18n';
 import type { SlotRules, StayRules } from '@crm/shared/slots';
 import { bad } from '../../../core/errors.ts';
@@ -184,6 +184,7 @@ async function read(ctx: ReadContext): Promise<Record<string, BaseDoc>> {
   }));
 }
 
+const baseObjects = async (db: Db) => (await db`select id, key, name, archived_at from bases order by position, name`).map((b) => ({ id: b.id, key: b.key, name: b.name, archived: !!b.archived_at }));
 async function nested(db: Db, names: Names): Promise<void> {
   const fields = await db`select f.id, f.name, f.base_id, f.archived_at from fields f order by f.archived_at nulls first, f.position, f.created_at`;
   const views = await db`select id, name, base_id from views where owner_id is null order by position, created_at`;
@@ -429,14 +430,18 @@ async function applyPeople(ctx: ApplyContext, base: { id: string; name: string }
 
 async function apply(ctx: ApplyContext<Record<string, BaseDoc>>): Promise<void> {
   const list = ctx.changed.filter((k) => ctx.after[k]);
+  // Из корзины базы возвращаются разом: поодиночке им не из чего было бы считать. Поле, которому и теперь не из чего, уходит в корзину, поэтому ключи читаются заново.
+  const trash = list.flatMap((k) => { const own = ctx.names.byKey('bases', k); return own?.archived ? [{ id: own.id, doc: ctx.after[k] }] : []; });
+  if (trash.length) {
+    const ids = (scope: string, keys: object) => Object.keys(keys).flatMap((k) => ctx.names.byKey(scope, k)?.id ?? []);
+    await ctx.call('POST', `/bases/${trash[0].id}/restore`, { also: trash.slice(1).map((b) => b.id), known: Object.fromEntries(trash.map(({ id, doc }) => [id, [...ids(fieldsOf(id), doc.fields), ...ids(viewsOf(id), doc.views)]])) });
+    await ctx.names.load('bases', await baseObjects(ctx.tx));
+    await nested(ctx.tx, ctx.names);
+  }
   // Сначала все новые базы: они могут ссылаться друг на друга.
   for (const key of list) {
     const b = ctx.after[key];
     const known = ctx.names.byKey('bases', key);
-    if (known?.archived) {
-      await ctx.call('POST', `/bases/${known.id}/restore`);
-      await ctx.names.add('bases', key, known.id, b.name);
-    }
     if (known) continue;
     if (!Object.keys(b.fields).length) throw bad(tr('База «{name}»: нужно хотя бы одно поле', { name: b.name }));
     if (key === 'staff' && SYSTEM_BASE.some((id) => !b.fields[id])) throw bad('Ключ staff занят базой «Сотрудники», на неё опираются кадры и зарплаты. Возьмите её из шаблона «Пустая система» или выберите другой ключ');
@@ -547,7 +552,7 @@ registerConfigPart<Record<string, BaseDoc>>({
   tables: ['fields', 'views'], key: 'bases', title: mark('Базы'), cap: 'bases', needs: ['currencies', 'teams'], watch: ['/bases', '/fields', '/views'], removable: ['*', '*.fields.*', '*.views.*'],
   about: mark('Таблицы компании: поля, их порядок и общие виды. Ключ поля потом используется в процессах, правах и формулах. База staff («Сотрудники») и её поля нужны кадрам и зарплатам. Удалённые базы и поля лежат в корзине обычно 30 дней (настройка server.keep.trash).'),
   schema: items(base) as unknown as z.ZodType<Record<string, BaseDoc>>,
-  objects: async (db) => (await db`select id, key, name, archived_at from bases order by position, name`).map((b) => ({ id: b.id, key: b.key, name: b.name, archived: !!b.archived_at })),
+  objects: baseObjects,
   nested, read, apply, finish,
   irreversible(a: BaseDoc | undefined, b: BaseDoc | undefined, kept) {
     const changed = Object.entries(a?.fields ?? {}).filter(([k, f]) => b?.fields[k] && (b.fields[k].type !== f.type || (f.options ?? []).some((o) => !b.fields[k].options?.some((x) => x.id === o.id))));
@@ -573,14 +578,13 @@ registerConfigPart<Record<string, BaseDoc>>({
     if (!group) {
       const [{ n }] = await ctx.tx<{ n: number }[]>`select count(*) as n from rows where base_id = ${id} and deleted_at is null`;
       if (n) ctx.warn('loss', tr('База «{name}» уйдёт в корзину вместе со строками: {n}. Через {days} {days|день|дня|дней} она сотрётся', { name, n, days: (await loadRules(ctx.tx)).keep.trash }), `bases.${key}`);
-      // Базы шаблона ссылаются друг на друга по кругу: по одной их не убрать, поэтому называем все, что уходят.
-      const also = Object.keys(ctx.before).filter((k) => k !== key && !(k in ctx.after)).flatMap((k) => ctx.names.byKey('bases', k)?.id ?? []);
-      await ctx.call('DELETE', `/bases/${id}${also.length ? `?also=${also.join(',')}` : ''}`);
+      await ctx.call('DELETE', `/bases/${id}`);
     } else if (group === 'fields') {
       const f = ctx.names.byKey(fieldsOf(id), item);
       if (!f) throw bad(tr('Поля «{item}» нет', { item }));
       const [{ n }] = await ctx.tx<{ n: number }[]>`select count(*) as n from rows where base_id = ${id} and deleted_at is null and data ? ${f.id}`;
-      if (n) ctx.warn('loss', tr('Поле «{name}» базы «{name2}» заполнено в {n} {n|строке|строках|строках}. Значения {days} {days|день|дня|дней} лежат в корзине, потом сотрутся', { name: f.name, name2: name, n, days: (await loadRules(ctx.tx)).keep.trash }), `bases.${key}.fields.${item}`);
+      // То, что система посчитала сама, не потеря: она посчитает это снова.
+      if (n && !isComputed(ctx.before[key]?.fields[item])) ctx.warn('loss', tr('Поле «{name}» базы «{name2}» заполнено в {n} {n|строке|строках|строках}. Значения {days} {days|день|дня|дней} лежат в корзине, потом сотрутся', { name: f.name, name2: name, n, days: (await loadRules(ctx.tx)).keep.trash }), `bases.${key}.fields.${item}`);
       await ctx.call('DELETE', `/fields/${f.id}`);
     } else await ctx.call('DELETE', `/views/${ctx.names.byKey(viewsOf(id), item)!.id}`);
   },

@@ -9,7 +9,7 @@ const doer: Executor = { kind: 'ref', ref: 'data.er_who' };
 /** Поручение запускают и другие процессы: проект, встреча. */
 export const taskRecipes = (): Record<string, Recipe> => ({
   errand: {
-    name: 'Поручение сотруднику', about: 'Просьба не забудется: у неё есть исполнитель и срок, а вы принимаете результат или возвращаете на доработку.', icon: 'clipboard-check', kind: 'work', words: 'задача попросить дело поставить задачу контроль',
+    name: 'Поручение сотруднику', about: 'Просьба не забудется: у неё есть исполнитель и срок, а вы принимаете результат или возвращаете на доработку.', icon: 'clipboard-check', kind: 'work', every: true, words: 'задача попросить дело поставить задачу контроль',
     def: def({
       title: 'Поручение: {{data.er_what}}', form: [field('er_who', 'Кому', 'user', must), field('er_what', 'Что сделать', 'text', must), field('er_about', 'Подробности', 'long'), field('er_until', 'Срок', 'date'), field('er_files', 'Файлы', 'file')],
       steps: [

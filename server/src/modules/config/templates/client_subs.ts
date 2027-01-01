@@ -4,15 +4,16 @@ import type { FieldDef } from '@crm/shared/fields';
 import type { Operand, ProcessDef, Step } from '@crm/shared/process';
 import { calc, count as amount, is, only, period, report } from '@crm/shared/report-samples';
 import type { Block } from '@crm/shared/section';
-import { all, branch, choice, condition, end, field, must, notify, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
+import { all, branch, choice, condition, end, field, must, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { cash, count, REFUSED, untilDay } from '../recipes/orders.ts';
+import { askPay, cash, count, onlyFor, REFUSED, untilDay } from '../recipes/orders.ts';
 import { byHand, whoIs } from '../recipes/pipeline.ts';
 import { board, calendar, tell } from '../recipes/steps.ts';
 import { nextMonth } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
+import { owe } from './front.ts';
 import { base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
 
 const SUBS = 'bases.client_subs';
@@ -55,7 +56,7 @@ const renew: ProcessDef = def({
       id: 'sbw_race', kind: 'parallel', join: 'first', branches: [
         branch('sbw_paid', 'Оплата пришла', null, came('sbw_see')),
         branch('sbw_time', 'Просим оплатить', null,
-          tell('sbw_say', 'row.sbs_client', 'Здравствуйте! {{row.sbs_name}}: следующий период до {{data.sbw_next}}. К оплате {{row.sbs_price}}, до {{step.sbw_bill.pm_until}}. Напишите в ответ, как вам удобно заплатить. Уже оплатили? Тогда спасибо.', task('sbw_ask', manager, 'просит оплатить следующий период: {{row.sbs_client}}, {{row.sbs_name}}, {{row.sbs_price}}, до {{step.sbw_bill.pm_until}}', workdays(1))),
+          tell('sbw_say', 'row.sbs_client', 'Здравствуйте! {{row.sbs_name}}: следующий период до {{data.sbw_next}}. К оплате {{row.sbs_price}}, до {{step.sbw_bill.pm_until}}. Напишите в ответ, как вам удобно заплатить. Уже оплатили? Тогда спасибо.', ...askPay('sbw', manager, 'просит оплатить следующий период: {{row.sbs_client}}, {{row.sbs_name}}, {{row.sbs_price}}, до {{step.sbw_bill.pm_until}}', workdays(1), BILL)),
           untilDay('sbw_wait', 'data.sbw_dead'), set('sbw_late', { sbs_status: val('late') }), came('sbw_still')),
         branch('sbw_off', 'Подписку закончили или поставили на паузу', null, { id: 'sbw_watch', kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, filter: all(when('sbs_status', 'in', ['off', 'pause'])) }),
       ],
@@ -63,7 +64,13 @@ const renew: ProcessDef = def({
     condition('sbw_what', 'Оплата пришла?',
       branch('sbw_yes', 'Да', all(when('step.sbw_bill.pm_status', 'eq', 'paid')), set('sbw_move', { sbs_until: ref('data.sbw_next'), sbs_from: ref('data.sbw_from'), sbs_status: val('active') }), end('sbw_done', 'Подписка продлена', 'ok')),
       branch('sbw_ended', 'Нет, подписка закончилась или на паузе', all(when('row.sbs_status', 'in', ['off', 'pause'])), record('sbw_stop', 'update', PAYMENTS, BILL, { pm_status: val('cancel') }), end('sbw_end', 'Подписку не продлили', 'ok')),
-      branch('sbw_no', 'Нет, счёт отменили', null, notify('sbw_tell', manager, 'Счёт отменили, а подписка действует: {{row.sbs_client}}, {{row.sbs_name}}. Закончите её или впишите новую дату в «Оплачено до»'))),
+      branch('sbw_no', 'Нет, счёт отменили', null,
+        task('sbw_think', manager, 'решает, что с подпиской: счёт отменили, денег не будет. {{row.sbs_client}}, {{row.sbs_name}}', workdays(1), [
+          field('sbw_plan', 'Что решили', 'list', { ...must, options: [choice('off', 'Закончить подписку', 'red'), choice('free', 'Продлить без оплаты', 'green')] }), field('sbw_why', 'Почему ушёл', 'list', { ...onlyFor('sbw_plan', 'off'), options: REFUSED }),
+        ], { late: 'lead' }),
+        condition('sbw_then', 'Закончить подписку?',
+          branch('sbw_then_yes', 'Да', all(when('data.sbw_plan', 'eq', 'off')), set('sbw_close', { sbs_status: val('off'), sbs_why: ref('data.sbw_why') }), end('sbw_gone', 'Подписку закончили', 'ok')),
+          branch('sbw_then_no', 'Нет', null, set('sbw_gift', { sbs_until: ref('data.sbw_next'), sbs_from: ref('data.sbw_from'), sbs_status: val('active') }))))),
   ],
 });
 
@@ -74,7 +81,7 @@ const flows = () => ({
     name: 'Продлить подписку', about: 'Перед концом срока клиент получает счёт. Вы отметили оплату, и дата сдвинулась на следующий период. Платёжный сервис для этого не нужен.', icon: 'repeat', kind: 'payments',
     asks: { days: { name: 'За сколько дней до конца срока выставить счёт', at: 'start.shift.n', max: 60 } }, def: renew,
   }, bases),
-  ...tuned(moneyRecipes({ category: 'categories.service' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ category: 'categories.service' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -97,9 +104,9 @@ export const clientSubs: Builtin = {
           show('active', 'third', 'Действуют', report('base', SUBS, { view: 'number', period: period('all'), filter: only(is('sbs_status', 'in', ['active', 'late'])), measures: [amount('n', 'Подписок')] })),
           show('sum', 'third', 'Приносят в месяц', report('base', SUBS, { view: 'number', period: period('all'), filter: only(is('sbs_status', 'in', ['active', 'late'])), measures: [calc('sum', 'Сумма', 'sum', 'sbs_month')] })),
           show('late', 'third', 'Ждём оплату', report('base', SUBS, { view: 'number', period: period('all'), filter: only(is('sbs_status', 'eq', 'late')), measures: [amount('n', 'Подписок', undefined, 'down')] })),
-          tasks, { id: 'start', kind: 'start', width: 'half', title: 'Начать', processIds: ['processes.sub_new'] }, rows('soon', 'Скоро платить', SUBS, 'table', null, ['sbs_name', 'sbs_client', 'sbs_until', 'sbs_price'], only(is('sbs_status', 'in', ['active', 'late']), is('sbs_until', 'soon', 7))),
+          tasks, { id: 'start', kind: 'start', width: 'half', title: 'Начать', processIds: ['processes.sub_new'] }, rows('soon', 'Скоро платить', SUBS, 'table', null, ['sbs_name', 'sbs_client', 'sbs_until', 'sbs_price'], only(is('sbs_status', 'in', ['active', 'late']), is('sbs_until', 'soon', 7))), owe,
           rows('board', 'Все подписки', SUBS, 'board', 'sbs_status', ['sbs_name', 'sbs_client', 'sbs_until', 'sbs_price']),
-          text('begin', '# С чего начать\n- **Люди.** На странице «Сотрудники» дайте роль «Менеджер» тому, кто следит за оплатами. Работаете один? Возьмите её себе.\n- **Действующие подписки.** Загрузите их из файла или впишите сами: клиент, цена, раз в сколько месяцев платит и до какого дня уже оплачено.\n- **Оплата пришла.** Поставьте «Оплачено» в базе «Оплаты»: доход запишется, а срок сдвинется.\n- **Пауза.** Поменяйте статус на доске. Когда клиент вернётся, поставьте «Действует» и новую дату.\n\nВсё готово? Удалите этот блок.'),
+          text('begin', '# С чего начать\n- **Люди.** На странице «Сотрудники» дайте роль «Менеджер» тому, кто следит за оплатами. Работаете один? Возьмите её себе.\n- **Действующие подписки.** Загрузите их из файла или впишите сами: клиент, цена, раз в сколько месяцев платит и до какого дня уже оплачено.\n- **Оплата пришла.** Поставьте «Оплачено» в списке «Кто ещё не заплатил»: доход запишется, а срок сдвинется.\n- **Пауза.** Поменяйте статус на доске. Когда клиент вернётся, поставьте «Действует» и новую дату.\n\nВсё готово? Удалите этот блок.'),
         ],
       }],
     });
@@ -107,7 +114,7 @@ export const clientSubs: Builtin = {
       ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service') }, inbox: INBOX, processes: flows(), kinds: kinds('payments'), roles: roles('manager', 'owner'),
       bases: { ...CORE.bases, clients: clientBase(people), client_subs: { ...base('Подписки', 'repeat', 'Кто за что платит регулярно и до какого дня оплачено', subs), views: { ...board('sbs_status'), ...calendar('sbs_until') } }, payments: paymentBase(bases.payments) },
       rights: {
-        manager: { ...v.rights('manager'), inbox: 'all', kinds: { payments: run('all') }, bases: { clients: work, client_subs: work, payments: work } },
+        manager: { ...v.rights('manager'), inbox: 'all', kinds: { payments: run('all') }, bases: { clients: work, client_subs: work, payments: { ...work, readonly: ['pm_booked'] } } },
         owner: { ...v.rights('owner', true), inbox: 'all', caps: ['finance_view', 'finance_operate', 'finance_settings', 'finance_close', 'reports'], kinds: { payments: lead }, bases: { clients: keep, client_subs: keep, payments: keep, staff: look } },
       },
     };

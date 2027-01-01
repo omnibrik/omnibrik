@@ -16,7 +16,7 @@ import { SlotsFrom } from '../../ui/slot';
 import { Chips, ConfirmButton, Empty, Icon, IconButton, IconPicker, Loading, Picker, Segmented, Select, TextField } from '../../ui/kit';
 import { say } from '../../ui/toast';
 import { Access } from './Access';
-import { isTitle, TYPE_ICONS, useExprEnv, withUses, type QueryReply } from './data';
+import { isTitle, restoredText, TYPE_ICONS, useExprEnv, withUses, type QueryReply, type RestoredBase } from './data';
 import { FieldEditor, type Draft } from './FieldEditor';
 import type { Structure } from './Gather';
 import { ChoiceGroupList } from '../settings/Choices';
@@ -111,7 +111,7 @@ function Look({ base, reload }: { base: Structure; reload: () => Promise<unknown
       settled();
       go('/bases');
       void refresh('/bases');
-      say(tr('База «{name}» удалена', { name: base.name }), () => void api.post(`/bases/${base.id}/restore`).then(() => refresh('/bases', '/directory'), (e: Error) => say(e.message)));
+      say(tr('База «{name}» удалена', { name: base.name }), () => void api.post<RestoredBase>(`/bases/${base.id}/restore`).then((r) => { if (r.lost.length) say(restoredText(r)); return refresh('/bases', '/directory'); }, (e: Error) => say(e.message)));
     },
   });
   const dirty = form.name !== base.name || form.about !== base.about || form.icon !== base.icon || form.titleField !== base.titleField || JSON.stringify(form.doubles) !== JSON.stringify(base.doubles);

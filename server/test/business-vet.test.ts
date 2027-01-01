@@ -77,6 +77,14 @@ test('пора на прививку: зовут за две недели, за�
   } finally { p.off(); }
   assert.equal((await s.rows('pet_shots'))[1].data.jab_status, 'no');
   assert.deepEqual(await s.money(), []);
+  // Задача позвонить уже стоит, а питомец умер: она уходит сама.
+  const call = async () => (await s.tasks(s.as.desk)).filter((x) => /прививку/.test(JSON.stringify(x))).length;
+  await s.add('pet_shots', { jab_name: 'Рекс: Комплексная', jab_pet: [rex], jab_client: [anna], jab_what: 'complex', jab_next: day(9) }, s.as.doctor);
+  await s.tick();
+  await s.skip();
+  assert.equal(await call(), 1);
+  await s.edit('pets', rex, { pet_state: 'gone' }, s.as.desk);
+  assert.equal(await call(), 0);
   assert.deepEqual(await s.broken(), []);
 });
 
@@ -92,13 +100,27 @@ test('после операции звонят узнать, как он. Пит
   assert.match(JSON.stringify(await s.task(s.as.desk, 'напоминает хозяину о записи')), /Не кормите питомца 12 часов/);
   await s.done(s.as.desk, 'напоминает хозяину о записи', { br_said: 'yes' });
   await held(s, visit.id, { vcl_call: 3, vcl_jab: 'complex', vcl_next: day(365), vcl_weight: 3 });
-  await s.skip();
-  await s.done(s.as.desk, 'узнаёт, как себя чувствует питомец после приёма', { vcl_how: 'worse', vcl_words: 'Не ест второй день' });
+  assert.equal((await row(s, 'visits', visit.id)).pet_ask, day(3));
+  const ring = async (visitId: string) => { await s.move('visits', visitId, 'pet_ask', day(-1)); await s.tick(); };
+  await ring(visit.id);
+  await s.done(s.as.desk, 'узнаёт, как себя чувствует питомец после приёма', { vcr_how: 'worse', vcr_words: 'Не ест второй день' });
+  // Телефона и суммы врач не видит и через заявку: свой визит он откроет, а звонок хозяину ему не виден.
+  const close = (await s.requests()).find((r) => r.process === 'visit_close')!;
+  const mine = JSON.stringify((await s.as.doctor.get(`/requests/${close.id}`)).body);
+  assert.deepEqual([mine.includes('Здоров'), mine.includes('800000'), mine.includes('77010000002')], [true, false, false]);
+  assert.ok(!JSON.stringify((await s.as.doctor.get(`/requests/${(await s.requests()).find((r) => r.process === 'pet_ask')!.id}`)).body).includes('77010000002'));
+  assert.ok(!('vi_sum' in (await s.rows('visits', s.as.doctor))[0].data));
   assert.match((await s.notices(s.as.doctor)).join(' '), /стало хуже: Мурка, Борис. Не ест второй день/);
 
   const [murka] = await s.rows('pets');
   await s.start('visit_desk', { bd_client: murka.data.pet_owner, bd_known: [murka.id], bd_service: [surgery], bd_master: s.as.doctor.id, bd_at: await free(s, surgery).catch(() => at) }, s.as.desk);
+  // Задача узнать, как он, уже стоит, а питомец умер: она уходит сама.
+  await s.edit('visits', visit.id, { pet_ask: day(0) });
+  await ring(visit.id);
+  const calls = async () => (await s.tasks(s.as.desk)).filter((x) => /чувствует питомец/.test(JSON.stringify(x))).length;
+  assert.equal(await calls(), 1);
   await s.edit('pets', murka.id, { pet_state: 'gone' }, s.as.desk);
+  assert.equal(await calls(), 0);
   assert.deepEqual([(await row(s, 'pets', murka.id)).pet_next ?? null, (await s.rows('pet_shots'))[0].data.jab_status, (await s.rows('visits'))[1].data.vi_status], [null, 'off', 'cancel']);
   await s.move('pet_shots', (await s.rows('pet_shots'))[0].id, 'jab_next', day(5));
   await s.move('visits', (await s.rows('visits'))[1].id, 'vi_at', 20);

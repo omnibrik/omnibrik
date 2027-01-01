@@ -2,8 +2,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, CircleAlert } from 'lucide-react';
 import { useState } from 'react';
-import { useLocation } from 'wouter';
-import { FRESH, PROCESS_GROUPS, processTexts, type CatalogAnswers, type CatalogAsk, type CatalogField, type CatalogItem, type CatalogMade, type CatalogNeed, type CatalogPlan, type ProcessGroup } from '@crm/shared/config/catalog';
+import { Link, useLocation } from 'wouter';
+import { EVERYONE, FRESH, PROCESS_GROUPS, processTexts, type CatalogAnswers, type CatalogAsk, type CatalogField, type CatalogItem, type CatalogMade, type CatalogNeed, type CatalogPlan, type CatalogStart, type Opens, type ProcessGroup } from '@crm/shared/config/catalog';
 import { tr } from '@crm/shared/i18n';
 import { ApiFail, api, queryClient, useGet, useSend } from '../../app/api';
 import { mainCurrency } from '@crm/shared/money';
@@ -60,20 +60,60 @@ function Fields({ need, onChange }: { need: CatalogNeed; onChange: (f: CatalogFi
   );
 }
 
-function Need({ need: n, onUse, onField }: { need: CatalogNeed; onUse: (v: string) => void; onField: (f: CatalogField, v: string) => void }) {
+/** Роль уже есть, а прав на новый процесс у неё нет: без этого сотрудник не увидит, где он запускается и что с заявкой. */
+function Opening({ need: n, open, onChange }: { need: CatalogNeed; open: Opens[] | undefined; onChange: (v: Opens[]) => void }) {
+  const o = n.opens;
+  if (!o) return null;
+  // Ответ виден сразу, не дожидаясь нового плана.
+  const now = open ?? o.now;
+  const role = n.options.find((x) => x.value === n.value)?.label ?? n.name;
+  const list = o.bases.map((name) => tr('«{name}»', { name })).join(', ');
+  if (!o.may) return <small className="hint pc-gap">{o.process ? tr('Роль «{role}» этого процесса не увидит. Открыть его может тот, кто меняет права ролей', { role }) : tr('От роли «{role}» закрыто то, что нужно процессу: {list}. Открыть может тот, кто меняет права ролей', { role, list })}</small>;
+  const set = (x: Opens, on: boolean) => onChange(on ? [...now, x] : now.filter((y) => y !== x));
+  return (
+    <>
+      {o.process && <label className="check"><input type="checkbox" checked={now.includes('process')} onChange={(e) => set('process', e.target.checked)} /> {tr('Открыть этот процесс роли «{role}»', { role })}</label>}
+      {o.process && !now.includes('process') && <small className="hint pc-gap">{tr('Без этого сотрудники с этой ролью не увидят процесс и не смогут его запустить')}</small>}
+      {o.bases.length > 0 && <label className="check"><input type="checkbox" checked={now.includes('bases')} onChange={(e) => set('bases', e.target.checked)} /> {tr('Открыть ей и базы, которые нужны процессу: {list}', { list })}</label>}
+    </>
+  );
+}
+
+function Need({ need: n, open, onUse, onField, onOpen }: { need: CatalogNeed; open: Opens[] | undefined; onUse: (v: string) => void; onField: (f: CatalogField, v: string) => void; onOpen: (v: Opens[]) => void }) {
   const title = tr('{title} «{name}»', { title: n.title, name: n.name });
   return (
     <li className="input-field">
       <span>{title}</span>
       {(n.why.length > 0 || n.about) && <small className="hint">{n.why.length ? n.why.join('. ') : n.about}</small>}
       <Pick label={title} value={n.value} options={n.options} may={n.may} must={n.must} fresh={tr('Создать «{name}»', { name: n.name })} onChange={onUse} />
-      {n.maybe && <small className="hint">{tr('Похожа ваша база «{name}». Если это одно и то же, выберите её.', { name: n.maybe })}</small>}
+      {n.maybe && <small className="hint">{n.part === 'roles' ? tr('Похожа ваша роль «{name}». Если это одно и то же, выберите её.', { name: n.maybe }) : tr('Похожа ваша база «{name}». Если это одно и то же, выберите её.', { name: n.maybe })}</small>}
       {!n.value && <small className="hint pc-gap">{n.may ? tr('Место останется пустым. В черновике к нему приведёт кнопка «Проверить».') : tr('Подходящего нет, а создать такое у вас нет права. Место останется пустым, в черновике к нему приведёт кнопка «Проверить».')}</small>}
       {n.value === FRESH && !!n.whole?.length && <small className="hint">{tr('Поля: {list}', { list: n.whole.join(', ') })}</small>}
       <Fields need={n} onChange={onField} />
+      <Opening need={n} open={open} onChange={onOpen} />
     </li>
   );
 }
+
+/** Кнопку запуска видят только те роли, которым открыли процесс. Без этого вопроса его запускал бы один администратор. */
+function Starters({ start: s, value, onChange }: { start: CatalogStart; value: string[]; onChange: (v: string[]) => void }) {
+  const all = value.includes(EVERYONE);
+  const list = s.ready.join(', ');
+  return (
+    <section>
+      <h3>{tr('Кто запускает')}</h3>
+      <p className={s.ready.length || value.length ? 'hint' : 'hint pc-gap'}>{s.ready.length ? tr('Уже смогут: {list}', { list }) : value.length ? tr('Администратор может всегда') : tr('Пока запускать его сможет только администратор')}</p>
+      {!s.may ? <small className="hint">{tr('Открыть его другим ролям может тот, кто меняет права ролей')}</small> : (
+        <div className="pc-who">
+          <label className="check"><input type="checkbox" checked={all} onChange={(e) => onChange(e.target.checked ? [EVERYONE] : [])} /> {tr('Все сотрудники')}</label>
+          {!all && s.options.map((o) => <label key={o.value} className="check"><input type="checkbox" checked={value.includes(o.value)} onChange={(e) => onChange(e.target.checked ? [...value, o.value] : value.filter((x) => x !== o.value))} /> {o.label}</label>)}
+        </div>
+      )}
+    </section>
+  );
+}
+
+const Todo = ({ list }: { list: string[] }) => <ol className="pc-steps pc-todo">{list.map((x) => <li key={x}>{x}</li>)}</ol>;
 
 function Asked({ ask: a, value, onChange }: { ask: CatalogAsk; value: number | string; onChange: (v: number | string) => void }) {
   const label = a.kind === 'money' && mainCurrency() ? tr('{name}, {currency}', { name: a.name, currency: mainCurrency()! }) : a.name;
@@ -91,6 +131,7 @@ export function FromCatalog({ item, onBack, onDone }: { item: CatalogItem; onBac
   const [a, setA] = useState<CatalogAnswers>({});
   const [name, setName] = useState<string | null>(null);
   const [numbers, setNumbers] = useState<Record<string, number | string>>({});
+  const [made, setMade] = useState<CatalogMade | null>(null);
   // Пока человек печатает, сервер не спрашиваем.
   const now = JSON.stringify({ name: name ?? '', numbers });
   const settled = useSettled(now);
@@ -101,9 +142,13 @@ export function FromCatalog({ item, onBack, onDone }: { item: CatalogItem; onBac
   });
   const create = useSend(() => api.post<CatalogMade>(`/catalog/${item.id}/create`, { ...body, stamp: plan.data?.plan.stamp }), {
     done: tr('Черновик создан'),
-    onDone: async ({ id }) => {
-      onDone();
-      go(`/processes/${id}`);
+    onDone: async (x) => {
+      // Осталось что-то сделать руками: сначала скажем это, а черновик откроется кнопкой.
+      if (x.todo.length) setMade(x);
+      else {
+        onDone();
+        go(`/processes/${x.id}`);
+      }
       // Вместе с процессом могли появиться базы, роли и статьи.
       await queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== '/catalog/plan' });
     },
@@ -112,7 +157,19 @@ export function FromCatalog({ item, onBack, onDone }: { item: CatalogItem; onBac
   const busy = create.isPending || plan.isFetching || now !== settled;
   const shown = p?.item ?? item;
   /** Другая база: ответы о полях прежней больше ничего не значат. */
-  const use = (n: CatalogNeed, v: string) => setA({ ...a, use: { ...a.use, [n.ref]: v }, fields: Object.fromEntries(Object.entries(a.fields ?? {}).filter(([k]) => !n.fields?.some((f) => f.key === k))) });
+  const use = (n: CatalogNeed, v: string) => setA({ ...a, use: { ...a.use, [n.ref]: v }, fields: Object.fromEntries(Object.entries(a.fields ?? {}).filter(([k]) => !n.fields?.some((f) => f.key === k))), open: Object.fromEntries(Object.entries(a.open ?? {}).filter(([k]) => k !== n.ref)) });
+  if (made) {
+    return (
+      <div className="pc">
+        <header className="sc-head"><Icon name={item.icon} size={22} /><div><h2>{made.name}</h2><p className="hint">{tr('Черновик создан. Чтобы процесс заработал, осталось сделать:')}</p></div></header>
+        <Todo list={made.todo} />
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={onDone}>{tr('Закрыть')}</button>
+          <button type="button" className="btn primary" onClick={() => { onDone(); go(`/processes/${made.id}`); }}>{tr('Открыть черновик')}</button>
+        </div>
+      </div>
+    );
+  }
   return (
     <form className="pc" onSubmit={(e) => { e.preventDefault(); if (!busy && p && !p.plan.problems.length) create.mutate(undefined, { onError: (x) => x.status === 409 && void plan.refetch() }); }}>
       <button type="button" className="link" onClick={onBack}><ArrowLeft size={15} /> {tr('Весь каталог')}</button>
@@ -127,6 +184,7 @@ export function FromCatalog({ item, onBack, onDone }: { item: CatalogItem; onBac
       </section>
       {plan.error ? <Empty title={tr('Каталог не открылся')} text={plan.error.message}><button type="button" className="btn" onClick={() => { setA({}); setNumbers({}); }}>{tr('Начать заново')}</button></Empty> : !p ? <Loading /> : (
         <>
+          {p.twin && <p className="pc-twin">{p.twin.published ? tr('Такой процесс у вас уже есть и работает.') : tr('Такой процесс у вас уже есть, это черновик.')} <Link href={`/processes/${p.twin.id}`} onClick={onDone}>{tr('Открыть «{name}»', { name: p.twin.name })}</Link></p>}
           {p.asks.length > 0 && (
             <section>
               <h3>{tr('Подогнать под себя')}</h3>
@@ -138,10 +196,12 @@ export function FromCatalog({ item, onBack, onDone }: { item: CatalogItem; onBac
             <h3>{tr('Что взять из вашей системы')}</h3>
             <p className="hint">{tr('Похожее уже подставлено. Проверьте и поправьте, если имеется в виду другое.')}</p>
             <ul className="pc-needs">
-              {p.needs.map((n) => <Need key={n.ref} need={n} onUse={(v) => use(n, v)} onField={(f, v) => setA({ ...a, fields: { ...a.fields, [f.key]: v } })} />)}
+              {p.needs.map((n) => <Need key={n.ref} need={n} open={a.open?.[n.ref]} onUse={(v) => use(n, v)} onField={(f, v) => setA({ ...a, fields: { ...a.fields, [f.key]: v } })} onOpen={(v) => setA({ ...a, open: { ...a.open, [n.ref]: v } })} />)}
               <li className="input-field"><span>{tr('Название процесса')}</span><input className="input" aria-label={tr('Название процесса')} maxLength={120} placeholder={p.name} value={name ?? ''} onChange={(e) => setName(e.target.value)} /></li>
             </ul>
           </section>
+          {p.start && (p.start.options.length > 0 || !p.start.ready.length) && <Starters start={p.start} value={a.start ?? p.start.value} onChange={(start) => setA({ ...a, start })} />}
+          {p.todo.length > 0 && <section><h3>{tr('Что сделать после создания')}</h3><Todo list={p.todo} /></section>}
           {p.blanks.length > 0 && <p className="hint pc-gap">{tr('Останется незаполненным: {list}. До публикации это исправляют в черновике.', { list: p.blanks.join(', ') })}</p>}
           <Warnings list={[...p.notes.map((text) => ({ kind: 'note' as const, text })), ...p.plan.warnings.filter((w) => w.kind !== 'note')]} />
           {p.plan.problems.length > 0 && <div className="cfg-problems" role="alert"><b><CircleAlert size={17} aria-hidden="true" /> {tr('Создать пока нельзя')}</b><ul>{p.plan.problems.map((x, i) => <li key={i}>{x.text}</li>)}</ul></div>}

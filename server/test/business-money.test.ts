@@ -84,10 +84,10 @@ test('поставщик и его счёт: повтор не заведут и
 });
 
 test('регулярный платёж: заранее спросили, оплатили, следующая дата встала сама; ненужное отключили', async () => {
-  const s = await shelf(['regular_payment'], ['owner', 'accountant'], { numbers: { regular_payment: { days: 5 } } });
+  const s = await shelf(['regular_payment'], ['owner', 'accountant']);
   const { owner, accountant, author } = s.as;
-  await s.add('regular_payments', { rgl_what: 'Аренда', rgl_who: 'Дом быта', rgl_sum: 900_00, rgl_next: day(4), rgl_months: 1, rgl_boss: author.id });
-  const phone = await s.add('regular_payments', { rgl_what: 'Старый номер', rgl_sum: 20_00, rgl_next: day(4), rgl_months: 12 });
+  await s.add('regular_payments', { rgl_what: 'Аренда', rgl_who: 'Дом быта', rgl_sum: 900_00, rgl_next: day(4), rgl_days: 5, rgl_months: 1, rgl_boss: author.id });
+  const phone = await s.add('regular_payments', { rgl_what: 'Старый номер', rgl_sum: 20_00, rgl_next: day(3), rgl_months: 12 });
   await s.add('regular_payments', { rgl_what: 'Домен', rgl_sum: 10_00, rgl_next: day(9), rgl_months: 12 });
   await s.tick();
   await s.done(author, 'решает, платить ли дальше: Аренда', { rgp_said: 'yes', rgp_sum: 950_00 });
@@ -99,6 +99,27 @@ test('регулярный платёж: заранее спросили, опл
   assert.equal(rent.data.rgl_next.slice(0, 7), new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 1)).toISOString().slice(0, 7));
   assert.deepEqual([old.id, old.data.rgl_status, domain.data.rgl_status], [phone, 'off', 'on']);
   assert.deepEqual((await s.requests()).length, 2, 'о платеже через девять дней ещё рано');
+  assert.deepEqual(await s.broken(), []);
+});
+
+test('регулярный платёж: прошедшая дата не останавливает напоминания, а 31 число не становится 28-м', async () => {
+  const s = await shelf(['regular_payment'], ['owner', 'accountant']);
+  const { owner, accountant } = s.as;
+  // Последнее 31 января: до сегодня набралось несколько неоплаченных месяцев, и спросят про каждый по очереди.
+  const now = new Date();
+  const year = now.getUTCMonth() < 4 ? now.getUTCFullYear() - 1 : now.getUTCFullYear();
+  await s.add('regular_payments', { rgl_what: 'Аренда', rgl_sum: 900_00, rgl_next: `${year}-01-31`, rgl_months: 1 });
+  const dates: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    await s.tick();
+    await s.done(owner, 'решает, платить ли дальше: Аренда', { rgp_said: 'yes', rgp_sum: 900_00 });
+    await s.done(accountant, 'оплачивает');
+    dates.push((await s.rows('regular_payments'))[0].data.rgl_next);
+  }
+  const last = new Date(Date.UTC(year, 2, 0)).getUTCDate();
+  assert.deepEqual(dates, [`${year}-02-${last}`, `${year}-03-31`, `${year}-04-30`]);
+  await s.tick();
+  assert.equal((await s.tasks(owner)).length, 1, 'следующий месяц уже спрашивают');
   assert.deepEqual(await s.broken(), []);
 });
 

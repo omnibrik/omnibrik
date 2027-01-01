@@ -10,8 +10,8 @@ import { all, any, back, branch, choice, condition, end, field, must, notify, re
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { tell } from '../recipes/steps.ts';
-import { visitClient, visitRecipes } from '../recipes/visits.ts';
+import { tell, unless } from '../recipes/steps.ts';
+import { seenBy, visitClient, visitRecipes, type VisitOptions } from '../recipes/visits.ts';
 import {
   categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, nameOnly, paymentBase, payments, REPORTS, roles, seen, service, serviceBase, services, visit, visitBase, VISITS, visits, visitTime,
 } from './common.ts';
@@ -30,7 +30,7 @@ const refusals = [choice('price', 'Дорого', 'red'), choice('better', 'Ст
 const orders: FieldDef[] = [
   field('cn_name', 'Что назначено', 'text', { ...must, hint: 'Например, анализ крови, курс массажа, приём невролога' }), field('cn_client', 'Пациент', 'link', { ...must, linkBaseId: CLIENTS }),
   field('cn_doctor', 'Кто назначил', 'user', { owner: true, initial: { ref: 'me' } }), field('cn_kind', 'Вид', 'list', { options: kindsOfCare }), field('cn_until', 'Сделать до', 'date', { hint: 'За три дня до этого пациенту напомнят' }),
-  field('cn_status', 'Статус', 'list', { initial: { value: 'wait' }, options: [choice('wait', 'Назначено', 'gold'), choice('ready', 'Результат у врача', 'violet'), choice('done', 'Сделано', 'green'), choice('no', 'Отказался', 'red')] }),
+  field('cn_status', 'Статус', 'list', { initial: { value: 'wait' }, options: [choice('wait', 'Назначено', 'gold'), choice('sent', 'Сдан, ждём результат', 'blue'), choice('ready', 'Результат у врача', 'violet'), choice('done', 'Сделано', 'green'), choice('no', 'Отказался', 'red')] }),
   field('cn_times', 'Сколько раз', 'number', { initial: { value: 1 } }),
   field('cn_came', 'Прошёл раз', 'rollup', { linkBaseId: VISITS, via: 'cn_visit', op: 'count', where: all(when('vi_status', 'eq', 'came')) }),
   field('cn_left', 'Осталось раз', 'formula', { resultType: 'number', expr: 'макс({cn_times} - {cn_came}; 0)' }),
@@ -61,10 +61,11 @@ const careForm: FormField[] = THREE.flatMap((n) => {
 });
 /** Врач после приёма: заключение и что назначить. */
 const afterVisit: Step[] = [
-  task('cq_said', doctor('row.vi_master'), 'пишет заключение и назначения: {{row.vi_at}}', workdays(1), [field('cq_done', 'Заключение', 'long', { ...must, personal: true }), field('cq_files', 'Файлы', 'file', { personal: true }), ...careForm], { late: 'lead' }),
+  task('cq_said', doctor('row.vi_master'), 'пишет заключение и назначения: {{row.vi_at}}', workdays(1), [field('cq_done', 'Заключение', 'long', { ...must, personal: true, ...seenBy('doctor') }), field('cq_files', 'Файлы', 'file', { personal: true, ...seenBy('doctor') }), ...careForm], { late: 'lead' }),
   record('cq_save', 'update', VISITS, 'source', { vi_done: ref('data.cq_done'), vi_files: ref('data.cq_files') }),
   condition('cq_by', 'Это было назначено?',
-    // Анализ сдан, но не закончен: его закроет процесс «Пришёл результат».
+    // Анализ сдан, но не закончен: его закроет процесс «Пришёл результат», а пока результата нет, о нём напомнит «Результата ещё нет».
+    branch('cq_sent', 'Анализ сдан', all(when('row.cn_visit.cn_kind', 'eq', 'test'), when('row.cn_visit.cn_left', 'eq', 0), when('row.cn_visit.cn_status', 'eq', 'wait')), record('cq_wait', 'update', ORDERS, 'ref:row.cn_visit', { cn_status: val('sent') })),
     branch('cq_yes', 'Да', all(when('row.cn_visit', 'filled'), when('row.cn_visit.cn_left', 'eq', 0), when('row.cn_visit.cn_kind', 'ne', 'test')), record('cq_mark', 'update', ORDERS, 'ref:row.cn_visit', { cn_status: val('done') })), branch('cq_no', 'Нет', null)),
   ...THREE.map((n) => condition(`cq_has${n}`, 'Назначено ещё?', branch(`cq_add${n}`, 'Да', all(when(`data.cq_what${n}`, 'filled'), when('row.vi_client', 'filled')), order(`cq_order${n}`, n, {})), branch(`cq_none${n}`, 'Нет', null))),
 ];
@@ -72,20 +73,21 @@ const pause = (id: string, n: number, unit: 'day' | 'workday'): Step => ({ id, k
 /** Почему сотрудник получил задачу позвонить: видно в самой задаче. */
 const REASON = field('co_reason', 'Почему звоним', 'text');
 
-const visiting = () => {
-  const shared = visitRecipes({
-    quiet: true, family: true, again: false, lost: true, sum: true, rule: 'Если не смогу прийти, предупрежу не позже чем за сутки', recall: 'Здравствуйте! Ждём вас в клинике снова. Ответьте на это сообщение, и мы подберём удобное время.',
-    remind: { text: 'Здравствуйте! Напоминаем о записи: {{row.vi_at}}. Если планы изменились, ответьте на это сообщение, и мы подберём другое время. {{row.vi_service.cn_prep}}', call: 'напоминает клиенту о записи: {{row.vi_at}}. {{row.vi_service.cn_prep}}' },
-    askDesk: {
-      form: [field('bk_order', 'По назначению', 'link', { linkBaseId: ORDERS, showWhen: all(when('bd_client', 'filled')), where: all(when('cn_status', 'eq', 'wait'), when('cn_left', 'gt', 0), when('cn_client', 'has', { ref: 'data.bd_client' })), hint: 'Если пациента направил врач' })], set: { cn_visit: 'bk_order' },
-    },
-    close: { came: afterVisit, what: val('Приём врача') },
-  });
+const visiting: VisitOptions = {
+  quiet: true, family: true, again: false, lost: true, sum: true, from: true, rule: 'Если не смогу прийти, предупрежу не позже чем за сутки', recall: 'Здравствуйте! Ждём вас в клинике снова. Ответьте на это сообщение, и мы подберём удобное время.',
+  remind: { text: 'Здравствуйте! Напоминаем о записи: {{row.vi_at}}. Если планы изменились, ответьте на это сообщение, и мы подберём другое время. {{row.vi_service.cn_prep}}', call: 'напоминает клиенту о записи: {{row.vi_at}}. {{row.vi_service.cn_prep}}' },
+  askDesk: {
+    form: [field('bk_order', 'По назначению', 'link', { linkBaseId: ORDERS, showWhen: all(when('bd_client', 'filled')), where: all(when('cn_status', 'eq', 'wait'), when('cn_left', 'gt', 0), when('cn_client', 'has', { ref: 'data.bd_client' })), hint: 'Если пациента направил врач' })], set: { cn_visit: 'bk_order' },
+  },
+  close: { came: afterVisit, what: val('Приём врача') },
+};
+const visitFlows = () => {
+  const shared = visitRecipes(visiting);
   return { ...shared, visit_close: { ...shared.visit_close, about: 'Ресепшен отмечает приход и оплату, врач пишет заключение и что назначить: анализ, процедуры, повторный приём. О каждом назначении потом напомнят.' } };
 };
 const flows = () => ({
-  ...tuned(visiting(), bases, 'visit_link', 'visit_desk', 'visit_remind', 'visit_close', 'visit_cancel', 'visit_again', 'visit_share'),
-  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(visitFlows(), bases, 'visit_link', 'visit_desk', 'visit_remind', 'visit_close', 'visit_cancel', 'visit_again', 'visit_share'),
+  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
   care_due: process({
     group: 'visits', gain: 'Врач сказал «покажитесь через месяц», и пациент действительно приходит: о каждом назначении помнит система, а не бумажка.',
     name: 'Назначение не сделано', about: 'За три дня до срока пациенту пишут, а кто не записался, тому звонят. Курс из десяти процедур доводят до последней. Отказался? Врач узнает.', icon: 'clock', kind: 'visits',
@@ -113,12 +115,29 @@ const flows = () => ({
       ],
     }),
   }, bases),
+  care_late: process({
+    group: 'visits', gain: 'Анализ сдан, а лаборатория молчит: об этом вспомнит система, а не пациент через месяц.',
+    name: 'Результата ещё нет', about: 'Анализ сдан, дни идут, а результата нет: ресепшен узнаёт, где он. Не готов? Напомнят в названный день. Результат приложили? Никого не тревожат.', icon: 'clock', kind: 'visits',
+    asks: { days: { name: 'Через сколько рабочих дней спросить о результате', at: 'cw_wait.within.n', min: 1, max: 60 } },
+    def: def({
+      start: { kind: 'row', baseId: ORDERS, on: 'change', filter: all(when('cn_status', 'eq', 'sent')) }, title: 'Ждём результат, назначение № {{row.@no}}',
+      steps: [
+        { id: 'cw_wait', kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, within: { n: 3, unit: 'workday' }, filter: all(when('cn_status', 'ne', 'sent')), branches: [branch('cw_came', 'Дождались', null, end('cw_end', 'Результат получен', 'ok')), branch('cw_not', 'Не дождались', null)] },
+        unless('cw_still', 'Результат получен', all(when('cn_status', 'ne', 'sent')), [task('cw_ask', role('desk'), 'узнаёт, где результат анализа: назначение № {{row.@no}}', workdays(1), [
+          field('cw_said', 'Что с результатом', 'list', { ...must, options: [choice('wait', 'Ещё не готов', 'gold'), choice('no', 'Результата не будет', 'red')], hint: 'Пришёл? Приложите его кнопкой «Пришёл результат», и эта задача закроется сама' }), field('cw_day', 'Когда спросить снова', 'date', asked('cw_said', 'wait')),
+        ], { late: 'lead' })], { then: [end('cw_done', 'Результат получен', 'ok')] }),
+        condition('cw_what', 'Ещё не готов?',
+          branch('cw_later', 'Да', all(when('data.cw_said', 'eq', 'wait')), { id: 'cw_pause', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.cw_day', filter: all() }, back('cw_again', 'cw_still')),
+          branch('cw_lost', 'Нет', null, record('cw_off', 'update', ORDERS, 'source', { cn_status: val('no') }), notify('cw_tell', doctor('row.cn_doctor'), 'Результата по вашему назначению не будет. Подробности в базе «Назначения»'))),
+      ],
+    }),
+  }, bases),
   care_ready: process({
     group: 'visits', gain: 'Пациент не звонит каждый день узнать, готов ли анализ, а врач не забывает посмотреть результат.',
     name: 'Пришёл результат', about: 'Ресепшен прикладывает файл, врач смотрит и решает, нужен ли приём, а пациенту сообщают, что результат готов. Самого результата в сообщении нет.', icon: 'file-text', kind: 'visits',
     def: def({
       title: 'Пришёл результат № {{req.no}}',
-      form: [field('cr_order', 'Чей результат', 'link', { ...must, linkBaseId: ORDERS, where: all(when('cn_kind', 'eq', 'test'), when('cn_status', 'eq', 'wait')) }), field('cr_file', 'Файл с результатом', 'file', { ...must, personal: true })],
+      form: [field('cr_order', 'Чей результат', 'link', { ...must, linkBaseId: ORDERS, where: all(when('cn_kind', 'eq', 'test'), when('cn_status', 'in', ['wait', 'sent'])) }), field('cr_file', 'Файл с результатом', 'file', { ...must, personal: true, ...seenBy('doctor') })],
       steps: [
         record('cr_save', 'update', ORDERS, 'ref:data.cr_order', { cn_result: ref('data.cr_file'), cn_status: val('ready') }),
         task('cr_look', doctor('data.cr_order.cn_doctor'), 'смотрит результат и решает, нужен ли приём', workdays(1), [
@@ -135,7 +154,7 @@ const flows = () => ({
   }, bases),
 });
 
-const care = (title: string): Block => ({ id: 'care', kind: 'base', width: 'full', title, baseId: ORDERS, view: 'table', field: null, columns: ['cn_client', 'cn_name', 'cn_kind', 'cn_until', 'cn_left', 'cn_ahead'], filter: only(is('cn_status', 'eq', 'wait')) });
+const care = (title: string): Block => ({ id: 'care', kind: 'base', width: 'full', title, baseId: ORDERS, view: 'table', field: null, columns: ['cn_client', 'cn_name', 'cn_status', 'cn_until', 'cn_left', 'cn_ahead'], filter: only(is('cn_status', 'in', ['wait', 'sent'])) });
 const kept: ReportConfig = report('base', ORDERS, { view: 'table', period: period('days90'), groups: [by('cn_kind')], measures: [count('n', 'Назначили'), count('done', 'Сделали', only(is('cn_status', 'eq', 'done'))), count('no', 'Отказались', only(is('cn_status', 'eq', 'no')), 'down')] });
 /** Чужие назначения врач видит, чтобы не назначить то же самое, а меняет только свои. */
 const mine: BaseGrant = { ...own, view: 'all' };
@@ -145,6 +164,7 @@ export const clinic: Builtin = {
   group: 'health', words: 'клиника врач доктор больница поликлиника терапевт невролог гинеколог педиатр кардиолог пациент лаборатория остеопат мануальный регистратура',
   fits: ['Многопрофильная клиника', 'Кабинет врача', 'УЗИ и анализы', 'Физиотерапия и реабилитация', 'Пластическая хирургия'],
   lacks: 'Не заменяет обязательную медицинскую карту, рецепты и отчёты, которые требует ваша страна. Лаборатории и аппараты не подключаются: файл с результатом прикладываете вы. Кассы и расчётов со страховыми нет.', later: ['telegram', 'mail', 'site'],
+  visits: { who: 'doctor', whose: 'К врачу', options: visiting, bases },
   examples: {
     price_list: [
       { sv_name: 'Приём терапевта', sv_minutes: 30, sv_open: true }, { sv_name: 'Приём невролога', sv_minutes: 30, sv_open: true }, { sv_name: 'Приём гинеколога', sv_minutes: 30, sv_open: true }, { sv_name: 'Приём педиатра', sv_minutes: 30, sv_open: true, sv_about: 'Приходите вместе с ребёнком' },
@@ -174,7 +194,7 @@ export const clinic: Builtin = {
         {
           name: 'Дела клиники', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Врачи.** Добавьте их на странице «Сотрудники» с ролью «Врач»: пока их нет, записаться не к кому. Принимаете сами? Дайте эту роль и себе.\n- **Услуги.** Впишите цены и укажите, какой врач что делает: пациенту предложат только этих врачей.\n- **Часы.** Записаться можно по будням с 8:00 до 20:00 и в субботу до 15:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для пациентов.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку на сайт и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
+            text('begin', '# С чего начать\n- **Врачи.** Добавьте их на странице «Сотрудники» с ролью «Врач»: пока их нет, записаться не к кому. Принимаете сами? Дайте эту роль и себе.\n- **Услуги.** Впишите цены и укажите, какой врач что делает: пациенту предложат только этих врачей.\n- **Процент врачу.** Впишите его у услуги в поле «Исполнителю, %»: он начислится сам, когда отмечено, что клиент пришёл. Пусто: ничего не начисляется.\n- **Часы.** Записаться можно по будням с 8:00 до 20:00 и в субботу до 15:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для пациентов.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку на сайт и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
             income, month('came', 'Приёмов за месяц', { measures: [count('n', 'Приёмов')] }), missed,
             show('masters', 'half', 'Кто сколько принял', REPORTS.masters.config), show('care', 'half', 'Назначения врачей', kept), show('debts', 'half', 'Кто должен', REPORTS.debts.config), jobs('cn_prep'),
           ],
@@ -192,7 +212,7 @@ export const clinic: Builtin = {
         // Заключение, аллергии и результаты ресепшен не видит: это личные данные, а права на них у него нет.
         desk: {
           ...v.rights('desk'), inbox: 'all',
-          bases: { clients: work, price_list: { ...look, hidden: ['sv_share'] }, visits: { ...work, hidden: ['vi_earned'] }, payments: { ...work, readonly: ['pm_booked'] }, care_orders: work }, kinds: { visits: run('own'), payments: { ...run('all'), start: false } },
+          bases: { clients: work, price_list: { ...look, hidden: ['sv_share'] }, visits: { ...work, hidden: ['vi_earned'], readonly: ['vi_closed'] }, payments: { ...work, readonly: ['pm_booked'] }, care_orders: work }, kinds: { visits: run('own'), payments: { ...run('all'), start: false } },
         },
         doctor: {
           ...v.rights('doctor'), caps: ['personal'],
@@ -201,7 +221,7 @@ export const clinic: Builtin = {
         // Управляющий видит, что назначают и сколько приносит приём, но не заключения. Он же врач? Дайте ему обе роли.
         owner: {
           ...v.rights('owner'), inbox: 'all', caps: BOSS,
-          bases: { clients: { ...keep, hidden: ['cl_health'] }, price_list: keep, visits: { ...keep, hidden: ['vi_note', 'vi_done', 'vi_files'] }, payments: keep, care_orders: { ...keep, hidden: ['cn_result'] }, staff: work }, kinds: { visits: lead, payments: lead },
+          bases: { clients: { ...keep, hidden: ['cl_health'] }, price_list: keep, visits: { ...keep, hidden: ['vi_done', 'vi_files'] }, payments: keep, care_orders: { ...keep, hidden: ['cn_result'] }, staff: work }, kinds: { visits: lead, payments: lead },
         },
       },
     };

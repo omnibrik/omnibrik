@@ -30,18 +30,21 @@ const talks: FieldDef[] = [
 const fields = { staff: staffFields, trips, candidates, staff_talks: talks };
 
 const candidate = (id: string, value: string, note = false): Step => record(id, 'update', CANDIDATES, 'step:cad_card', { cdt_status: val(value), ...(note ? { cdt_note: ref('data.cad_note') } : {}) });
-/** Отказать вежливо и сразу: молчание запоминают дольше, чем отказ. */
+/** Ответить вежливо и сразу: молчание запоминают дольше, чем отказ. */
 const refuse = (n: 1 | 2): Step[] => [
   candidate(`cad_no${n}`, 'no', n === 2),
   tell(`cad_sorry${n}`, 'step.cad_card.rowId', 'Здравствуйте, {{data.cad_name}}! Спасибо за интерес к нам. Сейчас мы выбрали другого человека. Желаем найти хорошее место.', task(`cad_ring${n}`, role('owner'), 'сообщает об отказе: {{data.cad_name}}, {{data.cad_phone}}', workdays(2))),
-  end(`cad_end${n}`, 'Отказали', 'ok'),
+];
+const keep = (n: 1 | 2): Step[] => [
+  candidate(`cad_keep${n}`, 'keep', n === 2),
+  tell(`cad_kept${n}`, 'step.cad_card.rowId', 'Здравствуйте, {{data.cad_name}}! Спасибо за интерес к нам. Сейчас подходящей работы нет, но мы сохранили вашу анкету и напишем, когда такая работа появится.', task(`cad_call${n}`, role('owner'), 'сообщает, что анкета в запасе: {{data.cad_name}}, {{data.cad_phone}}', workdays(2))),
 ];
 const toMeet = all(when('cad_first', 'eq', 'meet'));
 const mentor: Executor = { kind: 'ref', ref: 'data.nhr_mentor', otherwise: starter };
 
 export const team = book('people', () => ({
   trip: {
-    name: 'Командировка', about: 'Поездка согласована, деньги выданы, а после возвращения не забыты ни итоги, ни чеки. Остаток возвращают, перерасход доплачивают.', icon: 'plane', kind: 'staff', words: 'поездка служебная билеты гостиница суточные командировочные отчёт',
+    name: 'Командировка', about: 'Поездка согласована, деньги выданы, а после возвращения не забыты ни итоги, ни чеки. Остаток возвращают, перерасход доплачивают.', icon: 'plane', kind: 'staff', every: true, words: 'поездка служебная билеты гостиница суточные командировочные отчёт',
     def: def({
       title: 'Командировка: {{req.starter}}, {{data.trv_where}}',
       form: [field('trv_where', 'Куда', 'text', must), field('trv_why', 'Зачем', 'long', must), field('trv_from', 'С какого дня', 'date', must), field('trv_to', 'По какой день', 'date', must), field('trv_sum', 'Сколько денег нужно с собой', 'money', { hint: 'Пусто, если платить не придётся' })],
@@ -61,12 +64,13 @@ export const team = book('people', () => ({
     }),
   },
   candidate: {
-    name: 'Кандидат: от отклика до решения', about: 'Отклики собираются в одном месте, и каждому ответят: позовут на встречу, оставят в запасе или вежливо откажут.', icon: 'user', kind: 'staff', words: 'вакансия резюме собеседование подбор найм отклик соискатель персонал анкета рекрутинг',
+    name: 'Кандидат: от отклика до решения', about: 'Отклики собираются в одном месте, и каждому ответят: позовут на встречу, оставят в запасе или вежливо откажут. Когда срок хранения выйдет, анкету напомнят удалить.', icon: 'user', kind: 'staff', words: 'вакансия резюме собеседование подбор найм отклик соискатель персонал анкета рекрутинг нанять найти сотрудника',
+    asks: { days: { name: 'Через сколько дней удалить анкету', hint: 'Считается от отказа или от дня, когда кандидата оставили в запасе', at: 'cad_store.due.n', min: 1, max: 1000 } },
     def: def({
       start: { kind: 'link' }, title: 'Кандидат: {{data.cad_name}}, {{data.cad_job}}',
       form: [
         field('cad_name', 'Как вас зовут', 'text', must), field('cad_phone', 'Телефон', 'phone', must), field('cad_email', 'Почта', 'email'), field('cad_job', 'Кем хотите работать', 'text', must), field('cad_about', 'Расскажите о себе', 'long'), field('cad_file', 'Резюме', 'file'),
-        field('cad_rule', 'Можно хранить мои данные, пока вы решаете', 'bool', { ...must, onlyYes: true }),
+        field('cad_rule', 'Можно хранить мою анкету, пока вы решаете, и какое-то время после, на случай другой работы', 'bool', { ...must, onlyYes: true }),
       ],
       steps: [
         { ...record('cad_card', 'create', CANDIDATES, 'source', { cdt_name: ref('data.cad_name'), cdt_phone: ref('data.cad_phone'), cdt_email: ref('data.cad_email'), cdt_job: ref('data.cad_job'), cdt_about: ref('data.cad_about'), cdt_file: ref('data.cad_file'), cdt_status: val('new') }), owner: role('owner') },
@@ -75,23 +79,26 @@ export const team = book('people', () => ({
         ], { late: 'lead' }),
         condition('cad_what', 'Что решили?',
           branch('cad_not', 'Не подходит', all(when('data.cad_first', 'eq', 'no')), ...refuse(1)),
-          branch('cad_later', 'В запас', all(when('data.cad_first', 'eq', 'keep')), candidate('cad_keep1', 'keep'), end('cad_kept', 'Остаётся в запасе', 'ok')),
-          branch('cad_go', 'Позвать на встречу', null)),
-        record('cad_plan', 'update', CANDIDATES, 'step:cad_card', { cdt_status: val('meet'), cdt_meet: ref('data.cad_when') }),
-        tell('cad_invite', 'step.cad_card.rowId', 'Здравствуйте, {{data.cad_name}}! Спасибо за отклик. Приглашаем на встречу {{data.cad_when}}, {{data.cad_place}}. Время не подходит? Ответьте на это сообщение.', task('cad_ring', role('owner'), 'зовёт на встречу {{data.cad_when}}: {{data.cad_name}}, {{data.cad_phone}}', workdays(1))),
-        { id: 'cad_wait', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.cad_when', filter: all() },
-        task('cad_talk', role('owner'), 'решает после встречи: {{data.cad_name}}, {{data.cad_job}}', workdays(2), [
-          field('cad_last', 'Берём?', 'list', { ...must, options: [choice('take', 'Берём', 'green'), choice('keep', 'В запас', 'gold'), choice('no', 'Отказ', 'red')] }), field('cad_note', 'Почему так решили', 'long', { ...must, hint: 'Кандидат этого не увидит' }),
-        ], { late: 'lead' }),
-        condition('cad_final', 'Берём?',
-          branch('cad_reject', 'Отказ', all(when('data.cad_last', 'eq', 'no')), ...refuse(2)),
-          branch('cad_reserve', 'В запас', all(when('data.cad_last', 'eq', 'keep')), candidate('cad_keep2', 'keep', true), end('cad_kept2', 'Остаётся в запасе', 'ok')),
-          branch('cad_take', 'Берём', null, candidate('cad_yes', 'take', true), end('cad_hired', 'Берём. Теперь запустите «Приём на работу»', 'ok'))),
+          branch('cad_later', 'В запас', all(when('data.cad_first', 'eq', 'keep')), ...keep(1)),
+          branch('cad_go', 'Позвать на встречу', null,
+            record('cad_plan', 'update', CANDIDATES, 'step:cad_card', { cdt_status: val('meet'), cdt_meet: ref('data.cad_when') }),
+            tell('cad_invite', 'step.cad_card.rowId', 'Здравствуйте, {{data.cad_name}}! Спасибо за отклик. Приглашаем на встречу {{data.cad_when}}, {{data.cad_place}}. Время не подходит? Ответьте на это сообщение.', task('cad_ring', role('owner'), 'зовёт на встречу {{data.cad_when}}: {{data.cad_name}}, {{data.cad_phone}}', workdays(1))),
+            { id: 'cad_wait', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.cad_when', filter: all() },
+            task('cad_talk', role('owner'), 'решает после встречи: {{data.cad_name}}, {{data.cad_job}}', workdays(2), [
+              field('cad_last', 'Берём?', 'list', { ...must, options: [choice('take', 'Берём', 'green'), choice('keep', 'В запас', 'gold'), choice('no', 'Отказ', 'red')] }), field('cad_note', 'Почему так решили', 'long', { ...must, hint: 'Кандидат этого не увидит' }),
+            ], { late: 'lead' }),
+            condition('cad_final', 'Берём?',
+              branch('cad_reject', 'Отказ', all(when('data.cad_last', 'eq', 'no')), ...refuse(2)),
+              branch('cad_reserve', 'В запас', all(when('data.cad_last', 'eq', 'keep')), ...keep(2)),
+              branch('cad_take', 'Берём', null, candidate('cad_yes', 'take', true), end('cad_hired', 'Берём. Теперь запустите «Приём на работу»', 'ok'))))),
+        // Кандидат разрешил хранить анкету не навсегда. За это время его могли взять или удалить раньше: тогда напоминать не о чем.
+        { id: 'cad_store', kind: 'wait', mode: 'time', due: { n: 180, unit: 'day' }, until: null, filter: all() },
+        condition('cad_left', 'Анкета ещё лежит?', branch('cad_left_yes', 'Да', all(when('step.cad_card.cdt_status', 'in', ['no', 'keep'])), task('cad_forget', role('owner'), 'удаляет анкету из базы «Кандидаты», срок хранения вышел: {{data.cad_name}}', workdays(5), [], { late: 'lead' })), branch('cad_left_no', 'Нет', null)),
       ],
     }),
   },
   new_hire: {
-    name: 'Приём на работу', about: 'К первому дню готовы договор, место и вход в CRM, а потом кто-то спросит, как дела. Ставку выше вашего порога утверждает управляющий.', icon: 'user', kind: 'staff', words: 'новый сотрудник принять оформить найм онбординг адаптация первый день договор стажёр',
+    name: 'Приём на работу', about: 'К первому дню готовы договор, место и вход в CRM, а потом кто-то спросит, как дела. Ставку выше вашего порога утверждает управляющий.', icon: 'user', kind: 'staff', words: 'новый сотрудник принять оформить нанять найм онбординг адаптация первый день договор стажёр',
     asks: { limit: { ...LIMIT('nhr_big'), name: 'С какой ставки в месяц нужно согласие', hint: 'Ноль: согласовать каждого' }, week: { name: 'Через сколько дней спросить, как дела', at: 'nhr_week.due.n', min: 1, max: 90 } },
     def: def({
       title: 'Приём: {{data.nhr_name}}, {{data.nhr_job}}',

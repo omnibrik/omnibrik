@@ -5,26 +5,28 @@ import { emptyPaper, type PaperDef } from '@crm/shared/papers';
 import type { Executor, FormField, Step } from '@crm/shared/process';
 import { by, calc, count, is, only, period, report } from '@crm/shared/report-samples';
 import type { Block } from '@crm/shared/section';
-import { all, any, approval, back, branch, choice, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
+import { all, any, approval, back, branch, choice, CLEAR, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { clientRecipes } from '../recipes/clients.ts';
-import { moneyRecipes } from '../recipes/money.ts';
-import { aboutUs, aboutUsSet, byHand, callMe, deal, dealBase, DEALS, deals, inquiry, notToday, openDeal, whoIs } from '../recipes/pipeline.ts';
-import { onDate, tell } from '../recipes/steps.ts';
-import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
+import { callOff, HOW_PAID, mineOr, moneyRecipes, restForm, taken } from '../recipes/money.ts';
+import { aboutUs, aboutUsSet, byHand, callMe, deal, dealBase, DEALS, deals, inquiry, openDeal, whoIs } from '../recipes/pipeline.ts';
+import { notToday, onDate, tell, unless } from '../recipes/steps.ts';
+import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, payments, roles, seen } from './common.ts';
 import { CORE, keep, lead, look, over, own, process, role, run, views, type Builtin } from './kit.ts';
 
 const mine = clients(
   client.contact, client.from, client.agree, client.last,
   field('de_active', 'Сделок в работе', 'rollup', { linkBaseId: DEALS, via: 'de_client', op: 'count', where: all(openDeal), partial: true, hint: 'Считается само' }),
 );
-const work = deals(deal.offer, deal.till, deal.from, deal.until, deal.doer, deal.work);
-const bases: Record<string, FieldDef[]> = { clients: mine, deals: work, payments: payments() };
+const work = deals(deal.offer, deal.till, deal.from, deal.until, deal.doer, deal.work, deal.gave);
+const bases: Record<string, FieldDef[]> = { clients: mine, deals: work, payments: payments(deal.of) };
 const REASONS = deal.why.options!;
 const manager: Executor = { kind: 'ref', ref: 'row.@owner', otherwise: { kind: 'role', roleId: 'roles.manager', team: 'any' } };
 /** Оплата достаётся тому же, кто ведёт сделку: с правом «Свои» он видит долги только своих клиентов. */
 const his: Executor = { kind: 'ref', ref: 'row.@owner', otherwise: starter };
+/** Сделку выиграли, а потом вернули или проиграли: открытые задачи по ней снимаются. */
+const CANCELLED = all(when('de_stage', 'ne', 'won'));
 
 const step = (id: string): FormField[] => [field(`${id}_step`, 'Следующий шаг', 'text', { ...must, hint: 'Например, отправить предложение' }), field(`${id}_day`, 'Когда', 'date', { ...must, hint: 'В этот день придёт задача' })];
 const cut = field('df_cut', 'Скидка, %', 'number', { hint: 'Пусто, если скидки нет' });
@@ -95,6 +97,8 @@ const flows = () => ({
             branches: [branch('df_yes', 'Согласовано', null), branch('df_no', 'Отказ', null, task('df_fix', starter, 'меняет скидку, её не согласовали: {{data.df_deal}}', workdays(1), [price, cut, why]), back('df_again', 'df_right'))],
           }),
           branch('df_usual', 'Нет', null)),
+        // Пока ждали согласия, сделку могли уже выиграть или закрыть: вернуть её к предложению значит взять деньги второй раз.
+        condition('df_open', 'Сделка ещё в работе?', branch('df_open_yes', 'Да', all(when('data.df_deal.de_stage', 'in', ['new', 'talk', 'offer']))), branch('df_open_no', 'Нет', null, notify('df_late', starter, 'Предложение не отправили, сделку уже решили: {{data.df_deal}}'), end('df_solved', 'Сделку уже решили'))),
         { id: 'df_final_step', kind: 'calc', field: field('df_final', 'Цена для клиента', 'money'), expr: 'округлить({data.df_sum} * (100 - {data.df_cut}) / 100; 2)' },
         record('df_save', 'update', DEALS, 'ref:data.df_deal', {
           de_stage: val('offer'), de_sum: ref('data.df_final'), de_offer: ref('data.df_what'), de_till: ref('data.df_till'), de_step: val('Узнать, что клиент решил по предложению'), de_day: { expr: 'плюсдней(сегодня(); 3)' },
@@ -108,33 +112,35 @@ const flows = () => ({
     }),
   }, bases),
   deal_done: process({
-    group: null, name: 'Сделка закрыта', about: 'Сделку выиграли: менеджер отмечает оплату, и деньги или долг попадают в «Оплаты». Нужна работа? Она уходит исполнителю. Проиграли: запоминается день, чтобы видеть, где и почему вы теряете.', icon: 'badge-check', kind: 'sales',
+    group: null, name: 'Сделку выиграли', about: 'Менеджер отмечает, как клиент платит: сразу, частями или позже. Деньги и долг сами попадают в «Оплаты», а работа уходит исполнителю.', icon: 'badge-check', kind: 'sales',
     def: def({
-      start: { kind: 'row', baseId: DEALS, on: 'change', filter: all(when('de_stage', 'in', ['won', 'lost'])) }, title: 'Сделка закрыта: {{row.de_name}}',
+      start: { kind: 'row', baseId: DEALS, on: 'change', filter: all(when('de_stage', 'eq', 'won')) }, title: 'Сделку выиграли: {{row.de_name}}',
       steps: [
         record('dw_mark', 'update', DEALS, 'source', { de_closed: ref('today') }),
-        condition('dw_won', 'Сделку выиграли?', branch('dw_lost', 'Нет', all(when('row.de_stage', 'eq', 'lost')), end('dw_off', 'Сделку проиграли', 'ok')), branch('dw_yes', 'Да', null)),
         condition('dw_known', 'Клиент указан?', branch('dw_has', 'Да', all(when('row.de_client', 'filled')), record('dw_card', 'update', CLIENTS, 'ref:row.de_client', { cl_last: ref('today') })), branch('dw_none', 'Нет', null)),
-        task('dw_pay', manager, 'записывает, как клиент платит: {{row.de_name}}', workdays(1), [
-          field('dw_how', 'Оплата', 'list', { ...must, options: [choice('now', 'Уже оплатили', 'green'), choice('later', 'Оплатят позже', 'gold'), choice('none', 'Без оплаты', 'slate')] }),
-          field('dw_sum', 'Сумма', 'money', { default: ref('row.de_sum'), showWhen: all(when('dw_how', 'in', ['now', 'later'])), requiredWhen: all(when('dw_how', 'in', ['now', 'later'])) }),
-          field('dw_day', 'Оплатить до', 'date', { showWhen: all(when('dw_how', 'eq', 'later')), requiredWhen: all(when('dw_how', 'eq', 'later')) }),
+        unless('dw_live', 'Сделку отменили', CANCELLED, [task('dw_pay', manager, 'записывает, как клиент платит: {{row.de_name}}', workdays(1), [
+          field('dw_paid', 'Оплата', 'list', { ...must, options: [...HOW_PAID, choice('none', 'Без оплаты', 'slate')] }),
+          field('dw_sum', 'Вся сумма', 'money', { default: ref('row.de_sum'), showWhen: all(when('dw_paid', 'in', ['now', 'part', 'later'])), requiredWhen: all(when('dw_paid', 'in', ['now', 'part', 'later'])) }), ...restForm('dw'),
           field('dw_more', 'Что дальше', 'list', { ...must, options: [choice('work', 'Передать в работу', 'blue'), choice('done', 'Больше ничего делать не нужно', 'slate')] }),
-        ], { late: 'lead' }),
-        condition('dw_money', 'Как с оплатой?',
-          branch('dw_now', 'Уже оплатили', all(when('data.dw_how', 'eq', 'now')), { ...record('dw_paid', 'create', PAYMENTS, 'source', { pm_what: ref('row.de_name'), pm_client: ref('row.de_client'), pm_sum: ref('data.dw_sum'), pm_status: val('paid'), pm_paid: ref('today') }), owner: his }),
-          branch('dw_later', 'Оплатят позже', all(when('data.dw_how', 'eq', 'later')), { ...record('dw_wait', 'create', PAYMENTS, 'source', { pm_what: ref('row.de_name'), pm_client: ref('row.de_client'), pm_sum: ref('data.dw_sum'), pm_until: ref('data.dw_day'), pm_status: val('wait') }), owner: his }),
-          branch('dw_free', 'Без оплаты', null)),
+        ], { late: 'lead' })], { then: [end('dw_off', 'Сделку отменили', 'ok')] }),
+        taken('dw', { what: ref('row.de_name'), client: 'row.de_client', more: { de_of: ref('step.dw_mark.rowId') }, owner: his }),
         condition('dw_next', 'Передать в работу?', branch('dw_go', 'Да', all(when('data.dw_more', 'eq', 'work')), record('dw_work', 'update', DEALS, 'source', { de_work: val('wait') })), branch('dw_stop', 'Нет', null)),
       ],
     }),
   }, bases),
+  deal_lost: process({
+    group: null, name: 'Сделку проиграли', about: 'Запоминается день, чтобы видеть, где и почему вы теряете. Клиент передумал уже после победы? Неоплаченные счета закрываются, а сколько ему вернуть, решает менеджер.', icon: 'circle-x', kind: 'sales',
+    def: def({
+      start: { kind: 'row', baseId: DEALS, on: 'change', filter: all(when('de_stage', 'eq', 'lost')) }, title: 'Сделку проиграли: {{row.de_name}}',
+      steps: [record('dz_mark', 'update', DEALS, 'source', { de_closed: ref('today'), de_work: CLEAR }), ...callOff('dz', { bills: when('de_of', 'has', { ref: 'step.dz_mark.rowId' }), base: DEALS, gave: 'de_gave', who: manager, pays: role('owner'), says: { ask: 'решает, сколько вернуть клиенту: {{row.de_name}}. Отменено, а у нас его {{data.dz_left}}. {{data.dz_note}}', give: 'возвращает клиенту {{data.dz_sum}}: {{row.de_name}}', paid: 'Возврат: {{row.de_name}}' } })],
+    }),
+  }, bases),
   deal_work: process({
     group: 'sales', gain: 'Кто делает работу, получает всё, что обещали клиенту, и срок. Непонятно? Вопрос вернётся менеджеру до начала работы, а не после.',
-    name: 'Передать сделку в работу', about: 'Менеджер пишет, что обещали клиенту и к какому дню. Исполнитель берёт работу или задаёт вопросы, и они сразу возвращаются менеджеру. Сделал, и менеджер узнаёт об этом. Цену исполнитель не видит.', icon: 'send', kind: 'sales',
+    name: 'Передать сделку в работу', about: 'Менеджер пишет, что обещали клиенту и к какому дню. Исполнитель берёт работу или задаёт вопросы, и они сразу возвращаются менеджеру. Сделал, и менеджер узнаёт об этом. Сделку отменили, и задача снимается сама. Цену исполнитель не видит.', icon: 'send', kind: 'sales',
     def: def({
       start: { kind: 'row', baseId: DEALS, on: 'change', filter: all(when('de_work', 'eq', 'wait')) }, title: 'В работу: {{row.de_name}}',
-      steps: [
+      steps: [unless('dh_live', 'Сделку отменили', CANCELLED, [
         task('dh_give', manager, 'передаёт в работу: {{row.de_name}}. {{data.dh_ask}}', workdays(1), [
           field('dh_what', 'Что обещали клиенту', 'long', { ...must, default: { expr: 'если(пусто({row.de_offer}); {row.de_need}; {row.de_offer})' }, hint: 'Проверьте: это прочитает тот, кто будет делать. Цену писать не нужно' }), field('dh_until', 'Сделать до', 'date', must),
           field('dh_who', 'Кто делает', 'user', { hint: 'Пусто: возьмёт любой свободный специалист' }), field('dh_files', 'Файлы', 'file'),
@@ -147,12 +153,12 @@ const flows = () => ({
         { ...task('dh_do', { kind: 'ref', ref: 'step.dh_take.@by', otherwise: { kind: 'role', roleId: 'roles.maker', team: 'any' } }, 'делает: {{row.de_name}}', workdays(1), [field('dh_result', 'Что сделано', 'long', must), field('dh_proof', 'Файлы с результатом', 'file')], { late: 'lead' }), due: { ref: 'data.dh_until' } } as Step,
         record('dh_done', 'update', DEALS, 'source', { de_work: val('ready') }),
         notify('dh_tell', manager, 'Готово: {{row.de_name}}. Можно сообщить клиенту'),
-      ],
+      ], { then: [notify('dh_drop', { kind: 'ref', ref: 'row.de_doer', otherwise: { kind: 'role', roleId: 'roles.manager', team: 'any' } }, 'Делать больше не нужно, сделку отменили: {{row.de_name}}'), end('dh_off', 'Сделку отменили', 'ok')] })],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'manager', category: 'categories.sales' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: mineOr('manager'), category: 'categories.sales', carry: ['de_of'] }), bases, 'payment_in', 'payment_late', 'payment_some', 'payment_fix'),
   ...tuned(clientRecipes({
-    asks: 'manager', after: 90, next: false, busy: 'de_active',
+    asks: mineOr('manager'), after: 90, next: false, busy: 'de_active',
     text: 'Здравствуйте! Прошло три месяца с вашей покупки у нас. Всё ли в порядке? Если появилась новая задача, ответьте на это сообщение, и мы подготовим предложение.',
   }), bases, 'client_back'),
 });
@@ -166,8 +172,8 @@ const wins = { period: period('month', 'de_closed'), filter: only(is('de_stage',
 export const sales: Builtin = {
   id: 'sales', icon: 'handshake', name: 'Отдел продаж',
   about: 'Каждая заявка сразу получает менеджера, срок ответа и следующий шаг. Предложение собирается само, большую скидку согласует управляющий, выигранная сделка передаётся в работу, а оплата попадает в финансы. Видно, на каком этапе вы теряете клиентов и почему.',
-  group: 'trade', words: 'продажи сделки воронка менеджеры лиды лизинг полиграфия оборудование b2b услуги компаниям холодные звонки crm коммерческое предложение', fits: ['Продажа услуг и оборудования компаниям', 'Лизинг и аренда техники для компаний', 'Полиграфия и наружная реклама', 'Не нашли своё дело в списке? Начните отсюда'],
-  lacks: 'Телефонии внутри нет, и звонки сами сюда не записываются. Предложение это обычный лист с ценой: договор, счёт, налоги и подпись по правилам своей страны вы добавляете сами. Список товаров с остатками ведёт «Магазин и заказы».', later: ['mail', 'telegram', 'site'],
+  group: 'trade', words: 'продажи сделки воронка менеджеры команда продавцы лиды лизинг полиграфия оборудование b2b услуги компаниям холодные звонки crm коммерческое предложение', fits: ['Продажа услуг и оборудования компаниям', 'Лизинг и аренда техники для компаний', 'Полиграфия и наружная реклама', 'Не нашли своё дело в списке? Начните отсюда'],
+  lacks: 'Телефонии внутри нет, и звонки сами сюда не записываются. Предложение это обычный лист с ценой: договор, счёт, налоги и подпись по правилам своей страны вы добавляете сами. Список товаров с остатками ведёт «Магазин и заказы». Процент менеджерам сам не начисляется: правило вы включаете в разделе «Мотивация».', later: ['mail', 'telegram', 'site'],
   parts() {
     const v = views({
       reports: [
@@ -199,7 +205,7 @@ export const sales: Builtin = {
     });
     return {
       ...CORE, reports: v.reports, sections: v.sections,
-      categories: { ...CORE.categories, ...categories('sales') }, kinds: kinds('sales', 'clients', 'payments'), roles: roles('manager', 'maker', 'owner'),
+      categories: { ...CORE.categories, ...categories('sales', 'refunds') }, kinds: kinds('sales', 'clients', 'payments'), roles: roles('manager', 'maker', 'owner'),
       bases: { ...CORE.bases, clients: clientBase(mine), deals: dealBase(work), payments: paymentBase(bases.payments) },
       papers: { offer: { name: 'Предложение⟨клиенту⟩', about: 'Что предлагаем, цена и до какого дня она действует', icon: 'file-text', ...offer } },
       inbox: INBOX, processes: flows(),

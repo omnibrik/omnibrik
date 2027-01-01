@@ -96,9 +96,12 @@ test('сроки: сделано, перенесли, горит и пропущ
   await wake(s);
   assert.ok((await s.notices(owner)).some((x) => x.startsWith('ЗАВТРА последний день')) && (await s.notices(lawyer)).some((x) => x.startsWith('ЗАВТРА последний день')));
   await wake(s);
+  assert.deepEqual(await s.tasks(lawyer), [], 'день прошёл, и готовиться уже не к чему');
+  await s.move('case_dates', (await s.rows('case_dates')).find((r) => r.data.dln_what === 'Заседание')!.id, 'dln_day', day(-1));
+  await s.tick();
   assert.equal((await row('Заседание')).dln_status, 'missed');
   assert.deepEqual(await s.tasks(lawyer), []);
-  await s.done(owner, 'разбирается с пропущенным сроком', { lax_true: 'ok' });
+  await s.done(owner, 'разбирается с пропущенным сроком', { lap_true: 'ok' });
   assert.equal((await row('Заседание')).dln_status, 'done');
 
   // Дату поменяли прямо в таблице: прежняя заявка не кричит о старом сроке, за новым следит новая.
@@ -111,6 +114,11 @@ test('сроки: сделано, перенесли, горит и пропущ
   await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and request_id = ${old.id}`;
   await s.rest();
   assert.deepEqual([(await s.notices(owner)).filter((x) => x.includes('Жалоба')).length, (await s.requests()).filter((r) => r.status === 'active').length], [before, 1]);
+  // Срок вписали, когда он уже прошёл: он не лежит «Впереди» молча.
+  await add('Забытая пошлина', day(-3));
+  await s.tick();
+  await s.done(owner, 'разбирается с пропущенным сроком', { lap_true: 'bad', lap_plan: 'Просим восстановить' });
+  assert.equal((await row('Забытая пошлина')).dln_status, 'missed');
   // Помощнику сроки по делам не открыты.
   assert.notEqual((await s.as.helper.post(`/bases/${await s.base('case_dates')}/query`, {})).status, 200);
   assert.deepEqual(await s.broken(), []);
@@ -122,6 +130,7 @@ test('новое дело без консультации, перенос и о�
   await s.start('case_new', { law_name: 'Дана', law_phone: '+77010000002', law_kind: 'visa', law_who: lawyer.id, law_how: 'terms' }, helper);
   await s.done(lawyer, 'пишет условия для клиента: Дана', { ...TERMS, lat_first: undefined, lat_count: 1, lat_docs: undefined });
   await s.done(lawyer, 'узнаёт, согласен ли клиент', { lat_said: 'yes' });
+  await s.done(helper, 'говорит клиенту о первом платеже');
   const c = async (n = 0) => one(s, 'law_cases', n);
   assert.deepEqual([(await c()).cas_stage, (await s.rows('payments')).map((r) => r.data.pm_what)], ['work', ['Дана']]);
   const [{ id }] = await s.rows('law_cases');
@@ -158,4 +167,51 @@ test('новое дело без консультации, перенос и о�
   assert.deepEqual([(await c(1)).cas_stage, (await c(1)).cas_why], ['no', 'clash']);
   assert.ok((await figures(owner))['Почему не берём дела'].rows.some((r) => r.label === 'Конфликт интересов'));
   assert.deepEqual([await s.money(), await s.broken()], [[], []]);
+});
+
+test('конфликт интересов ищут и в новом деле, и против идущих дел; отменённая консультация освобождает время', async () => {
+  const s = await firm();
+  const { lawyer, helper, owner } = s.as;
+  await s.add('clients', { cl_name: 'ТОО Рассвет', cl_phone: '+77010000050' }, owner);
+  const [free] = await slots(s, lawyer.id);
+  await s.start('case_new', { law_name: 'Дана', law_email: 'dana@example.com', law_kind: 'job', law_who: lawyer.id, law_how: 'meet', law_at: free, law_other: 'Рассвет' }, helper);
+  const warned = async (words: string) => (await s.notices(owner)).filter((x) => x.includes(words)).length;
+  assert.equal(await warned('похожа на вашего клиента «ТОО Рассвет»'), 1);
+  // Новый клиент сам стоит другой стороной в деле Даны.
+  await s.link('case_lead', { lal_name: 'Рассвет', lal_phone: '+77010000051', lal_kind: 'job', lal_story: 'Нужен юрист' });
+  assert.equal(await warned('«Рассвет» похож на другую сторону в деле «Дана»'), 1);
+  // Консультация близко, помощник напоминает. Клиент отказался: напоминать не о чем, а время снова свободно.
+  while (!(await s.tasks(helper)).some((x) => x.title.includes('консультации') && x.title.includes('Дана'))) await wake(s);
+  assert.ok(!(await slots(s, lawyer.id)).includes(free));
+  const [{ id }] = (await s.rows('law_cases')).filter((r) => r.data.cas_name === 'Дана');
+  await s.edit('law_cases', id, { cas_stage: 'no', cas_why: 'price' }, lawyer);
+  assert.deepEqual([(await slots(s, lawyer.id)).includes(free), (await s.tasks(helper)).filter((x) => x.title.includes('Дана'))], [true, []]);
+  const off = (await s.rows('law_cases')).find((r) => r.id === id)!.data;
+  assert.deepEqual([off.cas_was, off.cas_meet ?? null, await s.broken()], [free, null, []]);
+});
+
+test('условия понятны и без предоплаты; дело сняли: счета и сроки закрыты, полученное возвращают', async () => {
+  const s = await firm();
+  const { lawyer, helper, owner } = s.as;
+  const line = letters();
+  await s.start('case_new', { law_name: 'Дана', law_phone: '+77010000002', law_kind: 'visa', law_who: lawyer.id, law_how: 'terms' }, helper);
+  await s.done(lawyer, 'пишет условия для клиента', { ...TERMS, lat_sum: 100_000_00, lat_first: undefined, lat_count: 1 });
+  assert.match(line.sent[0].text, /Оплатить нужно до .*, всего 100.000\. Посмотрите/);
+  assert.ok(!line.sent[0].text.includes('редоплата'), line.sent[0].text);
+  // Сняли, пока клиент думал: поздний ответ дело не оживит.
+  const [{ id }] = await s.rows('law_cases');
+  await s.edit('law_cases', id, { cas_stage: 'no', cas_why: 'time' }, lawyer);
+  assert.deepEqual([await s.tasks(lawyer), (await s.requests()).filter((r) => r.status === 'active')], [[], []]);
+  await s.edit('law_cases', id, { cas_stage: 'terms' }, lawyer);
+  await s.done(lawyer, 'пишет условия для клиента', TERMS);
+  await answer(s, 'case_terms', { lat_said: 'yes' });
+  assert.match(line.sent.at(-2)!.text + line.sent.at(-1)!.text, /Первый платёж: 30.000, оплатить нужно до/);
+  await s.edit('payments', (await s.rows('payments'))[0].id, { pm_status: 'paid' }, helper);
+  await s.add('case_dates', { dln_what: 'Подать документы', dln_case: [id], dln_day: day(40) }, lawyer);
+  await s.edit('law_cases', id, { cas_stage: 'no', cas_why: 'time' }, lawyer);
+  assert.deepEqual([(await s.rows('payments')).map((r) => r.data.pm_status), (await one(s, 'case_dates')).dln_status, await s.tasks(helper)], [['paid', 'cancel', 'cancel'], 'off', []]);
+  await s.done(lawyer, 'решает, сколько вернуть клиенту: Дана', { lao_sum: 20_000_00 });
+  await s.done(owner, 'возвращает клиенту');
+  assert.deepEqual([await s.money(), await s.broken()], [[['income', 30_000_00], ['expense', 20_000_00]], []]);
+  line.off();
 });

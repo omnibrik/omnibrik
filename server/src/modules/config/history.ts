@@ -12,7 +12,7 @@ import { setupLog } from '../../core/operations.ts';
 import type { Db } from '../../db.ts';
 import { copiedBases, linkCopies } from '../bases/copies.ts';
 import { samePeople } from './def-map.ts';
-import { allowed, openNames, pathOf, readContext, readDocs, touchedKeys, type Docs } from './engine.ts';
+import { allowed, nameIn, openNames, pathOf, readContext, readDocs, touchedKeys, type Docs } from './engine.ts';
 import type { Names } from './names.ts';
 import { configParts, getPart, type ConfigPart } from './registry.ts';
 import { upgradeDoc } from './versions.ts';
@@ -31,7 +31,7 @@ const partsOf = (req: FastifyRequest): ConfigPart[] => {
 async function snapshot(db: Db, parts: ConfigPart[]): Promise<{ docs: Docs; names: Names; name: (ref: string) => string }> {
   const names = await openNames(db);
   const docs = await readDocs(db, names, (key) => parts.some((p) => p.key === key));
-  return { docs, names, name: (ref) => tr('«{name}»', { name: names.byKey(pathOf(ref)[0], pathOf(ref)[1][0])?.name ?? ref }) };
+  return { docs, names, name: (ref) => nameIn(names, ref) };
 }
 const only = (p: ConfigPart, doc: Obj, keys: string[]) => (p.single ? doc : Object.fromEntries(Object.entries(doc).filter(([k]) => keys.includes(k))));
 const keysOf = (docs: Docs) => Object.entries(docs).flatMap(([part, items]) => (getPart(part)?.single ? [part] : Object.keys(items as Obj).map((k) => `${part}.${k}`))).sort().join();

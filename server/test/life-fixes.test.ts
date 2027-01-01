@@ -128,6 +128,27 @@ test('связь оборвалась на напоминании о проср�
   assert.deepEqual([x.late, x.said], [true, 1], 'напоминание пришло один раз');
 });
 
+test('связь оборвалась, пока искали замену уволенному, а нового исполнителя тут же тоже уволили: задача не ждёт минуту', async () => {
+  const [first, second] = [await t.user({ roles: ['junior'] }), await t.user({ roles: ['junior'] })];
+  const id = await publishDef(t, [step('x', { kind: 'user', userId: first.id }, 'делает')]);
+  const { requestId } = await ok(t.admin.post(`/processes/${id}/start`, { data: {} }));
+  await t.settle();
+  const holder = async () => (await t.sql<{ id: string }[]>`select assignee_id as id from tasks where request_id = ${requestId} and status = 'open'`)[0].id;
+  const dismiss = (who: string) => t.sql`update users set status = 'dismissed' where id = ${who}`;
+  assert.equal(await holder(), first.id);
+  await dismiss(first.id);
+  const torn = new Proxy(t.sql, { get: (sql, key) => (key !== 'begin' ? Reflect.get(sql, key) : async () => { throw Object.assign(new Error('write CONNECTION_CLOSED'), { code: 'CONNECTION_CLOSED' }); }) }) as Sql;
+  await engineTick(torn);
+  assert.equal(await holder(), first.id, 'связи не было, и передать не вышло');
+  await engineTick(t.sql);
+  assert.equal(await holder(), t.admin.id, 'через секунду попробовали снова');
+  // Администратор передал задачу другому, а его в ту же минуту тоже уволили.
+  await t.sql`update tasks set assignee_id = ${second.id} where request_id = ${requestId} and status = 'open'`;
+  await dismiss(second.id);
+  await engineTick(t.sql);
+  assert.equal(await holder(), t.admin.id, 'недавняя замена новой не мешает');
+});
+
 test('часы переводят в полночь: ежедневное расписание не пропускает этот день и не повторяет вчерашний', () => {
   for (const [timezone, day] of [['America/Havana', '2028-03-12'], ['America/Santiago', '2027-09-05'], ['Europe/Berlin', '2028-03-26'], ['America/New_York', '2028-03-12']] as const) {
     for (const time of ['00:00', '00:30', '02:30', '23:30']) {

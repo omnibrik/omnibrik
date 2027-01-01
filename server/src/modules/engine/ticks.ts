@@ -114,8 +114,9 @@ export async function engineTick(sql: Sql): Promise<void> {
       or (t.assignee_id is null and not exists (select 1 from user_roles ur join users x on x.id = ur.user_id where ur.role_id = t.role_id and x.status = 'active' and (t.team_id is null or x.team_id in (select id from inside where top = t.team_id))
         and not coalesce(x.away_from <= ${today} and coalesce(x.away_until, 'infinity') >= ${today}, false))))
     order by t.created_at limit ${BATCH}`;
-  for (const t of lost) tried.set(t.id, Date.now());
-  await each(tr('Замена исполнителя'), [...lost], (t) => atomic(sql, (tx) => rescueTask(tx, t.id)));
+  // Отложить можно только то, что передать правда некому. Оборвалась связь или нового исполнителя тут же уволили: ждать минуту незачем, иначе задача висит на том, кого нет.
+  const later = (t: { id: string }) => void tried.set(t.id, Date.now());
+  await each(tr('Замена исполнителя'), [...lost], async (t) => { if (!(await atomic(sql, (tx) => rescueTask(tx, t.id)))) later(t); }, async (t) => later(t));
 
   // Строки выбывшего сотрудника возвращаются, если в заявке нет задачи, вместе с которой они перейдут к новому.
   const orphans = await sql<{ id: number }[]>`select i.id from issued_rows i join users u on u.id = i.user_id where i.status = 'active' and u.status <> 'active'

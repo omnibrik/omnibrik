@@ -25,11 +25,15 @@ interface Inside {
   via?: { kind: string; id: string; name: string };
   /** Пробный запуск отменит всё записанное, но показанное уже увидели: эти счёты повторяются после отмены. */
   redo?: ((db: Db) => Promise<void>)[];
+  /** id баз и полей, которые уходят этим же документом: друг другу и остальному они уйти не мешают. */
+  leaving?: ReadonlySet<string>;
 }
 const store = new AsyncLocalStorage<Inside>();
 
 /** null: обычный запрос. Снаружи это состояние задать нельзя, только вызовом runInside на сервере. */
 export const inside = (): Inside | null => store.getStore() ?? null;
+/** Базы и поля, которых после этого документа не будет. */
+export const leaving = (): string[] => [...(store.getStore()?.leaving ?? [])];
 /** await внутри обязателен: app.inject начинает работу только тогда, когда его ждут. */
 export const runInside = <T>(o: Inside, fn: () => PromiseLike<T>): Promise<T> => store.run(o, async () => await fn());
 

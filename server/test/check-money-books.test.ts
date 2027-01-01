@@ -2,6 +2,7 @@
 // Сколько действий: CHECK_STEPS (обычно 600), с какого числа начинать случайность: CHECK_SEED.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { testApp, type Client, type TestApp } from './helpers.ts';
 
 let t: TestApp;
@@ -30,7 +31,7 @@ const rates: Rate[] = [];
 const ops: Op[] = [];
 const accounts = new Map<string, { currency: string; company: string; opening: bigint; archived: boolean }>();
 const closed = new Set<string>();
-const today = new Date().toISOString().slice(0, 10);
+const today = ourToday();
 const rateOn = (code: string, day: string): [bigint, bigint] | null => {
   if (code === 'USD') return [1n, 1n];
   // Внутри одного дня действует записанный последним.

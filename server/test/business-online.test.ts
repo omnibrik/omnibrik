@@ -120,3 +120,53 @@ test('отстал, взял паузу, вернулся и сдал. Курс 
   } finally { p.off(); }
   assert.deepEqual(await s.broken(), []);
 });
+
+test('поток ещё не начался: первую работу ждут после старта, в письме названа дата. Ссылки нет: куратор её впишет', async () => {
+  const s = await stand();
+  const stream = await ready(s, { flw_from: day(40), flw_until: day(90) });
+  const p = phone();
+  try {
+    const anna = await joined(s, stream, 'Анна', '+77010000001', { ocj_first: null, ocj_count: 1, ocj_day: day(0) });
+    await s.edit('payments', (await bills(s, anna))[0].id, { pm_status: 'paid' }, s.as.manager);
+    const open = async () => JSON.stringify((await s.as.curator.get(`/tasks/${(await s.task(s.as.curator, 'открывает доступ к урокам')).id}`)).body);
+    assert.ok((await open()).includes(day(47)), 'неделя после старта');
+    await s.done(s.as.curator, 'открывает доступ к урокам', { oop_due: day(47) });
+    assert.match(p.sent.at(-1)!.text, /доступ открыт \(начинаем .+\)\. Уроки здесь: https:\/\/uroki\.example\/a\./);
+    const sent = p.sent.length;
+    await s.edit('streams', stream, { flw_url: null, flw_from: day(-3) }, s.as.owner);
+    const boris = await joined(s, stream, 'Борис', '+77010000002', { ocj_first: null, ocj_count: 1, ocj_day: day(0) });
+    await s.edit('payments', (await bills(s, boris))[0].id, { pm_status: 'paid' }, s.as.manager);
+    assert.ok((await open()).includes(day(7)), 'курс уже идёт: неделя от сегодня');
+    await s.done(s.as.curator, 'открывает доступ к урокам', { oop_due: day(7) });
+    await s.done(s.as.curator, 'вписывает её в базе «Потоки»');
+    assert.ok(p.sent.slice(sent).every((x) => !x.text.includes('Уроки здесь')));
+  } finally { p.off(); }
+  assert.deepEqual(await s.broken(), []);
+});
+
+test('бросил курс: о взносах не напоминают, пока менеджер не решит, отменить их или платить дальше', async () => {
+  const s = await stand();
+  const stream = await ready(s);
+  const quit = async (name: string, tel: string, said: string) => {
+    const id = await joined(s, stream, name, tel);
+    const list = await bills(s, id);
+    await s.edit('payments', list[0].id, { pm_status: 'paid' }, s.as.manager);
+    await s.done(s.as.curator, `открывает доступ к урокам и знакомится: ${name}`, { oop_due: day(7) });
+    await s.edit('studies', id, { sdy_status: 'off', sdy_why: 'time' }, s.as.curator);
+    // Пока решают, срок взноса подошёл: никого не просят платить.
+    await s.move('payments', list[1].id, 'pm_until', day(-2));
+    await s.tick();
+    assert.equal((await s.tasks(s.as.manager)).filter((x) => /когда придёт оплата|напоминает об оплате/i.test(JSON.stringify(x))).length, 0);
+    await s.done(s.as.manager, `что со взносами: ${name}`, { oqt_said: said });
+    return (await bills(s, id)).map((r) => r.data.pm_status);
+  };
+  assert.deepEqual(await quit('Анна', '+77010000001', 'off'), ['paid', 'cancel', 'cancel']);
+  assert.deepEqual(await quit('Борис', '+77010000002', 'keep'), ['paid', 'wait', 'wait']);
+  // Все взносы уплачены: спрашивать не о чем.
+  const vera = await joined(s, stream, 'Вера', '+77010000003', { ocj_first: null, ocj_count: 1, ocj_day: day(0) });
+  await s.edit('payments', (await bills(s, vera))[0].id, { pm_status: 'paid' }, s.as.manager);
+  await s.done(s.as.curator, 'открывает доступ к урокам и знакомится: Вера', { oop_due: day(7) });
+  await s.edit('studies', vera, { sdy_status: 'off', sdy_why: 'time' }, s.as.curator);
+  assert.equal((await s.tasks(s.as.manager)).filter((x) => JSON.stringify(x).includes('со взносами: Вера')).length, 0);
+  assert.deepEqual(await s.broken(), []);
+});

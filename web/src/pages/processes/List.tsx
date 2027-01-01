@@ -1,10 +1,11 @@
-import { ArchiveRestore, Link2, Pencil, Play, Plus } from 'lucide-react';
+import { ArchiveRestore, ChevronRight, Link2, Pencil, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import type { KindItem, ProcessItem, StartLink } from '@crm/shared/builder';
 import type { CatalogItem } from '@crm/shared/config/catalog';
 import { tr } from '@crm/shared/i18n';
 import { count } from '@crm/shared/plural';
+import { STARTED, startedBy } from '@crm/shared/process';
 import { api, refresh, useGet, useSend } from '../../app/api';
 import { useCan, useDirectory } from '../../app/session';
 import { ColorPicker, Empty, Icon, IconButton, IconPicker, Loading, PageHead, Radios, Segmented, Select, TextField, Toggle } from '../../ui/kit';
@@ -49,6 +50,26 @@ function ProcessRow({ p, onStart }: { p: ProcessItem; onStart: () => void }) {
         {p.archived && <button type="button" className="btn small" disabled={restore.isPending} onClick={() => restore.mutate()}><ArchiveRestore size={13} /> {tr('Вернуть')}</button>}
       </span>
     </li>
+  );
+}
+
+/**
+ * Кнопку ищут глазами, а то, что запускается само, трогать не нужно: оно стоит ниже одной строкой. Черновик или правка ждут человека,
+ * поэтому тогда строка раскрыта сразу, как и в виде, где кнопок нет совсем.
+ */
+function Rows({ list, onStart }: { list: ProcessItem[]; onStart: (id: string) => void }) {
+  const row = (p: ProcessItem) => <ProcessRow key={p.id} p={p} onStart={() => onStart(p.id)} />;
+  const self = list.filter((p) => !p.isBlock && !p.archived && startedBy(p.startKind) === 'self');
+  const hand = list.filter((p) => !self.includes(p));
+  if (self.length < 3 || !hand.length) return <ul>{list.map(row)}</ul>;
+  return (
+    <>
+      <ul>{hand.map(row)}</ul>
+      <details className="list-self" open={self.some((p) => p.published === null || p.changed) || undefined}>
+        <summary><ChevronRight size={15} aria-hidden="true" /> <span>{STARTED.self}: {self.length}</span></summary>
+        <ul>{self.map(row)}</ul>
+      </details>
+    </>
   );
 }
 
@@ -225,7 +246,7 @@ export function ProcessList() {
       {groups.filter((g) => g.list.length).map((g) => (
         <section key={g.id}>
           <h2><span className="list-kind" data-color={g.color}><Icon name={g.icon} size={16} /></span>{g.name}</h2>
-          <ul>{g.list.map((p) => <ProcessRow key={p.id} p={p} onStart={() => setStarting(p.id)} />)}</ul>
+          <Rows list={g.list} onStart={setStarting} />
         </section>
       ))}
       {editor && <div className="list-foot"><Toggle on={archived} onChange={setArchived}>{tr('Показать архив')}</Toggle></div>}

@@ -17,7 +17,8 @@ import { me, need, scopeSql, type SessionUser } from '../../core/access.ts';
 import { randomUUID } from 'node:crypto';
 import { AppError, bad, conflict, forbidden, missing } from '../../core/errors.ts';
 import { audit, emit } from '../../core/events.ts';
-import { inside } from '../../core/inside.ts';
+import { stays } from '../../core/base-fields.ts';
+import { inside, leaving } from '../../core/inside.ts';
 import { loadBase, loadFields, toField, withFormulas } from '../../core/rows.ts';
 import { secretPrint, shortId } from '../../core/security.ts';
 import { dropSlots, holding, rebuildSlots } from '../../core/slots.ts';
@@ -31,7 +32,7 @@ import { loadRules } from '../health/rules.ts';
 import { slotSchema, staySchema } from '../portal/slot-schema.ts';
 import { peopleNames, recalc, rewriteRows, textParser, toText } from './convert.ts';
 import { saveCopy } from './copies.ts';
-import { buildGathered, fieldsChanged, holdSources, needNoGathered, needNoLoop, readWhere, refill } from './gathered.ts';
+import { buildGathered, fieldsChanged, gatherAgain, holdSources, needNoGathered, needNoLoop, readWhere, refill } from './gathered.ts';
 import { followField, following, type Following } from './owner.ts';
 import { initialSchema, peopleSchema } from './pick-schema.ts';
 import { forgetFormulas, forgetGathered, forgetText, needNoSecretValue, needRevealAll, secretTexts } from './secrets.ts';
@@ -108,16 +109,16 @@ const baseBody = z.object({ name, icon: z.string().max(40).optional(), about: z.
 /** На эти поля опираются кадры и зарплаты: их можно переименовать, но не удалить и не сменить тип. */
 const SYSTEM: Record<string, string[]> = { staff: ['st_name', 'st_status', 'st_user', 'st_team', 'st_hired', 'st_rate'] };
 /**
- * Чьё поле не даёт убрать базу. Ссылки баз, которые уходят вместе с ней, не мешают, но только если уйдут они все:
+ * Чьё поле не даёт убрать базу. Ссылки баз и полей, которые уходят этим же документом, не мешают, но базы только если уйдут они все:
  * на кого опирается хоть одна из остающихся, тот тоже остаётся, и так по цепочке.
  */
-async function holdsBase(tx: Db, baseId: string, also: string[]): Promise<{ type: string; name: string; base: string } | null> {
-  const all = [...new Set([baseId, ...also])];
+async function holdsBase(tx: Db, baseId: string): Promise<{ type: string; name: string; base: string } | null> {
+  const all = [...new Set([baseId, ...leaving()])];
   const refs = await tx<{ type: string; name: string; from: string; base: string; to: string }[]>`select f.type, f.name, f.base_id as from, b.name as base, x.to from fields f join bases b on b.id = f.base_id,
     lateral (select f.config ->> 'linkBaseId' as to where f.type = 'link' union select n ->> 'base' from jsonb_array_elements(coalesce(f.config -> 'needs', '[]'::jsonb)) n where f.type in ('rollup', 'lookup')) x
-    where x.to = any(${all}) and x.to <> f.base_id::text and f.archived_at is null and b.archived_at is null order by f.type = 'link' desc, f.id`;
+    where x.to = any(${all}) and x.to <> f.base_id::text and f.id <> all(${all}) and f.archived_at is null and b.archived_at is null order by f.type = 'link' desc, f.id`;
   const go = new Set(all);
-  for (const b of await tx<{ id: string; key: string | null }[]>`select id, key from bases where id = any(${all})`) if (b.key && SYSTEM[b.key]) go.delete(b.id);
+  for (const b of await tx<{ id: string; key: string | null }[]>`select id, key from bases where id::text = any(${all})`) if (b.key && SYSTEM[b.key]) go.delete(b.id);
   for (let was = -1; was !== go.size;) {
     was = go.size;
     for (const r of refs) if (go.has(r.to) && !go.has(r.from)) go.delete(r.to);
@@ -127,6 +128,8 @@ async function holdsBase(tx: Db, baseId: string, also: string[]): Promise<{ type
 const needFree = (base: { key: string | null }, id: string) => {
   if (base.key && SYSTEM[base.key]?.includes(id)) throw bad('На это поле опираются кадры и зарплаты. Его можно переименовать, но не удалить и не сменить тип');
 };
+/** Поля, которые останутся и после этого документа: остальные уйти соседу не мешают. */
+const live = (fields: FieldDef[]): FieldDef[] => { const gone = new Set(leaving()); return gone.size ? fields.filter((f) => !gone.has(f.id)) : fields; };
 /** Поле, из которого суммы берут валюту, держит их точность. */
 const needNoMoney = (fields: FieldDef[], f: FieldDef) => {
   const user = fields.find((x) => x.currencyField === f.id);
@@ -142,8 +145,8 @@ const needNoSlot = (fields: FieldDef[], f: FieldDef) => {
 };
 /** По этому полю услуги в другой базе считают длительность записи или тех, кто принимает. */
 async function needNoService(db: Db, f: FieldDef): Promise<void> {
-  const [user] = await db`select f.name, b.name as base from fields f join bases b on b.id = f.base_id and b.archived_at is null
-    where f.archived_at is null and f.type = 'datetime' and (f.config -> 'slot' ->> 'serviceMinutes' = ${f.id} or f.config -> 'slot' -> 'serviceWho' ? ${f.id}) limit 1`;
+  const [user] = await db`select f.name, b.name as base from fields f join bases b on b.id = f.base_id
+    where ${stays(db)} and f.type = 'datetime' and (f.config -> 'slot' ->> 'serviceMinutes' = ${f.id} or f.config -> 'slot' -> 'serviceWho' ? ${f.id}) limit 1`;
   if (user) throw bad(tr('По этому полю считает длительность записи или тех, кто принимает, поле «{name}» базы «{base}». Сначала измените его там', { name: user.name, base: user.base }));
   // У формы процесса бывают свои правила. Ссылка на неё уже у клиентов, и без поля она остановилась бы.
   const [form] = await db`select p.name from processes p join process_versions v on v.process_id = p.id and v.version = p.published
@@ -233,8 +236,8 @@ async function readInitial(db: Db, f: FieldDef, wanted: NonNullable<FieldDef['in
 }
 /** Поле, по которому отбирают строки для выбора, просто так не убрать: выбирать стало бы нечего. */
 async function needNoPick(db: Db, field: FieldDef): Promise<void> {
-  const list = await db`select f.id, f.name, f.config -> 'where' as rule, b.name as base from fields f join bases b on b.id = f.base_id and b.archived_at is null
-    where f.archived_at is null and f.type = 'link' and f.id <> ${field.id} and f.config ? 'where'`;
+  const list = await db`select f.id, f.name, f.config -> 'where' as rule, b.name as base from fields f join bases b on b.id = f.base_id
+    where ${stays(db)} and f.type = 'link' and f.id <> ${field.id} and f.config ? 'where'`;
   const user = list.find((x) => filterFields(x.rule).includes(field.id) || refsIn(x.rule).some((r) => r.split('.').slice(1).includes(field.id)));
   if (user) throw bad(tr('По этому полю отбирает строки поле «{name}» базы «{base}». Сначала измените там, какие строки можно выбрать', { name: user.name, base: user.base }));
 }
@@ -664,12 +667,10 @@ export default async function structure(app: FastifyInstance) {
   app.delete('/bases/:id', async (req) => {
     const u = need(req, 'bases');
     const baseId = read(id, req.params).id;
-    // Базы, которые уходят вместе с этой: откат шаблона убирает и «Проекты», и «Оплаты», а они ссылаются друг на друга.
-    const also = read(z.object({ also: z.string().max(20_000).default('') }), req.query).also.split(',').filter((x) => z.guid().safeParse(x).success);
     await sql.begin(async (tx) => {
       const base = await lockBase(tx, baseId);
       if (base.key && SYSTEM[base.key]) throw bad('На эту базу опираются кадры и зарплаты, её нельзя удалить');
-      const held = await holdsBase(tx, baseId, also);
+      const held = await holdsBase(tx, baseId);
       if (held?.type === 'link') throw bad(tr('На эту базу ссылается поле «{name}» в базе «{base}». Сначала удалите его', { name: held.name, base: held.base }));
       if (held) throw bad(tr('Из этой базы берёт значение поле «{name}» базы «{base}». Сначала удалите его', { name: held.name, base: held.base }));
       await tx`update bases set archived_at = now() where id = ${baseId}`;
@@ -682,16 +683,30 @@ export default async function structure(app: FastifyInstance) {
   app.post('/bases/:id/restore', async (req) => {
     const u = need(req, 'bases');
     const baseId = read(id, req.params).id;
-    await sql.begin(async (tx) => {
-      const [b] = await tx`update bases set archived_at = null where id = ${baseId} and archived_at is not null returning name`;
-      if (!b) throw missing('Базы нет в корзине');
-      // Пока база лежала в корзине, связанные строки могли измениться.
-      await refill(tx, baseId, new Set((await loadFields(tx, baseId)).filter(isGathered).map((f) => f.id)));
-      for (const f of (await loadFields(tx, baseId)).filter(isBooked)) await rebuildSlots(tx, baseId, f.id);
-      await audit(tx, { userId: u.id, action: 'restore', entity: 'base', entityId: baseId, title: b.name });
-      await changed(tx, baseId);
+    // Документ настройки возвращает базы разом: они считают значения друг из друга. known: какие поля и виды он в них знает.
+    const { also, known } = inside() ? read(z.object({ also: z.array(z.guid()).default([]), known: z.record(z.string(), z.array(z.string())).default({}) }), req.body ?? {}) : { also: [], known: {} };
+    return sql.begin(async (tx) => {
+      const back = await tx<{ id: string; name: string }[]>`update bases set archived_at = null where id = any(${[baseId, ...also]}::uuid[]) and archived_at is not null returning id, name`;
+      if (!back.some((b) => b.id === baseId)) throw missing('Базы нет в корзине');
+      for (const b of back) {
+        // В базе ни одной строки: это след другого шаблона. Его поля новому документу не нужны и только заняли бы названия. Где строки есть, остаётся всё.
+        if (!known[b.id] || (await tx`select 1 from rows where base_id = ${b.id} limit 1`).length) continue;
+        await tx`update fields set archived_at = now() where base_id = ${b.id} and archived_at is null and id <> all(${known[b.id]})`;
+        await tx`delete from views where base_id = ${b.id} and owner_id is null and id::text <> all(${known[b.id]})`;
+        await tx`update bases set title_field = null, doubles = null where id = ${b.id} and title_field <> all(${known[b.id]})`;
+      }
+      const lost = await gatherAgain(tx, back.map((b) => b.id), (f) => saveField(tx, f));
+      for (const b of back) {
+        // Пока база лежала в корзине, связанные строки могли измениться.
+        await refill(tx, b.id, new Set((await loadFields(tx, b.id)).filter(isGathered).map((f) => f.id)));
+        for (const f of (await loadFields(tx, b.id)).filter(isBooked)) await rebuildSlots(tx, b.id, f.id);
+        await audit(tx, { userId: u.id, action: 'restore', entity: 'base', entityId: b.id, title: b.name });
+        await changed(tx, b.id);
+      }
+      for (const f of lost) await audit(tx, { userId: u.id, action: 'archive', entity: 'field', entityId: f.id, title: f.name });
+      // Полей, которым больше не из чего считать, в базе уже нет: они в корзине.
+      return { ok: true, lost: lost.map((f) => f.name) };
     });
-    return { ok: true };
   });
 
   // ——— Поля ———
@@ -727,10 +742,10 @@ export default async function structure(app: FastifyInstance) {
       let replaced = false;
       if (gone.length) {
         for (const o of gone) {
-          const user = fields.find((x) => x.id !== f.id && JSON.stringify([x.showWhen, x.requiredWhen]).includes(`"${o.id}"`));
+          const user = live(fields).find((x) => x.id !== f.id && JSON.stringify([x.showWhen, x.requiredWhen]).includes(`"${o.id}"`));
           if (old.initial && 'value' in old.initial && [old.initial.value].flat().includes(o.id) && JSON.stringify(f.initial) === JSON.stringify(old.initial)) throw bad(tr('Вариант «{option}» стоит начальным значением этого поля. Сначала выберите другой', { option: o.label }), { initial: 'Выберите другой вариант' });
           if (user) throw bad(tr('От варианта «{option}» зависит, когда показывать или требовать поле «{name}». Сначала измените там условие', { option: o.label, name: user.name }));
-          const [sum] = await tx`select f.name, b.name as base from fields f join bases b on b.id = f.base_id where f.type in ('rollup', 'link') and f.archived_at is null and (f.config -> 'where')::text like ${`%"${o.id}"%`} limit 1`;
+          const [sum] = await tx`select f.name, b.name as base from fields f join bases b on b.id = f.base_id where f.type in ('rollup', 'link') and ${stays(tx)} and (f.config -> 'where')::text like ${`%"${o.id}"%`} limit 1`;
           if (sum) throw bad(tr('По варианту «{option}» отбирает строки поле «{name}» базы «{base}». Сначала измените там условие', { option: o.label, name: sum.name, base: sum.base }));
         }
         const usage = await optionUsage(tx, base.id, old);
@@ -857,11 +872,12 @@ export default async function structure(app: FastifyInstance) {
     await sql.begin(async (tx) => {
       const { base, field, fields } = await lockField(tx, read(fieldId, req.params).id);
       needFree(base, field.id);
-      const user = fields.find((f) => f.type === 'formula' && f.id !== field.id && (f.expr ?? '').includes(`{${field.id}}`));
+      const near = live(fields);
+      const user = near.find((f) => f.type === 'formula' && f.id !== field.id && (f.expr ?? '').includes(`{${field.id}}`));
       if (user) throw bad(tr('Поле нужно формуле «{name}». Сначала измените её', { name: user.name }));
-      needNoMoney(fields, field);
-      needNoWhen(fields, field);
-      needNoSlot(fields, field);
+      needNoMoney(near, field);
+      needNoWhen(near, field);
+      needNoSlot(near, field);
       await needNoService(tx, field);
       await needNoGathered(tx, field.id);
       await needNoPick(tx, field);

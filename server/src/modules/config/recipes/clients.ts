@@ -1,5 +1,6 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда каталог собран.
 import type { FieldDef } from '@crm/shared/fields';
+import type { Executor } from '@crm/shared/process';
 import { all, branch, choice, condition, end, field, must, notify, record, ref, task, when, workdays } from '../../../seed/processes.ts';
 import { client, clientBase, CLIENTS, clients, def, kinds, roles } from '../templates/common.ts';
 import { base, role } from '../templates/kit.ts';
@@ -16,8 +17,8 @@ export const reviewBase = () => base('Отзывы', 'star', 'Что говор�
 const fields = { clients: clients(client.agree, client.last, client.next), reviews };
 
 export interface ClientOptions {
-  /** Роль, которая пишет и звонит клиентам. */
-  asks?: string;
+  /** Роль, которая пишет и звонит клиентам. Каждый ведёт только своих? Тогда тот, чей это клиент: mineOr('manager'). */
+  asks?: string | Executor;
   /** Роль, которая разбирается с недовольными. */
   boss?: string;
   /** Через сколько дней после последнего визита или покупки звать снова. */
@@ -35,7 +36,9 @@ export interface ClientOptions {
   /** Не писать имени в названии заявки: врач, психолог, юрист. */
   quiet?: boolean;
 }
-export const clientRecipes = ({ asks = 'manager', boss = 'owner', after = 60, next = true, booked = false, busy, quiet = false, again = 'Договорились о встрече', text = 'Здравствуйте! Давно вас не видели и будем рады встрече. Ответьте на это сообщение, и мы подберём удобное время.' }: ClientOptions = {}): Record<string, Recipe> => ({
+export const clientRecipes = ({ asks = 'manager', boss = 'owner', after = 60, next = true, booked = false, busy, quiet = false, again = 'Договорились о встрече', text = 'Здравствуйте! Давно вас не видели и будем рады встрече. Ответьте на это сообщение, и мы подберём удобное время.' }: ClientOptions = {}): Record<string, Recipe> => {
+  const [who, his] = typeof asks === 'string' ? [role(asks), role(asks)] : [asks, { ...asks, ref: 'data.ra_client.@owner' } as Executor];
+  return {
   client_back: {
     name: 'Вернуть давнего клиента', about: 'Клиент долго не появлялся, и ему пишут или звонят, пока он вас не забыл. Просил позже? Напомнят в названный день. Кого уже ждут, того не тревожат.', icon: 'rotate-ccw', kind: 'clients', words: 'давно не был спящий потерянный не покупал возврат клиентов вернуть реактивация',
     asks: { days: { name: 'Через сколько дней после последнего визита или покупки звать', at: 'start.shift.n', min: 1, max: 1500 } },
@@ -44,7 +47,7 @@ export const clientRecipes = ({ asks = 'manager', boss = 'owner', after = 60, ne
       steps: [
         // Просил позже, а сам пришёл раньше: эту дату сравнивают с новой и второй раз не зовут.
         { id: 'cb_was_step', kind: 'calc', field: field('cb_was', 'Когда был', 'date'), expr: '{row.cl_last}' },
-        ...invite('cb', role(asks), text, 'зовёт клиента, который давно не был: {{row.cl_name}}', again, waitHere([when('row.cl_last', 'gt', { ref: 'data.cb_was' }), ...(booked ? [when('row.cl_booked', 'gt', 0)] : []), ...(busy ? [when(`row.${busy}`, 'gt', 0)] : [])])),
+        ...invite('cb', who, text, 'зовёт клиента, который давно не был: {{row.cl_name}}', again, waitHere([when('row.cl_last', 'gt', { ref: 'data.cb_was' }), ...(booked ? [when('row.cl_booked', 'gt', 0)] : []), ...(busy ? [when(`row.${busy}`, 'gt', 0)] : [])])),
       ],
     }),
   },
@@ -59,10 +62,10 @@ export const clientRecipes = ({ asks = 'manager', boss = 'owner', after = 60, ne
           id: 'ra_say', kind: 'message', to: 'data.ra_client', text: 'Здравствуйте! Вы недавно были у нас: {{data.ra_what}}. Всё ли понравилось? Напишите пару слов в ответ, нам это важно. Будем рады и отзыву на картах.', files: [], wait: true, reply: field('ra_reply', 'Ответ клиента', 'text'), due: { n: 3, unit: 'day' },
           branches: [
             branch('ra_sent', 'Отправлено', null, condition('ra_came', 'Клиент ответил?', branch('ra_some', 'Да', all(when('step.ra_say.replied', 'eq', true))), branch('ra_none', 'Нет', null, end('ra_quiet', 'Клиент не ответил', 'ok')))),
-            branch('ra_lost', 'Не вышло', null, notify('ra_tell', role(asks), 'Клиенту {{data.ra_client}} написать некуда: позвоните, спросите, всё ли понравилось, и попросите оставить отзыв')),
+            branch('ra_lost', 'Не вышло', null, notify('ra_tell', his, 'Клиенту {{data.ra_client}} написать некуда: позвоните, спросите, всё ли понравилось, и попросите оставить отзыв')),
           ],
         },
-        task('ra_ask', role(asks), 'узнаёт, всё ли понравилось клиенту {{data.ra_client}}: {{data.ra_what}}', workdays(1), [
+        task('ra_ask', his, 'узнаёт, всё ли понравилось клиенту {{data.ra_client}}: {{data.ra_what}}', workdays(1), [
           field('ra_mark', 'Оценка', 'list', { ...must, options: [choice('good', 'Всё понравилось', 'green'), choice('fine', 'В целом хорошо', 'gold'), choice('bad', 'Недоволен', 'red')] }), field('ra_text', 'Что сказал клиент', 'long', { default: ref('data.ra_reply'), hint: 'Если клиент ответил на сообщение, его слова уже здесь' }),
         ]),
         record('ra_card', 'create', REVIEWS, 'source', { rw_what: ref('data.ra_what'), rw_client: ref('data.ra_client'), rw_mark: ref('data.ra_mark'), rw_text: ref('data.ra_text') }),
@@ -74,7 +77,8 @@ export const clientRecipes = ({ asks = 'manager', boss = 'owner', after = 60, ne
       ],
     }),
   },
-});
+  };
+};
 export const people = book('clients', () => clientRecipes(), fields, () => ({
   kinds: kinds('clients'), roles: roles('manager', 'owner'), bases: { clients: clientBase(fields.clients), reviews: reviewBase() },
 }));

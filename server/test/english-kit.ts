@@ -1,5 +1,5 @@
 // Готовые шаблоны по-английски: ставятся, публикуются, а схема и «показать текстом» читаются без русских слов.
-// SHOW=1 печатает все предложения: так их проще прочитать глазами.
+// Запускают это english-processes-1 и english-processes-2. SHOW=1 печатает все предложения: так их проще прочитать глазами.
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
@@ -58,34 +58,37 @@ async function lookups(t: TestApp) {
   return { d: view, items, actions, calculators, services, world };
 }
 
-for (const { id } of BUILTIN) {
-  test(`шаблон ${id} по-английски`, async () => {
-    const t = await testApp({ empty: true });
-    try {
-      const body = { templateId: id, publish: true };
-      const plan = (await t.admin.post<Plan>('/config/plan', body)).body;
-      assert.deepEqual(plan.problems, []);
-      const done = await t.admin.post('/config/apply', { ...body, stamp: plan.stamp });
-      assert.equal(done.status, 200, JSON.stringify(done.body));
-      const look = await lookups(t);
-      const lines: string[] = plan.changes.flatMap((c) => [c.title, ...c.lines]);
-      for (const x of await t.sql<{ name: string; draft: ProcessDef; published: number | null }[]>`select name, draft, published from processes order by name`) {
-        assert.ok(x.published, x.name);
-        const ctx = words.makeCtx(look, x.draft);
-        const join = (parts: { text: string }[]) => parts.map((p) => p.text).join('');
-        lines.push(`\n# ${x.name}`, `> ${join(words.startParts(ctx))}`);
-        for (const s of allSteps(x.draft.steps)) {
-          const info = words.describe(s, ctx);
-          lines.push(`- ${join(words.sentence(s, ctx))}   [${[info.label, info.detail, info.aside].filter(Boolean).join(' | ')}]`);
-          if ('branches' in s) for (const b of s.branches ?? []) lines.push(`    ${words.branchLine(s, b, ctx)}`);
+/** На каждый шаблон своя пустая система, поэтому они разложены по двум файлам: их можно запускать рядом. */
+export function inEnglish(half: 0 | 1): void {
+  for (const { id } of BUILTIN.filter((_, i) => i % 2 === half)) {
+    test(`шаблон ${id} по-английски`, async () => {
+      const t = await testApp({ empty: true });
+      try {
+        const body = { templateId: id, publish: true };
+        const plan = (await t.admin.post<Plan>('/config/plan', body)).body;
+        assert.deepEqual(plan.problems, []);
+        const done = await t.admin.post('/config/apply', { ...body, stamp: plan.stamp });
+        assert.equal(done.status, 200, JSON.stringify(done.body));
+        const look = await lookups(t);
+        const lines: string[] = plan.changes.flatMap((c) => [c.title, ...c.lines]);
+        for (const x of await t.sql<{ name: string; draft: ProcessDef; published: number | null }[]>`select name, draft, published from processes order by name`) {
+          assert.ok(x.published, x.name);
+          const ctx = words.makeCtx(look, x.draft);
+          const join = (parts: { text: string }[]) => parts.map((p) => p.text).join('');
+          lines.push(`\n# ${x.name}`, `> ${join(words.startParts(ctx))}`);
+          for (const s of allSteps(x.draft.steps)) {
+            const info = words.describe(s, ctx);
+            lines.push(`- ${join(words.sentence(s, ctx))}   [${[info.label, info.detail, info.aside].filter(Boolean).join(' | ')}]`);
+            if ('branches' in s) for (const b of s.branches ?? []) lines.push(`    ${words.branchLine(s, b, ctx)}`);
+          }
+          // Описание для сравнения настройки и для агента сервер строит сам.
+          lines.push('', ...defLines({ ...emptyDef(), start: x.draft.start }, x.draft, (ref) => `“${ref}”`));
         }
-        // Описание для сравнения настройки и для агента сервер строит сам.
-        lines.push('', ...defLines({ ...emptyDef(), start: x.draft.start }, x.draft, (ref) => `“${ref}”`));
+        if (process.env.SHOW) console.log(lines.join('\n'));
+        assert.deepEqual(lines.filter((x) => RUSSIAN.test(x)), []);
+      } finally {
+        await t.close();
       }
-      if (process.env.SHOW) console.log(lines.join('\n'));
-      assert.deepEqual(lines.filter((x) => RUSSIAN.test(x)), []);
-    } finally {
-      await t.close();
-    }
-  });
+    });
+  }
 }

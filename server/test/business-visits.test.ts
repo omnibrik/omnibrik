@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import type { Client } from './helpers.ts';
-import { day, ok, phone, Stand, type Data } from './business-kit.ts';
+import { day, ok, phone, Stand, type Data, type Row } from './business-kit.ts';
 
 const stands: Stand[] = [];
 const stand = async (id: string, roles: string[]): Promise<Stand> => { const s = await Stand.of(id, roles, { examples: true }); stands.push(s); return s; };
@@ -309,8 +309,8 @@ test('медицинский центр: назначения врача дов�
   assert.deepEqual((await s.rows('care_orders')).map((r) => [r.data.cn_name, r.data.cn_times, r.data.cn_left, r.data.cn_status, r.data.cn_doctor]), [['Анализ крови', 1, 1, 'wait', nerve.id], ['Массаж шеи', 2, 2, 'wait', nerve.id], ['Повторный приём', 1, 1, 'wait', nerve.id]]);
   assert.equal((await s.rows('visits', nerve))[0].data.vi_done, 'Мигрень');
   assert.ok(![...(await s.rows('visits', desk)), ...(await s.rows('visits', owner))].some((r) => 'vi_done' in r.data));
-  // На что жалуется, знают ресепшен и врач, а в деньгах об этом ни слова.
-  assert.deepEqual([(await s.rows('visits', desk))[0].data.vi_note, 'vi_note' in (await s.rows('visits', owner))[0].data, (await s.rows('payments'))[0].data.pm_what], ['Болит голова', false, 'Приём врача']);
+  // На что жалуется, знают те, кто записывает, а в деньгах об этом ни слова.
+  assert.deepEqual([(await s.rows('visits', desk))[0].data.vi_note, 'vi_done' in (await s.rows('visits', owner))[0].data, (await s.rows('payments'))[0].data.pm_what], ['Болит голова', false, 'Приём врача']);
   assert.ok(await closed(nerve, s, 'payments'));
   assert.ok(!('cl_phone' in (await s.rows('clients', nerve))[0].data));
 
@@ -329,7 +329,7 @@ test('медицинский центр: назначения врача дов�
   await s.done(desk, 'напоминает клиенту о записи', { br_said: 'yes' });
   await held(s, test2.id, { bf_said: 'came', bf_paid: 'none' });
   await s.done(blood, 'пишет заключение и назначения', { cq_done: 'Кровь взята' });
-  assert.deepEqual([(await care('Анализ крови')).data.cn_status, (await care('Анализ крови')).data.cn_left], ['wait', 0], 'сдан, но результата ещё нет');
+  assert.deepEqual([(await care('Анализ крови')).data.cn_status, (await care('Анализ крови')).data.cn_left], ['sent', 0], 'сдан, но результата ещё нет');
   const file = await s.file(desk);
   await s.start('care_ready', { cr_order: [(await care('Анализ крови')).id], cr_file: [file] }, desk);
   assert.ok(!('cn_result' in (await s.rows('care_orders', desk)).find((r) => r.data.cn_name === 'Анализ крови')!.data), 'приложить ресепшен может, а открыть потом нет');
@@ -393,24 +393,74 @@ test('медицинский центр: со связью пациенту пи
   assert.deepEqual(await s.broken(), []);
 });
 
-test('салон и клиника в одной системе: записи одни, а к врачам и мастерам записывают отдельно', async () => {
-  const s = await stand('salon', ['desk', 'master']);
-  const p = await s.install({ templateId: 'clinic', examples: true });
-  assert.ok(p.warnings.some((w) => w.text.includes('«Визит закончен»')), 'сказано, какие процессы останутся прежними');
+for (const [first, second] of [['salon', 'clinic'], ['clinic', 'salon']]) test(`салон и клиника в одной системе, первой ${first}: записи одни, а после визита каждый получает своё`, async () => {
+  const s = await stand(first, ['desk']);
+  const p = await s.install({ templateId: second, examples: true });
+  assert.ok(p.warnings.some((w) => w.text.includes('на оба бизнеса') && w.text.includes('«Визит закончен»')), 'сказано, что процессы записи стали общими');
+  assert.ok(!p.warnings.some((w) => w.text.includes('Они останутся как есть')), JSON.stringify(p.warnings.filter((w) => w.kind === 'note')));
   assert.deepEqual((await s.t.sql`select 1 from config_keys where scope = 'bases' and key like 'visits%'`).length, 1);
   assert.deepEqual(await s.issues(), []);
-  const { desk, master } = s.as;
-  const doctor = await s.person('doctor', 'Невролог');
-  const cut = await named(s, 'Мужская стрижка');
-  await s.edit('price_list', cut, { sv_who: [await card(s, master)] });
-  const talk = await s.add('price_list', { sv_name: 'Приём невролога', sv_minutes: 30, sv_open: true, sv_who: [await card(s, doctor)] });
+  const { desk } = s.as;
+  const [master, doctor] = [await s.person('master', 'Вера'), await s.person('doctor', 'Невролог')];
+  const cut = await s.add('price_list', { sv_name: 'Мужская стрижка', sv_minutes: 30, sv_open: true, sv_price: 5_000_00, sv_share: 40, sv_who: [await card(s, master)] });
+  const talk = await s.add('price_list', { sv_name: 'Приём', sv_minutes: 30, sv_open: true, sv_price: 10_000_00, sv_who: [await card(s, doctor)] });
   const at = (await s.open('visit_link', 'bk_at', { service: talk })).at(-9)!;
   for (const [service, name, tel] of [[talk, 'Анна', '1'], [cut, 'Борис', '2']] as const) assert.equal((await s.link('visit_link', { bk_name: name, bk_phone: `+7701000000${tel}`, bk_rule: true, bk_service: [service], bk_at: at })).status, 200);
   assert.deepEqual([(await s.rows('visits', doctor)).map((r) => r.data.vi_name), (await s.rows('visits', master)).map((r) => r.data.vi_name)], [['Анна'], ['Борис']]);
-  assert.equal((await s.rows('visits', desk)).length, 2);
+  const [anna, boris] = ['Анна', 'Борис'].map((name) => (list: Row[]) => list.find((r) => r.data.vi_name === name)!);
+  const rows = await s.rows('visits', desk);
+  // После приёма врач пишет заключение и назначает анализ, а имя пациента в задачах не звучит.
+  await held(s, anna(rows).id, { bf_said: 'came', bf_paid: 'now', bf_sum: 10_000_00 });
+  assert.deepEqual((await s.tasks(master)).length, 0);
+  await s.done(doctor, 'пишет заключение и назначения', { cq_done: 'Мигрень', cq_what1: 'Анализ крови', cq_kind1: 'test', cq_until1: day(20) });
+  assert.deepEqual([anna(await s.rows('visits', doctor)).data.vi_done, (await s.rows('care_orders')).map((r) => r.data.cn_name)], ['Мигрень', ['Анализ крови']]);
+  // После стрижки врача никто не зовёт, зато мастеру начислен процент и назван день следующего визита.
+  await held(s, boris(rows).id, { bf_said: 'came', bf_paid: 'now', bf_sum: 5_000_00, bf_next: day(30) });
+  assert.deepEqual([(await s.tasks(doctor)).length, (await s.tasks(master)).length], [0, 0]);
+  assert.deepEqual(await accrued(s), [['Вера', 2_000_00]]);
+  assert.equal((await s.rows('clients')).find((r) => r.data.cl_name === 'Борис')!.data.cl_next, day(30));
+  assert.deepEqual((await s.rows('payments')).map((r) => r.data.pm_what).sort(), ['Мужская стрижка', 'Приём врача']);
   // Ставят в третий раз: ни новых ролей в правилах, ни повторных слов.
   for (const templateId of ['salon', 'clinic']) { const again = await ok(s.t.admin.post('/config/plan', { templateId, publish: true })); assert.deepEqual([again.changes, again.warnings.filter((w: { kind: string }) => w.kind === 'note')], [[], []], templateId); }
   assert.deepEqual(await s.broken(), []);
+});
+
+for (const [first, second] of [['solo_practice', 'salon'], ['salon', 'solo_practice']]) test(`частный специалист и салон в одной системе, первым ${first}: у каждого своя очередь, а заметки о встрече только у специалиста`, async () => {
+  const s = await stand(first, first === 'salon' ? ['desk'] : ['practitioner', 'helper']);
+  const p = await s.install({ templateId: second, examples: true });
+  assert.ok(p.warnings.some((w) => w.text.includes('на оба бизнеса') && w.text.includes('«Визит закончен»')));
+  assert.equal(p.warnings.some((w) => w.text.includes('у каждого, кто принимает, своя очередь')), first === 'solo_practice');
+  assert.deepEqual(await s.issues(), []);
+  // Помощник и ресепшен делают одно и то же: второй такой роли не появляется.
+  const desk = s.as.desk ?? s.as.helper;
+  const self = s.as.practitioner ?? (await s.person('practitioner'));
+  const master = await s.person('master', 'Вера');
+  const cut = await s.add('price_list', { sv_name: 'Стрижка', sv_minutes: 60, sv_price: 5_000_00 });
+  const at = (await s.free((await s.names('visits')).get('vi_at')!, { service: cut, who: master.id }, desk)).at(-1)!;
+  // Двое в один час: раньше очередь была бы одна на всех.
+  for (const [name, who, tel] of [['Анна', self, '1'], ['Борис', master, '2']] as const) await s.start('visit_desk', { bd_name: name, bd_phone: `+7701000000${tel}`, bd_service: [cut], bd_master: who.id, bd_at: at }, desk);
+  const list = await s.rows('visits');
+  assert.deepEqual(list.map((r) => r.data.vi_master), [self.id, master.id]);
+  await held(s, list[0].id, { bf_said: 'came', bf_paid: 'before' }, desk);
+  await s.done(self, 'записывает, о чём говорили', { pv_said: 'О работе', pv_task: 'Дневник' });
+  const visit = (await s.rows('visits', self)).find((r) => r.id === list[0].id)!;
+  assert.deepEqual([visit.data.pv_note, visit.data.pv_home, visit.data.pv_pack], ['О работе', 'Дневник', true]);
+  await held(s, list[1].id, { bf_said: 'came', bf_paid: 'now', bf_sum: 5_000_00 }, desk);
+  assert.deepEqual([(await s.tasks(self)).length, (await s.tasks(master)).length], [0, 0]);
+  for (const templateId of ['salon', 'solo_practice']) { const again = await ok(s.t.admin.post('/config/plan', { templateId, publish: true })); assert.deepEqual([again.changes, again.warnings.filter((w: { kind: string }) => w.kind === 'note')], [[], []], templateId); }
+  assert.deepEqual(await s.broken(), []);
+});
+
+test('процесс записи поменяли руками: второй шаблон его не трогает и говорит об этом', async () => {
+  const s = await stand('salon', ['desk']);
+  const id = await s.process('visit_close');
+  const { def, rev } = await ok(s.t.admin.get(`/processes/${id}`));
+  const mark = (d: typeof def) => d.steps.find((x: { id: string }) => x.id === 'bf_same').branches[1].steps.find((x: { id: string }) => x.id === 'bf_mark');
+  mark(def).due.n = 3;
+  await ok(s.t.admin.put(`/processes/${id}/draft`, { def, rev }));
+  const p = await s.install({ templateId: 'clinic' });
+  assert.ok(p.warnings.some((w) => w.text.includes('Они останутся как есть') && w.text.includes('«Визит закончен»')));
+  assert.equal(mark((await ok(s.t.admin.get(`/processes/${id}`))).def).due.n, 3);
 });
 
 test('те же процессы по одному из каталога: процент с визита и назначение врача', async () => {

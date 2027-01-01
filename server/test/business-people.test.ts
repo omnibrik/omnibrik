@@ -57,16 +57,26 @@ test('кандидат: отклик по ссылке, встреча, реше
   await s.done(owner, 'решает после встречи', { cad_last: 'take', cad_note: 'Есть опыт' });
   await apply('Вера', '+77010000003');
   await s.done(owner, 'смотрит отклик', { cad_first: 'keep' });
+  await s.done(owner, 'сообщает, что анкета в запасе');
   assert.deepEqual(await status(), ['no', 'take', 'keep']);
   // Со связью то же самое уходит сообщением, а почему отказали, кандидат не узнаёт.
   const line = phone();
   await apply('Глеб', '+77010000004');
   await s.done(owner, 'смотрит отклик', { cad_first: 'meet', cad_when: new Date(Date.now() - 60_000).toISOString(), cad_place: 'В магазине' });
   await s.done(owner, 'решает после встречи', { cad_last: 'no', cad_note: 'Опоздал на час' });
+  // В запас после встречи: об этом тоже пишут, а не молчат.
+  await apply('Дина', '+77010000005');
+  await s.done(owner, 'смотрит отклик', { cad_first: 'meet', cad_when: new Date(Date.now() - 60_000).toISOString(), cad_place: 'В магазине' });
+  await s.done(owner, 'решает после встречи', { cad_last: 'keep', cad_note: 'Нет места' });
   line.off();
-  assert.deepEqual(line.sent.map((x) => x.to), ['77010000004', '77010000004']);
-  assert.ok(line.sent.every((x) => x.text.includes('Глеб') && !x.text.includes('Опоздал')));
+  assert.deepEqual(line.sent.map((x) => x.to), ['77010000004', '77010000004', '77010000005', '77010000005']);
+  assert.ok(line.sent.every((x) => /Глеб|Дина/.test(x.text) && !/Опоздал|Нет места/.test(x.text)));
+  assert.match(line.sent[3].text, /мы сохранили вашу анкету/);
   assert.deepEqual(await s.tasks(owner), []);
+  // Срок хранения вышел. Веру за это время взяли, поэтому её анкету удалять не просят.
+  await s.edit('candidates', (await s.rows('candidates')).find((r) => r.data.cdt_name === 'Вера')!.id, { cdt_status: 'take' });
+  await s.skip();
+  assert.deepEqual((await s.tasks(owner)).map((x) => x.title.split(': ')[1]).sort(), ['Айгуль', 'Глеб', 'Дина']);
   assert.notEqual((await author.post(`/bases/${await s.base('candidates')}/query`, {})).status, 200, 'кандидатов видит не каждый');
   assert.deepEqual(await s.broken(), []);
 });

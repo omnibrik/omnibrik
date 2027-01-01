@@ -127,9 +127,9 @@ test('сделку выиграли: доход один, исполнитель
   const id = await call('Настройка техники', '+77010000005');
   // Менеджер сам перетащил карточку в «Выиграна».
   await s.edit('deals', id, { de_stage: 'won' }, manager);
-  await s.done(manager, 'записывает, как клиент платит: Настройка техники', { dw_how: 'now', dw_sum: 50_000_00, dw_more: 'work' });
+  await s.done(manager, 'записывает, как клиент платит: Настройка техники', { dw_paid: 'now', dw_sum: 50_000_00, dw_more: 'work' });
   assert.deepEqual(await s.money(), [['income', 50_000_00]]);
-  assert.deepEqual((await s.rows('payments', manager)).map((r) => [r.data.pm_what, r.data.pm_status, r.data.pm_booked]), [['Настройка техники', 'paid', true]]);
+  assert.deepEqual((await s.rows('payments', manager)).map((r) => [r.data.pm_what, r.data.pm_status, r.data.pm_booked]), [['Настройка техники', 'paid', 50_000_00]]);
   await s.done(manager, 'передаёт в работу: Настройка техники', { dh_what: 'Настроить две машины', dh_until: day(4) });
   await s.done(maker, 'смотрит, всё ли понятно', { dh_clear: 'no', dh_ask: 'Какой адрес?' });
   await s.done(manager, 'передаёт в работу: Настройка техники. Какой адрес?', { dh_what: 'Настроить две машины, Абая 10', dh_until: day(4) });
@@ -150,7 +150,7 @@ test('сделку выиграли: доход один, исполнитель
   // Оплатят позже: срок прошёл, менеджер спрашивает, заплатили, доход записан один раз.
   const later = await call('Обучение', '+77010000006');
   await s.edit('deals', later, { de_stage: 'won' }, manager);
-  await s.done(manager, 'записывает, как клиент платит: Обучение', { dw_how: 'later', dw_sum: 20_000_00, dw_day: day(2), dw_more: 'done' });
+  await s.done(manager, 'записывает, как клиент платит: Обучение', { dw_paid: 'later', dw_sum: 20_000_00, dw_until: day(2), dw_more: 'done' });
   assert.equal((await s.money()).length, 1);
   await s.move('payments', (await s.rows('payments'))[1].id, 'pm_until', day(-2));
   await s.tick();

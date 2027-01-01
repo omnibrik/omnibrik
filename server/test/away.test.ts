@@ -1,6 +1,7 @@
 // Отпуск: несколько отрезков у одного человека, шаги «Отметить отпуск» и «Отменить отпуск», права, уведомления и то, кто эти дни учитывает.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { addDays } from '@crm/shared/report';
 import type { ProcessDef } from '@crm/shared/process';
 import { newSlot } from '@crm/shared/slots';
@@ -16,7 +17,7 @@ let igor: Client;
 let hr: Client;
 let away: string;
 let back: string;
-const today = new Date().toISOString().slice(0, 10);
+const today = ourToday();
 const day = (n: number) => addDays(today, n);
 const show = (d: string) => new Intl.DateTimeFormat('ru', { timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`));
 

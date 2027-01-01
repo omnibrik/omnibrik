@@ -202,7 +202,9 @@ test('запись к мастеру: ссылка, звонок, напомин
   await s.move('clients', card.id, 'cl_next', day(-1));
   await s.tick();
   assert.deepEqual(line.sent.slice(1), []);
-  await s.done(desk, 'зовёт на следующий визит: Анна. Стрижка', { bac_said: 'later', bac_day: day(-1) });
+  await s.done(desk, 'зовёт на следующий визит: Анна. Стрижка', { bac_said: 'later', bac_day: day(0) });
+  // «Позже» сегодняшним днём это завтра: сегодня его уже звали, и второй раз тот же день не сработал бы.
+  assert.equal((await s.rows('clients'))[0].data.cl_next, day(1));
   await s.edit('clients', card.id, { cl_agree: true });
   await s.move('clients', card.id, 'cl_next', day(0));
   await s.tick();
@@ -295,12 +297,12 @@ test('оплаты: частями, напоминание, просрочка �
   await s.tick();
   assert.match(line.sent[0].text, /^Здравствуйте! Напоминаем об оплате: Курс: 2 из 3/);
   line.off();
-  // Срок прошёл. Отказ видит управляющий, доход не записан.
+  // Срок прошёл. Отказ: решает управляющий, доход не записан.
   await s.move('payments', parts[1].id, 'pm_until', day(-2));
   await s.tick();
   await s.done(manager, 'узнаёт, когда придёт оплата', { pl_said: 'no' });
-  assert.ok((await s.notices(owner)).some((x) => x.startsWith('Клиент отказался платить')));
-  assert.equal((await s.rows('payments'))[1].data.pm_status, 'late');
+  await s.done(owner, 'решает, что с долгом', { pl_plan: 'wait', pl_next: day(2) });
+  assert.equal((await s.rows('payments'))[1].data.pm_status, 'wait');
   await s.edit('payments', parts[2].id, { pm_status: 'paid' });
   assert.deepEqual(await s.money(), [['income', 300_00], ['income', 333_34]]);
   assert.deepEqual(await s.broken(), []);

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { CatalogAnswers, CatalogMade, CatalogPlan } from '@crm/shared/config/catalog';
 import type { ConfigDoc, Plan } from '@crm/shared/config/doc';
 import { checkDef } from '@crm/shared/publish';
@@ -127,7 +129,7 @@ test('о том, что помешает в своей базе, говорят 
 test('срок внесли поздно: задача приходит сразу, а не пропадает', async () => {
   const t = await stand();
   const made = await work(t, 'date_remind');
-  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const day = (n: number) => addDays(ourToday(), n);
   await t.sql`update date_checks set until = now() where process_id = ${made.id}`;
   await add(t, 'deadlines', { tm_what: 'Аренда', tm_until: day(5) });
   await add(t, 'deadlines', { tm_what: 'Страховка', tm_until: day(40) });

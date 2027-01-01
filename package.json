@@ -23,6 +23,7 @@
     "monkey": "node server/scripts/monkey.ts",
     "guide": "node server/scripts/guide/make.ts",
     "guide:docs": "node server/scripts/guide/docs.ts",
+    "guide:ready": "node server/scripts/guide/ready.ts",
     "module": "node server/src/modules/plugins/cli.ts",
     "release": "node server/scripts/release/make.ts"
   },

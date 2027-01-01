@@ -1,6 +1,8 @@
 // Скорость на 100 000 строк и заявок. Числа печатаются, чтобы их было видно в отчёте.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { emptyReport, type ReportConfig } from '@crm/shared/report';
 import { ratesChanged } from '../src/core/rates.ts';
 import { testApp, type Client, type TestApp } from './helpers.ts';
@@ -64,7 +66,7 @@ test('100 000 строк: отчёт с группировкой быстрее 
   const cases: [string, ReportConfig][] = [
     ['строки: по статусам, суммы', of({ groups: [{ field: 'b_status' }], measures: [count, sum] })],
     ['строки: по людям и месяцам, две группы', of({ view: 'pivot', groups: [{ field: '@owner' }, { field: 'b_date', step: 'month' }], measures: [sum, count] })],
-    ['строки: по дням за год с прошлым годом', of({ view: 'line', groups: [{ field: 'b_date', step: 'day' }], period: { field: 'b_date', kind: 'custom', from: new Date(Date.now() - 360 * 86_400_000).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10) }, compare: 'prev', measures: [sum] })],
+    ['строки: по дням за год с прошлым годом', of({ view: 'line', groups: [{ field: 'b_date', step: 'day' }], period: { field: 'b_date', kind: 'custom', from: addDays(ourToday(), -360), to: ourToday() }, compare: 'prev', measures: [sum] })],
     ['строки: у каждой своя группа', of({ groups: [{ field: 'b_status' }], measures: [{ ...count, fn: 'share' }, { ...sum, fn: 'avg', id: 'a' }, { ...sum, fn: 'max', id: 'm' }], filter: { match: 'all', items: [{ id: '1', field: 'b_sum', op: 'gt', value: 100 }] } })],
     ['строки: воронка с историей', of({ view: 'funnel', funnel: { field: 'b_status', stages: ['a', 'b', 'c', 'd'] } })],
     ['заявки: по людям с просрочкой и временем', of({ groups: [{ field: 'starter' }], measures: [count, { id: 'l', name: 'Просрочено', fn: 'count', field: null, filter: { match: 'all', items: [{ id: '1', field: 'late', op: 'eq', value: true }] } }, { id: 'h', name: 'Часы', fn: 'avg', field: 'hours' }] }, 'requests', null)],

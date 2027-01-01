@@ -5,13 +5,14 @@ import type { Operand, Step } from '@crm/shared/process';
 import { by, calc, count as amount, is, only, period, report } from '@crm/shared/report-samples';
 import type { Block } from '@crm/shared/section';
 import { newSlot } from '@crm/shared/slots';
-import { all, branch, choice, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
+import { all, any, branch, choice, CLEAR, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { anew, arrange, bill, offer, onlyFor, orderByHand, orderByLink, REFUSED, someone, spendOn, type NewOrder } from '../recipes/orders.ts';
-import { board, calendar, howMany, tell } from '../recipes/steps.ts';
-import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, REPORTS, roles, seen } from './common.ts';
+import { anew, arrange, bill, dropPay, offer, onlyFor, orderByHand, orderByLink, REFUSED, selfRow, someone, spendFix, spendOn, type NewOrder } from '../recipes/orders.ts';
+import { board, calendar, hiddenFrom, howMany, tell, unless } from '../recipes/steps.ts';
+import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
+import { owe } from './front.ts';
 import { base, CORE, keep, lead, look, process, run, views, work, type Builtin } from './kit.ts';
 
 const OBJECTS = 'bases.repair_objects';
@@ -43,6 +44,7 @@ const stages: FieldDef[] = [
     options: [choice('plan', 'Не начат', 'slate'), choice('work', 'Идёт', 'blue'), choice('wait', 'Ждём материал', 'gold'), choice('ready', 'Готов к приёмке', 'violet'), choice('done', 'Принят', 'green'), choice('off', 'Не нужен', 'brown')],
   }),
   field('rst_sum', 'Оплата за этап', 'money', { hint: 'Когда этап примут, счёт появится сам' }), field('rst_photo', 'Фото', 'file'), field('rst_note', 'Замечания заказчика', 'long'), field('rst_extra', 'Доп. работа', 'bool', { hint: 'Ставит процесс, когда заказчик согласился' }),
+  field('rst_billed', 'Счёт выставлен', 'bool', { hint: 'Ставит процесс: второго счёта за этот этап не будет' }),
 ];
 const plan: FieldDef[] = [field('rpl_name', 'Этап', 'text', must), field('rpl_day', 'К какому дню готов', 'number', { ...must, hint: 'Считая от начала работ: 10 значит на десятый день' })];
 const bases: Record<string, FieldDef[]> = {
@@ -53,7 +55,6 @@ const bases: Record<string, FieldDef[]> = {
 const his = someone('row.rob_manager', 'manager');
 const boss = someone('row.rst_object.rob_manager', 'manager');
 const foreman = someone('row.rst_who', 'foreman');
-const gone = when('rob_status', 'eq', 'lost');
 const stage = (id: string, status: string, more: Record<string, Operand> = {}) => record(id, 'update', STAGES, 'source', { rst_status: val(status), ...more });
 const intake = (id: string, manager?: Operand): NewOrder => ({
   base: OBJECTS, title: '', ask: [field(`${id}_place`, 'Адрес объекта', 'text', must), field(`${id}_need`, 'Что нужно сделать', 'long', { hint: 'Например, ванная под ключ, 5 метров' })],
@@ -85,6 +86,8 @@ const contract: Step[] = [
   notify('rdl_news', { kind: 'ref', ref: 'data.rdl_foreman' }, 'Новый объект: {{row.rob_name}}. Начинаем {{data.rdl_start}}, сдать до {{data.rdl_until}}'),
   task('rdl_sums', his, 'проверяет этапы и вписывает оплату за каждый: {{row.rob_name}}', workdays(2)),
 ];
+/** По каким объектам тратят и где это складывается. */
+const spent = { base: OBJECTS, label: 'Объект ремонта', where: all(when('rob_status', 'in', ['sign', 'work', 'pause', 'done'])), total: 'rob_spent', boss: 'owner' };
 const link = intake('rln');
 const hand = intake('rnw', ref('req.starter'));
 const flows = () => ({
@@ -99,10 +102,10 @@ const flows = () => ({
     name: 'Замер, смета, договор', about: 'Начинается сам, когда появился объект. Менеджер договаривается о замере, отправляет смету и звонит, пока заказчик не ответит. После договора этапы встают в план сами.', icon: 'clipboard-check', kind: 'sales',
     def: def({
       start: { kind: 'row', baseId: OBJECTS, on: 'create', filter: all(when('rob_status', 'eq', 'visit')) }, title: 'Объект: {{row.rob_name}}',
-      steps: [
+      steps: [unless('rdl_alive', 'Заказчик отказался', all(when('rob_status', 'eq', 'lost')), [
         ...arrange('rdl', {
           base: OBJECTS, who: 'rob_foreman', at: 'rob_measure', desk: his, client: 'row.rob_client', action: 'договаривается о замере: {{row.rob_name}}, {{row.rob_phone}}. {{row.rob_need}}', go: 'Договорились о замере', when: 'Когда замер',
-          set: { rob_manager: ref('step.rdl_ask.@by') }, lost: (why) => ({ rob_status: val('lost'), rob_why: why }), gone, news: 'Вам замер {{data.rdl_at}}: {{row.rob_name}}',
+          set: { rob_manager: ref('step.rdl_ask.@by') }, lost: (why) => ({ rob_status: val('lost'), rob_why: why }), news: 'Вам замер {{data.rdl_at}}: {{row.rob_name}}',
           remind: 'Здравствуйте! Напоминаем: приедем на замер {{row.rob_measure}}, {{row.rob_name}}. Если планы изменились, ответьте на это сообщение.', call: 'напоминает заказчику о замере: {{row.rob_name}}, {{row.rob_measure}}, {{row.rob_phone}}',
           more: [{ id: 'skip', label: 'Замер не нужен, размеры есть', color: 'teal', set: { rob_manager: ref('step.rdl_ask.@by') } }],
         }),
@@ -115,20 +118,39 @@ const flows = () => ({
             branch('rdl_seen_no', 'Нет', all(when('data.rdl_done', 'eq', 'move')), ...anew('rdl', 'move', { base: OBJECTS, at: 'rob_measure' })),
             branch('rdl_seen_yes', 'Да', null, record('rdl_look_card', 'update', OBJECTS, 'source', { rob_need: ref('data.rdl_need'), rob_photos: ref('data.rdl_photos') }))))),
         ...offer('rof', {
-          base: OBJECTS, desk: his, client: 'row.rob_client', status: 'rob_status', sum: 'rob_sum', file: 'rob_offer', why: 'rob_why', gone, form: ['Сумма по смете', 'Смета'], due: workdays(3), action: 'готовит смету: {{row.rob_name}}. {{row.rob_need}}',
+          base: OBJECTS, desk: his, client: 'row.rob_client', status: 'rob_status', sum: 'rob_sum', file: 'rob_offer', why: 'rob_why', form: ['Сумма по смете', 'Смета'], due: workdays(3), action: 'готовит смету: {{row.rob_name}}. {{row.rob_need}}',
           text: 'Здравствуйте! Смета по объекту «{{row.rob_name}}» готова: {{data.rof_sum}}. Посмотрите, пожалуйста, и напишите, что решили. Ответим на любые вопросы.', send: 'отправляет смету заказчику: {{row.rob_name}}, {{row.rob_phone}}',
           ask: 'узнаёт, что решил заказчик: {{row.rob_name}}, {{row.rob_phone}}', agreed: contract,
         }),
+      ], { then: [end('rdl_over', 'Заказчик отказался')] })],
+    }),
+  }, bases),
+  repair_off: process({
+    group: null, name: 'Заказчик отказался', about: 'Поставили «Отказ», в том числе после договора: прораб узнаёт об этом сразу, этапы и неоплаченные счета снимаются. Деньги уже взяли? Менеджер решает, сколько вернуть.', icon: 'circle-x', kind: 'sales',
+    def: def({
+      start: { kind: 'row', baseId: OBJECTS, on: 'change', filter: all(when('rob_status', 'eq', 'lost')) }, title: 'Отказ: {{row.rob_name}}',
+      steps: [
+        selfRow('rff_self', OBJECTS), { ...record('rff_stages', 'update', STAGES, 'filter', { rst_status: val('off') }), filter: all(when('rst_object', 'has', { ref: 'step.rff_self.rowId' }), when('rst_status', 'in', ['plan', 'work', 'wait', 'ready'])) } as Step,
+        condition('rff_told', 'Прораб ждёт этот объект?',
+          branch('rff_trip', 'Да, на замер', all(when('row.rob_foreman', 'filled'), when('row.rob_measure', 'gte', { ref: 'today' })), notify('rff_news', { kind: 'ref', ref: 'row.rob_foreman' }, 'Замер отменили: {{row.rob_name}}, {{row.rob_measure}}'), record('rff_free', 'update', OBJECTS, 'source', { rob_measure: CLEAR })),
+          branch('rff_job', 'Да, в работе', all(when('row.rob_foreman', 'filled'), when('row.rob_start', 'filled')), notify('rff_halt', { kind: 'ref', ref: 'row.rob_foreman' }, 'Дальше не делаем, заказчик отказался: {{row.rob_name}}')),
+          branch('rff_none', 'Нет', null)),
+        ...dropPay('rff', { order: 'step.rff_self.rowId', link: 'rob_pay', who: his, ask: 'решает, вернуть ли деньги заказчику: {{row.rob_name}}, заплатили {{data.rff_paid}}', comment: 'Возврат: {{row.rob_name}}' }),
       ],
     }),
   }, bases),
   stage_due: process({
     group: 'quality', gain: 'О задержке вы узнаете в день срока, а заказчик от вас, а не сам.',
-    name: 'Срок этапа', about: 'В день, когда этап должен закончиться, прораб прикладывает фото или называет новую дату и причину. О задержке заказчика предупреждает менеджер.', icon: 'clock', kind: 'jobs',
+    name: 'Срок этапа', about: 'В день, когда этап должен закончиться, прораб прикладывает фото или называет новую дату и причину. О задержке заказчика предупреждает менеджер. Объект на паузе? Спросят, когда работа продолжится.', icon: 'clock', kind: 'jobs',
     def: def({
       start: { kind: 'date', baseId: STAGES, field: 'rst_until', shift: { n: 0, unit: 'day', dir: 'before' }, time: '09:00', missed: true, filter: all(when('rst_status', 'in', ['plan', 'work', 'wait'])) }, title: 'Срок этапа: {{row.rst_name}}, {{row.rst_object}}',
-      steps: [
-        condition('rdu_live', 'Объект в работе?', branch('rdu_live_yes', 'Да', all(when('row.rst_object.rob_status', 'eq', 'work'))), branch('rdu_live_no', 'Нет', null, end('rdu_stop', 'Объект сейчас не в работе', 'ok'))),
+      steps: [unless('rdu_open', 'Этап уже закрыт', all(when('rst_status', 'in', ['ready', 'done', 'off'])), [
+        // На паузе не спрашивают, но и не забывают: вернётся объект в работу, и вопрос придёт сразу.
+        condition('rdu_live', 'Объект на паузе?',
+          branch('rdu_live_no', 'Да', all(when('row.rst_object.rob_status', 'eq', 'pause')),
+            { id: 'rdu_wait', kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, filter: all(when('rob_status', 'ne', 'pause')), baseId: OBJECTS, target: 'ref:row.rst_object' },
+            condition('rdu_moved', 'Срок этапа перенесли?', branch('rdu_moved_yes', 'Да', any(when('row.rst_object.rob_status', 'ne', 'work'), when('row.rst_until', 'gt', { ref: 'today' })), end('rdu_stop', 'Сейчас спрашивать не нужно', 'ok')), branch('rdu_moved_no', 'Нет', null))),
+          branch('rdu_live_yes', 'Нет', null)),
         task('rdu_ask', foreman, 'отмечает, готов ли этап: {{row.rst_name}}, {{row.rst_object}}', workdays(1), [
           field('rdu_said', 'Этап готов?', 'list', { ...must, options: [choice('ready', 'Готов', 'green'), choice('later', 'Нужно ещё время', 'gold')] }), field('rdu_photo', 'Фото готового этапа', 'file', onlyFor('rdu_said', 'ready')),
           field('rdu_day', 'Когда закончите', 'date', onlyFor('rdu_said', 'later')), field('rdu_why', 'Почему сдвинулось', 'text', onlyFor('rdu_said', 'later')),
@@ -136,7 +158,7 @@ const flows = () => ({
         condition('rdu_what', 'Этап готов?',
           branch('rdu_yes', 'Да', all(when('data.rdu_said', 'eq', 'ready')), stage('rdu_ready', 'ready', { rst_photo: ref('data.rdu_photo') })),
           branch('rdu_no', 'Нет', null, record('rdu_move', 'update', STAGES, 'source', { rst_until: ref('data.rdu_day') }), task('rdu_warn', boss, 'предупреждает заказчика: {{row.rst_object}}, «{{row.rst_name}}» закончим {{data.rdu_day}}. Причина: {{data.rdu_why}}', workdays(1)))),
-      ],
+      ], { then: [end('rdu_closed', 'Этап уже закрыт', 'ok')] })],
     }),
   }, bases),
   stage_accept: process({
@@ -144,7 +166,7 @@ const flows = () => ({
     name: 'Сдача этапа и оплата', about: 'Поставили «Готов к приёмке»: заказчик получает фото, менеджер узнаёт, есть ли замечания. Принят, и счёт за этап уже в «Оплатах». Замечания возвращаются прорабу.', icon: 'badge-check', kind: 'jobs',
     def: def({
       start: { kind: 'row', baseId: STAGES, on: 'change', filter: all(when('rst_status', 'eq', 'ready')) }, title: 'Сдача этапа: {{row.rst_name}}, {{row.rst_object}}',
-      steps: [
+      steps: [unless('rac_alive', 'Этап больше не нужен', all(when('rst_status', 'eq', 'off')), [
         condition('rac_proof', 'Фото приложено?', branch('rac_proof_yes', 'Да', all(when('row.rst_photo', 'filled'))), branch('rac_proof_no', 'Нет', null,
           task('rac_shoot', foreman, 'прикладывает фото этапа: {{row.rst_name}}, {{row.rst_object}}', workdays(1), [field('rac_photo', 'Фото готового этапа', 'file', must)], { view: [] }), record('rac_keep', 'update', STAGES, 'source', { rst_photo: ref('data.rac_photo') }))),
         { ...tell('rac_say', 'row.rst_object.rob_client', 'Здравствуйте! Закончили этап «{{row.rst_name}}», фото приложили. Если есть замечания, напишите, и мы всё исправим.', notify('rac_tell', boss, 'Покажите заказчику фото этапа сами: {{row.rst_name}}, {{row.rst_object}}')), files: ['row.rst_photo'] } as Step,
@@ -158,13 +180,18 @@ const flows = () => ({
             stage('rac_again', 'ready', { rst_photo: ref('data.rac_fixed') }), end('rac_next', 'Исправили, сдаём снова', 'ok')),
           branch('rac_yes', 'Да', null, stage('rac_done', 'done'),
             condition('rac_paid', 'За этап нужно заплатить?',
-              branch('rac_paid_yes', 'Да', all(when('row.rst_sum', 'gt', 0)), bill('rac_bill', { what: { expr: 'текст({row.rst_object.rob_name}; ": "; {row.rst_name})' }, client: 'row.rst_object.rob_client', sum: 'row.rst_sum', more: { rob_pay: ref('row.rst_object') } })),
+              // Этап вернули в работу и приняли снова: счёт за него уже есть.
+              branch('rac_paid_yes', 'Да', all(when('row.rst_sum', 'gt', 0), when('row.rst_billed', 'eq', false)), bill('rac_bill', { what: { expr: 'текст({row.rst_object.rob_name}; ": "; {row.rst_name})' }, client: 'row.rst_object.rob_client', sum: 'row.rst_sum', more: { rob_pay: ref('row.rst_object') } }), record('rac_billed', 'update', STAGES, 'source', { rst_billed: val(true) })),
               branch('rac_paid_no', 'Нет', null)),
             howMany('rac_rest', 'Этапов осталось', STAGES, all(when('rst_object', 'has', { ref: 'row.rst_object' }), when('rst_status', 'in', ['plan', 'work', 'wait', 'ready']))),
-            condition('rac_last', 'Это был последний этап?',
-              branch('rac_last_yes', 'Да', all(when('data.rac_rest', 'eq', 0)), task('rac_close', boss, 'сдаёт объект: {{row.rst_object}}. Все этапы приняты', workdays(3), [field('rac_sure', 'Объект сдан, ключи у заказчика', 'bool', { ...must, onlyYes: true })], { late: 'lead' }), record('rac_end', 'update', OBJECTS, 'ref:row.rst_object', { rob_status: val('done') })),
+            // Этапы вписывают и по одному: что этот последний, знает только человек. Объект уже сдали по другой такой задаче, и эта закроется сама.
+            condition('rac_last', 'Открытых этапов больше нет?',
+              branch('rac_last_yes', 'Да', all(when('data.rac_rest', 'eq', 0)), unless('rac_over', 'Объект уже сдан', all(when('rob_status', 'in', ['done', 'lost'])), [
+                task('rac_close', boss, 'сдаёт объект: {{row.rst_object}}. Все этапы приняты', workdays(3), [field('rac_sure', 'Это был последний этап?', 'list', { ...must, options: [choice('yes', 'Да, объект сдан', 'green'), choice('more', 'Нет, будут ещё этапы', 'gold')] })], { late: 'lead' }),
+                condition('rac_handed', 'Объект сдан?', branch('rac_handed_yes', 'Да', all(when('data.rac_sure', 'eq', 'yes')), record('rac_end', 'update', OBJECTS, 'ref:row.rst_object', { rob_status: val('done') })), branch('rac_handed_no', 'Нет', null)),
+              ], { baseId: OBJECTS, target: 'ref:row.rst_object' })),
               branch('rac_last_no', 'Нет', null)))),
-      ],
+      ], { then: [end('rac_gone', 'Этап больше не нужен', 'ok')] })],
     }),
   }, bases),
   repair_extra: process({
@@ -175,10 +202,10 @@ const flows = () => ({
       form: [field('rxw_object', 'Объект ремонта', 'link', { ...must, linkBaseId: OBJECTS, where: all(when('rob_status', 'in', ['work', 'pause'])) }), field('rxw_what', 'Что добавилось', 'text', must), field('rxw_photo', 'Фото', 'file')],
       steps: [
         task('rxw_price', someone('data.rxw_object.rob_manager', 'manager'), 'называет цену и срок: {{data.rxw_what}}, {{data.rxw_object}}', workdays(1), [
-          field('rxw_sum', 'Цена для заказчика', 'money', must), field('rxw_until', 'Когда сделаем', 'date', must), field('rxw_days', 'На сколько дней сдвинется сдача объекта', 'number', { ...must, default: val(0) }),
+          field('rxw_sum', 'Цена для заказчика', 'money', { ...must, ...hiddenFrom('foreman', 'manager', 'owner') }), field('rxw_until', 'Когда сделаем', 'date', must), field('rxw_days', 'На сколько дней сдвинется сдача объекта', 'number', { ...must, default: val(0) }),
         ], { late: 'lead' }),
         { ...tell('rxw_say', 'data.rxw_object.rob_client', 'Здравствуйте! На объекте нужно добавить: {{data.rxw_what}}. Стоимость {{data.rxw_sum}}, сделаем до {{data.rxw_until}}. Без вашего согласия не начинаем. Согласны? Ответьте на это сообщение.', notify('rxw_tell', someone('data.rxw_object.rob_manager', 'manager'), 'Заказчику написать некуда, позвоните: {{data.rxw_object}}, {{data.rxw_what}}')), files: ['data.rxw_photo'] } as Step,
-        task('rxw_ask', someone('data.rxw_object.rob_manager', 'manager'), 'узнаёт, согласен ли заказчик: {{data.rxw_what}}, {{data.rxw_sum}}, {{data.rxw_object}}', workdays(2), [
+        task('rxw_ask', someone('data.rxw_object.rob_manager', 'manager'), 'узнаёт, согласен ли заказчик: {{data.rxw_what}}, {{data.rxw_object}}', workdays(2), [
           field('rxw_said', 'Заказчик согласен?', 'list', { ...must, options: [choice('yes', 'Да', 'green'), choice('no', 'Нет', 'red')] }), field('rxw_proof', 'Снимок переписки или подпись', 'file', { hint: 'Пригодится, если потом возникнет спор' }),
         ], { late: 'lead' }),
         condition('rxw_ok', 'Заказчик согласен?',
@@ -194,11 +221,14 @@ const flows = () => ({
     group: 'money', gain: 'Чек не потеряется, а перерасход видно в тот же день, а не после сдачи.',
     name: 'Расход по объекту', about: 'Прораб вписывает сумму и прикладывает чек: она сразу в расходах объекта и в финансах. Вышли за план, и решает управляющий. Платили свои деньги: их вернут.', icon: 'receipt', kind: 'payments',
     def: spendOn({
-      base: OBJECTS, label: 'Объект ремонта', where: all(when('rob_status', 'in', ['sign', 'work', 'pause', 'done'])), total: 'rob_spent', plan: 'rob_plan', boss: 'owner',
+      ...spent, plan: 'rob_plan', cap: 'rob_sum',
       kinds: [{ id: 'stuff', label: 'Материалы', color: 'blue', category: 'categories.materials' }, { id: 'crew', label: 'Работа бригады', color: 'violet', category: 'categories.contractors' }, { id: 'rest', label: 'Доставка, вывоз, инструмент', color: 'slate', category: 'categories.prochie_rashody' }],
     }),
   }, bases),
-  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late'),
+  repair_cost_fix: process({
+    group: null, name: 'Исправить расход по объекту', about: 'Ошиблись в сумме чека: лишнее сразу уходит из расходов объекта, а управляющий поправит и финансы.', icon: 'receipt', kind: 'payments', def: spendFix(spent),
+  }, bases),
+  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -231,13 +261,13 @@ export const repair: Builtin = {
           name: 'Объекты и заявки', icon: 'house', roles: ['manager'],
           blocks: [
             tasks, start('repair_new', 'repair_extra'), rows('board', 'Объекты', OBJECTS, 'board', 'rob_status', ['rob_name', 'rob_client', 'rob_sum', 'rob_until']), rows('measures', 'Замеры', OBJECTS, 'calendar', 'rob_measure', ['rob_name', 'rob_foreman', 'rob_phone']),
-            rows('stages', 'Этапы на приёмке и с близким сроком', STAGES, 'table', null, ['rst_name', 'rst_object', 'rst_until', 'rst_status', 'rst_sum'], { match: 'all', items: [is('rst_status', 'in', ['plan', 'work', 'wait', 'ready']), is('rst_until', 'lte', { ref: 'today' })] }), show('debts', 'half', 'Кто должен', REPORTS.debts.config),
+            rows('stages', 'Этапы на приёмке и с близким сроком', STAGES, 'table', null, ['rst_name', 'rst_object', 'rst_until', 'rst_status', 'rst_sum'], { match: 'all', items: [is('rst_status', 'in', ['plan', 'work', 'wait', 'ready']), is('rst_until', 'lte', { ref: 'today' })] }), owe,
           ],
         },
         {
           name: 'Мои объекты', icon: 'wrench', roles: ['foreman'],
           blocks: [
-            tasks, start('repair_cost', 'repair_extra'), rows('stages', 'Этапы сейчас', STAGES, 'board', 'rst_status', ['rst_name', 'rst_object', 'rst_until'], only(is('rst_status', 'in', ['plan', 'work', 'wait', 'ready']), is('rst_until', 'soon', 14))),
+            tasks, start('repair_cost', 'repair_extra', 'repair_cost_fix'), rows('stages', 'Этапы сейчас', STAGES, 'board', 'rst_status', ['rst_name', 'rst_object', 'rst_until'], only(is('rst_status', 'in', ['plan', 'work', 'wait', 'ready']), is('rst_until', 'soon', 14))),
             rows('objects', 'Объекты', OBJECTS, 'table', null, ['rob_name', 'rob_phone', 'rob_measure', 'rob_until', 'rob_status'], only(is('rob_status', 'in', ['visit', 'work', 'pause']))),
           ],
         },
@@ -247,9 +277,9 @@ export const repair: Builtin = {
             show('income', 'third', 'Пришло за месяц', report('base', PAYMENTS, { view: 'number', compare: 'prev', period: period('month', 'pm_paid'), filter: only(is('pm_status', 'eq', 'paid')), measures: [calc('sum', 'Пришло', 'sum', 'pm_sum')] })),
             show('wait', 'third', 'Осталось получить', report('base', OBJECTS, { view: 'number', period: period('all'), filter: working, measures: [calc('sum', 'Осталось', 'sum', 'rob_left')] })),
             show('profit', 'third', 'Остаётся после расходов', report('base', OBJECTS, { view: 'number', period: period('all'), filter: working, measures: [calc('sum', 'Остаётся', 'sum', 'rob_profit')] })),
-            rows('objects', 'Объекты в работе', OBJECTS, 'table', null, ['rob_name', 'rob_foreman', 'rob_until', 'rob_total', 'rob_paid', 'rob_plan', 'rob_spent', 'rob_profit'], working), tasks, start('repair_new', 'repair_cost'),
+            rows('objects', 'Объекты в работе', OBJECTS, 'table', null, ['rob_name', 'rob_foreman', 'rob_until', 'rob_total', 'rob_paid', 'rob_plan', 'rob_spent', 'rob_profit'], working), tasks, start('repair_new', 'repair_cost', 'repair_cost_fix'),
             rows('late', 'Этапы опаздывают', STAGES, 'table', null, ['rst_name', 'rst_object', 'rst_who', 'rst_until', 'rst_status'], { match: 'all', items: [is('rst_status', 'in', ['plan', 'work', 'wait']), is('rst_until', 'lt', { ref: 'today' })] }),
-            text('begin', '# С чего начать\n- **Типовые этапы.** Поправьте список и дни под свою работу: по нему составляется план каждого объекта.\n- **Люди.** Дайте прорабам роль «Прораб»: они увидят свои объекты без сумм договора.\n- **Ссылка.** Адрес формы для заявок лежит в процессе «Заявка на ремонт», его можно поставить в профиль и на сайт.'),
+            text('begin', '# С чего начать\n- **Типовые этапы.** Поправьте список и дни под свою работу: по нему составляется план каждого объекта.\n- **Люди.** Дайте прорабам роль «Прораб»: они увидят свои объекты без сумм договора.\n- **Ссылка.** Адрес формы для заявок лежит в процессе «Заявка на ремонт», его можно поставить в профиль и на сайт.\n- **Деньги.** Пришла оплата? Менеджер ставит «Оплачено» в списке «Кто ещё не заплатил», и доход запишется сам.'),
           ],
         },
       ],
@@ -257,7 +287,7 @@ export const repair: Builtin = {
     /** Прораб знает адрес, сроки и что делать, а сколько стоит договор и что заработали, не видит. */
     const sums = ['rob_client', 'rob_sum', 'rob_extra', 'rob_total', 'rob_paid', 'rob_left', 'rob_plan', 'rob_spent', 'rob_profit', 'rob_offer', 'rob_contract', 'rob_why'];
     return {
-      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service', 'materials', 'contractors') }, kinds: kinds('sales', 'jobs', 'payments'), inbox: INBOX, processes: flows(),
+      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service', 'materials', 'contractors', 'refunds') }, kinds: kinds('sales', 'jobs', 'payments'), inbox: INBOX, processes: flows(),
       roles: { ...roles('manager', 'owner'), foreman: { name: 'Прораб', color: 'blue', about: 'Ездит на замеры, ведёт свои объекты, сдаёт этапы и прикладывает чеки', hireable: true } },
       bases: {
         ...CORE.bases, clients: clientBase(bases.clients, 'Кто заказывает ремонт'), repair_objects: { ...base('Объекты ремонта', 'house', 'Каждый объект от заявки до сдачи', objects), views: { ...board('rob_status'), sroki: { name: 'Сдача', type: 'calendar', config: { sort: [], columns: [], dateField: 'rob_until' } } } },
@@ -266,11 +296,11 @@ export const repair: Builtin = {
       rights: {
         manager: {
           ...v.rights('manager'), inbox: 'all', kinds: { sales: run('all'), jobs: run('all'), payments: run('own') },
-          bases: { clients: work, repair_objects: { ...work, hidden: ['rob_plan', 'rob_spent', 'rob_profit'] }, repair_stages: { ...work, remove: 'all' }, repair_plan: look, payments: work },
+          bases: { clients: work, repair_objects: { ...work, hidden: ['rob_plan', 'rob_spent', 'rob_profit'] }, repair_stages: { ...work, remove: 'all', readonly: ['rst_billed'] }, repair_plan: look, payments: { ...work, readonly: ['pm_booked'] } },
         },
         foreman: {
-          ...v.rights('foreman'), processes: { repair_cost: run('own'), repair_extra: run('own') },
-          bases: { repair_objects: { ...look, view: 'own', hidden: sums }, repair_stages: { ...look, view: 'own', edit: 'own', hidden: ['rst_sum'], readonly: ['rst_name', 'rst_object', 'rst_who', 'rst_extra', 'rst_note'] } },
+          ...v.rights('foreman'), processes: { repair_cost: run('own'), repair_extra: run('own'), repair_cost_fix: run('own') },
+          bases: { repair_objects: { ...look, view: 'own', hidden: sums }, repair_stages: { ...look, view: 'own', edit: 'own', hidden: ['rst_sum', 'rst_billed'], readonly: ['rst_name', 'rst_object', 'rst_who', 'rst_extra', 'rst_note'] } },
         },
         owner: {
           ...v.rights('owner', true), inbox: 'all', caps: ['finance_view', 'finance_operate', 'finance_settings', 'reports', 'personal', 'payroll_prepare', 'payroll_approve'], kinds: { sales: lead, jobs: lead, payments: lead },

@@ -8,7 +8,7 @@ import { all, any, back, branch, choice, CLEAR, condition, end, field, must, not
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { visitClient, visitRecipes } from '../recipes/visits.ts';
+import { seenBy, visitClient, visitRecipes, type VisitOptions } from '../recipes/visits.ts';
 import {
   categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, nameOnly, paymentBase, payments, REPORTS, roles, seen, service, serviceBase, services, visit, visitBase, VISITS, visits, visitTime,
 } from './common.ts';
@@ -36,6 +36,7 @@ const plans: FieldDef[] = [
 ];
 const stages: FieldDef[] = [
   field('ts_name', 'Этап', 'text', must), field('ts_plan', 'План', 'link', { linkBaseId: PLANS }), field('ts_client', 'Пациент', 'link', { linkBaseId: CLIENTS }), field('ts_no', 'По порядку', 'number'), field('ts_zone', 'Зуб или зона', 'text'), field('ts_sum', 'Стоимость', 'money'),
+  field('ts_paid', 'Уже заплатили', 'rollup', { linkBaseId: VISITS, via: 'tp_visit', op: 'sum', of: 'vi_sum', where: all(when('vi_status', 'eq', 'came')), hint: 'Складывается из приёмов по этому этапу' }),
   field('ts_status', 'Статус', 'list', { initial: { value: 'ahead' }, options: [choice('ahead', 'Впереди', 'gold'), choice('done', 'Сделан', 'green'), choice('cancel', 'Отменён', 'slate')] }),
 ];
 const money = payments();
@@ -52,7 +53,7 @@ const plan = (id: string, set: Parameters<typeof record>[4]) => record(id, 'upda
 /** Врач после приёма: что сделано, закончен ли этап, когда показаться снова и нужен ли план. */
 const afterVisit: Step[] = [
   task('tq_said', doctor('row.vi_master'), 'записывает, что сделано на приёме: {{row.vi_at}}', workdays(1), [
-    field('tq_done', 'Что сделано', 'long', { ...must, personal: true }), field('tq_files', 'Снимки и файлы', 'file', { personal: true }),
+    field('tq_done', 'Что сделано', 'long', { ...must, personal: true, ...seenBy('doctor') }), field('tq_files', 'Снимки и файлы', 'file', { personal: true, ...seenBy('doctor') }),
     field('tq_more', 'Этап плана ещё не закончен', 'bool', { hint: 'Отметьте, если нужен ещё один приём по этому же этапу' }),
     field('tq_next', 'Когда показаться снова', 'date', { default: { expr: 'плюсдней(сегодня(); если(пусто({row.vi_service.sv_again}); 180; {row.vi_service.sv_again}))' }, hint: 'В этот день пациента позовут на осмотр' }),
     field('tq_plan', 'Нужен план лечения', 'bool', { hint: 'Следующей задачей вы впишете этапы' }), field('tq_what', 'Что лечим', 'text', { showWhen: all(when('tq_plan', 'eq', true)), requiredWhen: all(when('tq_plan', 'eq', true)), hint: 'Например, имплант и коронка внизу слева' }),
@@ -91,19 +92,21 @@ const parts = all(when('tk_said', 'eq', 'yes'), when('tk_pay', 'eq', 'parts'));
 const schedule = (some: Partial<FormField>, strict: Partial<FormField>): FormField[] => [
   field('tk_first', 'Заплатил сразу', 'money', { ...some, hint: 'Пусто, если ещё ничего' }), field('tk_count', 'На сколько платежей разбить остаток', 'number', { ...strict, default: val(3), hint: 'По одному в месяц, до 24' }), field('tk_from', 'Когда первый из них', 'date', strict),
 ];
-const visiting = () => {
-  const shared = visitRecipes({
-    quiet: true, family: true, again: false, lost: true, sum: true, rule: 'Если не смогу прийти, предупрежу не позже чем за сутки', recall: 'Здравствуйте! Ждём вас в клинике снова. Ответьте на это сообщение, и мы подберём удобное время.',
-    askDesk: {
-      form: [field('bk_stage', 'Этап лечения', 'link', { linkBaseId: STAGES, showWhen: all(when('bd_client', 'filled')), where: all(when('ts_status', 'eq', 'ahead'), when('ts_client', 'has', { ref: 'data.bd_client' })), hint: 'Если пациент идёт по плану' })], set: { tp_visit: 'bk_stage' },
-    },
-    close: { came: afterVisit, what: val('Приём врача'), paid: [choice('plan', 'По графику оплаты', 'blue')], priced: ['plan'], price: { expr: 'если(пусто({row.tp_visit.ts_sum}); {row.vi_service.sv_price}; {row.tp_visit.ts_sum})' } },
-  });
+const visiting: VisitOptions = {
+  quiet: true, family: true, again: false, lost: true, sum: true, from: true, rule: 'Если не смогу прийти, предупрежу не позже чем за сутки', recall: 'Здравствуйте! Ждём вас в клинике снова. Ответьте на это сообщение, и мы подберём удобное время.',
+  askDesk: {
+    form: [field('bk_stage', 'Этап лечения', 'link', { linkBaseId: STAGES, showWhen: all(when('bd_client', 'filled')), where: all(when('ts_status', 'eq', 'ahead'), when('ts_client', 'has', { ref: 'data.bd_client' })), hint: 'Если пациент идёт по плану' })], set: { tp_visit: 'bk_stage' },
+  },
+  close: { came: afterVisit, what: val('Приём врача'), paid: [choice('plan', 'По графику оплаты', 'blue')], priced: ['plan'], price: { expr: 'если(пусто({row.tp_visit.ts_sum}); {row.vi_service.sv_price}; макс({row.tp_visit.ts_sum} - {row.tp_visit.ts_paid}; 0))' },
+    priceHint: 'У этапа плана здесь стоит то, что за него ещё не заплатили. Ноль? Значит, этап уже оплачен' },
+};
+const visitFlows = () => {
+  const shared = visitRecipes(visiting);
   return { ...shared, visit_close: { ...shared.visit_close, about: 'Ресепшен отмечает приход и оплату, врач пишет, что сделал и когда показаться снова. Этап плана закрывается сам, а если нужно лечение, тут же начинается новый план.' } };
 };
 const flows = () => ({
-  ...tuned(visiting(), bases, 'visit_link', 'visit_desk', 'visit_remind', 'visit_close', 'visit_cancel', 'visit_again', 'visit_share'),
-  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late', 'payment_parts'),
+  ...tuned(visitFlows(), bases, 'visit_link', 'visit_desk', 'visit_remind', 'visit_close', 'visit_cancel', 'visit_again', 'visit_share'),
+  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late', 'payment_fix', 'payment_parts'),
   dental_plan: process({
     group: 'visits', gain: 'Самая дорогая потеря клиники: план составили, пациент ушёл подумать, и никто не перезвонил. Здесь о нём помнит система.',
     name: 'План лечения', about: 'Врач вписывает этапы и стоимость, ресепшен узнаёт решение. Думает? Напомнят в названный день. Согласен платить частями? Платежи разложатся по месяцам.', icon: 'list-checks', kind: 'visits',
@@ -170,6 +173,7 @@ export const dentistry: Builtin = {
   group: 'health', words: 'зубной зубы дантист стоматолог ортодонт хирург брекеты протезы коронка кариес прикус',
   fits: ['Стоматологический кабинет', 'Имплантация и протезирование', 'Ортодонтия и брекеты', 'Детская стоматология'],
   lacks: 'Не заменяет обязательную медицинскую карту, согласия и отчёты, которые требует ваша страна. Зубной карты с рисунком нет: зуб пишут словами. Кассы и расчётов со страховыми тоже нет.', later: ['telegram', 'mail', 'site'],
+  visits: { who: 'doctor', whose: 'К врачу', options: visiting, bases },
   examples: {
     price_list: [
       { sv_name: 'Первая консультация', sv_minutes: 30, sv_open: true, sv_about: 'Осмотр и план: что делать и в каком порядке' }, { sv_name: 'Острая боль', sv_minutes: 45, sv_open: true }, { sv_name: 'Профилактический осмотр', sv_minutes: 30, sv_open: true, sv_again: 180 },
@@ -196,7 +200,7 @@ export const dentistry: Builtin = {
         {
           name: 'Дела стоматологии', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Врачи.** Добавьте их на странице «Сотрудники» с ролью «Врач»: пока их нет, записаться не к кому. Принимаете сами? Дайте эту роль и себе.\n- **Услуги.** Впишите цены и укажите, какой врач что делает: пациенту предложат только этих врачей.\n- **Часы.** Записаться можно по будням с 9:00 до 20:00 и в субботу до 15:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для пациентов.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку на сайт и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
+            text('begin', '# С чего начать\n- **Врачи.** Добавьте их на странице «Сотрудники» с ролью «Врач»: пока их нет, записаться не к кому. Принимаете сами? Дайте эту роль и себе.\n- **Услуги.** Впишите цены и укажите, какой врач что делает: пациенту предложат только этих врачей.\n- **Процент врачу.** Впишите его у услуги в поле «Исполнителю, %»: он начислится сам, когда отмечено, что клиент пришёл. Пусто: ничего не начисляется.\n- **Часы.** Записаться можно по будням с 9:00 до 20:00 и в субботу до 15:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для пациентов.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку на сайт и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
             income, month('came', 'Приёмов за месяц', { measures: [count('n', 'Приёмов')] }), missed,
             show('plans', 'half', 'Планы лечения', report('base', PLANS, { view: 'table', period: period('days90'), groups: [by('tp_status')], measures: [count('n', 'Планов'), calc('sum', 'На сумму', 'sum', 'tp_sum')] })), show('masters', 'half', 'Кто сколько принял', REPORTS.masters.config),
             show('debts', 'half', 'Кто должен', REPORTS.debts.config), jobs(),
@@ -216,7 +220,7 @@ export const dentistry: Builtin = {
         // Что написал врач, аллергии и снимки ресепшен не видит: это личные данные, а права на них у него нет.
         desk: {
           ...v.rights('desk'), inbox: 'all',
-          bases: { clients: work, price_list: { ...look, hidden: ['sv_share'] }, visits: { ...work, hidden: ['vi_earned'] }, payments: { ...work, readonly: ['pm_booked'] }, treatment_plans: work, treatment_stages: { ...work, readonly: ['ts_sum'] } }, kinds: { visits: run('own'), payments: run('all') },
+          bases: { clients: work, price_list: { ...look, hidden: ['sv_share'] }, visits: { ...work, hidden: ['vi_earned'], readonly: ['vi_closed'] }, payments: { ...work, readonly: ['pm_booked'] }, treatment_plans: work, treatment_stages: { ...work, readonly: ['ts_sum'] } }, kinds: { visits: run('own'), payments: run('all') },
         },
         doctor: {
           ...v.rights('doctor'), caps: ['personal'],
@@ -228,7 +232,7 @@ export const dentistry: Builtin = {
         // Управляющему хватает планов и денег. Он же врач? Дайте ему обе роли.
         owner: {
           ...v.rights('owner'), inbox: 'all', caps: BOSS,
-          bases: { clients: { ...keep, hidden: ['cl_health'] }, price_list: keep, visits: { ...keep, hidden: ['vi_note', 'vi_done', 'vi_files'] }, payments: keep, treatment_plans: keep, treatment_stages: keep, staff: work }, kinds: { visits: lead, payments: lead },
+          bases: { clients: { ...keep, hidden: ['cl_health'] }, price_list: keep, visits: { ...keep, hidden: ['vi_done', 'vi_files'] }, payments: keep, treatment_plans: keep, treatment_stages: keep, staff: work }, kinds: { visits: lead, payments: lead },
         },
       },
     };

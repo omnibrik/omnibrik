@@ -22,7 +22,7 @@ import { answerUrls } from './answer.ts';
 import { loadDef } from './defs.ts';
 import { closeIssued } from './issue.ts';
 import { crewOf, editorsOf, People, type Crew } from './people.ts';
-import { execute, refusedText, stepPhrase, undone } from './steps.ts';
+import { execute, stepPhrase, undone } from './steps.ts';
 import { loadWorkdays, zoned, type Workdays } from './time.ts';
 import { finishRow, saveRow, stopPass, takeRow, type LoopRow, type RowPick } from './each.ts';
 import { Values, type Subject } from './values.ts';
@@ -51,6 +51,8 @@ export interface Token {
   why?: Phrase;
   /** Комментарий, с которым заявку вернули назад. */
   note?: string;
+  /** Кто его написал, если возвращает не отказ, а шаг «Возврат назад». Нет поля: возвращает отказ. */
+  by?: string | null;
   /** Кто решает, если подтверждающих несколько. */
   voters?: string[];
   child?: string;
@@ -69,8 +71,9 @@ export interface State {
   workers: Record<string, string>;
   /** Автоматических шагов подряд. */
   autos: number;
-  /** Что написал последний исполнитель: уходит комментарием при возврате. */
+  /** Что написал последний исполнитель: уходит комментарием при возврате. И кто это был: null, если человек без входа. */
   said?: string;
+  saidBy?: string | null;
   /** Откуда ещё, кроме своих шагов «ИИ», в заявку пришёл ответ ИИ, который никто не подтвердил: 'start' или шаг вложенного процесса. */
   ai?: string[];
 }
@@ -123,6 +126,8 @@ export class Run implements Subject {
   steps: Record<string, RowData>;
   state: State;
   watchRoles: string[];
+  /** Итог, который автор процесса разрешил показать подавшему заявку. Есть, только если заявка закончилась в этом же переходе. */
+  said: string | null = null;
   workdays: Workdays;
   values: Values;
   me: Subject['me'];
@@ -298,8 +303,8 @@ export class Run implements Subject {
 
   // ——— Движение по схеме ———
 
-  place(step: string, at: Fork[], note?: string): Token {
-    const token: Token = { id: this.state.next++, step, visit: 0, at, since: new Date().toISOString(), ...(note ? { note } : {}) };
+  place(step: string, at: Fork[], from: Pick<Token, 'note' | 'by'> = {}): Token {
+    const token: Token = { id: this.state.next++, step, visit: 0, at, since: new Date().toISOString(), ...(from.note ? { note: from.note, ...(from.by === undefined ? {} : { by: from.by }) } : {}) };
     this.state.tokens.push(token);
     return token;
   }
@@ -308,7 +313,7 @@ export class Run implements Subject {
   }
   private move(token: Token, step: string, at = token.at): void {
     this.remove(token);
-    this.place(step, at, token.note);
+    this.place(step, at, token);
   }
 
   begin(): void {
@@ -323,7 +328,7 @@ export class Run implements Subject {
       if (next) return this.move(token, next.id, at);
       // Конец цепочки для одной строки: дальше заявка пойдёт, когда закончатся все.
       if (place.owner?.kind === 'each') break;
-      if (place.owner?.kind === 'approval' && closesAfter(place.owner, place.branch)) return this.close('failed', refusedText(place.owner));
+      if (place.owner?.kind === 'approval' && closesAfter(place.owner, place.branch)) return this.refused(place.owner);
       if (place.owner?.kind === 'parallel') {
         const fork = at.at(-1);
         const others = this.state.tokens.filter((t) => t !== token && t.at.some((f) => f.id === fork?.id));
@@ -351,10 +356,10 @@ export class Run implements Subject {
     // Пустая ветка заканчивается сразу, поэтому «дождаться первой» уже выполнено.
     if (!busy.length || (step.join === 'first' && busy.length < step.branches.length)) return this.leave(token);
     this.remove(token);
-    for (const b of busy) this.place(b.steps[0].id, [...token.at, { id, step: step.id, branch: b.id }], token.note);
+    for (const b of busy) this.place(b.steps[0].id, [...token.at, { id, step: step.id, branch: b.id }], token);
   }
   /** Возврат на шаг. Всё, что идёт рядом внутри покидаемых веток, останавливается. */
-  async jump(token: Token, target: string | null, note?: string): Promise<void> {
+  async jump(token: Token, target: string | null, note?: string, by?: string | null): Promise<void> {
     const path = target ? trail(this.def.steps, target) : null;
     if (!path) throw bad('Шага, на который нужно вернуть заявку, нет в процессе');
     if (path.some((p) => p.owner?.kind === 'each')) throw bad('Заявку нельзя вернуть на шаг внутри «Для каждой строки»: неизвестно, на какую строку');
@@ -374,7 +379,7 @@ export class Run implements Subject {
     if (left) await this.drop(this.state.tokens.filter((t) => t !== token && t.at.some((f) => f.id === left.id)));
     for (; i < want.length; i++) at.push({ id: this.state.next++, ...want[i] });
     this.remove(token);
-    this.place(target!, at, note ?? token.note);
+    this.place(target!, at, note === undefined ? token : { note, by });
   }
 
   /** Отменяет всё, чего ждут эти метки: задачи, таймеры, дочерние заявки. */
@@ -483,11 +488,16 @@ export class Run implements Subject {
     await notify(this.db, await editorsOf(this.db, { id: this.processId, kindId: this.kindId }), phrase('{request}: шаг «{name}» остановлен. {reason}', { request: this.called, name, reason }), this.link, 'error');
   }
 
-  /** Закрывает заявку целиком. */
-  async close(status: 'done' | 'failed' | 'cancelled', end: string | Phrase, comment?: string): Promise<void> {
+  /** Заявка закрыта отказом: сотрудники читают причину, а в отчётах и у клиента стоит одно слово. */
+  refused(step: Step): Promise<void> {
+    const why = String(this.steps[step.id]?.comment ?? '').split('\n', 1)[0].trim();
+    return this.close('failed', why ? phrase('Отказано: {why}', { why: why.length > 200 ? `${why.slice(0, 200)}…` : why }) : tr('Отказано'), undefined, tr('Отказано'));
+  }
+  /** Закрывает заявку целиком. brief: чем закончилась, в двух словах, если полный ответ не для всех. */
+  async close(status: 'done' | 'failed' | 'cancelled', end: string | Phrase, comment?: string, brief?: string): Promise<void> {
     const said = typeof end === 'string' ? recall(end) : end;
-    const result = told(end);
-    if (this.row) return finishRow(this, status === 'done' ? null : result);
+    const result = brief ?? told(end);
+    if (this.row) return finishRow(this, status === 'done' ? null : told(end));
     // Задача пропадёт из списка, и без слов это выглядит как ошибка.
     const doers = status === 'cancelled' ? await this.db<{ id: string }[]>`select distinct assignee_id as id from tasks where request_id = ${this.id} and status = 'open' and assignee_id is not null` : [];
     await this.drop([...this.state.tokens]);

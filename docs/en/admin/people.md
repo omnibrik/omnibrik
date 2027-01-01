@@ -21,6 +21,7 @@ Press **Offboard**. The window lists in advance what the person was in charge of
 | Conversations with clients | To the substitute if the Inbox is open to them. Otherwise they become shared, and colleagues are told |
 | An unfinished shift | It is closed, and its hours go to the timesheet |
 | Future shifts | They stay in the schedule without a person. Put others on them |
+| Upcoming bookings and classes | They stay with the person. You see how many before the dismissal, and afterwards those who edit the whole table are told. Change the employee there |
 | Processes they were responsible for | They stay without a responsible person. Choose a new one in the process settings |
 | The team they managed | It stays without a manager. Administrators get a notification |
 

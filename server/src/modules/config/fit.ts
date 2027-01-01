@@ -8,11 +8,13 @@ import { startBaseId } from '@crm/shared/tree';
 import { loadInbox } from '../../core/channels.ts';
 import { toField } from '../../core/rows.ts';
 import type { Db } from '../../db.ts';
+import { blend, blends } from './beside.ts';
 import { openNames, readDocs } from './engine.ts';
 import { bare, former, isKnownField, isStranger, isTheirRole, items, learn, low, matchOptions, pairFields, stepsOf, tongues, turnOptions, type Base, type Field, type Items } from './kin.ts';
 import type { Names } from './names.ts';
 import { getPart } from './registry.ts';
-import { SHARED } from './templates/common.ts';
+import type { VisitPart } from './recipes/visits.ts';
+import { SHARED, VISITS } from './templates/common.ts';
 
 /** Права роли на объекты: внутри них адрес записан одним ключом. */
 const GRANTS = ['bases', 'kinds', 'processes', 'sections', 'reports', 'calculators'];
@@ -64,6 +66,8 @@ export interface FitOptions {
   was?: string[];
   /** Название шаблона: им уточняют занятые названия. */
   title: string;
+  /** Доля шаблона в общих процессах записи. */
+  visits?: VisitPart;
 }
 /** Документ, который остаётся применить: только то, чего в системе ещё нет. make собирает шаблон на языке, на котором его спросили. notes: о чём сказать до установки. */
 export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOptions): Promise<{ doc: D; notes: Warning[] }> {
@@ -159,6 +163,20 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
     take(key, known ?? (SHARED.includes(key) ? Object.entries(bases).find(([k, x]) => k !== 'staff' && !busy.has(k) && said('bases', key, 'name').includes(low(x.name)) && !isStranger(key, x) && (x.title === null || ['text', 'long'].includes(x.fields[x.title]?.type)))?.[0] : undefined));
   }
 
+  /**
+   * Под этим ключом база лежит в корзине: её оставил откат этого же или другого шаблона. Своя вернётся оттуда вместе со строками.
+   * strange: она чужая и останется в корзине. names: названия, которые займут в ней поля, неизвестные шаблону. Из пустой базы такие поля уйдут.
+   */
+  const binned = async (key: string, b: Base): Promise<{ strange: boolean; names: string[] } | null> => {
+    const old = names.byKey('bases', key);
+    if (!old?.archived) return null;
+    const scope = `bases/${old.id}/fields`;
+    const has = (f: string) => [f, ...former(f)].some((k) => !!names.byKey(scope, k));
+    if (!Object.keys(b.fields).some(has) && !(SHARED.includes(key) && said('bases', key, 'name').includes(low(old.name)))) return { strange: true, names: [] };
+    const list = await db<{ id: string; name: string }[]>`select id, name from fields where base_id = ${old.id} and archived_at is null and exists (select 1 from rows where base_id = ${old.id})`;
+    return { strange: false, names: list.filter((f) => !(names.key(scope, f.id)! in b.fields)).map((f) => low(f.name)) };
+  };
+
   // ——— Поля ———
   /** База решения → её поля и чем они стали в базе компании. */
   const met = new Map<string, Map<string, string>>();
@@ -170,9 +188,11 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
   for (const [key, b] of Object.entries(mine)) {
     const to = at.get(key);
     if (!to) {
-      const free = vacant('bases', key, ...own('bases', key));
+      const bin = await binned(key, b);
+      const free = bin?.strange ? freeKey(names, 'bases', key, ...own('bases', key)) : vacant('bases', key, ...own('bases', key));
       move('bases', key, free);
-      keep('bases', free, { ...b, name: freeName(b.name, isTaken('bases'), o.title) });
+      const fields = bin?.names.length && !bin.strange ? Object.fromEntries(Object.entries(b.fields).map(([f, x]) => [f, { ...x, name: freeName(x.name, (n) => bin.names.includes(low(n)), o.title) }])) : b.fields;
+      keep('bases', free, { ...b, fields, name: freeName(b.name, isTaken('bases'), o.title) });
       if (!names.byKey('bases', free)) born.add(key);
       continue;
     }
@@ -228,6 +248,23 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
   // ——— Процессы ———
   /** Процессы, которые уже работают, но не так, как в этом шаблоне. */
   const theirs: string[] = [];
+  /** Процессы записи, которые теперь работают на два бизнеса, и кто в них принимает. */
+  const joint: string[] = [];
+  const hosts = new Set<string>();
+  /** Что процесс делает в точности то, что записано в шаблоне: руками его не меняли. */
+  const isIt = (key: string, p: Obj): boolean => { const ready = getPart('processes')!.schema.safeParse(local({ processes: { [key]: p } }).processes); return ready.success && same(ready.data[key].def, flows[key].def); };
+  /** Запись ведёт другой шаблон, и процесс никто не трогал: он собирается заново, уже на двоих. own: доля этого шаблона в нём есть. */
+  const shared = (first: string, key: string): { own: true } | { own: false; def: unknown; who: string[] } | undefined => {
+    if (!o.visits || !first.startsWith('visit_')) return undefined;
+    const here = (p: VisitPart) => live('roles', p.who) && Object.keys(p.bases).every((k) => live('bases', k));
+    for (const was of blends(here)) {
+      if (!isIt(key, was.flow(first))) continue;
+      const next = blend([...was.parts, o.visits]);
+      if (!next || isIt(key, next.flow(first))) return next && { own: true };
+      return { own: false, def: next.flow(first).def, who: next.parts.map((x) => `roles.${x.who}`) };
+    }
+    return undefined;
+  };
   for (const [first, p] of Object.entries(items(parts, 'processes'))) {
     const refs = [...new Set([...JSON.stringify(p.def).matchAll(/"[^"]*?\bbases\.([a-z][a-z0-9_]*)/g)].map((m) => m[1]))];
     const from = startBaseId(p.def as unknown as ProcessDef);
@@ -239,9 +276,13 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
     if (key) {
       move('processes', first, key);
       // Процесс не меняли: если он ещё черновик, его по-прежнему можно включить вместе с остальными.
-      const ready = getPart('processes')!.schema.safeParse(local({ processes: { [key]: p } }).processes);
-      if (ready.success && same(ready.data[key].def, flows[key].def)) keep('processes', key, { published: p.published });
-      else if (p.published && !(await db`select 1 from processes where id = ${names.byKey('processes', key)!.id} and published is not null`).length) {
+      const both = isIt(key, p) ? { own: true as const } : shared(first, key);
+      if (both?.own) keep('processes', key, { published: p.published });
+      else if (both) {
+        keep('processes', key, { def: both.def, published: p.published });
+        joint.push(flows[key].name as string);
+        for (const x of both.who) hosts.add(x);
+      } else if (p.published && !(await db`select 1 from processes where id = ${names.byKey('processes', key)!.id} and published is not null`).length) {
         notes.push({ kind: 'note', path: `processes.${key}`, text: tr('Процесс «{name}» у вас уже есть, но это черновик, и он отличается от шаблона. Он останется черновиком: проверьте его и опубликуйте сами', { name: String(p.name) }) });
       } else theirs.push(flows[key].name as string);
       continue;
@@ -270,7 +311,20 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
     const slot = x.slot as SlotRules | undefined;
     const k = met.get(key)?.get(f);
     const old = k === undefined ? undefined : (bases[at.get(key)!].fields[k]?.slot as SlotRules | undefined);
-    if (!slot?.by || !old || old.same) continue;
+    if (!slot || !old || old.same) continue;
+    // Процессы записи собраны на двоих: принимают теперь люди обоих шаблонов.
+    if (hosts.size && `bases.${key}` === VISITS) {
+      const roles = [...new Set([...(old.roles ?? []), ...hosts].map((r) => swap.get(r) ?? r))];
+      const who = [...new Set([...(old.serviceWho ?? []), ...(slot.serviceWho ?? []).map((w) => swap.get(w) ?? w)])];
+      const next = { ...(old.by ? {} : { by: swap.get('vi_master') ?? 'vi_master' }), ...(!old.by || old.roles?.length ? { roles } : {}), ...(who.length ? { serviceWho: who } : {}) };
+      if (Object.entries(next).some(([name, v]) => !same(v, old[name as keyof SlotRules]))) {
+        const fields = (((out.bases ??= {}) as Items)[at.get(key)!] ??= {}).fields ??= {};
+        (fields as Items)[k!] = { ...(fields as Items)[k!], slot: next };
+      }
+      if (!old.by) notes.push({ kind: 'note', path: `bases.${at.get(key)}.fields.${k}`, text: tr('Время в базе «{base}» было одно на всех, а теперь у каждого, кто принимает, своя очередь. В будущих записях укажите, к кому они: без этого их время покажется свободным', { base: bases[at.get(key)!].name }) });
+      continue;
+    }
+    if (!slot.by) continue;
     if (!old.by) {
       notes.push({ kind: 'note', path: `bases.${at.get(key)}.fields.${k}`, text: tr('Время в базе «{base}» у вас одно на всех: двое в один час не запишутся, даже к разным людям. Чтобы у каждого была своя очередь, откройте поле «{field}» и выберите, к кому запись', { base: bases[at.get(key)!].name, field: bases[at.get(key)!].fields[k!].name }) });
       continue;
@@ -283,6 +337,7 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
     const fields = (now.fields ??= {}) as Items;
     fields[k!] = { ...fields[k!], slot: next };
   }
+  if (joint.length) notes.push({ kind: 'note', path: 'processes', text: tr('Процессы записи теперь будут работать на оба бизнеса, и у каждого останутся свои вопросы и шаги: {list}', { list: joint.map((name) => tr('«{name}»', { name })).join(', ') }) });
   if (first && theirs.length) notes.push({ kind: 'note', path: 'processes', text: tr('Эти процессы у вас уже есть, и работают они не совсем так, как в шаблоне. Они останутся как есть: {list}', { list: theirs.map((name) => tr('«{name}»', { name })).join(', ') }) });
   /**
    * Роль, от которой шаблон что-то скрывает, в чужой базе не видит и того, о чём он не знал: второго телефона, паспорта, долга.
@@ -298,12 +353,32 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
   }));
   const rights = readdressParts({ rights: Object.fromEntries(Object.entries(items(parts, 'rights')).map(([role, r]) => [role, isObj(r.bases) ? { ...r, bases: covered(r.bases as Items) } : r])) }, swap).rights as Items;
   const taken = new Set(roles.values());
+  /** Базу роли открыл на просмотр только каталог процессов: вместе со своим процессом и никаких других прав у неё нет. Человек этого не настраивал, поэтому действует то, что задумано в шаблоне. */
+  const onlyLooks = (was: Obj) => {
+    const flows = Object.values((was.processes ?? {}) as Items);
+    const plain = flows.length > 0 && flows.every((g) => g.start && g.watch === 'own' && !g.edit) && !Object.keys((was.kinds ?? {}) as Obj).length && !((was.caps ?? []) as string[]).length;
+    // hidden: что и так прячет шаблон. Спрятали больше? Значит, роль настраивал человек.
+    return (g: Obj | undefined, hidden: unknown = []) => plain && !!g && g.view === 'all' && !g.create && g.edit === 'none' && g.remove === 'none' && ((g.hidden ?? []) as string[]).every((f) => (hidden as string[]).includes(f));
+  };
   out.rights = Object.fromEntries(Object.entries(rights).flatMap(([role, r]) => {
     if (!taken.has(role) && !live('roles', role)) return [[role, r]];
     const was = now.rights[role] ?? {};
     const next: Obj = {};
+    const looks = onlyLooks(was);
     for (const g of GRANTS) {
-      const add = Object.entries((r[g] ?? {}) as Items).filter(([k]) => !((was[g] ?? {}) as Items)[k] && (!again || (k !== '*' && fresh(g, k))));
+      const mine = (was[g] ?? {}) as Items;
+      const add = Object.entries((r[g] ?? {}) as Items).filter(([k, v]) => (!mine[k] || (!again && g === 'bases' && looks(mine[k], v.hidden ?? []) && !looks(v))) && (!again || (k !== '*' && fresh(g, k))));
+      // Базу роль уже видит, и права у неё прежние. Но поле, которое появится только сейчас, открывать ей нечаянно нельзя: шаблон его от неё прячет.
+      if (g === 'bases') {
+        for (const [k, v] of Object.entries((r[g] ?? {}) as Items)) {
+          if (!mine[k] || add.some(([x]) => x === k)) continue;
+          const there = (now.bases[k]?.fields ?? {}) as Obj;
+          // Поле из корзины в правах ещё названо, а в базе его нет: новые права с ним не сохранились бы.
+          const shut = ((mine[k].hidden ?? []) as string[]).filter((f) => there[f]);
+          const unseen = ((v.hidden ?? []) as string[]).filter((f) => !there[f] && !shut.includes(f));
+          if (unseen.length) add.push([k, { ...mine[k], hidden: [...shut, ...unseen] }]);
+        }
+      }
       if (add.length) next[g] = Object.fromEntries(add);
     }
     const caps = [...new Set([...((was.caps ?? []) as string[]), ...((r.caps ?? []) as string[])])];

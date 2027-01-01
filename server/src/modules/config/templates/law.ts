@@ -8,11 +8,11 @@ import { newSlot } from '@crm/shared/slots';
 import { all, back, branch, choice, CLEAR, condition, end, field, hours, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
-import { moneyRecipes } from '../recipes/money.ts';
+import { callOff, moneyRecipes } from '../recipes/money.ts';
 import { count, onlyFor, pause, REFUSED, untilDay } from '../recipes/orders.ts';
-import { aboutUs, aboutUsSet, byRole, calling, callMe, notToday, whoIs } from '../recipes/pipeline.ts';
-import { board, calendar, tell, withClient } from '../recipes/steps.ts';
-import { price, right, say, split, terms } from '../recipes/terms.ts';
+import { aboutUs, aboutUsSet, byRole, calling, callMe, newOne, whoIs } from '../recipes/pipeline.ts';
+import { board, calendar, notToday, tell, unless, withClient } from '../recipes/steps.ts';
+import { firstPay, howToPay, price, right, say, split, terms } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, ROLES, roles, seen } from './common.ts';
 import { base, CORE, keep, lead, look, own, process, role, run, views, work, type Builtin } from './kit.ts';
 
@@ -25,6 +25,8 @@ const KIND = [
 ];
 /** Дело ведут: договор уже есть, а решения ещё нет. */
 const ALIVE = ['docs', 'work', 'wait'];
+/** По этим словам ищем совпадение, поэтому просим одно главное. */
+const RIVAL = 'Фамилия или название одним словом: по нему система проверит, не работаем ли мы с этими людьми';
 const people = clients(client.who, client.from, client.last, client.agree);
 const cases: FieldDef[] = [
   field('cas_name', 'Дело', 'text', { ...must, hint: 'Коротко и без подробностей: название видно в уведомлениях' }), field('cas_client', 'Клиент', 'link', { linkBaseId: CLIENTS }), field('cas_kind', 'О чём дело', 'list', { options: KIND }),
@@ -32,10 +34,10 @@ const cases: FieldDef[] = [
     initial: { value: 'ask' },
     options: [choice('ask', 'Обращение', 'slate'), choice('meet', 'Консультация', 'violet'), choice('terms', 'Согласуем условия', 'gold'), choice('docs', 'Собираем документы', 'orange'), choice('work', 'Готовим', 'blue'), choice('wait', 'Ждём решения', 'teal'), choice('done', 'Закрыто', 'green'), choice('no', 'Не взяли', 'red')],
   }),
-  field('cas_who', 'Юрист', 'user', { owner: true, initial: { ref: 'me' }, hint: 'Он видит дело, остальные юристы нет' }), field('cas_meet', 'Консультация', 'datetime', { slot: { ...newSlot(), by: 'cas_who', roles: ['roles.lawyer'], step: 30, ahead: 60 } }),
+  field('cas_who', 'Юрист', 'user', { owner: true, initial: { ref: 'me' }, hint: 'Он видит дело, остальные юристы нет' }), field('cas_meet', 'Консультация', 'datetime', { slot: { ...newSlot(), by: 'cas_who', roles: ['roles.lawyer'], step: 30, ahead: 60 } }), field('cas_was', 'Консультация была назначена на', 'datetime', { showWhen: all(when('cas_stage', 'eq', 'no')), hint: 'Ставит отмена: само время снова свободно' }),
   field('cas_next', 'Ближайший срок', 'rollup', { linkBaseId: DATES, via: 'dln_case', op: 'min', of: 'dln_day', where: all(when('dln_status', 'eq', 'wait')) }), field('cas_tell', 'Когда рассказать клиенту', 'date', { hint: 'В этот день придёт задача написать ему новости' }),
-  field('cas_story', 'Что случилось', 'long', { personal: true }), field('cas_other', 'Другая сторона', 'text', { personal: true, hint: 'Чтобы не взять дело против своего клиента' }), field('cas_no', 'Номер дела и где его рассматривают', 'text'), field('cas_need', 'Каких документов не хватает', 'long'),
-  field('cas_fee', 'Гонорар', 'money'), field('cas_paid', 'Оплачено', 'rollup', { linkBaseId: PAYMENTS, via: 'lwp_case', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'eq', 'paid')) }), field('cas_left', 'Осталось получить', 'formula', { resultType: 'money', expr: '{cas_fee} - {cas_paid}' }),
+  field('cas_story', 'Что случилось', 'long', { personal: true }), field('cas_other', 'Другая сторона', 'text', { personal: true, hint: RIVAL }), field('cas_no', 'Номер дела и где его рассматривают', 'text'), field('cas_need', 'Каких документов не хватает', 'long'),
+  field('cas_fee', 'Гонорар', 'money'), field('cas_paid', 'Оплачено', 'rollup', { linkBaseId: PAYMENTS, via: 'lwp_case', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'eq', 'paid')) }), field('cas_left', 'Осталось получить', 'formula', { resultType: 'money', expr: '{cas_fee} - {cas_paid}' }), field('cas_gave', 'Вернули клиенту', 'money', { showWhen: all(when('cas_stage', 'eq', 'no')), hint: 'Ставит процесс «Дело не взяли или отменили»' }),
   field('cas_contract', 'Договор', 'file'), field('cas_files', 'Документы', 'file', { personal: true }), field('cas_result', 'Чем закончилось', 'long', { personal: true }), field('cas_closed', 'Когда закрыли', 'date'), field('cas_why', 'Почему не взяли', 'list', { options: WHY, showWhen: all(when('cas_stage', 'eq', 'no')) }),
 ];
 const dates: FieldDef[] = [
@@ -53,25 +55,35 @@ const slot = (who: string) => ({ slot: { ...newSlot(), same: 'bases.law_cases.ca
 const bind = (id: string, who: Executor, person: Parameters<typeof record>[4] = {}) => (row: Ref, n: 1 | 2): Step[] => [
   record(`${id}_link${n}`, 'update', CASES, `step:${id}_card`, { cas_client: ref(row) }), ...(n === 2 ? [{ ...record(`${id}_his`, 'update', CLIENTS, `ref:${row}`, person), owner: who } as Step] : []),
 ];
+/**
+ * Конфликт интересов ищут в обе стороны: другая сторона могла быть вашим клиентом, а новый клиент мог стоять другой стороной в деле, которое вы уже ведёте.
+ * Дело это не останавливает: решает управляющий. name: как зовут нового клиента. rival и foe: что ему написать в первом и во втором случае.
+ */
+const clash = (id: string, name: { expr: string }, rival: string, foe: string): Step[] => [
+  condition(`${id}_side`, 'Другая сторона названа?',
+    branch(`${id}_side_yes`, 'Да', all(when(`data.${id}_other`, 'filled')),
+      { id: `${id}_rival`, kind: 'record', op: 'find', baseId: CLIENTS, target: 'filter', filter: all(when('cl_name', 'has', { ref: `data.${id}_other` })), set: [] },
+      condition(`${id}_clash`, 'Похоже на вашего клиента?', branch(`${id}_clash_yes`, 'Да', all(when(`step.${id}_rival.rowId`, 'filled')), notify(`${id}_warn`, role('owner'), rival)), branch(`${id}_clash_no`, 'Нет', null))),
+    branch(`${id}_side_no`, 'Нет', null)),
+  count(`${id}_title`, 'Как зовут клиента', 'text', name),
+  { id: `${id}_foe`, kind: 'record', op: 'find', baseId: CASES, target: 'filter', filter: all(when('cas_other', 'has', { ref: `data.${id}_title` }), when('cas_stage', 'in', ['ask', 'meet', 'terms', ...ALIVE])), set: [] },
+  condition(`${id}_against`, 'Против него уже ведём дело?', branch(`${id}_against_yes`, 'Да', all(when(`step.${id}_foe.rowId`, 'filled')), notify(`${id}_alarm`, role('owner'), foe)), branch(`${id}_against_no`, 'Нет', null)),
+];
 /** Срок ещё тот же и не закрыт. Иначе эта заявка своё отработала: за новой датой следит уже другая. */
 const same = (n: number, ...steps: Step[]): Step => condition(`lax_same${n}`, 'Срок ещё в силе?',
   branch(`lax_same${n}_yes`, 'Да', all(when('row.dln_status', 'eq', 'wait'), when('row.dln_day', 'eq', { ref: 'data.lax_day' })), ...steps), branch(`lax_same${n}_no`, 'Нет', null, end(`lax_same${n}_end`, 'Срок закрыли или перенесли', 'ok')));
 
 const flows = () => ({
   case_lead: process({
-    group: null, name: 'Обращение к юристу', about: 'Человек пишет по ссылке, что случилось. Помощник звонит за рабочий час и записывает на свободное время юриста. Если другая сторона похожа на вашего клиента, управляющий узнаёт сразу.', icon: 'inbox', kind: 'sales',
+    group: null, name: 'Обращение к юристу', about: 'Человек пишет по ссылке, что случилось. Помощник звонит за рабочий час и записывает на свободное время юриста. Похоже на конфликт интересов? Управляющий узнаёт сразу.', icon: 'inbox', kind: 'sales',
     def: def({
       start: { kind: 'link' }, title: 'Обращение: {{data.lal_name}}',
-      form: [...callMe('lal'), field('lal_kind', 'О чём вопрос', 'list', { ...must, options: KIND }), field('lal_story', 'Что случилось', 'long', { ...must, personal: true }), field('lal_other', 'Кто другая сторона', 'text', { personal: true, hint: 'Человек или компания. Нужно, чтобы проверить, не работаем ли мы с ними' }), ...aboutUs('lal')],
+      form: [...callMe('lal'), field('lal_kind', 'О чём вопрос', 'list', { ...must, options: KIND }), field('lal_story', 'Что случилось', 'long', { ...must, personal: true }), field('lal_other', 'Кто другая сторона', 'text', { personal: true, hint: 'Фамилия или название компании. Нужно, чтобы проверить, не работаем ли мы с ними' }), ...aboutUs('lal')],
       steps: [
         { id: 'lal_seek', kind: 'record', op: 'find', baseId: CLIENTS, target: 'filter', filter: all(when('cl_phone', 'eq', { ref: 'data.lal_phone' })), set: [] },
         { ...record('lal_card', 'create', CASES, 'source', { cas_name: ref('data.lal_name'), cas_kind: ref('data.lal_kind'), cas_story: ref('data.lal_story'), cas_other: ref('data.lal_other'), cas_stage: val('ask') }), owner: { kind: 'ref', ref: 'step.lal_seek.@owner', otherwise: byRole('lawyer') } } as Step,
         ...withClient('lal', { name: 'data.lal_name', phone: 'data.lal_phone', email: 'data.lal_email' }, bind('lal', { kind: 'ref', ref: 'step.lal_card.cas_who', otherwise: byRole('lawyer') }, aboutUsSet('lal'))),
-        condition('lal_side', 'Другая сторона названа?',
-          branch('lal_side_yes', 'Да', all(when('data.lal_other', 'filled')),
-            { id: 'lal_rival', kind: 'record', op: 'find', baseId: CLIENTS, target: 'filter', filter: all(when('cl_name', 'has', { ref: 'data.lal_other' })), set: [] },
-            condition('lal_clash', 'Похоже на вашего клиента?', branch('lal_clash_yes', 'Да', all(when('step.lal_rival.rowId', 'filled')), notify('lal_warn', role('owner'), 'Проверьте, нет ли конфликта интересов: другая сторона в новом обращении похожа на вашего клиента «{{step.lal_rival.cl_name}}»')), branch('lal_clash_no', 'Нет', null))),
-          branch('lal_side_no', 'Нет', null)),
+        ...clash('lal', { expr: '{data.lal_name}' }, 'Проверьте, нет ли конфликта интересов: другая сторона в новом обращении похожа на вашего клиента «{{step.lal_rival.cl_name}}»', 'Проверьте, нет ли конфликта интересов: новый клиент «{{data.lal_title}}» похож на другую сторону в деле «{{step.lal_foe.cas_name}}»'),
         ...calling('lal', {
           base: CASES, card: 'step:lal_card', who: role('helper'), action: 'звонит по новому обращению и записывает на консультацию: {{data.lal_name}}, {{data.lal_phone}}',
           talk: {
@@ -84,15 +96,16 @@ const flows = () => ({
     }),
   }, bases),
   case_new: process({
-    group: null, name: 'Новое дело', about: 'Клиент позвонил, пришёл сам или уже всё решил: запишите его на консультацию или сразу переходите к условиям. Клиента с тем же телефоном второй раз не будет.', icon: 'briefcase', kind: 'sales',
+    group: null, name: 'Новое дело', about: 'Клиент позвонил, пришёл сам или уже всё решил: запишите его на консультацию или сразу переходите к условиям. Похоже на конфликт интересов? Управляющий узнаёт сразу.', icon: 'briefcase', kind: 'sales',
     def: def({
       title: 'Новое дело', form: [
         ...whoIs('law'), field('law_kind', 'О чём дело', 'list', { ...must, options: KIND }), field('law_who', 'Юрист', 'user', must), field('law_how', 'Что дальше', 'list', { ...must, options: [choice('meet', 'Записать на консультацию', 'violet'), choice('terms', 'Уже решили, согласуем условия', 'gold')] }),
-        field('law_at', 'Когда консультация', 'datetime', { ...slot('law_who'), ...onlyFor('law_how', 'meet') }), field('law_story', 'Что случилось', 'long', { personal: true }), field('law_other', 'Другая сторона', 'text', { personal: true }),
+        field('law_at', 'Когда консультация', 'datetime', { ...slot('law_who'), ...onlyFor('law_how', 'meet') }), field('law_story', 'Что случилось', 'long', { personal: true }), field('law_other', 'Другая сторона', 'text', { personal: true, hint: RIVAL }),
       ],
       steps: [
         { ...record('law_card', 'create', CASES, 'source', { cas_name: { expr: 'если(пусто({data.law_name}); {data.law_client.cl_name}; {data.law_name})' }, cas_kind: ref('data.law_kind'), cas_story: ref('data.law_story'), cas_other: ref('data.law_other'), cas_stage: val('ask') }), owner: { kind: 'ref', ref: 'data.law_who', otherwise: starter } } as Step,
-        condition('law_picked', 'Клиент уже выбран?', branch('law_chosen', 'Да', all(when('data.law_client', 'filled')), record('law_same', 'update', CASES, 'step:law_card', { cas_client: ref('data.law_client') })), branch('law_fresh', 'Нет', null, ...withClient('law', { name: 'data.law_name', phone: 'data.law_phone' }, bind('law', { kind: 'ref', ref: 'data.law_who', otherwise: starter })))),
+        condition('law_picked', 'Клиент уже выбран?', branch('law_chosen', 'Да', all(when('data.law_client', 'filled')), record('law_same', 'update', CASES, 'step:law_card', { cas_client: ref('data.law_client') })), branch('law_fresh', 'Нет', null, ...withClient('law', newOne('law'), bind('law', { kind: 'ref', ref: 'data.law_who', otherwise: starter })))),
+        ...clash('law', { expr: 'если(пусто({data.law_name}); {data.law_client.cl_name}; {data.law_name})' }, 'Проверьте, нет ли конфликта интересов: другая сторона в новом обращении похожа на вашего клиента «{{step.law_rival.cl_name}}»', 'Проверьте, нет ли конфликта интересов: новый клиент «{{data.law_title}}» похож на другую сторону в деле «{{step.law_foe.cas_name}}»'),
         condition('law_next', 'Записать на консультацию?', branch('law_meet', 'Да', all(when('data.law_how', 'eq', 'meet')), record('law_set', 'update', CASES, 'step:law_card', { cas_meet: ref('data.law_at'), cas_stage: val('meet') })), branch('law_terms', 'Нет', null, record('law_go', 'update', CASES, 'step:law_card', { cas_stage: val('terms') }))),
       ],
     }),
@@ -103,11 +116,11 @@ const flows = () => ({
       start: { kind: 'row', baseId: CASES, on: 'change', filter: all(when('cas_stage', 'eq', 'meet'), when('cas_meet', 'filled')) }, title: 'Консультация: {{row.cas_name}}',
       steps: [
         count('lam_eve', 'Накануне', 'date', { expr: 'плюсдней({row.cas_meet}; -1)' }),
+        unless('lam_live', 'Консультацию отменили', all(when('cas_stage', 'ne', 'meet')), [
         condition('lam_far', 'До консультации больше дня?', branch('lam_far_yes', 'Да', all(when('data.lam_eve', 'gt', { ref: 'today' })), untilDay('lam_wait', 'data.lam_eve'), pause('lam_morning', hours(10))), branch('lam_far_no', 'Нет', null)),
         tell('lam_say', 'row.cas_client', 'Здравствуйте! Ждём вас на консультацию {{row.cas_meet}}. Возьмите договор, письма и всё, что есть по делу, даже если кажется лишним. Не получается прийти? Ответьте на это сообщение.', task('lam_call', role('helper'), 'напоминает о консультации {{row.cas_meet}}: {{row.cas_name}}, {{row.cas_client.cl_phone}}', { n: 4, unit: 'hour', work: true })),
-        { id: 'lam_time', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'row.cas_meet', filter: all() },
-        condition('lam_moved', 'Консультацию перенесли или отменили?',
-          branch('lam_gone', 'Отменили', all(when('row.cas_stage', 'ne', 'meet')), end('lam_off', 'Консультации не будет', 'ok')), branch('lam_later', 'Перенесли', all(when('row.cas_meet', 'gt', { ref: 'now' })), back('lam_again', 'lam_eve_step')), branch('lam_now', 'Нет', null)),
+        { id: 'lam_time', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'row.cas_meet', filter: all() }], { then: [end('lam_off', 'Консультации не будет', 'ok')] }),
+        condition('lam_moved', 'Консультацию перенесли?', branch('lam_later', 'Да', all(when('row.cas_meet', 'gt', { ref: 'now' })), back('lam_again', 'lam_eve_step')), branch('lam_now', 'Нет', null)),
         task('lam_talk', lawyer, 'проводит консультацию и решает, берём ли дело: {{row.cas_name}}', workdays(1), [
           field('lam_said', 'Что решили', 'list', { ...must, options: [choice('take', 'Берём', 'green'), choice('think', 'Клиент думает', 'gold'), choice('move', 'Не пришёл или перенесли', 'violet'), choice('no', 'Не берём', 'red')] }), field('lam_note', 'Что посоветовали', 'long', { personal: true }),
           field('lam_day', 'Когда спросить снова', 'date', onlyFor('lam_said', 'think')), field('lam_who', 'К какому юристу', 'user', { ...onlyFor('lam_said', 'move'), default: ref('row.cas_who') }), field('lam_at', 'Новое время', 'datetime', { ...onlyFor('lam_said', 'move'), ...slot('lam_who') }), field('lam_why', 'Почему не берём', 'list', { ...onlyFor('lam_said', 'no'), options: WHY }),
@@ -128,13 +141,14 @@ const flows = () => ({
         task('lat_make', lawyer, 'пишет условия для клиента: {{row.cas_name}}. {{data.lat_note}} {{data.lat_wish}}', workdays(2), [
           field('lat_text', 'Что сделаем', 'long', { ...must, hint: 'Этот текст прочитает клиент. Исход дела не обещайте' }), ...price('lat', 'Гонорар'), field('lat_file', 'Договор', 'file'), field('lat_docs', 'Какие документы нужны от клиента', 'long', { hint: 'Списком. Пусто, если всё уже есть' }),
         ], { late: 'lead' }),
-        right('lat', 'lat_make'),
+        right('lat', 'lat_make'), howToPay('lat'),
         ...terms('lat', {
-          who: lawyer, client: 'row.cas_client', files: ['data.lat_file'], redo: 'lat_make', text: 'Здравствуйте! Условия нашей работы. {{data.lat_text}}\n\nСтоимость {{data.lat_sum}}, предоплата {{data.lat_first}}. Посмотрите и напишите, согласны ли вы.', page: 'Условия нашей работы: {{data.lat_text}}. Стоимость {{data.lat_sum}}, предоплата {{data.lat_first}}. Согласны?',
+          who: lawyer, client: 'row.cas_client', files: ['data.lat_file'], redo: 'lat_make', text: 'Здравствуйте! Условия нашей работы. {{data.lat_text}}\n\n{{data.lat_pay}}, всего {{data.lat_sum}}. Посмотрите и напишите, согласны ли вы.', page: 'Условия нашей работы: {{data.lat_text}}. {{data.lat_pay}}, всего {{data.lat_sum}}. Согласны?',
+          gone: { asked: 'Дело не взяли или отменили', when: all(when('cas_stage', 'eq', 'no')) },
           ask: 'узнаёт, согласен ли клиент с условиями: {{row.cas_name}}. {{data.lat_how}} Ссылка, где он ответит сам, лежит в этой заявке', news: 'Клиент ответил про условия: {{row.cas_name}}, {{data.lat_said}}', no: [stage('lat_lost', 'no', { cas_why: ref('data.lat_why') })],
           yes: [
             count('lat_what', 'За что', 'text', { expr: '{row.cas_name}' }), stage('lat_open', 'docs', { cas_fee: ref('data.lat_sum'), cas_contract: ref('data.lat_file'), cas_need: ref('data.lat_docs'), cas_tell: { expr: 'плюсдней(сегодня(); 14)' } }),
-            ...split('lat', { what: 'data.lat_what', client: 'row.cas_client', more: { lwp_case: ref('step.lat_open.rowId') } }),
+            ...split('lat', { what: 'data.lat_what', client: 'row.cas_client', more: { lwp_case: ref('step.lat_open.rowId') } }), ...firstPay('lat', { client: 'row.cas_client', who: role('helper'), says: { client: 'Здравствуйте! Спасибо, начинаем работу. Первый платёж: {{data.lat_start}}, оплатить нужно до {{data.lat_by}}. Вопросы? Просто ответьте на это сообщение.', who: 'говорит клиенту о первом платеже {{data.lat_start}} до {{data.lat_by}}: {{data.lat_what}}' } }),
           ],
         }),
       ],
@@ -149,9 +163,9 @@ const flows = () => ({
         condition('lad_need', 'Чего-то не хватает?',
           branch('lad_yes', 'Да', all(when('row.cas_need', 'filled')),
             say('lad', 'row.cas_client', 'Здравствуйте! Чтобы начать работу, нам нужны от вас: {{row.cas_need}}. Можно сфотографировать и прислать ответом на это сообщение. Чего-то нет? Напишите, подскажем, где взять.'),
-            task('lad_ask', role('helper'), 'собирает документы: {{row.cas_name}}. Нужно: {{row.cas_need}}. {{data.lad_how}}', workdays(3), [
+            unless('lad_open', 'Документы больше не нужны', all(when('cas_stage', 'ne', 'docs')), [task('lad_ask', role('helper'), 'собирает документы: {{row.cas_name}}. Нужно: {{row.cas_need}}. {{data.lad_how}}', workdays(3), [
               field('lad_said', 'Всё собрали?', 'list', { ...must, options: [choice('all', 'Всё есть', 'green'), choice('part', 'Ещё ждём', 'gold')] }), field('lad_files', 'Что принесли', 'file', { personal: true }), field('lad_miss', 'Чего не хватает', 'long', { ...onlyFor('lad_said', 'part'), default: ref('row.cas_need') }), field('lad_day', 'Когда напомнить', 'date', { ...onlyFor('lad_said', 'part'), default: { expr: 'плюсдней(сегодня(); 5)' } }),
-            ], { late: 'lead' }),
+            ], { late: 'lead' })], { then: [end('lad_off', 'Документы больше не нужны', 'ok')] }),
             { id: 'lad_keep', kind: 'condition', question: 'Файлы приложили?', branches: [branch('lad_keep_yes', 'Да', all(when('data.lad_files', 'filled')), record('lad_put', 'update', CASES, 'source', { cas_files: ref('data.lad_files') })), branch('lad_keep_no', 'Нет', null)] },
             condition('lad_got', 'Всё собрали?', branch('lad_part', 'Нет', all(when('data.lad_said', 'eq', 'part')), record('lad_left', 'update', CASES, 'source', { cas_need: ref('data.lad_miss') }), untilDay('lad_wait', 'data.lad_day'),
               condition('lad_live', 'Документы ещё нужны?', branch('lad_live_no', 'Нет', all(when('row.cas_stage', 'ne', 'docs')), end('lad_stop', 'Документы больше не нужны', 'ok')), branch('lad_live_yes', 'Да', null, back('lad_more', 'lad_need')))), branch('lad_full', 'Да', null))),
@@ -181,12 +195,32 @@ const flows = () => ({
             branch('lax_alarm', 'Напомнить обоим', null,
               untilDay('lax_wait1', 'data.lax_soon'), same(1, notify('lax_warn1', doer, 'Срок {{row.dln_day}} близко, а отметки «Сделано» нет: {{row.dln_what}}, {{row.dln_case}}'), notify('lax_boss1', role('owner'), 'Не сделано, а срок {{row.dln_day}}: {{row.dln_what}}, {{row.dln_case}}')),
               untilDay('lax_wait2', 'data.lax_eve'), same(2, condition('lax_hard', 'Пропустить нельзя?', branch('lax_hard_yes', 'Да', all(when('row.dln_hard', 'eq', true)), notify('lax_warn2', doer, 'ЗАВТРА последний день: {{row.dln_what}}, {{row.dln_case}}'), notify('lax_boss2', role('owner'), 'ЗАВТРА последний день, пропустить нельзя: {{row.dln_what}}, {{row.dln_case}}')), branch('lax_hard_no', 'Нет', null))),
-              untilDay('lax_wait3', 'data.lax_over'), same(3, record('lax_miss', 'update', DATES, 'source', { dln_status: val('missed') }))),
+              untilDay('lax_wait3', 'data.lax_over'), end('lax_gone', 'Срок прошёл, дальше решает управляющий')),
           ],
         },
-        condition('lax_end', 'Срок пропустили?', branch('lax_end_yes', 'Да', all(when('row.dln_status', 'eq', 'missed')),
-          task('lax_look', role('owner'), 'разбирается с пропущенным сроком {{row.dln_day}}: {{row.dln_what}}, {{row.dln_case}}', workdays(1), [field('lax_true', 'Что было на самом деле', 'list', { ...must, options: [choice('ok', 'Сделали вовремя, не отметили', 'green'), choice('bad', 'Пропустили', 'red')] }), field('lax_plan', 'Что делаем дальше', 'long', { showWhen: all(when('lax_true', 'eq', 'bad')) })]),
-          condition('lax_fine', 'Сделали вовремя?', branch('lax_fine_yes', 'Да', all(when('data.lax_true', 'eq', 'ok')), record('lax_fix', 'update', DATES, 'source', { dln_status: val('done') })), branch('lax_fine_no', 'Нет', null))), branch('lax_end_no', 'Нет', null)),
+      ],
+    }),
+  }, bases),
+  case_missed: process({
+    group: null, name: 'Срок прошёл', about: 'Последний день прошёл, а отметки «Сделано» нет: управляющий сразу разбирается. Так же и со сроком, который вписали уже прошедшим.', icon: 'circle-x', kind: 'jobs',
+    def: def({
+      start: { kind: 'date', baseId: DATES, field: 'dln_day', shift: { n: 1, unit: 'day', dir: 'after' }, time: '09:00', missed: true, filter: all(when('dln_status', 'eq', 'wait')) }, title: 'Срок прошёл {{row.dln_day}}: {{row.dln_what}}, {{row.dln_case}}',
+      steps: [
+        record('lap_miss', 'update', DATES, 'source', { dln_status: val('missed') }),
+        task('lap_look', role('owner'), 'разбирается с пропущенным сроком {{row.dln_day}}: {{row.dln_what}}, {{row.dln_case}}', workdays(1), [field('lap_true', 'Что было на самом деле', 'list', { ...must, options: [choice('ok', 'Сделали вовремя, не отметили', 'green'), choice('bad', 'Пропустили', 'red')] }), field('lap_plan', 'Что делаем дальше', 'long', { showWhen: all(when('lap_true', 'eq', 'bad')) })]),
+        condition('lap_fine', 'Сделали вовремя?', branch('lap_fine_yes', 'Да', all(when('data.lap_true', 'eq', 'ok')), record('lap_fix', 'update', DATES, 'source', { dln_status: val('done') })), branch('lap_fine_no', 'Нет', null)),
+      ],
+    }),
+  }, bases),
+  case_off: process({
+    group: null, name: 'Дело не взяли или отменили', about: 'Время консультации снова свободно, сроки и неоплаченные счета закрыты, и напоминать о деньгах никто не будет. Клиент уже платил? Юрист решает, сколько вернуть.', icon: 'circle-x', kind: 'payments',
+    def: def({
+      start: { kind: 'row', baseId: CASES, on: 'change', filter: all(when('cas_stage', 'eq', 'no')) }, title: 'Не взяли: {{row.cas_name}}',
+      steps: [
+        record('lao_mark', 'update', CASES, 'source', { cas_tell: CLEAR }),
+        condition('lao_time', 'Консультация ещё впереди?', branch('lao_time_yes', 'Да', all(when('row.cas_meet', 'gt', { ref: 'now' })), record('lao_free', 'update', CASES, 'source', { cas_was: ref('row.cas_meet'), cas_meet: CLEAR })), branch('lao_time_no', 'Нет', null)),
+        { ...record('lao_dates', 'update', DATES, 'filter', { dln_status: val('off') }), filter: all(when('dln_case', 'has', { ref: 'step.lao_mark.rowId' }), when('dln_status', 'eq', 'wait')) } as Step,
+        ...callOff('lao', { bills: when('lwp_case', 'has', { ref: 'step.lao_mark.rowId' }), base: CASES, gave: 'cas_gave', who: lawyer, pays: role('owner'), says: { ask: 'решает, сколько вернуть клиенту: {{row.cas_name}}. Отменено, а у нас его {{data.lao_left}}. {{data.lao_note}}', give: 'возвращает клиенту {{data.lao_sum}}: {{row.cas_name}}', paid: 'Возврат: {{row.cas_name}}' } }),
       ],
     }),
   }, bases),
@@ -218,7 +252,7 @@ const flows = () => ({
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'helper' }), bases, 'payment_in', 'payment_remind', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'helper', carry: ['lwp_case'] }), bases, 'payment_in', 'payment_remind', 'payment_late', 'payment_some', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -261,7 +295,7 @@ export const law: Builtin = {
       ],
     });
     return {
-      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service') }, kinds: kinds('sales', 'jobs', 'clients', 'paperwork', 'payments'),
+      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service', 'refunds') }, kinds: kinds('sales', 'jobs', 'clients', 'paperwork', 'payments'),
       roles: { lawyer: { name: 'Юрист', color: 'blue', about: 'Консультирует, ведёт свои дела и отвечает за сроки', hireable: true }, helper: { ...ROLES.helper, about: 'Принимает обращения, записывает к юристу, собирает документы и напоминает об оплате' }, ...roles('owner') },
       bases: {
         ...CORE.bases, clients: clientBase(people, 'Кому вы помогаете'), law_cases: { ...base('Дела клиентов', 'briefcase', 'Каждое дело: этап, юрист, ближайший срок и оплата', cases), views: { ...board('cas_stage'), ...calendar('cas_meet') } },
@@ -272,7 +306,7 @@ export const law: Builtin = {
         lawyer: { ...v.rights('lawyer'), inbox: 'own', caps: ['personal'], bases: { clients: own, law_cases: own, case_dates: own }, kinds: { sales: run('own'), jobs: run('own'), clients: run('own'), paperwork: run('own') } },
         // Помощник записывает и собирает бумаги, но сути дела и гонораров не видит.
         helper: {
-          ...v.rights('helper'), inbox: 'all', bases: { clients: work, law_cases: { ...work, hidden: ['cas_story', 'cas_other', 'cas_result', 'cas_files', 'cas_contract', 'cas_fee', 'cas_paid', 'cas_left'] }, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { sales: run('own'), jobs: run('own'), paperwork: run('own'), payments: run('own') },
+          ...v.rights('helper'), inbox: 'all', bases: { clients: work, law_cases: { ...work, hidden: ['cas_story', 'cas_other', 'cas_result', 'cas_files', 'cas_contract', 'cas_fee', 'cas_paid', 'cas_left', 'cas_gave'] }, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { sales: run('own'), jobs: run('own'), paperwork: run('own'), payments: run('own') },
         },
         owner: {
           ...v.rights('owner', true), inbox: 'all', caps: ['finance_view', 'finance_operate', 'finance_settings', 'finance_close', 'payroll_prepare', 'payroll_approve', 'reports', 'personal'],

@@ -1,6 +1,7 @@
 // Что стоит проверить в видимости полей перед публикацией. Почти всё здесь предупреждения: решает автор процесса.
 import { isCovered, type FieldDef } from './fields.ts';
 import { tr } from './i18n.ts';
+import type { PayWorld } from './motivation.ts';
 import type { Show as PortalShow } from './portal.ts';
 import type { FormField, ProcessDef, Step } from './process.ts';
 import type { PublishWorld } from './publish.ts';
@@ -13,12 +14,16 @@ export interface SightWorld {
   rules: NewFields;
   /** Работающие сотрудники, кроме администраторов: администратор откроет закрытое и так. */
   people: { id: string; roleIds: string[] }[];
+  /** Роли, кроме администратора: открыты ли им личные данные, какие базы они читают и что в них от них скрыто. */
+  roles?: { id: string; personal: boolean; bases: Record<string, string[]> }[];
   /** { поле: где его ещё берут }, например «отчёт „Выплаты“». */
   uses: Record<string, string[]>;
   /** Что о полях решено в кабинете клиента. null: этого процесса в кабинете нет. */
   client: Record<string, PortalShow> | null;
   /** Чем процесс может написать первым: письмом и сообщением клиенту. Это нужно шагам, а не полям, но знает об этом тоже только сервер. */
   sends?: { mail: boolean; talk: boolean };
+  /** Правила комиссий: вместе с ними процесс может заплатить людям дважды. Нет ни одного включённого: пусто. */
+  pay?: PayWorld;
 }
 
 /** Кого из сотрудников можно назвать заранее. null: это станет известно только в заявке. */
@@ -85,7 +90,7 @@ export function sightIssues(def: ProcessDef, world: PublishWorld): Issue[] {
     if (hushed(f) && uses(def.title, f.id)) warn('start', tr('«{name}» в названии заявки выйдет точками: название читают все, кому открыта заявка', { name: f.name }));
     for (const s of steps) {
       if (hushed(f) && 'title' in s && (s.kind === 'task' || s.kind === 'approval' || s.kind === 'calculator') && uses(s.title, f.id)) warn(s.id, tr('«{name}» в названии задачи выйдет точками: его читают все, кому открыта заявка', { name: f.name }));
-      if (formOf(s).some((x) => x.id === f.id) && cellShow(f, `step:${s.id}`, def) === 'filled') warn(s.id, tr('«{name}»: исполнитель заполнит это поле, но прочитать записанное не сможет', { name: f.name }));
+      if (formOf(s).some((x) => x.id === f.id) && cellShow(f, `step:${s.id}`, def, { personal: seesPersonal(s, world) }) === 'filled') warn(s.id, tr('«{name}»: исполнитель заполнит это поле, но прочитать записанное не сможет', { name: f.name }));
       const send = showOutside(see, 'service');
       if (send && send !== 'full' && ((s.kind === 'http' && uses([s.url, s.body, s.headers], f.id)) || (s.kind === 'tool' && uses(s.inputs, f.id)) || (s.kind === 'ai' && uses([s.give, s.task], f.id)))) warn(s.id, send === 'none' ? tr('«{name}» этому шагу не достанется: другим сервисам и ИИ оно закрыто', { name: f.name }) : tr('«{name}» уйдёт из этого шага точками: другим сервисам и ИИ оно закрыто', { name: f.name }));
       out.push(...copies(s, f, world));
@@ -95,6 +100,11 @@ export function sightIssues(def: ProcessDef, world: PublishWorld): Issue[] {
   return out;
 }
 
+/** Открыты ли исполнителю шага личные данные. Роль станет известна только в заявке: считаем, что открыты. */
+const seesPersonal = (s: Step, world: PublishWorld): boolean => {
+  const who = 'who' in s ? s.who : null;
+  return who?.kind === 'ref' || (who?.kind === 'role' && !!world.sight?.roles?.find((r) => r.id === who.roleId)?.personal);
+};
 /** Закрытое поле копируется туда, где у него уже другие правила. */
 function copies(s: Step, f: FieldDef, world: PublishWorld): Issue[] {
   if (!hushed(f)) return [];
@@ -104,7 +114,9 @@ function copies(s: Step, f: FieldDef, world: PublishWorld): Issue[] {
     return to ? [{ stepId: s.id, warn: true, text: tr('«{name}» уходит в процесс «{process}», а там поле «{other}» открыто всем', { name: f.name, process: world.processName(s.processId), other: to.name }) }] : [];
   }
   if (s.kind === 'record' && s.op !== 'find' && s.baseId) {
-    const to = (world.base(s.baseId) ?? []).find((x) => open(x) && s.set.some((i) => i.fieldId === x.id && uses(i.value, f.id)));
+    // Роль, которой поле закрыто здесь, не видит его и в базе: рассказывать не о чем.
+    const told = (id: string) => !world.sight?.roles || world.sight.roles.some((r) => r.bases[s.baseId!] && !r.bases[s.baseId!].includes(id) && showFor(seeOf(f)!, new Set<Viewer>([`role:${r.id}`])) !== 'full');
+    const to = (world.base(s.baseId) ?? []).find((x) => open(x) && s.set.some((i) => i.fieldId === x.id && uses(i.value, f.id)) && told(x.id));
     return to ? [{ stepId: s.id, warn: true, text: tr('«{name}» останется в базе «{base}» в поле «{other}», и там его увидит каждый, кому открыта строка', { name: f.name, base: world.baseName(s.baseId), other: to.name }) }] : [];
   }
   return [];

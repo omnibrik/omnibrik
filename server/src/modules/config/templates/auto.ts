@@ -9,7 +9,7 @@ import { newSlot } from '@crm/shared/slots';
 import { all, branch, choice, CLEAR, condition, end, field, must, notify, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
-import { accepted, fixFields, fixFlow, intake, partFields, partFlow, workHours, type Intake } from '../recipes/fixing.ts';
+import { accepted, advance, fixFields, fixFlow, intake, paidFor, partFields, partFlow, workHours, type Intake } from '../recipes/fixing.ts';
 import { moneyRecipes } from '../recipes/money.ts';
 import { onlyFor, REFUSED } from '../recipes/orders.ts';
 import { callMe } from '../recipes/pipeline.ts';
@@ -43,13 +43,13 @@ const orders: FieldDef[] = [
       choice('refused', 'Отказ', 'red'), choice('missed', 'Не приехал', 'brown'), choice('cancel', 'Отменён', 'slate'),
     ],
   }),
-  ...fixFields('aor', { until: 'datetime', sum: field('aor_sum', 'Итого', 'money', { hint: 'Работа и запчасти вместе. Ставит процесс' }) }),
+  ...fixFields('aor', { base: ORDERS, until: 'datetime', sum: field('aor_sum', 'Итого', 'money', { hint: 'Работа и запчасти вместе. Ставит процесс' }) }),
   field('aor_miles', 'Пробег при заезде', 'number'), field('aor_ready', 'Готово с', 'date'), field('aor_why', 'Почему отказ', 'list', { options: REFUSED }), field('aor_was', 'На какое время было', 'datetime', { hint: 'Ставит отмена: само время снова свободно' }),
   field('aor_cost', 'Закупка запчастей', 'rollup', { linkBaseId: PARTS, via: 'apt_order', op: 'sum', of: 'apt_cost', where: all(when('apt_status', 'eq', 'here')) }),
 ];
 const parts = partFields('apt', { base: ORDERS, name: 'Заказ-наряд' });
 const bases: Record<string, FieldDef[]> = {
-  clients: clients(client.from, client.agree, client.last), cars, bays, car_orders: orders, car_parts: parts, payments: payments(),
+  clients: clients(client.from, client.agree, client.last), cars, bays, car_orders: orders, car_parts: parts, payments: payments(paidFor('aor', ORDERS, 'За какую машину')),
   price_list: services(service.open, field('aus_bay', 'На каких постах', 'link', { linkBaseId: BAYS, hint: 'Пусто: подойдёт любой' })),
 };
 
@@ -118,7 +118,7 @@ const flows = () => ({
     }),
   }, bases),
   car_meet: process({
-    group: null, name: 'Машина приехала?', about: 'В назначенный час приёмщик встречает машину: пробег, фото, как договорились о цене. Не приехала? О ней напомнят на следующий день.', icon: 'clipboard-check', kind: 'visits',
+    group: null, name: 'Машина приехала?', about: 'В назначенный час приёмщик встречает машину: пробег, фото, как договорились о цене. Не приехала? Клиенту перезванивают и предлагают другое время.', icon: 'clipboard-check', kind: 'visits',
     def: def({
       start: { kind: 'date', baseId: ORDERS, field: 'aor_at', shift: { n: 0, unit: 'min', dir: 'after' }, time: null, missed: true, filter: all(when('aor_status', 'eq', 'wait')) }, title: 'Заезд: {{row.aor_name}}, {{row.aor_at}}',
       steps: [
@@ -132,7 +132,8 @@ const flows = () => ({
           branch('crm_no', 'Нет', null,
             condition('crm_moved', 'Заезд перенесли?', branch('crm_moved_yes', 'Да', all(when('row.aor_at', 'gt', { ref: 'now' }))),
               branch('crm_moved_no', 'Нет', null, record('crm_miss', 'update', ORDERS, 'source', { aor_status: val('missed') }),
-                condition('crm_car', 'Машина указана?', branch('crm_car_yes', 'Да', all(when('row.aor_car', 'filled')), record('crm_soon', 'update', CARS, 'ref:row.aor_car', { crs_next: { expr: 'плюсдней(сегодня(); 1)' }, crs_plan: { expr: 'текст("Были записаны и не приехали: "; {row.aor_service.sv_name})' } })), branch('crm_car_no', 'Нет', null)))))),
+                // План машины здесь не трогают: там может лежать работа, которую клиент отложил в прошлый раз.
+                task('crm_ring', desk, 'перезванивает тому, кто не приехал: {{row.aor_name}}, {{row.aor_service}}', workdays(1), [field('crm_note', 'Что ответил клиент', 'text', { hint: 'Записываете снова? Нажмите «Записать или принять машину»' })], { late: 'lead' }))))),
       ],
     }),
   }, bases),
@@ -144,14 +145,15 @@ const flows = () => ({
       steps: fixFlow('cro', {
         ...AUTO, desk, client: 'row.aor_client', name: 'row.aor_name',
         see: 'осматривает машину: {{row.aor_name}}. {{row.aor_service}}. {{row.aor_need}}', price: 'считает цену: {{row.aor_name}}. {{row.aor_todo}}. {{data.cro_note}}',
-        work: 'делает: {{row.aor_name}}. {{row.aor_service}}. {{row.aor_todo}}', call: 'звонит клиенту, что машина готова: {{row.aor_name}}', hand: 'отдаёт машину и берёт оплату: {{row.aor_name}}, {{row.aor_sum}}. {{data.cro_note}}',
+        work: 'делает: {{row.aor_name}}. {{row.aor_service}}. {{row.aor_todo}}', call: 'звонит клиенту, что машина готова: {{row.aor_name}}', hand: 'отдаёт машину и берёт оплату: {{row.aor_name}}. {{data.cro_word}} {{data.cro_topay}} {{data.cro_note}}',
         refund: 'возвращает машину без ремонта: {{row.aor_name}}', stop: 'Клиент отказался от дополнительной работы: {{row.aor_name}}. Делаем то, о чём договорились',
+        off: { statuses: ['refused', 'cancel'], news: 'Не делаем, клиент передумал: {{row.aor_name}}', ask: 'решает, вернуть ли предоплату за машину: {{row.aor_name}}, заплатили {{data.crod_paid}}', back: 'Возврат: {{row.aor_name}}' },
         offer: {
           text: 'Здравствуйте! Осмотрели вашу машину {{row.aor_name}}. Нужно сделать: {{row.aor_todo}}. Цена {{data.cro_cost}}, готово будет {{data.cro_until}}. Согласны? Ответьте на это сообщение: без вашего согласия не начнём.',
           page: '{{row.aor_name}}. Нужно сделать: {{row.aor_todo}}. Цена вместе с запчастями {{data.cro_cost}}, готово будет {{data.cro_until}}', ask: 'узнаёт, согласен ли клиент на {{data.cro_cost}}: {{row.aor_name}}. Позвоните или отправьте ему ссылку из заявки',
           news: 'Клиент ответил о цене: {{row.aor_name}}', alone: 'Клиенту написать некуда. Позвоните или отправьте ему ссылку из заявки: {{row.aor_name}}',
         },
-        ready: 'Здравствуйте! Ваша машина {{row.aor_name}} готова, можно забирать. К оплате {{row.aor_sum}}.', part: { process: 'processes.car_part', order: 'crp_for', what: 'crp_what' },
+        ready: 'Здравствуйте! Ваша машина {{row.aor_name}} готова, можно забирать. {{data.cro_word}} {{data.cro_topay}}', part: { process: 'processes.car_part', order: 'crp_for', what: 'crp_what' },
         out: {
           form: [field('cro_next', 'Когда позвать снова', 'date', { hint: 'Замена масла, сезон шин, проверка' }), field('cro_plan', 'Что сделать в следующий раз', 'long', { showWhen: all(when('cro_next', 'filled')) })],
           steps: [
@@ -169,6 +171,10 @@ const flows = () => ({
         later: [condition('cro_put', 'Машина указана?', branch('cro_put_yes', 'Да', all(when('row.aor_car', 'filled')), record('cro_puts', 'update', CARS, 'ref:row.aor_car', { crs_plan: ref('data.cro_ok_rest'), crs_next: { expr: 'плюсдней(сегодня(); 30)' } })), branch('cro_put_no', 'Нет', null))],
       }),
     }),
+  }, bases),
+  car_advance: process({
+    group: null, name: 'Взять предоплату за машину', about: 'Дорогую запчасть не покупают на свои: предоплата сразу в доходе, а при выдаче система предложит взять только остаток.', icon: 'wallet', kind: 'jobs',
+    def: advance('cra', { base: ORDERS, key: 'aor', sum: 'aor_sum', label: 'К какому заказу', open: ['new', 'ask', 'part', 'work', 'ready'], client: 'aor_client', title: 'Предоплата: {{data.cra_for}}, {{data.cra_sum}}' }),
   }, bases),
   car_part: process({
     group: 'stock', gain: 'Машина не стоит из-за детали, о которой забыли: у заказа есть ответственный, день и ответ клиенту.',
@@ -203,7 +209,7 @@ const flows = () => ({
     group: null, name: 'Отмена освобождает пост', about: 'Поставили «Отменён», и время сразу снова свободно: на него может записаться другой. Когда была запись, остаётся в карточке.', icon: 'circle-x', kind: 'visits',
     def: def({ start: { kind: 'row', baseId: ORDERS, on: 'change', filter: all(when('aor_status', 'eq', 'cancel'), when('aor_at', 'filled')) }, title: 'Отмена: {{row.aor_name}}, {{row.aor_at}}', steps: [record('crc_free', 'update', ORDERS, 'source', freed)] }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'receiver' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'receiver' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const list = (id: string, title: string, baseId: string, columns: string[], filter = only()): Block => ({ id, kind: 'base', width: 'full', title, baseId, view: 'table', field: null, columns, filter });
@@ -213,17 +219,17 @@ const month = (id: string, title: string, name: string, more: object) => show(id
 
 export const auto: Builtin = {
   id: 'auto', icon: 'car', name: 'Автосервис, шиномонтаж, автомойка',
-  about: 'Клиент записывается на свободный пост сам. Цену он подтверждает до начала работы, по каждой машине видна история, а запчасти и обещанный срок никто не забывает. Мастеру считается процент, а пора на обслуживание система напомнит сама.',
+  about: 'Клиент записывается на свободный пост сам. Цену он подтверждает до начала работы, по каждой машине видна история, а запчасти и обещанный срок никто не забывает. Процент мастеру посчитается сам, если вы его назначите, а когда пора на обслуживание, система напомнит.',
   group: 'auto', words: 'сто станция техобслуживания автомастерская автомеханик слесарь шины колёса балансировка развал схождение мойка полировка химчистка салона кузов покраска малярка автоэлектрик диагностика масло тюнинг мотосервис',
   fits: ['СТО и частный мастер в гараже', 'Шиномонтаж и хранение колёс', 'Автомойка и детейлинг', 'Кузовной ремонт и покраска', 'Автоэлектрик и диагностика', 'Ремонт мотоциклов и спецтехники'],
-  lacks: 'Склада с остатками здесь нет: для него есть шаблон «Склад». Подбора деталей по VIN, норм времени и печати чеков тоже нет. Процент получает один мастер, тот, кто закончил работу. Если машина осталась на ночь, пост в календаре занимаете сами.',
+  lacks: 'Склада с остатками здесь нет: для него есть шаблон «Склад». Подбора деталей по VIN, норм времени и печати чеков тоже нет. Процент получает один мастер, тот, кто закончил работу. Запчасти, купленные под заказ, не списываются со склада сами. Если машина осталась на ночь, пост в календаре занимаете сами.',
   later: ['telegram', 'site', 'mail'],
   examples: {
     bays: [{ bay_name: 'Пост 1', bay_on: true }, { bay_name: 'Пост 2', bay_on: true }, { bay_name: 'Шиномонтаж', bay_on: true }, { bay_name: 'Мойка', bay_on: true }],
     price_list: [
-      { sv_name: 'Диагностика', sv_minutes: 60, sv_open: true, aus_bay: ['Пост 1', 'Пост 2'] }, { sv_name: 'Замена масла и фильтров', sv_minutes: 60, sv_open: true, aus_bay: ['Пост 1', 'Пост 2'] }, { sv_name: 'Замена тормозных колодок', sv_minutes: 90, sv_open: true, aus_bay: ['Пост 1', 'Пост 2'] },
-      { sv_name: 'Ремонт ходовой', sv_minutes: 180, sv_open: true, aus_bay: ['Пост 1', 'Пост 2'] }, { sv_name: 'Сезонная замена колёс', sv_minutes: 60, sv_open: true, aus_bay: ['Шиномонтаж'] }, { sv_name: 'Ремонт прокола', sv_minutes: 30, sv_open: true, aus_bay: ['Шиномонтаж'] },
-      { sv_name: 'Мойка кузова', sv_minutes: 30, sv_open: true, aus_bay: ['Мойка'] }, { sv_name: 'Мойка кузова и салона', sv_minutes: 60, sv_open: true, aus_bay: ['Мойка'] }, { sv_name: 'Химчистка салона', sv_minutes: 300, sv_open: true, aus_bay: ['Мойка'] },
+      { sv_name: 'Диагностика', sv_minutes: 60, aus_bay: ['Пост 1', 'Пост 2'] }, { sv_name: 'Замена масла и фильтров', sv_minutes: 60, aus_bay: ['Пост 1', 'Пост 2'] }, { sv_name: 'Замена тормозных колодок', sv_minutes: 90, aus_bay: ['Пост 1', 'Пост 2'] },
+      { sv_name: 'Ремонт ходовой', sv_minutes: 180, aus_bay: ['Пост 1', 'Пост 2'] }, { sv_name: 'Сезонная замена колёс', sv_minutes: 60, aus_bay: ['Шиномонтаж'] }, { sv_name: 'Ремонт прокола', sv_minutes: 30, aus_bay: ['Шиномонтаж'] },
+      { sv_name: 'Мойка кузова', sv_minutes: 30, aus_bay: ['Мойка'] }, { sv_name: 'Мойка кузова и салона', sv_minutes: 60, aus_bay: ['Мойка'] }, { sv_name: 'Химчистка салона', sv_minutes: 300, aus_bay: ['Мойка'] },
     ],
   },
   parts() {
@@ -237,13 +243,13 @@ export const auto: Builtin = {
       sections: [
         {
           name: 'Приём машин', icon: 'car', roles: ['receiver', 'owner'],
-          blocks: [tasks, start('Начать', 'car_desk', 'car_part'), { id: 'day', kind: 'base', width: 'full', title: 'Кто и когда приедет', baseId: ORDERS, view: 'calendar', field: 'aor_at', columns: ['aor_name', 'aor_service', 'aor_bay', 'aor_status'], filter: only(is('aor_status', 'ne', 'cancel')) }, inWork('Машины сейчас'), waited, owe],
+          blocks: [tasks, start('Начать', 'car_desk', 'car_part', 'car_advance'), { id: 'day', kind: 'base', width: 'full', title: 'Кто и когда приедет', baseId: ORDERS, view: 'calendar', field: 'aor_at', columns: ['aor_name', 'aor_service', 'aor_bay', 'aor_status'], filter: only(is('aor_status', 'ne', 'cancel')) }, inWork('Машины сейчас'), waited, owe],
         },
         { name: 'Мои машины', icon: 'wrench', roles: ['master'], blocks: [tasks, start('Начать', 'car_part'), inWork('Что в работе'), waited] },
         {
           name: 'Сервис в цифрах', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Посты.** Впишите свои подъёмники и боксы в базу «Посты». Записаться можно только на тот, у которого стоит «Работает».\n- **Услуги.** Впишите цены и минуты и укажите, на каких постах что делают.\n- **Люди.** На странице «Сотрудники» дайте роли «Приёмщик» и «Мастер». Работаете один? Возьмите обе себе.\n- **Процент мастеру.** Сейчас это 30% от работы, без запчастей. Поменять или выключить: «Мотивация», «Правила комиссий».\n- **Часы.** Записаться можно с понедельника по субботу, с 9:00 до 19:00. Поменять: база «Заказ-наряды», поле «Время заезда».\n- **Ссылка для клиентов.** Откройте процесс «Записаться в сервис по ссылке», шаг «Старт», и поставьте ссылку в соцсети и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
+            text('begin', '# С чего начать\n- **Посты.** Удалите лишние и впишите свои подъёмники и боксы в базу «Посты». Записаться можно только на тот, у которого стоит «Работает».\n- **Услуги.** В списке примеры для разных сервисов. Удалите лишние, остальным впишите цены, минуты и посты. Отметьте «Показывать клиентам» у тех, на которые можно записаться самим.\n- **Люди.** На странице «Сотрудники» дайте роли «Приёмщик» и «Мастер». Работаете один? Возьмите обе себе.\n- **Процент мастеру.** Пока никому ничего не начисляется. Платите процент? «Мотивация», «Правила комиссий», правило «Процент мастеру с машины»: впишите процент и включите. Он считается от работы, без запчастей.\n- **Часы.** Записаться можно с понедельника по субботу, с 9:00 до 19:00. Поменять: база «Заказ-наряды», поле «Время заезда».\n- **Ссылка для клиентов.** Откройте процесс «Записаться в сервис по ссылке», шаг «Старт», и поставьте ссылку в соцсети и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
             income, month('out', 'Машин отдали за месяц', 'Машин', {}), month('mean', 'Средний заказ', 'В среднем', { measures: [calc('avg', 'В среднем', 'avg', 'aor_sum')] }),
             show('debts', 'half', 'Кто должен', REPORTS.debts.config), show('missed', 'half', 'Записались и не приехали за месяц', report('base', ORDERS, { view: 'number', compare: 'prev', period: period('month', 'aor_at'), filter: only(is('aor_status', 'eq', 'missed')), measures: [amount('n', 'Не приехали', undefined, 'down')] })),
             list('prices', 'Услуги: цены и посты', SERVICES, ['sv_name', 'sv_price', 'sv_minutes', 'aus_bay', 'sv_open']),
@@ -252,14 +258,14 @@ export const auto: Builtin = {
       ],
     });
     return {
-      ...CORE, reports: v.reports, sections: v.sections, inbox: INBOX, processes: flows(), categories: { ...CORE.categories, ...categories('service', 'purchases') }, kinds: kinds('visits', 'jobs', 'supply', 'clients', 'payments'),
+      ...CORE, reports: v.reports, sections: v.sections, inbox: INBOX, processes: flows(), categories: { ...CORE.categories, ...categories('service', 'purchases', 'refunds') }, kinds: kinds('visits', 'jobs', 'supply', 'clients', 'payments'),
       roles: { ...roles('receiver', 'owner'), master: { ...ROLES.master, about: 'Осматривает, делает и отмечает, что сделано. Телефонов клиентов не видит' } },
       bases: {
         ...CORE.bases, clients: clientBase(bases.clients, 'Чьи машины вы обслуживаете'), cars: base('Машины', 'car', 'Каждая машина: чья, сколько раз была, на какую сумму и когда её позвать', cars), bays: base('Посты', 'map-pin', 'Подъёмники и боксы: на каждый своя очередь', bays),
         price_list: serviceBase(bases.price_list, 'Что вы делаете, сколько это длится, стоит и на каких постах'),
         car_orders: { ...base('Заказ-наряды', 'wrench', 'Каждый заезд от записи до выдачи', orders), views: { ...calendar('aor_at'), ...board('aor_status') } }, car_parts: base('Запчасти к машинам', 'package', 'Что заказать, что в пути и сколько стоило', parts), payments: paymentBase(bases.payments),
       },
-      commissionRules: { car_share: { name: 'Процент мастеру с машины', active: true, processes: ['processes.car_order'], who: 'step', steps: ['cro_fix'], how: 'percent', of: ['data.cro_share'], rate: 30 } },
+      commissionRules: { car_share: { name: 'Процент мастеру с машины', active: false, processes: ['processes.car_order'], who: 'step', steps: ['cro_fix'], how: 'percent', of: ['data.cro_share'] } },
       rights: {
         receiver: {
           ...v.rights('receiver'), inbox: 'all', bases: { clients: work, cars: work, bays: look, price_list: look, car_orders: work, car_parts: work, payments: { ...work, readonly: ['pm_booked'] } },

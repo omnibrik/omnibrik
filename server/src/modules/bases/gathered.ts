@@ -1,14 +1,15 @@
 // Настройка сводных полей и полей из связанной строки: что можно посчитать, какого типа выйдет результат и кому он виден.
 import {
-  cleanFilter, filterFields, fitsRollup, isCovered, isDyn, isGathered, isGroup, isMasked, kindOf, opsOpen, ORDERED_TYPES, ROLLUPS, SYSTEM_FIELDS, type FieldDef, type FieldType, type Filter, type Need,
+  cleanFilter, filterFields, fitsRollup, isComputed, isCovered, isDyn, isGathered, isGroup, isMasked, kindOf, opsOpen, ORDERED_TYPES, ROLLUPS, SYSTEM_FIELDS, type FieldDef, type FieldType, type Filter, type Need,
 } from '@crm/shared/fields';
 import { exprRefs } from '@crm/shared/expr';
-import { formulaDeps } from '@crm/shared/formula';
+import { formulaDeps, formulaProblem } from '@crm/shared/formula';
 import { tr } from '@crm/shared/i18n';
 import { isCurrency, mainCurrency } from '@crm/shared/money';
-import { bad } from '../../core/errors.ts';
+import { AppError, bad } from '../../core/errors.ts';
 import { emit, on } from '../../core/events.ts';
 import { dependents, touchedBase } from '../../core/rollup.ts';
+import { stays } from '../../core/base-fields.ts';
 import { loadFields, toField } from '../../core/rows.ts';
 import type { Db } from '../../db.ts';
 import { recalc } from './convert.ts';
@@ -138,8 +139,8 @@ export async function needNoLoop(db: Db, next: FieldDef): Promise<void> {
 
 /** Поле, из которого считается сводное поле любой базы, просто так не убрать. */
 export async function needNoGathered(db: Db, fieldId: string): Promise<void> {
-  const [user] = await db`select f.name, b.name as base from fields f join bases b on b.id = f.base_id and b.archived_at is null
-    where f.archived_at is null and f.type in ('rollup', 'lookup') and f.id <> ${fieldId} and f.config -> 'needs' @> ${db.json([{ fields: [fieldId] }])} limit 1`;
+  const [user] = await db`select f.name, b.name as base from fields f join bases b on b.id = f.base_id
+    where ${stays(db)} and f.type in ('rollup', 'lookup') and f.id <> ${fieldId} and f.config -> 'needs' @> ${db.json([{ fields: [fieldId] }])} limit 1`;
   if (user) throw bad(tr('Из этого поля берёт значение поле «{name}» базы «{base}». Сначала измените или удалите его', { name: user.name, base: user.base }));
 }
 
@@ -148,7 +149,8 @@ export async function needNoGathered(db: Db, fieldId: string): Promise<void> {
  * values: изменились и сами значения строк, поэтому всё посчитанное из них пересчитает событие.
  */
 export async function fieldsChanged(db: Db, baseId: string, save: (f: FieldDef) => Promise<void>, values: boolean): Promise<void> {
-  const list = await db`select * from fields where archived_at is null and type in ('rollup', 'lookup') and config -> 'needs' @> ${db.json([{ base: baseId }])}`;
+  // Поле из базы, которая лежит в корзине, ждёт её возвращения: тогда оно соберётся заново. Здесь оно только мешало бы править живые.
+  const list = await db`select f.* from fields f join bases b on b.id = f.base_id and b.archived_at is null where f.archived_at is null and f.type in ('rollup', 'lookup') and f.config -> 'needs' @> ${db.json([{ base: baseId }])}`;
   for (const r of list) {
     const old = toField(r);
     const next = await buildGathered(db, r.base_id, await loadFields(db, r.base_id), old);
@@ -158,6 +160,29 @@ export async function fieldsChanged(db: Db, baseId: string, save: (f: FieldDef) 
     await fieldsChanged(db, r.base_id, save, false);
   }
   if (values) await touchedBase(db, baseId);
+}
+/**
+ * Базы вернулись из корзины. Пока они там лежали, поля, из которых они считают, могли измениться или исчезнуть. Поле, которому считать больше не из чего,
+ * уходит в корзину полей, а за ним и формула от него: в базе они показывали бы старое. Возвращает, что ушло.
+ */
+export async function gatherAgain(db: Db, baseIds: string[], save: (f: FieldDef) => Promise<void>): Promise<{ id: string; name: string }[]> {
+  const lost: { id: string; name: string }[] = [];
+  // Одно сводное поле бывает собрано из другого, в том числе из соседней вернувшейся базы: проходим, пока что-то меняется.
+  for (let again = true; again;) {
+    again = false;
+    for (const baseId of baseIds) for (const f of (await loadFields(db, baseId)).filter(isComputed)) {
+      const fields = await loadFields(db, baseId);
+      const next = f.type === 'formula' ? (formulaProblem(f.expr ?? '', fields, f.id) ? null : f) : await buildGathered(db, baseId, fields, f).catch((e) => { if (e instanceof AppError) return null; throw e; });
+      if (next && sameField(next, f)) continue;
+      if (next) await save(next);
+      else {
+        await db`update fields set archived_at = now() where id = ${f.id}`;
+        lost.push({ id: f.id, name: f.name });
+      }
+      again = true;
+    }
+  }
+  return lost;
 }
 const sorted = (x: unknown): unknown => (Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, sorted(v)])) : x);
 export const sameField = (a: FieldDef, b: FieldDef): boolean => same(sorted(a), sorted(b));

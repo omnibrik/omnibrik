@@ -8,6 +8,7 @@ import { ACCOUNT, base, CORE, role } from '../templates/kit.ts';
 import { book } from './book.ts';
 import { board, calendar, count, fromLimit, LIMIT } from './steps.ts';
 import { supplierBase, SUPPLIERS, suppliers } from './suppliers.ts';
+import { nextMonth } from './terms.ts';
 
 const OTHER = 'categories.prochie_rashody';
 /** Остаток, который сотрудник вернул. Без своей статьи он смешался бы с настоящим доходом. */
@@ -41,14 +42,15 @@ const bill = (id: string, value: string) => record(id, 'update', BILLS, 'step:sb
 const REGULAR = 'bases.regular_payments';
 const regular: FieldDef[] = [
   field('rgl_what', 'За что платим', 'text', { ...must, hint: 'Аренда, связь, подписка' }), field('rgl_who', 'Кому', 'text'), field('rgl_sum', 'Сумма', 'money', must), field('rgl_next', 'Следующая оплата', 'date', must),
-  field('rgl_months', 'Раз в сколько месяцев', 'number', { ...must, initial: { value: 1 }, hint: '1: каждый месяц, 12: раз в год' }), field('rgl_boss', 'Кто решает, нужно ли ещё', 'user'),
+  field('rgl_months', 'Раз в сколько месяцев', 'number', { ...must, initial: { value: 1 }, hint: '1: каждый месяц, 12: раз в год' }),
+  field('rgl_days', 'Напомнить за, дней', 'number', { initial: { value: 3 } }), field('rgl_ask', 'Когда напомнить', 'formula', { resultType: 'date', expr: 'плюсдней({rgl_next}; 0 - {rgl_days})' }), field('rgl_from', 'Дату считаем от', 'date', { hint: 'Ставит система, чтобы 31 число не стало 28-м' }), field('rgl_boss', 'Кто решает, нужно ли ещё', 'user'),
   field('rgl_status', 'Статус', 'list', { initial: { value: 'on' }, options: [choice('on', 'Платим', 'green'), choice('off', 'Отключили', 'slate')] }),
 ];
 const fields = { suppliers, cash_given: cash, supplier_bills: bills, regular_payments: regular };
 
 export const spending = book('money', () => ({
   expense_back: {
-    name: 'Возмещение расходов', about: 'Сотрудник потратил свои деньги и прикладывает чек. Видно, на каком шаге заявка, а расход попадает в финансы сам.', icon: 'receipt', kind: 'payments', words: 'компенсация чек потратил свои деньги такси бензин вернуть сотруднику авансовый отчёт',
+    name: 'Возмещение расходов', about: 'Сотрудник потратил свои деньги и прикладывает чек. Видно, на каком шаге заявка, а расход попадает в финансы сам.', icon: 'receipt', kind: 'payments', every: true, words: 'компенсация чек потратил свои деньги такси бензин вернуть сотруднику авансовый отчёт',
     asks: { limit: LIMIT('exb_big') },
     def: def({
       title: 'Возмещение: {{data.exb_what}}, {{data.exb_sum}}', form: [field('exb_what', 'На что потратили', 'text', must), field('exb_sum', 'Сумма', 'money', must), field('exb_day', 'Когда', 'date', { ...must, default: ref('today') }), field('exb_file', 'Чек', 'file', must)],
@@ -61,7 +63,7 @@ export const spending = book('money', () => ({
     }),
   },
   cash_out: {
-    name: 'Деньги под отчёт', about: 'Видно, кому выдали деньги и кто ещё не отчитался. Остаток возвращают, перерасход доплачивают, и в финансах остаётся ровно потраченное.', icon: 'wallet', kind: 'payments', words: 'подотчёт наличные выдать сотруднику аванс на расходы чеки отчитаться командировка',
+    name: 'Деньги под отчёт', about: 'Видно, кому выдали деньги и кто ещё не отчитался. Остаток возвращают, перерасход доплачивают, и в финансах остаётся ровно потраченное.', icon: 'wallet', kind: 'payments', every: true, words: 'подотчёт наличные выдать сотруднику аванс на расходы чеки отчитаться командировка',
     asks: { limit: LIMIT('csh_big') },
     def: def({
       title: 'Под отчёт: {{data.csh_what}}, {{data.csh_sum}}', form: [field('csh_what', 'На что', 'text', must), field('csh_sum', 'Сколько нужно', 'money', must), field('csh_until', 'Когда отчитаетесь', 'date', must)],
@@ -102,9 +104,9 @@ export const spending = book('money', () => ({
   },
   regular_payment: {
     name: 'Регулярный платёж', about: 'Аренда, связь и подписки оплачены вовремя, а за ненужное вы больше не платите: каждый раз кто-то подтверждает, что это ещё нужно. Следующая дата ставится сама.', icon: 'repeat', kind: 'payments', words: 'аренда интернет подписка абонентская плата каждый месяц ежемесячный платёж коммунальные',
-    asks: { days: { name: 'За сколько дней напомнить', at: 'start.shift.n', max: 60 } },
     def: def({
-      start: { kind: 'date', baseId: REGULAR, field: 'rgl_next', shift: { n: 3, unit: 'day', dir: 'before' }, time: '10:00', missed: true, filter: all(when('rgl_status', 'eq', 'on')) }, title: 'Платёж: {{row.rgl_what}}, {{row.rgl_sum}}',
+      // Дата прошла, пока процесс стоял или строку только завели? За неё тоже спросят, и цепочка не оборвётся.
+      start: { kind: 'date', baseId: REGULAR, field: 'rgl_ask', shift: { n: 0, unit: 'day', dir: 'after' }, time: '10:00', missed: true, filter: all(when('rgl_status', 'eq', 'on')) }, title: 'Платёж: {{row.rgl_what}}, {{row.rgl_sum}}',
       steps: [
         task('rgp_ask', { kind: 'ref', ref: 'row.rgl_boss', otherwise: { kind: 'role', roleId: 'roles.owner', team: 'any' } }, 'решает, платить ли дальше: {{row.rgl_what}}, {{row.rgl_sum}} до {{row.rgl_next}}', workdays(1), [
           field('rgp_said', 'Ещё нужно?', 'list', { ...must, options: [choice('yes', 'Да, платим', 'green'), choice('no', 'Больше не нужно', 'slate')] }), field('rgp_sum', 'Сколько в этот раз', 'money', { default: ref('row.rgl_sum'), showWhen: all(when('rgp_said', 'eq', 'yes')), requiredWhen: all(when('rgp_said', 'eq', 'yes')) }),
@@ -115,7 +117,8 @@ export const spending = book('money', () => ({
         { ...task('rgp_pay', role('accountant'), 'оплачивает {{data.rgp_sum}} до {{row.rgl_next}}: {{row.rgl_what}}, {{row.rgl_who}}', workdays(1), [field('rgp_doc', 'Подтверждение оплаты', 'file')], { late: 'lead' }), due: { ref: 'row.rgl_next' } },
         operation('rgp_money', 'expense', OTHER, ACCOUNT, ref('data.rgp_sum'), '{{row.rgl_what}}'),
         // Новая дата заведёт этот же процесс снова.
-        record('rgp_next', 'update', REGULAR, 'source', { rgl_next: { expr: 'плюсмесяцев({row.rgl_next}; макс({row.rgl_months}; 1))' } }),
+        ...nextMonth('rgn', { date: 'row.rgl_next', from: 'row.rgl_from', months: 'row.rgl_months' }),
+        record('rgp_next', 'update', REGULAR, 'source', { rgl_next: ref('data.rgn_next'), rgl_from: ref('data.rgn_from') }),
       ],
     }),
   },

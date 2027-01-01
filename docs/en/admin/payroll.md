@@ -33,6 +33,8 @@ A commission is paid when a request closes successfully. Sometimes the client sa
 
 Before turning a rule on, try it on last month: you see who would have got what. One rule pays a commission for one request only once.
 
+A rule from a template arrives turned off and without a percentage: nobody is paid until you enter a rate and turn it on. Does a process already pay a share to the same person? The rule warns you, and so does the check before the process is published. Keep one of the two, or the person is paid twice.
+
 ## Levels and promotions
 
 - **Levels**: steps with their own pay rates, for example Newcomer, Master, Mentor.

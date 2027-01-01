@@ -1,6 +1,8 @@
 // Люди, смены, время, вход и подключения: адреса, которые раньше не вызывала ни одна проверка. Дело, без прав, негодное, повтор, чужой номер.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { roleFor } from './guard-kit.ts';
 import { makeBase } from './bricks-kit.ts';
 import { NOWHERE } from './every-kit.ts';
@@ -128,7 +130,7 @@ test('рабочее время: просьбу об исправлении за
   await ok(junior.post('/time/known', {}));
   assert.deepEqual((await t.sql`select time_known_at from users where id = ${junior.id}`)[0].time_known_at, first, 'второе нажатие времени не меняет');
   await ok(a.put('/settings/time', { activity: false, shifts: true, off: [], maxShift: 12 }));
-  const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const day = addDays(ourToday(), -1);
   const made = await ok(junior.post('/time/fixes', { day, from: '09:00', to: '14:00', reason: 'Забыл отметиться' }));
   const [fix] = await t.sql`select id, status from work_fixes where user_id = ${junior.id}`;
   assert.ok(fix, JSON.stringify(made));

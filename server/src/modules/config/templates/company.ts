@@ -7,22 +7,23 @@ import { SEED_GRANTS, SEED_PROCESSES } from '../../../seed/processes.ts';
 import { companyViews, EVERYTHING } from '../../views/samples.ts';
 import { slug } from '../names.ts';
 import type { ProcessGroup } from '@crm/shared/config/catalog';
-import { ACCOUNT, base, CORE, process, views, type Builtin } from './kit.ts';
+import { ACCOUNT, base, CORE, process, views, type Ask, type Builtin } from './kit.ts';
 import { tr } from '@crm/shared/i18n';
 
 const byName = new Map([...SEED_CATEGORIES, { key: null, name: 'Комиссия за сделки', kind: 'income' }].map((c) => [c.key ?? c.name, { ref: c.key ?? slug(c.name), name: c.name, kind: c.kind }]));
 
 /** Место процессов наполнения в каталоге. Чего здесь нет, то в каталог не попадает: такое же, только проще, есть в библиотеке ../recipes. */
-const SHELF: Record<string, { group: ProcessGroup; gain?: string }> = {
+const SHELF: Record<string, { group: ProcessGroup; gain?: string; first?: string; self?: string; words?: string; asks?: Record<string, Ask> }> = {
   service_testing: { group: 'quality' }, service_tasks: { group: 'quality', gain: 'Задачи раздают только по проверенным сервисам, а результат каждой кто-то смотрит.' }, digital_sale: { group: 'sales' },
-  payroll: { group: 'people', gain: 'Ведомость не нужно собирать руками: её проверяют руководители и утверждает один человек.' }, advance: { group: 'people' },
-  dismissal: { group: 'people' }, promotion: { group: 'people' }, profile_change: { group: 'people' },
+  payroll: { group: 'people', gain: 'Ведомость не нужно собирать руками: её проверяют руководители и утверждает один человек. Премии и штрафы вписывают в неё сами.', words: 'премия штраф бонус опоздание начисления удержание расчётный листок', asks: { day: { name: 'Какого числа собирать ведомость', at: 'start.day', min: 1, max: 28 }, time: { name: 'Во сколько', kind: 'time', at: 'start.time' } } }, advance: { group: 'people' },
+  // «Изменение данных сотрудника» личный кабинет заводит себе сам, вторая такая заявка ему только помешает.
+  dismissal: { group: 'people' }, promotion: { group: 'people', first: 'Заведите уровни и их условия в разделе «Мотивация»: без них повышать некого', self: 'Запускается само, когда сотрудник выполнил условия следующего уровня' },
 };
 
 export const company: Builtin = {
   id: 'testing-sales', icon: 'clipboard-check', name: 'Команды тестирования и продажи',
   about: 'Компания с командами: проверка сервисов, задачи для джунов, продажа цифровых товаров, P2P-сделки, платежи, зарплаты и кадры. Восемь ролей, шесть баз, готовые процессы.',
-  group: 'service', words: 'тестировщики сервисы аккаунты цифровые товары пример большая', fits: ['Команда, которая проверяет сервисы', 'Продажа цифровых товаров', 'Посмотреть, как устроена большая система'],
+  group: 'service', narrow: true, words: 'тестировщики сервисы аккаунты цифровые товары пример большая', fits: ['Команда, которая проверяет сервисы', 'Продажа цифровых товаров', 'Посмотреть, как устроена большая система'],
   lacks: 'Записи клиентов и склада здесь нет. Система большая: если вас меньше десяти человек, начните с другого шаблона.', later: ['mail', 'telegram'],
   parts() {
     const defs = Object.fromEntries(SEED_BASES.map((b) => [b.key, b.fields]));

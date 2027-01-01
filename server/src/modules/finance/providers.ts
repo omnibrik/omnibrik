@@ -6,6 +6,7 @@ import { choiceOf } from '../../core/choices.ts';
 import { dayOf } from '../../core/day.ts';
 import { AppError, bad, conflict, missing } from '../../core/errors.ts';
 import { notify } from '../../core/events.ts';
+import { companyToday } from '../../core/lang.ts';
 import { rateAtNow, rateBook, ratesChanged } from '../../core/rates.ts';
 import type { Db, Sql } from '../../db.ts';
 import { sendHttp } from '../engine/http.ts';
@@ -134,7 +135,7 @@ const custom = (db: Db, s: Source): Pick<Provider, 'name' | 'load'> => ({
   load: async () => {
     const r = await askSource(db, s);
     if (r.value === null) throw bad(r.problem!);
-    return { in: s.quote, prices: { [s.base]: { rate: r.value, asOf: new Date().toISOString().slice(0, 10) } } };
+    return { in: s.quote, prices: { [s.base]: { rate: r.value, asOf: companyToday() } } };
   },
 });
 

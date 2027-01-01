@@ -2,7 +2,7 @@
 // Готовые процессы. Это обычные записи: их можно менять, копировать и удалять в конструкторе.
 import type { Condition, FieldDef, Filter, Json, ListOption } from '@crm/shared/fields';
 import { toMinor } from '@crm/shared/money';
-import type { ActionStep, ApprovalStep, Branch, Due, Executor, Fallback, FormField, IssueStep, MoneyStep, Operand, ProcessDef, RecordStep, Step, TaskStep } from '@crm/shared/process';
+import type { ActionStep, ApprovalStep, Branch, Due, Executor, Fallback, FormField, IssueStep, MoneyStep, Operand, ProcessDef, RecordStep, Step, StepDue, TaskStep } from '@crm/shared/process';
 import { checkDef } from '@crm/shared/publish';
 import { NO_BASE, type Access, type BaseGrant, type ProcessGrant, type Scope } from '@crm/shared/rights';
 import { emit } from '../core/events.ts';
@@ -27,7 +27,7 @@ export const field = (id: string, name: string, type: FieldDef['type'], extra: P
 export const must = { required: true };
 export const choice = (id: string, label: string, color?: string): ListOption => ({ id, label, ...(color ? { color } : {}) });
 
-export const task = (id: string, who: Executor, action: string, due: Due, form: FormField[] = [], extra: Partial<TaskStep> = {}): TaskStep => ({ id, kind: 'task', who, action, form, due, late: 'remind', watchers: [], ...extra });
+export const task = (id: string, who: Executor, action: string, due: StepDue, form: FormField[] = [], extra: Partial<TaskStep> = {}): TaskStep => ({ id, kind: 'task', who, action, form, due, late: 'remind', watchers: [], ...extra });
 export const approval = (id: string, who: Executor, action: string, due: Due, reject: string | null = null): ApprovalStep => ({ id, kind: 'approval', who, action, form: [], mode: 'one', due, reject, watchers: [] });
 export const issue = (id: string, baseId: string, who: Executor, filter: Filter, extra: Partial<IssueStep>): IssueStep => ({
   id, kind: 'issue', baseId, filter, who, perTake: 10, perDay: null, repeat: 'scoped', scope: [], cooldownDays: null, order: 'new', returnHours: 24, short: 'partial', exclusive: true, editable: [], ...extra,
@@ -45,6 +45,8 @@ export const notify = (id: string, who: Executor, text: string): Step => ({ id, 
 const action = (id: string, name: string, title: string, inputs: Record<string, Operand>): ActionStep => ({ id, kind: 'action', action: name, title, inputs });
 export const back = (id: string, target: string): Step => ({ id, kind: 'goto', target });
 export const end = (id: string, label: string, outcome: 'ok' | 'fail' = 'fail'): Step => ({ id, kind: 'end', label, outcome });
+/** Конец, который прочитает и тот, кто подал заявку по ссылке. */
+export const say = (id: string, label: string, outcome: 'ok' | 'fail' = 'ok'): Step => ({ id, kind: 'end', label, outcome, show: true });
 
 export const starter: Executor & Fallback = { kind: 'starter' };
 
@@ -323,28 +325,34 @@ export const SEED_PROCESSES: SeedProcess[] = [
   },
   {
     key: 'dismissal', kind: 'hr', name: 'Увольнение', icon: 'briefcase',
-    about: 'Доступы закрываются сразу, строки и задачи сотрудника возвращаются команде.',
-    def: ({ base, role, roleId, account }) => ({
+    about: 'Доступы закрываются сразу, строки и задачи сотрудника возвращаются команде. Расчёт система считает сама, а если входа в CRM у человека не было, это делает финансист.',
+    def: ({ base, role, roleId, account, category }) => ({
       start: { kind: 'button' }, title: 'Увольнение: {{data.ds_person}}', teams: null,
       form: [field('ds_person', 'Сотрудник', 'link', { ...must, linkBaseId: base('staff') }), field('ds_reason', 'Причина', 'long', must), field('ds_last', 'Последний день', 'date', must)],
       steps: [
-        parallel('ds_both',
-          branch('ds_access', 'Доступы', null, action('ds_block', 'user.block', 'Закрыть вход в CRM', { userId: ref('data.ds_person.st_user') })),
-          branch('ds_work', 'Дела', null, task('ds_hand', { kind: 'lead', of: 'data.ds_person.st_team' }, 'передаёт задачи и строки команде', workdays(1), [field('ds_to', 'Кому передано', 'user')], { watchers: [roleId('hr')] }))),
-        // Отдельно или вместе с ведомостью: выбирают в настройках финансов.
-        action('ds_final', 'payroll.final', 'Посчитать расчёт', { userId: ref('data.ds_person.st_user'), lastDay: ref('data.ds_last') }),
-        condition('ds_how', 'Платим отдельно от ведомости?',
-          branch('ds_apart', 'Отдельно', all(when('step.ds_final.separate', 'eq', true)),
-            task('ds_count', role('finance'), 'сверяет окончательный расчёт', workdays(1), [
-              field('ds_how_much', 'Как посчитала система', 'long', { personal: true, default: ref('step.ds_final.text') }),
-              field('ds_sum', 'Сумма расчёта', 'money', { ...must, default: ref('step.ds_final.total') }),
-            ], { watchers: [roleId('hr')] }),
-            condition('ds_changed', 'Сумму поправили?',
-              branch('ds_other', 'Да', all(when('data.ds_sum', 'ne', { ref: 'step.ds_final.total' })), task('ds_explain', role('finance'), 'объясняет, почему сумма другая', workdays(1), [field('ds_why', 'Почему сумма отличается от расчёта', 'long', must)])),
-              branch('ds_same', 'Нет', null)),
-            { ...approval('ds_approve', role('findir'), 'утверждает расчёт', workdays(1), 'ds_count'), form: [field('ds_check', 'Расчёт системы', 'long', { personal: true, default: ref('step.ds_final.text') })] },
-            action('ds_pay', 'payroll.settle', 'Выплатить расчёт', { userId: ref('data.ds_person.st_user'), lastDay: ref('data.ds_last'), amount: ref('data.ds_sum'), accountId: val(account), basis: ref('step.ds_final.basis') })),
-          branch('ds_with', 'В ведомости', null)),
+        condition('ds_login', 'Есть вход в CRM?',
+          // Человек в систему не входил: закрывать нечего, дел его она не знает, и расчёт по ним не посчитать.
+          branch('ds_login_no', 'Нет', all(when('data.ds_person.st_user', 'empty')),
+            task('ds_hands', role('finance'), 'считает и выплачивает окончательный расчёт: {{data.ds_person}}. Входа в CRM у этого человека нет, поэтому система расчёт не посчитает', workdays(2), [field('ds_given', 'Сколько выплатили', 'money', { ...must, hint: 'Ноль, если платить не за что' })], { watchers: [roleId('hr')] }),
+            condition('ds_owed', 'Была выплата?', branch('ds_owed_yes', 'Да', all(when('data.ds_given', 'gt', 0)), money('ds_out', 'expense', category('salary'), account, ref('data.ds_given'), 'Расчёт: {{data.ds_person}}')), branch('ds_owed_no', 'Нет', null))),
+          branch('ds_login_yes', 'Да', null,
+            parallel('ds_both',
+              branch('ds_access', 'Доступы', null, action('ds_block', 'user.block', 'Закрыть вход в CRM', { userId: ref('data.ds_person.st_user') })),
+              branch('ds_work', 'Дела', null, task('ds_hand', { kind: 'lead', of: 'data.ds_person.st_team' }, 'передаёт задачи и строки команде', workdays(1), [field('ds_to', 'Кому передано', 'user')], { watchers: [roleId('hr')] }))),
+            // Отдельно или вместе с ведомостью: выбирают в настройках финансов.
+            action('ds_final', 'payroll.final', 'Посчитать расчёт', { userId: ref('data.ds_person.st_user'), lastDay: ref('data.ds_last') }),
+            condition('ds_how', 'Платим отдельно от ведомости?',
+              branch('ds_apart', 'Отдельно', all(when('step.ds_final.separate', 'eq', true)),
+                task('ds_count', role('finance'), 'сверяет окончательный расчёт', workdays(1), [
+                  field('ds_how_much', 'Как посчитала система', 'long', { personal: true, default: ref('step.ds_final.text') }),
+                  field('ds_sum', 'Сумма расчёта', 'money', { ...must, default: ref('step.ds_final.total') }),
+                ], { watchers: [roleId('hr')] }),
+                condition('ds_changed', 'Сумму поправили?',
+                  branch('ds_other', 'Да', all(when('data.ds_sum', 'ne', { ref: 'step.ds_final.total' })), task('ds_explain', role('finance'), 'объясняет, почему сумма другая', workdays(1), [field('ds_why', 'Почему сумма отличается от расчёта', 'long', must)])),
+                  branch('ds_same', 'Нет', null)),
+                { ...approval('ds_approve', role('findir'), 'утверждает расчёт', workdays(1), 'ds_count'), form: [field('ds_check', 'Расчёт системы', 'long', { personal: true, default: ref('step.ds_final.text') })] },
+                action('ds_pay', 'payroll.settle', 'Выплатить расчёт', { userId: ref('data.ds_person.st_user'), lastDay: ref('data.ds_last'), amount: ref('data.ds_sum'), accountId: val(account), basis: ref('step.ds_final.basis') })),
+              branch('ds_with', 'В ведомости', null)))),
         record('ds_card', 'update', base('staff'), 'ref:data.ds_person', { st_status: val('dismissed'), st_left: ref('data.ds_last') }),
       ],
     }),

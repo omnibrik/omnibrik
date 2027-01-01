@@ -6,7 +6,7 @@ import type { Due, Executor, FormField, Operand, ProcessDef, Ref, Step, TaskStep
 import { all, any, back, branch, choice, CLEAR, condition, end, field, money, must, notify, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
 import { def } from '../templates/common.ts';
 import { ACCOUNT } from '../templates/kit.ts';
-import { bill, cash, count, onlyFor, REFUSED, someone, targetOf, untilDay } from './orders.ts';
+import { cash, count, dropPay, onlyFor, owedFields, owes, REFUSED, selfRow, settle, settleForm, someone, targetOf, toPay, untilDay } from './orders.ts';
 import { howMany, tell } from './steps.ts';
 import { reply, type Reply } from './terms.ts';
 
@@ -18,12 +18,25 @@ export const workHours = (n: number): Due => ({ n, unit: 'hour', work: true });
 
 /** Общие статусы. Свои варианты, например «Записан», шаблон ставит рядом. */
 export const HOW: ListOption[] = [choice('look', 'Сначала осмотр и цена', 'gold'), choice('known', 'Цена уже известна', 'green')];
-/** Поля, на которых держится путь заказа. until: до какого дня или часа обещали отдать, sum: ключ поля с итогом. */
-export const fixFields = (key: string, o: { until: 'date' | 'datetime'; sum: FieldDef }): FieldDef[] => [
+/** Поля, на которых держится путь заказа. until: до какого дня или часа обещали отдать, sum: поле с итогом. В «Оплаты» добавьте paidFor: по нему считается, сколько уже пришло. */
+export const fixFields = (key: string, o: { base: string; until: 'date' | 'datetime'; sum: FieldDef }): FieldDef[] => [
   field(`${key}_how`, 'Как договорились о цене', 'list', { options: HOW }), field(`${key}_master`, 'Мастер', 'user', { owner: true, people: { roles: ['roles.master'] } }),
   field(`${key}_todo`, 'Что нужно сделать', 'long'), field(`${key}_work`, 'Работа', 'money', { hint: 'С этой суммы мастеру считается процент' }), field(`${key}_parts`, 'Запчасти и материалы', 'money'), o.sum,
+  ...owedFields(o.sum.id, { paid: `${key}_paid`, left: `${key}_left`, link: `${key}_pay` }),
   field(`${key}_until`, 'Обещали отдать', o.until), field(`${key}_did`, 'Что сделано', 'long'), field(`${key}_photo`, 'Фото при приёме', 'file'),
 ];
+
+/** Поле «Оплат» со ссылкой на заказ. */
+export const paidFor = (key: string, base: string, name: string): FieldDef => field(`${key}_pay`, name, 'link', { linkBaseId: base });
+/** Деньги вперёд, например за дорогую запчасть: доход записан сразу, а при выдаче останется взять меньше. */
+export const advance = (id: string, o: { base: string; key: string; sum: string; label: string; open: string[]; title: string; client: string }): ProcessDef => def({
+  title: o.title, form: [field(`${id}_for`, o.label, 'link', { ...must, linkBaseId: o.base, where: all(when(`${o.key}_status`, 'in', o.open)) }), field(`${id}_sum`, 'Сколько взяли', 'money', must)],
+  steps: [
+    condition(`${id}_right`, 'Сумма подходит?',
+      branch(`${id}_wrong`, 'Нет', { match: 'any', items: [when(`data.${id}_sum`, 'lte', 0), all(when(`data.${id}_for.${o.sum}`, 'filled'), when(`data.${id}_sum`, 'gt', { ref: `data.${id}_for.${o.key}_left` }))] }, end(`${id}_stop`, 'Взять можно больше нуля и не больше, чем осталось заплатить. Проверьте сумму')), branch(`${id}_ok`, 'Да', null)),
+    cash(`${id}_in`, { what: { expr: `текст("Предоплата: "; {data.${id}_for.${o.key}_name})` }, client: `data.${id}_for.${o.client}`, sum: `data.${id}_sum`, more: { [`${o.key}_pay`]: ref(`data.${id}_for`) } }),
+  ],
+});
 
 // ——— Приёмка ———
 
@@ -72,6 +85,8 @@ export interface Fix extends Intake {
   refund: string;
   /** Мастеру: от дополнительной работы клиент отказался, делаем то, о чём договорились. */
   stop: string;
+  /** Отказ поставили в карточке, пока шла работа: какие это статусы, что сказать мастеру и что спросить, если деньги уже взяли. */
+  off: { statuses: string[]; news: string; ask: string; back: string };
   /** Клиенту: согласны ли на цену и что всё готово. */
   offer: Pick<Reply, 'text' | 'page' | 'ask' | 'news' | 'alone'>;
   ready: string;
@@ -86,6 +101,7 @@ export interface Fix extends Intake {
 }
 /**
  * Путь заказа от приёмки до выдачи, по строке базы. Без согласия мастер не начнёт, а нашёл ещё работу: цену согласуют снова, и отказ от неё прежнюю работу не отменяет.
+ * Заказ отменили прямо в карточке: задача мастера снимается, и отменённое само не оживёт. Взяли меньше, чем договорились: остаток не теряется.
  * Отдать дороже, чем согласовали, задача не даст. Работа без запчастей лежит в data.<id>_share: с неё правило «Мотивации» считает процент исполнителю шага <id>_fix.
  */
 export function fixFlow(id: string, o: Fix): Step[] {
@@ -96,74 +112,73 @@ export function fixFlow(id: string, o: Fix): Step[] {
   const his = someone(row('master'), 'master');
   const more = all(when(data('said'), 'eq', 'more'));
   const answered = (key: string) => all(when(data('ok_said'), 'eq', key));
-  const paid = ['now', 'later'];
-  const priced = { showWhen: all(when(`${id}_paid`, 'in', paid)), requiredWhen: all(when(`${id}_paid`, 'in', paid)) };
   const what: Operand = { ref: o.name };
-  const earned = (key: string): Step[] => [
-    { ...count(`${id}_share`, 'Работа без запчастей', 'money', { expr: `макс({${data('total')}} - {${row('parts')}}; 0)` }), id: `${id}_share_${key}` }, set(`got_${key}`, { [o.sum]: ref(data('total')), [x('work')]: ref(data('share')) }),
-  ];
-  return [
-    condition(`${id}_gate`, 'Нужно согласовать цену?',
-      branch(`${id}_gate_yes`, 'Да', any(when(row('how'), 'eq', 'look'), when(data('said'), 'eq', 'more')),
-        condition(`${id}_saw`, 'Уже осмотрели?',
-          branch(`${id}_saw_yes`, 'Да', more),
-          branch(`${id}_saw_no`, 'Нет', null,
-            task(`${id}_see`, his, o.see, workHours(4), [
-              field(`${id}_todo`, 'Что нужно сделать', 'long', { ...must, hint: 'Простыми словами: это прочитает клиент' }), field(`${id}_need`, 'Какие запчасти заказать', 'text', { hint: 'Пусто, если всё есть' }), field(`${id}_seen`, 'Фото', 'file'),
-            ], { late: 'lead' }),
-            set('found', { [x('todo')]: ref(data('todo')), [x('master')]: ref(`step.${id}_see.@by`) }))),
-        task(`${id}_price`, o.desk, o.price, workHours(2), [
-          field(`${id}_work`, 'Работа', 'money', { ...must, default: ref(row('work')) }), field(`${id}_parts`, 'Запчасти и материалы', 'money', { default: ref(row('parts')), hint: 'Цена для клиента. Пусто, если их нет' }),
-          field(`${id}_until`, 'Когда будет готово', o.until, { ...must, default: ref(row('until')) }),
-        ], { late: 'lead' }),
-        count(`${id}_cost`, 'Цена вместе с запчастями', 'money', { expr: `{${data('work')}} + {${data('parts')}}` }), set('ask', { [x('status')]: val('ask') }),
-        ...reply(`${id}_ok`, {
-          ...o.offer, who: o.desk, client: o.client,
-          options: [
-            { ...choice('yes', 'Согласен', 'green') }, { ...choice('part', 'Сделать только часть', 'gold'), form: [field(`${id}_ok_rest`, 'Что пока не делать', 'long', must)] },
-            { ...choice('no', 'Не нужно', 'red'), form: [field(`${id}_ok_why`, 'Почему', 'list', { ...must, options: REFUSED })] },
-          ],
-        }),
-        condition(`${id}_what`, 'Что ответил клиент?',
-          branch(`${id}_part`, 'Сделать только часть', answered('part'), ...o.later, { ...count(`${id}_note`, 'Подсказка', 'text', { expr: `текст("Клиент просит пока не делать: "; {${data('ok_rest')}})` }), id: `${id}_hint` }, back(`${id}_redo`, `${id}_price`)),
-          branch(`${id}_no`, 'Не нужно', answered('no'),
-            condition(`${id}_still`, 'Работа уже начата?',
-              branch(`${id}_still_yes`, 'Да', more, set('same', { [x('status')]: val('work') }), notify(`${id}_stop`, his, o.stop), back(`${id}_go_on`, `${id}_fix`)),
-              branch(`${id}_still_no`, 'Нет', null,
-                set('refused', { [x('status')]: val('refused'), [x('why')]: ref(data('ok_why')) }),
-                task(`${id}_back`, o.desk, o.refund, workdays(1), [field(`${id}_fee`, 'Взяли за осмотр', 'money', { hint: 'Пусто, если осмотр бесплатный' }), ...o.no.form]),
-                condition(`${id}_fee_any`, 'Осмотр платный?', branch(`${id}_fee_yes`, 'Да', all(when(data('fee'), 'gt', 0)), cash(`${id}_fee_in`, { what, client: o.client, sum: data('fee') })), branch(`${id}_fee_no`, 'Нет', null)),
-                ...(o.no.set ? [set('gone', o.no.set)] : []), ...o.no.steps, end(`${id}_end`, 'Клиент отказался')))),
-          branch(`${id}_yes`, 'Согласен', null, set('agreed', { [x('work')]: ref(data('work')), [x('parts')]: ref(data('parts')), [o.sum]: ref(data('cost')), [x('until')]: ref(data('until')) })))),
-      branch(`${id}_gate_no`, 'Нет', null)),
-    set('go', { [x('status')]: val('work') }),
-    condition(`${id}_lack`, 'Нужно заказать запчасти?',
-      branch(`${id}_lack_yes`, 'Да', all(when(data('need'), 'filled'), when(data('need'), 'ne', { ref: data('had') })),
-        count(`${id}_had`, 'Уже заказали', 'text', { expr: `{${data('need')}}` }),
-        { id: `${id}_buy`, kind: 'subprocess', processId: o.part.process, wait: true, inputs: [{ fieldId: o.part.order, value: ref(`step.${id}_go.rowId`) }, { fieldId: o.part.what, value: ref(data('need')) }] }),
-      branch(`${id}_lack_no`, 'Нет', null)),
-    count(`${id}_due`, 'Сделать до', 'date', { expr: `если(пусто({${row('until')}}); сегодня(); плюсдней({${row('until')}}; 0))` }),
-    { ...task(`${id}_fix`, his, o.work, workdays(1), [
-      field(`${id}_said`, 'Чем закончилось', 'list', { ...must, options: [choice('done', 'Готово', 'green'), choice('more', 'Нужна ещё работа, спросите клиента', 'gold')] }),
-      field(`${id}_did`, 'Что сделано', 'long', { ...onlyFor(`${id}_said`, 'done'), hint: 'Останется в истории' }), field(`${id}_extra`, 'Что ещё нужно сделать', 'long', onlyFor(`${id}_said`, 'more')),
-      field(`${id}_need`, 'Какие запчасти заказать', 'text', { showWhen: all(when(`${id}_said`, 'eq', 'more')), hint: 'Пусто, если всё есть' }), field(`${id}_after`, 'Фото', 'file'),
-    ], { late: 'lead' }), due: { ref: data('due') } } as TaskStep,
-    condition(`${id}_more`, 'Нужна ещё работа?', branch(`${id}_more_yes`, 'Да', more, set('plus', { [x('todo')]: { expr: `если(пусто({${row('todo')}}); {${data('extra')}}; текст({${row('todo')}}; ". "; {${data('extra')}}))` } }), back(`${id}_again`, `${id}_gate`)), branch(`${id}_more_no`, 'Нет', null)),
-    set('done', { [x('status')]: val('ready'), [x('did')]: ref(data('did')), [x('ready')]: ref('today'), [x('master')]: ref(`step.${id}_fix.@by`) }),
-    tell(`${id}_say`, o.client, o.ready, task(`${id}_call`, o.desk, o.call, workHours(2))),
-    count(`${id}_note`, 'Подсказка', 'text', { expr: '""' }),
-    task(`${id}_hand`, o.desk, o.hand, workdays(5), [
-      field(`${id}_paid`, 'Оплата', 'list', { ...must, options: [choice('now', 'Оплатил сейчас', 'green'), choice('later', 'Оплатит позже', 'gold'), choice('none', 'Без оплаты', 'slate')] }),
-      field(`${id}_total`, 'Сумма', 'money', { ...priced, default: ref(`row.${o.sum}`), hint: 'Вместе с запчастями. Больше, чем согласовали, взять нельзя' }), field(`${id}_pay`, 'Оплатить до', 'date', onlyFor(`${id}_paid`, 'later')), ...o.out.form,
-    ]),
-    condition(`${id}_money`, 'Как с оплатой?',
-      branch(`${id}_over`, 'Больше, чем согласовали', all(when(data('paid'), 'in', paid), when(`row.${o.sum}`, 'filled'), when(data('total'), 'gt', { ref: `row.${o.sum}` })),
-        { ...count(`${id}_note`, 'Подсказка', 'text', { expr: '"Сумма больше, чем согласовали с клиентом. Проверьте её."' }), id: `${id}_warn` }, back(`${id}_check`, `${id}_hand`)),
-      branch(`${id}_now`, 'Оплатил сейчас', all(when(data('paid'), 'eq', 'now')), ...earned('now'), cash(`${id}_income`, { what, client: o.client, sum: data('total') })),
-      branch(`${id}_later`, 'Оплатит позже', all(when(data('paid'), 'eq', 'later')), ...earned('later'), bill(`${id}_debt`, { what, client: o.client, sum: data('total'), until: data('pay') })),
-      branch(`${id}_free`, 'Без оплаты', null)),
-    set('out', { [x('status')]: val('out'), ...o.out.set }), ...o.out.steps,
-  ];
+  return [{
+    id: `${id}_race`, kind: 'parallel', join: 'first', branches: [
+      branch(`${id}_off`, 'Клиент отказался', null,
+        { id: `${id}_watch`, kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, filter: all(when(x('status'), 'in', o.off.statuses)) }, notify(`${id}_halt`, his, o.off.news)),
+      branch(`${id}_alive`, 'Заказ в работе', null,
+          condition(`${id}_gate`, 'Нужно согласовать цену?',
+            branch(`${id}_gate_yes`, 'Да', any(when(row('how'), 'eq', 'look'), when(data('said'), 'eq', 'more')),
+              condition(`${id}_saw`, 'Уже осмотрели?',
+                branch(`${id}_saw_yes`, 'Да', more),
+                branch(`${id}_saw_no`, 'Нет', null,
+                  task(`${id}_see`, his, o.see, workHours(4), [
+                    field(`${id}_todo`, 'Что нужно сделать', 'long', { ...must, hint: 'Простыми словами: это прочитает клиент' }), field(`${id}_need`, 'Какие запчасти заказать', 'text', { hint: 'Пусто, если всё есть' }), field(`${id}_seen`, 'Фото', 'file'),
+                  ], { late: 'lead' }),
+                  set('found', { [x('todo')]: ref(data('todo')), [x('master')]: ref(`step.${id}_see.@by`) }))),
+              task(`${id}_price`, o.desk, o.price, workHours(2), [
+                field(`${id}_work`, 'Работа', 'money', { ...must, default: ref(row('work')) }), field(`${id}_parts`, 'Запчасти и материалы', 'money', { default: ref(row('parts')), hint: 'Цена для клиента. Пусто, если их нет' }),
+                field(`${id}_until`, 'Когда будет готово', o.until, { ...must, default: ref(row('until')) }),
+              ], { late: 'lead' }),
+              count(`${id}_cost`, 'Цена вместе с запчастями', 'money', { expr: `{${data('work')}} + {${data('parts')}}` }), set('ask', { [x('status')]: val('ask') }),
+              ...reply(`${id}_ok`, {
+                ...o.offer, who: o.desk, client: o.client,
+                options: [
+                  { ...choice('yes', 'Согласен', 'green') }, { ...choice('part', 'Сделать только часть', 'gold'), form: [field(`${id}_ok_rest`, 'Что пока не делать', 'long', must)] },
+                  { ...choice('no', 'Не нужно', 'red'), form: [field(`${id}_ok_why`, 'Почему', 'list', { ...must, options: REFUSED })] },
+                ],
+              }),
+              condition(`${id}_what`, 'Что ответил клиент?',
+                branch(`${id}_part`, 'Сделать только часть', answered('part'), ...o.later, { ...count(`${id}_note`, 'Подсказка', 'text', { expr: `текст("Клиент просит пока не делать: "; {${data('ok_rest')}})` }), id: `${id}_hint` }, back(`${id}_redo`, `${id}_price`)),
+                branch(`${id}_no`, 'Не нужно', answered('no'),
+                  condition(`${id}_still`, 'Работа уже начата?',
+                    branch(`${id}_still_yes`, 'Да', more, set('same', { [x('status')]: val('work') }), notify(`${id}_stop`, his, o.stop), back(`${id}_go_on`, `${id}_fix`)),
+                    branch(`${id}_still_no`, 'Нет', null,
+                      set('refused', { [x('status')]: val('refused'), [x('why')]: ref(data('ok_why')) }), back(`${id}_leave`, `${id}_refused_row`)))),
+                branch(`${id}_yes`, 'Согласен', null, set('agreed', { [x('work')]: ref(data('work')), [x('parts')]: ref(data('parts')), [o.sum]: ref(data('cost')), [x('until')]: ref(data('until')) })))),
+            branch(`${id}_gate_no`, 'Нет', null)),
+          set('go', { [x('status')]: val('work') }),
+          condition(`${id}_lack`, 'Нужно заказать запчасти?',
+            branch(`${id}_lack_yes`, 'Да', all(when(data('need'), 'filled'), when(data('need'), 'ne', { ref: data('ordered') })),
+              count(`${id}_ordered`, 'Уже заказали', 'text', { expr: `{${data('need')}}` }),
+              { id: `${id}_buy`, kind: 'subprocess', processId: o.part.process, wait: true, inputs: [{ fieldId: o.part.order, value: ref(`step.${id}_go.rowId`) }, { fieldId: o.part.what, value: ref(data('need')) }] }),
+            branch(`${id}_lack_no`, 'Нет', null)),
+          count(`${id}_due`, 'Сделать до', 'date', { expr: `если(пусто({${row('until')}}); сегодня(); плюсдней({${row('until')}}; 0))` }),
+          { ...task(`${id}_fix`, his, o.work, workdays(1), [
+            field(`${id}_said`, 'Чем закончилось', 'list', { ...must, options: [choice('done', 'Готово', 'green'), choice('more', 'Нужна ещё работа, спросите клиента', 'gold')] }),
+            field(`${id}_did`, 'Что сделано', 'long', { ...onlyFor(`${id}_said`, 'done'), hint: 'Останется в истории' }), field(`${id}_extra`, 'Что ещё нужно сделать', 'long', onlyFor(`${id}_said`, 'more')),
+            field(`${id}_need`, 'Какие запчасти заказать', 'text', { showWhen: all(when(`${id}_said`, 'eq', 'more')), hint: 'Пусто, если всё есть' }), field(`${id}_after`, 'Фото', 'file'),
+          ], { late: 'lead' }), due: { ref: data('due') } } as TaskStep,
+          condition(`${id}_more`, 'Нужна ещё работа?', branch(`${id}_more_yes`, 'Да', more, set('plus', { [x('todo')]: { expr: `если(пусто({${row('todo')}}); {${data('extra')}}; текст({${row('todo')}}; ". "; {${data('extra')}}))` } }), back(`${id}_again`, `${id}_gate`)), branch(`${id}_more_no`, 'Нет', null)),
+          set('done', { [x('status')]: val('ready'), [x('did')]: ref(data('did')), [x('ready')]: ref('today'), [x('master')]: ref(`step.${id}_fix.@by`) }),
+          ...toPay(id, row('left')), tell(`${id}_say`, o.client, o.ready, task(`${id}_call`, o.desk, o.call, workHours(2))),
+          count(`${id}_note`, 'Подсказка', 'text', { expr: '""' }),
+          { ...owes(id, row('left')), id: `${id}_due_now` }, task(`${id}_hand`, o.desk, o.hand, workdays(5), [...settleForm(id, row('left'), { always: true, hint: 'Вместе с запчастями. Больше, чем согласовали, взять нельзя' }), ...o.out.form]),
+          condition(`${id}_money`, 'Больше, чем согласовали?',
+            branch(`${id}_over`, 'Да', all(when(data('paid'), 'in', ['now', 'later']), when(`row.${o.sum}`, 'filled'), when(data('total'), 'gt', { ref: row('left') })),
+              { ...count(`${id}_note`, 'Подсказка', 'text', { expr: '"Сумма больше, чем согласовали с клиентом. Проверьте её."' }), id: `${id}_warn` }, back(`${id}_check`, `${id}_due_now`)),
+            branch(`${id}_fits`, 'Нет', null)),
+          ...settle(id, { base: o.base, target: 'source', order: `step.${id}_go.rowId`, sum: o.sum, worth: `row.${o.sum}`, link: x('pay'), what, client: o.client }),
+          // Процент считается от цены, о которой договорились, а не от того, сколько взяли сегодня.
+          count(`${id}_share`, 'Работа без запчастей', 'money', { expr: `макс({row.${o.sum}} - {${row('parts')}}; 0)` }), set('got', { [x('work')]: ref(data('share')) }),
+          set('out', { [x('status')]: val('out'), ...o.out.set }), ...o.out.steps, end(`${id}_given`, 'Отдали клиенту', 'ok')),
+    ],
+  },
+  // Сюда приходят только с отказом: вещь нужно вернуть, а за взятые деньги решить.
+  selfRow(`${id}_refused_row`, o.base), task(`${id}_back`, o.desk, o.refund, workdays(1), [field(`${id}_fee`, 'Взяли за осмотр', 'money', { hint: 'Пусто, если осмотр бесплатный' }), ...o.no.form]),
+  condition(`${id}_fee_any`, 'Осмотр платный?', branch(`${id}_fee_yes`, 'Да', all(when(data('fee'), 'gt', 0)), cash(`${id}_fee_in`, { what, client: o.client, sum: data('fee') })), branch(`${id}_fee_no`, 'Нет', null)),
+  ...(o.no.set ? [set('gone', o.no.set)] : []), ...o.no.steps, ...dropPay(`${id}d`, { order: `step.${id}_refused_row.rowId`, link: x('pay'), who: o.desk, ask: o.off.ask, comment: o.off.back }), end(`${id}_end`, 'Клиент отказался')];
 }
 
 // ——— Запчасть под заказ ———

@@ -7,10 +7,10 @@ import { by, calc, count as amount, is, only, period, report } from '@crm/shared
 import type { Block } from '@crm/shared/section';
 import { all, branch, choice, CLEAR, condition, end, field, money, must, notify, record, ref, task, val, when } from '../../../seed/processes.ts';
 import { own as show, text } from '../../views/samples.ts';
-import { bookByHand, bookByLink, bookFields, freeFlow, holdFlow, longer, payFor, take, takeForm, wasHere, type Days } from '../recipes/bookings.ts';
+import { bookByHand, bookByLink, bookFields, freeFlow, holdFlow, longer, payFor, payFrom, wasHere, type Days } from '../recipes/bookings.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { onlyFor, untilDay } from '../recipes/orders.ts';
+import { onlyFor, owes, settle, settleForm, untilDay } from '../recipes/orders.ts';
 import { board, calendar, howMany, tell } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, payments, REPORTS, ROLES, roles, seen } from './common.ts';
 import { BOSS, except, income, owe, start, tasks } from './front.ts';
@@ -19,7 +19,7 @@ import { ACCOUNT, base, CORE, keep, lead, look, process, role, run, views, work,
 const ROOMS = 'bases.rooms';
 const STAYS = 'bases.stays';
 const desk = role('desk');
-const D: Days = { base: STAYS, key: 'sty', turn: true, max: 60, from: 'Заезд', until: 'Выезд', desk, place: { base: ROOMS, label: 'Жильё⟨бронь⟩', price: 'rmm_price', where: all(when('rmm_on', 'eq', 'on')) } };
+const D: Days = { base: STAYS, key: 'sty', turn: true, max: 60, from: 'Заезд', until: 'Выезд', desk, place: { base: ROOMS, label: 'Жильё⟨бронь⟩', price: 'rmm_price', where: all(when('rmm_on', 'eq', 'on')), show: ['rmm_price', 'rmm_guests', 'rmm_has'], hint: 'Цена стоит за сутки. Общую сумму назовём, когда подтвердим бронь' } };
 const live = ['new', 'hold', 'sure', 'due', 'in'];
 /** Гости приезжают и в выходные, поэтому сроки здесь в обычных часах, а не в рабочих. */
 const hours = (n: number) => ({ n, unit: 'hour' as const });
@@ -50,6 +50,7 @@ const flows = () => ({
     def: bookByLink('syl', D, {
       title: 'Бронь: {{data.syl_place}}, {{data.syl_from}}', ask: [guests('syl')], set: { sty_guests: ref('data.syl_guests'), sty_source: val('link') },
       action: 'звонит гостю и подтверждает бронь: {{data.syl_place}}, с {{data.syl_from}} по {{data.syl_until}}, {{step.syl_card.sty_sum}}, {{data.syl_name}}, {{data.syl_phone}}',
+      silent: 'решает, держать ли дни: гость не отвечает. {{data.syl_place}}, с {{data.syl_from}} по {{data.syl_until}}, {{data.syl_name}}, {{data.syl_phone}}',
     }),
   }, bases),
   stay_desk: process({
@@ -90,11 +91,11 @@ const flows = () => ({
       start: { kind: 'row', baseId: STAYS, on: 'change', filter: all(when('sty_status', 'eq', 'due')) }, title: 'Заезд: {{row.sty_name}}',
       steps: [
         condition('syi_ready', 'Жильё убрано?', branch('syi_dirty', 'Нет', all(when('row.sty_place.rmm_clean', 'eq', 'dirty')), notify('syi_rush', role('cleaner'), 'Сегодня заезд, а ещё не убрано: {{row.sty_place}}')), branch('syi_clean', 'Да', null)),
-        task('syi_meet', desk, 'заселяет: {{row.sty_name}}, выезд {{row.sty_until}}. Осталось заплатить {{row.sty_left}}. {{row.sty_note}}', hours(24), [
-          field('syi_said', 'Чем закончилось', 'list', { ...must, options: [choice('in', 'Заехали', 'green'), choice('missed', 'Не приехали', 'red'), choice('cancel', 'Отменили', 'slate')], hint: 'Переносят? Поменяйте дни в карточке и поставьте статус «Подтверждена»' }), ...takeForm('syi', D, { said: 'syi_said', is: 'in' }),
+        owes('syi', 'row.sty_left'), task('syi_meet', desk, 'заселяет: {{row.sty_name}}, выезд {{row.sty_until}}. Осталось заплатить {{data.syi_left}}. {{row.sty_note}}', hours(24), [
+          field('syi_said', 'Чем закончилось', 'list', { ...must, options: [choice('in', 'Заехали', 'green'), choice('missed', 'Не приехали', 'red'), choice('cancel', 'Отменили', 'slate')], hint: 'Переносят? Поменяйте дни в карточке и поставьте статус «Подтверждена»' }), ...settleForm('syi', 'row.sty_left', { only: when('syi_said', 'eq', 'in') }),
         ], { late: 'lead' }),
         condition('syi_what', 'Гости заехали?',
-          branch('syi_yes', 'Да', all(when('data.syi_said', 'eq', 'in')), set('syi_row', { sty_status: val('in') }), take('syi', D, 'syi_row')),
+          branch('syi_yes', 'Да', all(when('data.syi_said', 'eq', 'in')), set('syi_row', { sty_status: val('in') }), ...settle('syi', payFrom(D, 'syi_row'))),
           branch('syi_no', 'Нет', null, condition('syi_still', 'Бронь ещё ждёт заезда?',
             branch('syi_miss', 'Не приехали', all(when('row.sty_status', 'eq', 'due'), when('data.syi_said', 'eq', 'missed')), set('syi_lost', { sty_status: val('missed') })), branch('syi_off', 'Отменили', all(when('row.sty_status', 'eq', 'due')), set('syi_drop', { sty_status: val('cancel') })), branch('syi_moved', 'Перенесли', null)))),
       ],
@@ -106,11 +107,11 @@ const flows = () => ({
     def: def({
       start: { kind: 'date', baseId: STAYS, field: 'sty_until', shift: { n: 0, unit: 'day', dir: 'before' }, time: '09:00', missed: true, filter: all(when('sty_status', 'eq', 'in')) }, title: 'Выезд: {{row.sty_name}}, {{row.sty_until}}',
       steps: [
-        task('syo_ask', desk, 'провожает гостей: {{row.sty_name}}. Осталось заплатить {{row.sty_left}}. {{data.syo_note}}', hours(8), [
-          field('syo_said', 'Чем закончилось', 'list', { ...must, options: [choice('out', 'Выехали', 'green'), choice('more', 'Остаются ещё', 'blue')] }), field('syo_day', 'До какого дня', 'date', onlyFor('syo_said', 'more')), ...takeForm('syo', D, { said: 'syo_said', is: 'out' }).map((f) => (f.id === 'syo_total' ? { ...f, hint: 'Вместе с завтраком, баней, поздним выездом' } : f)),
+        owes('syo', 'row.sty_left'), task('syo_ask', desk, 'провожает гостей: {{row.sty_name}}. Осталось заплатить {{data.syo_left}}. {{data.syo_note}}', hours(8), [
+          field('syo_said', 'Чем закончилось', 'list', { ...must, options: [choice('out', 'Выехали', 'green'), choice('more', 'Остаются ещё', 'blue')] }), field('syo_day', 'До какого дня', 'date', onlyFor('syo_said', 'more')), ...settleForm('syo', 'row.sty_left', { only: when('syo_said', 'eq', 'out'), always: true, hint: 'Вместе с завтраком, баней, поздним выездом' }),
         ], { late: 'lead' }),
-        condition('syo_what', 'Гости выехали?', branch('syo_more', 'Нет', all(when('data.syo_said', 'eq', 'more')), ...longer('syo', D, 'syo_ask'), end('syo_stay', 'Гости остались', 'ok')), branch('syo_out', 'Да', null)),
-        set('syo_row', { sty_status: val('out'), sty_until: { expr: 'если(дней({row.sty_until}; сегодня()) < 0; если(дней({row.sty_from}; сегодня()) > 0; сегодня(); {row.sty_until}); {row.sty_until})' } }), take('syo', D, 'syo_row'),
+        condition('syo_what', 'Гости выехали?', branch('syo_more', 'Нет', all(when('data.syo_said', 'eq', 'more')), ...longer('syo', D, 'syo_left_step'), end('syo_stay', 'Гости остались', 'ok')), branch('syo_out', 'Да', null)),
+        set('syo_row', { sty_status: val('out'), sty_until: { expr: 'если(дней({row.sty_until}; сегодня()) < 0; если(дней({row.sty_from}; сегодня()) > 0; сегодня(); {row.sty_until}); {row.sty_until})' } }), ...settle('syo', payFrom(D, 'syo_row')),
         record('syo_dirty', 'update', ROOMS, 'ref:row.sty_place', { rmm_clean: val('dirty') }), wasHere('syo_seen', 'row.sty_client'),
       ],
     }),
@@ -145,7 +146,7 @@ const flows = () => ({
     group: null, name: 'Отмена брони жилья', about: 'Отменили или не приехали: дни снова свободны, неоплаченную предоплату больше не ждут. Гость уже заплатил? Ресепшен решает, вернуть ли деньги.', icon: 'circle-x', kind: 'visits',
     def: freeFlow('syx', D, { title: 'Отмена: {{row.sty_name}}, {{row.sty_from}}', ask: 'решает, вернуть ли деньги гостю: {{row.sty_name}}, заплатили {{row.sty_paid}}', back: 'Возврат: {{row.sty_name}}', statuses: ['missed'] }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const list = (id: string, title: string, baseId: string, columns: string[], filter = only()): Block => ({ id, kind: 'base', width: 'full', title, baseId, view: 'table', field: null, columns, filter });
@@ -157,7 +158,7 @@ export const stay: Builtin = {
   about: 'Все брони в одном календаре, и двоих на одни дни система не поставит. Гость бронирует сам, вносит предоплату и накануне получает адрес. После выезда уборка начинается сама, а поломку видно до приезда следующего гостя.',
   group: 'realty', words: 'гостиница отель хостел мини-отель апартаменты посуточно квартира на сутки база отдыха глэмпинг домик коттедж турбаза баня беседка бронирование номеров заселение airbnb booking',
   fits: ['Квартиры посуточно', 'Гостевой дом и мини-отель', 'База отдыха и глэмпинг', 'Хостел', 'Дом, баня или беседка на день'],
-  lacks: 'Обмена занятостью с площадками бронирования нет: брони оттуда вносите руками. Цена за сутки одна, сезонных цен нет, сумму поправите сами. Документы гостей и регистрацию по правилам своей страны система не ведёт.',
+  lacks: 'Обмена занятостью с площадками бронирования нет: брони оттуда вносите руками. Цена за сутки одна, сезонных цен нет, сумму поправите сами. На странице брони гость видит цену и описание, но не фото. Документы гостей и регистрацию по правилам своей страны система не ведёт.',
   later: ['telegram', 'site', 'mail'],
   parts() {
     const v = views({

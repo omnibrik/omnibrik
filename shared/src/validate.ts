@@ -28,9 +28,13 @@ export interface World extends MoveWorld {
   /** Поля базы; undefined, если базы нет. */
   base: (id: string) => FieldDef[] | undefined;
   role: (id: string) => boolean;
+  /** Есть ли у поля «Сотрудник» значение «роль»: @role. */
+  roles?: boolean;
   user: (id: string) => boolean;
   team: (id: string) => boolean;
   process: (id: string) => boolean;
+  /** Название процесса, который есть, но ещё не опубликован. */
+  draftName?: (id: string) => string | undefined;
   category: (id: string) => boolean;
   account: (id: string) => boolean;
   secret: (name: string) => boolean;
@@ -438,6 +442,7 @@ export function validate(def: ProcessDef, world: World): Issue[] {
           if (!s.accountId || !world.account(s.accountId)) add(s.id, tr('Не выбран счёт'));
         }
         checkOperand(s.id, s.amount, tr('сумма'));
+        if (s.op !== 'accrual' && s.day && !('value' in s.day)) checkOperand(s.id, s.day, tr('день операции'));
         checkText(s.id, s.comment);
         break;
       case 'calc':
@@ -625,7 +630,7 @@ export function validate(def: ProcessDef, world: World): Issue[] {
       case 'subprocess':
         if (!s.processId) add(s.id, tr('Не выбран процесс'));
         else if (s.processId === world.processId) add(s.id, tr('Процесс запускает сам себя'));
-        else if (!world.process(s.processId)) add(s.id, tr('Выбранный процесс не опубликован или удалён'));
+        else if (!world.process(s.processId)) { const name = world.draftName?.(s.processId); add(s.id, name ? tr('Сначала опубликуйте процесс «{name}»: этот шаг его запускает', { name }) : tr('Выбранный процесс не опубликован или удалён')); }
         s.inputs.forEach((x) => { checkOperand(s.id, x.value, tr('значение для процесса')); checkPlain(s.id, x.value, tr('Значение для процесса')); });
         break;
       case 'action': {
@@ -633,6 +638,8 @@ export function validate(def: ProcessDef, world: World): Issue[] {
         if (!info) add(s.id, s.action ? tr('Такого действия больше нет') : tr('Не выбрано действие'));
         for (const f of info?.inputs ?? []) if (f.required || s.inputs[f.id]) checkOperand(s.id, s.inputs[f.id], f.name.toLowerCase());
         if (info?.off) add(s.id, info.off);
+        // Валюта одна на всех: о ней достаточно сказать у первого шага, которому она нужна.
+        if (info?.wants && !out.some((i) => i.text === info.wants)) add(s.id, info.wants, true);
         const said = info?.template ? s.inputs[info.template] : undefined;
         if (said && 'value' in said && typeof said.value === 'string') checkText(s.id, said.value);
         break;

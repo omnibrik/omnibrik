@@ -1,49 +1,13 @@
-// Шаблоны вместе: любые два ставятся в любом порядке, общее у них одно, а компания со старым шаблоном не получает вторых «Клиентов».
+// Шаблоны вместе: общее у них одно, а чужих ключей и названий никто не занимает.
+// Долгое лежит рядом и идёт независимо: пары в config-pairs-1 и дальше до 4, все сразу в config-all и config-all-back, компании со старыми шаблонами в config-old.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { afterEach, test } from 'node:test';
-import { isObj, same, type ConfigDoc, type Obj, type Plan } from '@crm/shared/config/doc';
-import type { FieldDef } from '@crm/shared/fields';
+import { test } from 'node:test';
+import { same, type ConfigDoc, type Obj } from '@crm/shared/config/doc';
 import { inEvery } from '@crm/shared/i18n';
 import type { ProcessDef } from '@crm/shared/process';
-import { checkDef } from '@crm/shared/publish';
 import { allSteps, requestFields } from '@crm/shared/tree';
-import { loadUser } from '../src/core/access.ts';
-import { RECIPES } from '../src/modules/config/recipes/index.ts';
 import { SHARED } from '../src/modules/config/templates/common.ts';
-import { BUILTIN } from '../src/modules/config/templates/index.ts';
-import { toDoc } from '../src/modules/config/templates/kit.ts';
-import { loadWorld } from '../src/modules/processes/world.ts';
-import { testApp, type TestApp } from './helpers.ts';
-
-type Items = Record<string, Obj & { name: string }>;
-type Field = Omit<FieldDef, 'id'> & { base?: string };
-const items = (doc: ConfigDoc, part: string): Items => (isObj(doc.parts[part]) ? (doc.parts[part] as Items) : {});
-const shown = BUILTIN.filter((b) => !b.hidden);
-/** Всё, что может лечь в одну систему: шаблоны и книги каталога. */
-const docs = [...shown.map((b) => ({ id: b.id, make: () => toDoc(b) as ConfigDoc })), ...RECIPES.map((r) => ({ id: `recipes/${r.id}`, make: () => toDoc({ name: r.id, about: '', parts: r.parts }) as ConfigDoc }))].map((x) => ({ ...x, doc: x.make() }));
-
-const stands: TestApp[] = [];
-const stand = async (): Promise<TestApp> => { const t = await testApp({ empty: true }); stands.push(t); return t; };
-// Каждая система держит свои соединения с базой: оставить их открытыми до конца файла значит однажды занять все.
-afterEach(async () => { for (const t of stands.splice(0)) await t.close(); });
-
-const ok = async <T = any>(r: Promise<{ status: number; body: T }>): Promise<T> => {
-  const { status, body } = await r;
-  assert.ok(status < 300, `${status} ${JSON.stringify(body)}`);
-  return body;
-};
-const plan = (t: TestApp, target: object): Promise<Plan> => ok(t.admin.post('/config/plan', { publish: true, ...target }));
-async function install(t: TestApp, target: object): Promise<Plan> {
-  const p = await plan(t, target);
-  assert.deepEqual(p.problems, [], JSON.stringify(target).slice(0, 80));
-  if (p.changes.length) await ok(t.admin.post('/config/apply', { publish: true, ...target, stamp: p.stamp }));
-  return p;
-}
-const now = async (t: TestApp): Promise<ConfigDoc> => ok(t.admin.post('/config/export', {}));
-const names = (doc: ConfigDoc, part: string) => Object.values(items(doc, part)).map((x) => x.name);
-const twice = (list: string[]) => list.map((x) => x.toLowerCase()).filter((x, i, all) => all.indexOf(x) !== i);
+import { docs, healthy, install, items, names, now, ok, stand, type Field } from './config-kit.ts';
 
 /** Названия обязаны не сталкиваться на каждом языке: «Заявка» и «Запрос» по-английски могут оказаться одним словом. */
 const eachLang = inEvery(() => JSON.stringify(docs.map(({ id, make }) => ({ id, doc: make() })))).map((x) => JSON.parse(x) as { id: string; doc: ConfigDoc }[]);
@@ -96,118 +60,37 @@ test('ключ поля принадлежит одной базе и не со�
   for (const key of SHARED) assert.ok(docs.filter(({ doc }) => key in items(doc, 'bases')).length > 0 || key === 'price_list', key);
 });
 
-test('любые два шаблона ставятся вместе в любом порядке', async (c) => {
-  for (const first of shown) {
-    await c.test(first.id, async () => {
-      const t = await testApp({ empty: true });
-      try {
-        await install(t, { templateId: first.id });
-        const was = await now(t);
-        for (const next of shown) {
-          const p = await plan(t, { templateId: next.id });
-          assert.deepEqual(p.problems, [], `${first.id}, потом ${next.id}`);
-          assert.deepEqual(p.changes.filter((x) => x.kind === 'remove'), []);
-          if (next === first) assert.deepEqual(p.changes, []);
-          // Вторых «Клиентов» и второго «Управляющего» не будет: новое названо иначе, чем то, что уже есть.
-          for (const x of p.changes.filter((y) => y.kind === 'add' && ['bases', 'roles', 'kinds'].includes(y.part))) {
-            const name = /«(.+)»/.exec(x.title)![1];
-            assert.ok(!names(was, x.part).some((y) => y.toLowerCase() === name.toLowerCase()), `${first.id}, потом ${next.id}: ${x.title}`);
-          }
-        }
-      } finally {
-        await t.close();
-      }
-    });
+/** Две базы с одним названием на одном языке путают человека: вторая получит в скобках имя шаблона. Так было уже в 1.3.0 и осталось. */
+const TWINS = [['deals', 'ex_deals'], ['orders', 'doc_orders']];
+test('один ключ у разных шаблонов это одна и та же вещь, а разные базы не названы одинаково ни на одном языке', () => {
+  for (const list of eachLang) {
+    const bases = new Map<string, { key: string; id: string }>();
+    for (const { id, doc } of list) for (const [key, b] of Object.entries(items(doc, 'bases'))) {
+      const known = bases.get(b.name.toLowerCase());
+      if (known && known.key !== key) assert.ok(TWINS.some((x) => x.includes(key) && x.includes(known.key)), `«${b.name}»: bases.${known.key} (${known.id}) и bases.${key} (${id})`);
+      bases.set(b.name.toLowerCase(), { key, id });
+    }
   }
-});
-
-/** Чего процесс не может знать заранее: каналы клиентам ещё не подключены. */
-const later = /подключает администратор/;
-async function healthy(t: TestApp): Promise<void> {
-  const { access } = (await loadUser(t.sql, t.admin.id))!;
-  for (const x of await t.sql<{ id: string; name: string; draft: ProcessDef }[]>`select id, name, draft from processes where archived_at is null`) {
-    assert.deepEqual(checkDef(x.draft, await loadWorld(t.sql, access, x.id)).issues.filter((i) => !later.test(i.text)), [], x.name);
+  // База с тем же ключом ложится на уже стоящую: у чужой не совпало бы ни одно поле. У начального наполнения свои «Заказы» и «Товары» ещё с 1.3.0: установка узнаёт, что это другое, и даёт второй базе новый ключ.
+  const SEEDED = ['orders', 'goods'];
+  const bases = new Map<string, { id: string; fields: Set<string> }>();
+  const flows = new Map<string, { id: string; name: string; steps: Set<string> }>();
+  for (const { id, doc } of docs) {
+    for (const [key, b] of Object.entries(items(doc, 'bases'))) {
+      if (id === 'testing-sales' && SEEDED.includes(key)) continue;
+      const fields = new Set(Object.keys(b.fields as object));
+      const known = bases.get(key);
+      assert.ok(!known || [...fields].some((f) => known.fields.has(f)), `bases.${key}: у ${known?.id} и ${id} нет ни одного общего поля`);
+      bases.set(key, { id, fields: new Set([...(known?.fields ?? []), ...fields]) });
+    }
+    // Процесс с занятым ключом второй раз не ставится: у чужого не было бы ни общих шагов, ни общего названия.
+    for (const [key, p] of Object.entries(items(doc, 'processes'))) {
+      const steps = new Set(allSteps((p.def as ProcessDef).steps).map((s) => s.id));
+      const known = flows.get(key);
+      assert.ok(!known || (known.name === p.name && [...steps].some((s) => known.steps.has(s))), `processes.${key}: «${known?.name}» у ${known?.id} и «${p.name}» у ${id} это разные процессы`);
+      flows.set(key, { id, name: p.name, steps: new Set([...(known?.steps ?? []), ...steps]) });
+    }
   }
-}
-for (const [title, list] of [['по порядку', shown], ['наоборот', shown.toReversed()]] as const) {
-  test(`все шаблоны сразу, ${title}: общее одно, процессы целы, а повторная установка ничего не меняет`, async () => {
-    const t = await stand();
-    for (const b of list) await install(t, { templateId: b.id });
-    const doc = await now(t);
-    for (const part of ['roles', 'bases', 'kinds']) assert.deepEqual(twice(names(doc, part)), [], part);
-    for (const [key, b] of Object.entries(items(doc, 'bases'))) assert.deepEqual(twice(Object.values(b.fields as Record<string, Field>).map((f) => f.name)), [], key);
-    const clients = names(doc, 'bases').filter((n) => /^клиенты/i.test(n));
-    assert.deepEqual(clients, ['Клиенты']);
-    await healthy(t);
-    for (const b of list) assert.deepEqual((await plan(t, { templateId: b.id })).changes, [], b.id);
-  });
-}
-
-// ——— Компании, которые поставили шаблоны версии 1.3.0 ———
-
-const old = JSON.parse(readFileSync(resolve(import.meta.dirname, 'templates-1.3.0.json'), 'utf8')) as Record<string, ConfigDoc>;
-/** С тех пор эти шаблоны выросли: рядом с прежним появляется новое, а не вместо него. */
-const GROWN = ['agency', 'shop', 'stock'];
-/** Всё прежнее на месте и не изменилось, новое может лежать рядом. */
-const inside = (was: unknown, next: unknown): boolean => (isObj(was) && isObj(next)
-  // Кому «Входящие» были закрыты, тому их может открыть новый процесс: клиент отвечает на сообщение, и кто-то должен это увидеть.
-  ? Object.entries(was).every(([k, v]) => inside(v, next[k]) || (k === 'inbox' && v === 'none')) : same(was, next));
-test('шаблон 1.3.0 и новый такой же: ничего не удваивается, а своё остаётся', async (c) => {
-  for (const id of Object.keys(old)) {
-    if (!shown.some((b) => b.id === id)) continue;
-    await c.test(id, async () => {
-      const t = await testApp({ empty: true });
-      try {
-        await install(t, { doc: old[id] });
-        const was = await now(t);
-        const p = await install(t, { templateId: id });
-        assert.deepEqual(p.changes.filter((x) => x.kind === 'remove'), []);
-        // О правах на новые базы выросший шаблон предупреждает: человек видит их до установки.
-        assert.deepEqual(p.warnings.filter((w) => w.kind === 'loss' || (w.kind === 'rights' && !GROWN.includes(id))), []);
-        const next = await now(t);
-        for (const part of ['bases', 'roles', 'processes', 'kinds', 'categories', 'accounts']) {
-          const first = names(was, part);
-          assert.deepEqual(GROWN.includes(id) ? names(next, part).filter((x) => first.includes(x)) : names(next, part), first, part);
-          assert.deepEqual(twice(names(next, part)), [], part);
-        }
-        for (const [key, b] of Object.entries(items(next, 'bases'))) {
-          if (GROWN.includes(id) && !(key in items(was, 'bases'))) continue;
-          const [x, y] = [items(was, 'bases')[key].fields, b.fields] as Record<string, Field>[];
-          assert.deepEqual(twice(Object.values(y).map((f) => f.name)), [], key);
-          // Прежние поля остались на месте и с прежними настройками.
-          // У выросшего шаблона в списке бывают новые варианты: прежние стоят на своих местах.
-          const rest = (f: Field, by: Field): Field => (GROWN.includes(id) && f.options ? { ...f, options: f.options.filter((o) => by.options?.some((q) => q.id === o.id)) } : f);
-          for (const [k, f] of Object.entries(x)) assert.deepEqual(rest(y[k], f), f, `${key}.${k}`);
-        }
-        if (GROWN.includes(id)) assert.ok(inside(was.parts.rights, next.parts.rights), `${id}: прежние права изменились`);
-        else assert.deepEqual(next.parts.rights, was.parts.rights);
-        await healthy(t);
-        assert.deepEqual((await plan(t, { templateId: id })).changes, []);
-      } finally {
-        await t.close();
-      }
-    });
-  }
-});
-
-test('после старых шаблонов новые берут их базы, роли и поля', async () => {
-  const t = await stand();
-  await install(t, { doc: old.workshop });
-  // Компания переименовала базу и поле, а роль назвала по-своему.
-  const { parts } = await now(t);
-  assert.ok('ws_clients' in (parts.bases as object));
-  await install(t, { doc: { version: 1, parts: { bases: { ws_clients: { name: 'Гости', fields: { wc_phone: { name: 'Мобильный' } } } }, roles: { ws_master: { name: 'Механик' } } } } });
-  await install(t, { templateId: 'shop' });
-  await install(t, { templateId: 'workshop' });
-  await install(t, { templateId: 'agency' });
-  const doc = await now(t);
-  assert.ok(!('clients' in items(doc, 'bases')), names(doc, 'bases').join());
-  const guests = items(doc, 'bases').ws_clients;
-  assert.equal(guests.name, 'Гости');
-  const list = guests.fields as Record<string, Field>;
-  assert.deepEqual([Object.values(list).filter((f) => f.type === 'phone').map((f) => f.name), Object.values(list).filter((f) => f.type === 'email').length], [['Мобильный'], 1]);
-  assert.deepEqual([(items(doc, 'bases').orders.fields as Record<string, Field>).so_client.base, items(doc, 'roles').ws_master.name, 'master' in items(doc, 'roles')], ['bases.ws_clients', 'Механик', false]);
-  await healthy(t);
 });
 
 test('занятая роль с тем же смыслом берётся, а роль администратора никому не достаётся', async () => {

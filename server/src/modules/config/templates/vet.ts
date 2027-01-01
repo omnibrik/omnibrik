@@ -10,13 +10,13 @@ import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { change, find, self } from '../recipes/classes.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { board, calendar, onDate } from '../recipes/steps.ts';
+import { board, calendar, onDate, unless } from '../recipes/steps.ts';
 import { say } from '../recipes/terms.ts';
 import { visitRecipes } from '../recipes/visits.ts';
 import {
   categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, nameOnly, paymentBase, payments, REPORTS, roles, seen, service, serviceBase, SERVICES, services, visit, visitBase, VISITS, visits, visitTime,
 } from './common.ts';
-import { BOSS, day, earned, except, income, missed, month, owe, start, tasks } from './front.ts';
+import { BOSS, day, except, income, missed, month, owe, start, tasks } from './front.ts';
 import { base, CORE, keep, lead, look, own, process, role, run, views, work, type Builtin } from './kit.ts';
 
 const PETS = 'bases.pets';
@@ -42,7 +42,7 @@ const shots: FieldDef[] = [
 ];
 const book = visits(
   visitTime({ by: 'vi_master', roles: ['roles.doctor'], serviceWho: ['sv_who'], minutes: 30, step: 15, hours: [{ days: [1, 2, 3, 4, 5], from: '09:00', to: '20:00' }, { days: [6, 7], from: '10:00', to: '16:00' }] }),
-  field('pet_link', 'Питомец', 'link', { linkBaseId: PETS }), visit.sum, visit.earned, visit.done, visit.files,
+  field('pet_link', 'Питомец', 'link', { linkBaseId: PETS }), field('pet_ask', 'Когда узнать, как он', 'date', { hint: 'Ставит врач после приёма: в этот день ресепшен позвонит хозяину' }), visit.sum, visit.earned, visit.done, visit.files,
 );
 const bases: Record<string, FieldDef[]> = { clients: owners, price_list: list, pets, visits: book, pet_shots: shots, payments: payments() };
 
@@ -75,22 +75,13 @@ const afterVisit: Step[] = [
       // Новая прививка закрывает прежнюю такую же: напоминание о ней уже не придёт.
       change('vcl_old', SHOTS, all(when('jab_pet', 'has', { ref: 'row.pet_link' }), when('jab_what', 'eq', { ref: 'data.vcl_jab' }), when('jab_status', 'eq', 'on')), { jab_status: val('again') }),
       record('vcl_put', 'create', SHOTS, 'source', { jab_name: { expr: 'текст({row.pet_link.pet_name}; ": "; {data.vcl_jab})' }, jab_pet: ref('row.pet_link'), jab_client: ref('row.vi_client'), jab_what: ref('data.vcl_jab'), jab_drug: ref('data.vcl_drug'), jab_done: ref('today'), jab_next: ref('data.vcl_next'), jab_status: val('on') })),
-    branch('vcl_shot_no', 'Нет', null))), branch('vcl_pet_no', 'Нет', null)),
-  condition('vcl_care', 'Узнать, как он?', branch('vcl_care_yes', 'Да', all(when('data.vcl_call', 'gt', 0)),
-    { ...count1('vcl_day', 'Когда звонить', 'adddays(today(); {data.vcl_call})') }, { id: 'vcl_wait', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.vcl_day', filter: all() },
-    task('vcl_ring', role('desk'), 'узнаёт, как себя чувствует питомец после приёма: {{row.vi_name}}, {{row.vi_client.cl_phone}}', workdays(1), [
-      field('vcl_how', 'Как он', 'list', { ...must, options: [choice('good', 'Всё хорошо', 'green'), choice('worse', 'Стало хуже', 'red'), choice('gone', 'Умер', 'slate')], hint: 'Стало хуже? Сразу запишите кнопкой «Записать клиента»' }), field('vcl_words', 'Что сказал хозяин', 'long'),
-    ], { late: 'lead' }),
-    condition('vcl_what', 'Как он?',
-      branch('vcl_worse', 'Стало хуже', all(when('data.vcl_how', 'eq', 'worse')), notify('vcl_tell', doctor, 'После приёма стало хуже: {{row.vi_name}}. {{data.vcl_words}}')),
-      branch('vcl_gone', 'Умер', all(when('data.vcl_how', 'eq', 'gone'), when('row.pet_link', 'filled')), record('vcl_last', 'update', PETS, 'ref:row.pet_link', { pet_state: val('gone') })),
-      branch('vcl_fine', 'Всё хорошо', null))), branch('vcl_care_no', 'Нет', null)),
+    branch('vcl_shot_no', 'Нет', null)),
+    condition('vcl_care', 'Узнать, как он?', branch('vcl_care_yes', 'Да', all(when('data.vcl_call', 'gt', 0)), record('vcl_ask', 'update', VISITS, 'source', { pet_ask: { expr: 'плюсдней(сегодня(); {data.vcl_call})' } })), branch('vcl_care_no', 'Нет', null))), branch('vcl_pet_no', 'Нет', null)),
 ];
-function count1(id: string, name: string, expr: string): Step { return { id: `${id}_step`, kind: 'calc', field: field(id, name, 'date'), expr }; }
 
 const visiting = () => {
   const shared = visitRecipes({
-    again: false, sum: true, rule: 'Если не сможем прийти, предупредим не позже чем за сутки', booked: petCard,
+    again: false, sum: true, from: true, cash: ['desk', 'owner'], rule: 'Если не сможем прийти, предупредим не позже чем за сутки', booked: petCard,
     ask: { form: [field('bk_pet', 'Кличка', 'text', must), field('bk_kind', 'Кто это', 'list', { ...must, options: KIND })], set: {} },
     askDesk: {
       form: [
@@ -109,9 +100,26 @@ const visiting = () => {
 
 const flows = () => ({
   ...tuned(visiting(), bases, 'visit_link', 'visit_desk', 'visit_remind', 'visit_close', 'visit_cancel', 'visit_share'),
+  // Отдельно от визита: врач свои визиты видит, а телефон хозяина ему не нужен.
+  pet_ask: process({
+    group: null, name: 'Узнать, как питомец', about: 'В день, который назвал врач, ресепшен звонит хозяину. Стало хуже? Врач узнает сразу. Питомца больше нет? Никто не позвонит.', icon: 'heart', kind: 'clients',
+    def: def({
+      start: { kind: 'date', baseId: VISITS, field: 'pet_ask', shift: { n: 0, unit: 'day', dir: 'before' }, time: '10:00', missed: true, filter: all(when('pet_link', 'filled'), when('vi_status', 'eq', 'came')) }, title: 'Узнать, как он: {{row.vi_name}}',
+      steps: [
+        unless('vcr_still', 'Питомца больше нет', all(when('pet_state', 'ne', 'on')), [task('vcr_ring', role('desk'), 'узнаёт, как себя чувствует питомец после приёма: {{row.vi_name}}, {{row.vi_client.cl_phone}}', workdays(1), [
+          field('vcr_how', 'Как он', 'list', { ...must, options: [choice('good', 'Всё хорошо', 'green'), choice('worse', 'Стало хуже', 'red'), choice('gone', 'Умер', 'slate')], hint: 'Стало хуже? Сразу запишите кнопкой «Записать клиента»' }), field('vcr_words', 'Что сказал хозяин', 'long'),
+        ], { late: 'lead' })], { baseId: PETS, target: 'ref:row.pet_link', then: [end('vcr_stop', 'Звонить не нужно', 'ok')] }),
+        condition('vcr_what', 'Как он?',
+          branch('vcr_worse', 'Стало хуже', all(when('data.vcr_how', 'eq', 'worse')), notify('vcr_tell', doctor, 'После приёма стало хуже: {{row.vi_name}}. {{data.vcr_words}}')),
+          branch('vcr_gone', 'Умер', all(when('data.vcr_how', 'eq', 'gone')), record('vcr_last', 'update', PETS, 'ref:row.pet_link', { pet_state: val('gone') })),
+          branch('vcr_fine', 'Всё хорошо', null)),
+      ],
+    }),
+  }, bases),
   pet_shot: process({
     group: 'clients', gain: 'Каждый питомец возвращается хотя бы раз в год, а списков в тетради больше нет.',
-    name: 'Пора на прививку', about: 'За две недели до срока хозяину пишут, а кто не записался, тому звонят. Кто уже записан, того не тревожат. Умершего питомца система не вспомнит.', icon: 'bell', kind: 'clients',
+    name: 'Пора на прививку', about: 'Заранее, до срока, хозяину пишут, а кто не записался, тому звонят. Кто уже записан, того не тревожат. Умершего питомца система не вспомнит.', icon: 'bell', kind: 'clients',
+    asks: { days: { name: 'За сколько дней до срока напомнить', at: 'start.shift.n', max: 90 } },
     def: def({
       start: { kind: 'date', baseId: SHOTS, field: 'jab_next', shift: { n: 14, unit: 'day', dir: 'before' }, time: '11:00', missed: true, filter: all(when('jab_status', 'eq', 'on')) }, title: 'Пора повторить: {{row.jab_name}}',
       steps: [
@@ -119,11 +127,11 @@ const flows = () => ({
         say('vjb', 'row.jab_client', 'Здравствуйте! У питомца {{row.jab_pet}} до {{row.jab_next}} подходит срок: {{row.jab_what}}. Ответьте на это сообщение, и мы подберём удобное время.'),
         condition('vjb_sent2', 'Сообщение ушло?', branch('vjb_sent_yes', 'Да', all(when('step.vjb_say.sent', 'eq', true)), pause('vjb_reply', 2, 'workday')), branch('vjb_sent_no', 'Нет', null)),
         condition('vjb_now', 'Что с прививкой?',
-          branch('vjb_done', 'Записан или уже не нужно', any(when('row.jab_status', 'ne', 'on'), when('row.jab_pet.pet_ahead', 'gt', 0)), end('vjb_end', 'Хозяин записался', 'ok')),
+          branch('vjb_done', 'Записан или уже не нужно', any(when('row.jab_status', 'ne', 'on'), when('row.jab_pet.pet_ahead', 'gt', 0)), end('vjb_end', 'Напоминать больше не нужно', 'ok')),
           branch('vjb_open', 'Не записан', null,
-            task('vjb_call', role('desk'), 'зовёт на прививку: {{row.jab_name}}, до {{row.jab_next}}. {{row.jab_client}}, {{row.jab_client.cl_phone}}. {{data.vjb_how}}', workdays(2), [
+            unless('vjb_still', 'Уже не нужно', all(when('jab_status', 'ne', 'on')), [task('vjb_call', role('desk'), 'зовёт на прививку: {{row.jab_name}}, до {{row.jab_next}}. {{row.jab_client}}, {{row.jab_client.cl_phone}}. {{data.vjb_how}}', workdays(2), [
               field('vjb_said', 'Чем закончилось', 'list', { ...must, options: [choice('yes', 'Записали', 'green'), choice('later', 'Просит позже', 'gold'), choice('no', 'Отказались', 'red'), choice('gone', 'Умер', 'slate')], hint: 'Записывайте кнопкой «Записать клиента»' }), field('vjb_day', 'Когда напомнить', 'date', asked('vjb_said', 'later')),
-            ], { late: 'lead' }),
+            ], { late: 'lead' })], { then: [end('vjb_off', 'Напоминать больше не нужно', 'ok')] }),
             condition('vjb_what', 'Чем закончилось?',
               branch('vjb_later', 'Просит позже', all(when('data.vjb_said', 'eq', 'later')), { id: 'vjb_wait', kind: 'wait', mode: 'date', due: { n: 1, unit: 'day' }, until: 'data.vjb_day', filter: all() }, back('vjb_back', 'vjb_now')),
               branch('vjb_no', 'Отказались', all(when('data.vjb_said', 'eq', 'no')), record('vjb_lost', 'update', SHOTS, 'source', { jab_status: val('no') })),
@@ -135,7 +143,7 @@ const flows = () => ({
   pet_back: process({
     group: null, name: 'Пора на осмотр', about: 'Питомца не было год: ресепшен зовёт на осмотр. Просят позже? Напомнят в названный день.', icon: 'rotate-ccw', kind: 'clients',
     def: onDate('vbk', {
-      base: PETS, field: 'pet_next', shift: { n: 0, unit: 'day', dir: 'before' }, open: [alive, when('pet_ahead', 'eq', 0)], title: 'Пора на осмотр: {{row.pet_name}}', who: role('desk'), ask: 'зовёт на осмотр: {{row.pet_name}}, {{row.pet_owner}}, {{row.pet_owner.cl_phone}}', due: workdays(2), question: ['Чем закончилось', 'Чем закончилось?'],
+      base: PETS, field: 'pet_next', shift: { n: 0, unit: 'day', dir: 'before' }, open: [alive, when('pet_ahead', 'eq', 0)], gone: [when('pet_state', 'ne', 'on'), when('pet_ahead', 'gt', 0)], title: 'Пора на осмотр: {{row.pet_name}}', who: role('desk'), ask: 'зовёт на осмотр: {{row.pet_name}}, {{row.pet_owner}}, {{row.pet_owner.cl_phone}}', due: workdays(2), question: ['Чем закончилось', 'Чем закончилось?'],
       next: { id: 'later', label: 'Просят позже', color: 'gold', day: 'Когда напомнить' },
       ends: [
         { id: 'yes', label: 'Записали', color: 'green', set: { pet_next: CLEAR } }, { id: 'left', label: 'Больше не придут', color: 'slate', set: { pet_next: CLEAR, pet_state: val('left') } }, { id: 'gone', label: 'Умер', color: 'slate', set: { pet_next: CLEAR, pet_state: val('gone') } },
@@ -152,7 +160,7 @@ const flows = () => ({
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'desk' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const table = (id: string, title: string, baseId: string, columns: string[], filter: Filter, width: Block['width'] = 'full'): Block => ({ id, kind: 'base', width, title, baseId, view: 'table', field: null, columns, filter });
@@ -163,8 +171,8 @@ export const vet: Builtin = {
   id: 'vet', icon: 'heart', name: 'Ветеринарная клиника',
   about: 'У хозяина своя карточка, у каждого питомца своя: вес, болезни, характер и прививки. Система сама зовёт на прививку в срок и напоминает позвонить после операции.',
   group: 'health', words: 'ветклиника ветеринар ветврач животные питомцы кошки собаки прививка вакцинация груминг зоосалон зоогостиница',
-  fits: ['Ветеринарный кабинет', 'Ветврач с выездом на дом', 'Груминг с картой питомца'],
-  lacks: 'Не заменяет обязательную медицинскую карту животного, учёт сильных препаратов и отчёты, которые требует ваша страна. Сроки прививок назначает врач. Кассы и связи с лабораторией нет.', later: ['telegram', 'mail', 'site'],
+  fits: ['Ветеринарный кабинет', 'Прививочный кабинет для животных', 'Груминг с картой питомца'],
+  lacks: 'Не заменяет обязательную медицинскую карту животного, учёт сильных препаратов и отчёты, которые требует ваша страна. Сроки прививок назначает врач. Выездов нет: адрес при записи не спрашивают, и времени на дорогу между визитами не остаётся. Кассы и связи с лабораторией нет.', later: ['telegram', 'mail', 'site'],
   examples: {
     price_list: [
       { sv_name: 'Первичный приём', sv_minutes: 30, sv_open: true }, { sv_name: 'Повторный приём', sv_minutes: 20, sv_open: true }, { sv_name: 'Комплексная прививка', sv_minutes: 20, sv_open: true, pet_again: 365 }, { sv_name: 'Прививка от бешенства', sv_minutes: 15, sv_open: true, pet_again: 365 },
@@ -183,12 +191,12 @@ export const vet: Builtin = {
         { name: 'Приём питомцев', icon: 'calendar', roles: ['desk', 'owner'], blocks: [tasks, start('Начать', 'visit_desk'), day('Кто сегодня придёт', 'pet_link'), due('Кому пора на прививку в этом месяце'), owe] },
         {
           name: 'Мои приёмы', icon: 'stethoscope', roles: ['doctor'],
-          blocks: [day('Кого ко мне привезут', 'pet_link'), tasks, table('pets', 'Питомцы', PETS, ['pet_name', 'pet_kind', 'pet_breed', 'pet_weight', 'pet_mood', 'pet_care', 'pet_last'], only(is('pet_state', 'eq', 'on'))), month('mine', 'Принято за месяц'), earned],
+          blocks: [day('Кого ко мне привезут', 'pet_link'), tasks, table('pets', 'Питомцы', PETS, ['pet_name', 'pet_kind', 'pet_breed', 'pet_weight', 'pet_mood', 'pet_care', 'pet_last'], only(is('pet_state', 'eq', 'on'))), month('mine', 'Принято за месяц', { filter: only(is('vi_status', 'eq', 'came'), is('vi_master', 'eq', { ref: 'me' })) })],
         },
         {
           name: 'Дела ветклиники', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Врачи.** Добавьте их на странице «Сотрудники» с ролью «Врач»: пока их нет, записаться не к кому. Принимаете сами? Дайте эту роль и себе.\n- **Услуги.** Впишите цены, а у прививок и обработок через сколько дней их повторять.\n- **Часы.** Записаться можно по будням с 9:00 до 20:00 и в выходные до 16:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для хозяев.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку на сайт и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
+            text('begin', '# С чего начать\n- **Врачи.** Добавьте их на странице «Сотрудники» с ролью «Врач»: пока их нет, записаться не к кому. Принимаете сами? Дайте эту роль и себе.\n- **Услуги.** Впишите цены, а у прививок и обработок через сколько дней их повторять.\n- **Процент врачу.** Впишите его у услуги в поле «Исполнителю, %»: он начислится сам, когда отмечено, что клиент пришёл. Пусто: ничего не начисляется.\n- **Часы.** Записаться можно по будням с 9:00 до 20:00 и в выходные до 16:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для хозяев.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку на сайт и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
             income, month('came', 'Приёмов за месяц', { measures: [amount('n', 'Приёмов')] }), missed, show('masters', 'half', 'Кто сколько принял', REPORTS.masters.config), show('kept', 'half', 'Возвращаются ли на прививки', kept), show('debts', 'half', 'Кто должен', REPORTS.debts.config), table('jobs', 'Услуги: цены и кто делает', SERVICES, ['sv_name', 'sv_price', 'sv_minutes', 'sv_who', 'sv_share', 'pet_again', 'cn_prep', 'sv_open'], only()),
           ],
         },
@@ -204,12 +212,12 @@ export const vet: Builtin = {
       rights: {
         desk: {
           ...v.rights('desk'), inbox: 'all',
-          bases: { clients: work, price_list: { ...look, hidden: ['sv_share'] }, pets: work, visits: { ...work, hidden: ['vi_earned'] }, pet_shots: work, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { visits: run('own'), clients: { ...run('own'), start: false }, payments: { ...run('all'), start: false } },
+          bases: { clients: work, price_list: { ...look, hidden: ['sv_share'] }, pets: work, visits: { ...work, hidden: ['vi_earned'], readonly: ['vi_closed'] }, pet_shots: work, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { visits: run('own'), clients: { ...run('own'), start: false }, payments: { ...run('all'), start: false } },
         },
-        // Врач видит всех питомцев и их историю, а телефоны хозяев и деньги нет.
+        // Врач видит всех питомцев и их историю, а телефоны хозяев и деньги нет. Свои начисления каждый видит у себя.
         doctor: {
           ...v.rights('doctor'), caps: ['personal'],
-          bases: { clients: nameOnly, price_list: look, pets: { ...work, create: false, readonly: ['pet_owner'] }, visits: { ...own, view: 'all', create: false, readonly: except(book, 'vi_status', 'vi_done', 'vi_files', 'vi_note'), hidden: ['vi_sum'] }, pet_shots: work }, kinds: { visits: { ...run('own'), start: false } },
+          bases: { clients: nameOnly, price_list: look, pets: { ...work, create: false, readonly: ['pet_owner'] }, visits: { ...own, view: 'all', create: false, readonly: except(book, 'vi_status', 'vi_done', 'vi_files', 'vi_note'), hidden: ['vi_sum', 'vi_earned'] }, pet_shots: work }, kinds: { visits: { ...run('own'), start: false } },
         },
         owner: { ...v.rights('owner'), inbox: 'all', caps: BOSS, bases: { clients: keep, price_list: keep, pets: keep, visits: keep, pet_shots: keep, payments: keep, staff: work }, kinds: { visits: lead, clients: lead, payments: lead } },
       },

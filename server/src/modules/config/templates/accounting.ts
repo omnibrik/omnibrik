@@ -9,7 +9,7 @@ import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
 import { bill, count, onlyFor, untilDay } from '../recipes/orders.ts';
-import { byRole, whoIs } from '../recipes/pipeline.ts';
+import { byRole, newOne, whoIs } from '../recipes/pipeline.ts';
 import { board, calendar, howMany, onDate, tell, withClient } from '../recipes/steps.ts';
 import { nextMonth, say, terms } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, ROLES, roles, seen } from './common.ts';
@@ -21,7 +21,7 @@ const LEFT = [choice('price', 'Дорого', 'gold'), choice('mistake', 'Был
 const served = clients(
   client.contact, client.from, client.agree,
   field('svc_state', 'Обслуживание', 'list', { options: [choice('talk', 'Договариваемся', 'gold'), choice('on', 'На обслуживании', 'green'), choice('pause', 'Пауза', 'blue'), choice('off', 'Ушёл', 'slate')], hint: 'Поставьте «На обслуживании», и система попросит вписать регулярные работы' }),
-  field('svc_what', 'Что входит в плату', 'long', { hint: 'Всё остальное делаем за доплату' }), field('svc_fee', 'Плата в месяц', 'money'), field('svc_bill', 'Следующий счёт', 'date', { hint: 'В этот день счёт появится сам, а дата сдвинется на месяц' }),
+  field('svc_what', 'Что входит в плату', 'long', { hint: 'Всё остальное делаем за доплату' }), field('svc_fee', 'Плата в месяц', 'money'), field('svc_bill', 'Следующий счёт', 'date', { hint: 'В этот день счёт появится сам, а дата сдвинется на месяц. Счёт вышел с ошибкой? Отмените его в «Оплатах», верните сюда прежний день, и он выставится снова' }),
   field('svc_from', 'День счёта считаем от', 'date', { hint: 'Ставит система, чтобы 31 число не стало 28-м' }), field('svc_until', 'Договор до', 'date'), field('svc_access', 'Доступы клиента', 'secret', { hint: 'Пароли и ключи. Видит только тот, кто ведёт клиента, каждое открытие записывается' }),
   field('svc_why', 'Почему ушёл', 'list', { options: LEFT, showWhen: all(when('svc_state', 'eq', 'off')) }),
 );
@@ -38,7 +38,7 @@ const works: FieldDef[] = [
     initial: { value: 'plan' }, options: [choice('ask', 'Вопрос клиента', 'violet'), choice('plan', 'Начинаем', 'slate'), choice('docs', 'Ждём документы', 'gold'), choice('do', 'Делаем', 'blue'), choice('check', 'Проверка', 'orange'), choice('done', 'Сдано', 'green'), choice('off', 'Не нужно', 'brown')],
   }),
   field('swk_until', 'Срок', 'date'), field('swk_who', 'Кто делает', 'user', { owner: true, initial: { ref: 'me' } }), field('swk_about', 'Подробности', 'long'), field('swk_need', 'Что нужно от клиента', 'long'), field('swk_docs', 'Документы клиента', 'file', { personal: true }),
-  field('swk_check', 'Проверяет управляющий', 'bool'), field('swk_sum', 'Доплата', 'money', { showWhen: all(when('swk_kind', 'eq', 'extra')) }), field('swk_billed', 'Вошло в счёт', 'bool', { hint: 'Ставит процесс «Счёт за месяц», когда доплата попала в счёт. Сами её не меняйте' }),
+  field('swk_check', 'Проверяет управляющий', 'bool'), field('swk_sum', 'Доплата', 'money', { showWhen: all(when('swk_kind', 'eq', 'extra')) }), field('swk_billed', 'Вошло в счёт', 'bool', { hint: 'Ставит процесс «Счёт за месяц», когда доплата попала в счёт. Сами её не меняйте' }), field('swk_month', 'В счёте за', 'date', { hint: 'Ставит тот же процесс. Счёт отменят, и работа войдёт в новый' }),
   field('swk_result', 'Результат', 'file', { personal: true }), field('swk_note', 'Что сделали', 'long'), field('swk_done', 'Когда сдали', 'date'),
 ];
 const bases: Record<string, FieldDef[]> = { clients: served, regular_works: rules, service_works: works, payments: payments(field('svc_month', 'За какой месяц', 'date', { hint: 'Ставит процесс «Счёт за месяц»: по этой дате второй такой же счёт не появится' })) };
@@ -78,17 +78,22 @@ const flows = () => ({
         ...whoIs('svn'), field('svn_who', 'Кто ведёт клиента', 'user', must), field('svn_what', 'Что входит в плату', 'long', { hint: 'Всё остальное делаем за доплату' }), field('svn_fee', 'Плата в месяц', 'money', must),
         field('svn_bill', 'Первый счёт', 'date', { ...must, default: ref('today') }), field('svn_until', 'Договор до', 'date', { hint: 'Пусто, если срока нет' }),
       ],
-      steps: [condition('svn_picked', 'Клиент уже выбран?',
-        branch('svn_chosen', 'Да', all(when('data.svn_client', 'filled')), serve('data.svn_client', 3)),
-        branch('svn_fresh', 'Нет', null, ...withClient('svn', { name: 'data.svn_name', phone: 'data.svn_phone' }, (row, n) => [serve(row, n)])))],
+      steps: [
+        condition('svn_right', 'Договор ещё действует?', branch('svn_past', 'Нет', all(when('data.svn_until', 'lt', { ref: 'today' })), end('svn_over', 'Этот договор уже закончился. Впишите новый последний день или оставьте поле пустым')), branch('svn_lives', 'Да', null)),
+        condition('svn_picked', 'Клиент уже выбран?',
+          branch('svn_chosen', 'Да', all(when('data.svn_client', 'filled')), serve('data.svn_client', 3)),
+          branch('svn_fresh', 'Нет', null, ...withClient('svn', newOne('svn'), (row, n) => [serve(row, n)]))),
+      ],
     }),
   }, bases),
   service_start: process({
-    group: null, name: 'Подключить клиента', about: 'Клиент стал «На обслуживании»: специалист по очереди вписывает, что и к какому дню делать каждый месяц. Через месяц управляющий спросит клиента, всё ли устраивает.', icon: 'rocket', kind: 'clients',
+    group: null, name: 'Подключить клиента', about: 'Клиент стал «На обслуживании»: специалист по очереди вписывает, что и к какому дню делать каждый месяц. Через месяц управляющий спросит клиента, всё ли устраивает. Вернулся после паузы? Работы уже на месте, и заново их не просят.', icon: 'rocket', kind: 'clients',
     def: def({
       start: { kind: 'row', baseId: CLIENTS, on: 'change', filter: all(when('svc_state', 'eq', 'on')) }, title: 'Подключаем: {{row.cl_name}}',
       steps: [
         record('sva_open', 'update', CLIENTS, 'source', { svc_why: CLEAR }),
+        howMany('sva_had', 'Регулярных работ уже есть', RULES, all(when('rwk_client', 'has', { ref: 'step.sva_open.rowId' }), when('rwk_on', 'eq', true))),
+        condition('sva_back', 'Работы уже вписаны?', branch('sva_back_yes', 'Да', all(when('data.sva_had', 'gt', 0)), end('sva_known', 'Клиент снова с нами, его работы на месте', 'ok')), branch('sva_back_no', 'Нет', null)),
         task('sva_add', his, 'вписывает регулярные работы для клиента {{row.cl_name}}. Уже добавлено: {{data.sva_count}}', workdays(2), [
           field('sva_said', 'Что дальше', 'list', { ...must, options: [choice('add', 'Добавить работу', 'blue'), choice('done', 'Больше добавлять нечего', 'green')] }),
           field('sva_work', 'Регулярная работа', 'text', { ...onlyFor('sva_said', 'add'), hint: 'Например, зарплата, отчёт за месяц, проверка копий' }), field('sva_next', 'Ближайший срок', 'date', onlyFor('sva_said', 'add')),
@@ -168,7 +173,10 @@ const flows = () => ({
       steps: [
         { id: 'svq_who', kind: 'record', op: 'find', baseId: CLIENTS, target: 'filter', filter: all(when('cl_phone', 'eq', { ref: 'data.svq_phone' })), set: [] },
         { ...record('svq_card', 'create', WORKS, 'source', { swk_name: { expr: 'текст("Вопрос: "; {data.svq_name})' }, swk_about: ref('data.svq_ask'), swk_docs: ref('data.svq_file'), swk_status: val('ask'), swk_kind: val('ask') }), owner: { kind: 'ref', ref: 'step.svq_who.@owner', otherwise: byRole('maker') } } as Step,
-        ...withClient('svq', { name: 'data.svq_name', phone: 'data.svq_phone' }, (row, n) => [record(`svq_link${n}`, 'update', WORKS, QUESTION, { swk_client: ref(row) })]),
+        ...withClient('svq', { name: 'data.svq_name', phone: 'data.svq_phone' }, (row, n) => [
+          // Клиента отдаём тому, кто отвечает: иначе карточку и телефон он не откроет.
+          record(`svq_link${n}`, 'update', WORKS, QUESTION, { swk_client: ref(row) }), { ...record(`svq_his${n}`, 'update', CLIENTS, `ref:${row}`, {}), owner: answers } as Step,
+        ]),
         task('svq_do', answers, 'отвечает клиенту: {{data.svq_name}}, {{data.svq_phone}}. {{data.svq_ask}}', { n: 8, unit: 'hour', work: true }, [
           field('svq_kind', 'Что с вопросом', 'list', { ...must, options: [choice('answer', 'Ответ готов', 'green'), choice('work', 'Сделаем, это входит в плату', 'blue'), choice('extra', 'Сделаем за доплату', 'orange')] }), field('svq_answer', 'Ответ', 'long', { ...onlyFor('svq_kind', 'answer'), hint: 'Этот текст получит клиент' }),
           ...what().map(({ required: _, ...f }): FormField => { const rule = all(when('svq_kind', f.id === 'svq_sum' ? 'eq' : 'in', f.id === 'svq_sum' ? 'extra' : ['work', 'extra'])); return { ...f, showWhen: rule, requiredWhen: rule }; }),
@@ -205,7 +213,7 @@ const flows = () => ({
         {
           id: 'svb_each', kind: 'each', title: 'Работы за доплату', baseId: WORKS, order: 'old', limit: 200, sum: 'step.svb_each.swk_sum',
           filter: all(when('swk_client', 'has', { ref: 'step.svb_move.rowId' }), when('swk_kind', 'eq', 'extra'), when('swk_status', 'eq', 'done'), when('swk_billed', 'eq', false), when('swk_sum', 'gt', 0)),
-          branches: [branch('svb_one', 'Каждая работа', null, record('svb_mark', 'update', WORKS, 'step:svb_each', { swk_billed: val(true) }))],
+          branches: [branch('svb_one', 'Каждая работа', null, record('svb_mark', 'update', WORKS, 'step:svb_each', { swk_billed: val(true), swk_month: ref('data.svb_at') }))],
         } as Step,
         count('svb_extra', 'Доплаты', 'money', { expr: '{step.svb_each.@sum} + 0' }), count('svb_total', 'Всего к оплате', 'money', { expr: '{row.svc_fee} + {data.svb_extra}' }),
         condition('svb_some', 'Есть за что платить?', branch('svb_none', 'Нет', all(when('data.svb_total', 'lte', 0)), end('svb_zero', 'В этом месяце платить не за что', 'ok')), branch('svb_yes', 'Да', null)),
@@ -214,16 +222,29 @@ const flows = () => ({
       ],
     }),
   }, bases),
+  service_undo: process({
+    group: null, name: 'Счёт за месяц отменили', about: 'Работы за доплату, которые вошли в отменённый счёт, снова ждут: они попадут в следующий, и эти деньги не потеряются.', icon: 'rotate-ccw', kind: 'payments',
+    def: def({
+      start: { kind: 'row', baseId: PAYMENTS, on: 'change', filter: all(when('pm_status', 'eq', 'cancel'), when('svc_month', 'filled'), when('pm_client', 'filled')) }, title: 'Счёт отменили: {{row.pm_what}}',
+      steps: [
+        // Счёт оплатили частями и отменили только остаток: работы в нём уже оплачены.
+        howMany('svu_paid', 'Оплачено по этому счёту', PAYMENTS, all(when('pm_client', 'has', { ref: 'row.pm_client' }), when('svc_month', 'eq', { ref: 'row.svc_month' }), when('pm_status', 'ne', 'cancel'))),
+        condition('svu_all', 'Отменили весь счёт?', branch('svu_part', 'Нет', all(when('data.svu_paid', 'gt', 0))), branch('svu_whole', 'Да', null,
+          { ...record('svu_free', 'update', WORKS, 'filter', { swk_billed: val(false), swk_month: CLEAR }), filter: all(when('swk_client', 'has', { ref: 'row.pm_client' }), when('swk_billed', 'eq', true), when('swk_month', 'eq', { ref: 'row.svc_month' })) } as Step)),
+      ],
+    }),
+  }, bases),
   service_end: process({
     group: 'papers', gain: 'Цена растёт вместе с объёмом работы, а договор не заканчивается внезапно.',
-    name: 'Продлить обслуживание', about: 'За месяц до конца договора управляющий решает: продлить, поднять плату или попрощаться. Клиент уходит: причина записана, новых работ и счетов не будет.', icon: 'bell', kind: 'clients',
+    name: 'Продлить обслуживание', about: 'Заранее, до конца договора, управляющий решает: продлить, поднять плату или попрощаться. Клиент уходит: причина записана, новых работ и счетов не будет.', icon: 'bell', kind: 'clients',
+    asks: { days: { name: 'За сколько дней до конца договора решать', at: 'start.shift.n', max: 180 } },
     def: onDate('sve', {
       base: CLIENTS, field: 'svc_until', shift: { n: 30, unit: 'day', dir: 'before' }, open: [when('svc_state', 'in', ['on', 'pause'])], title: 'Договор заканчивается: {{row.cl_name}}', who: role('owner'), ask: 'продлевает договор: {{row.cl_name}}, действует до {{row.svc_until}}, плата в месяц {{row.svc_fee}}', due: workdays(5), question: ['Что решили', 'Что решили?'],
       next: { id: 'next', label: 'Продлили', color: 'green', day: 'Договор до', form: [field('sve_fee', 'Плата в месяц', 'money', { ...must, default: ref('row.svc_fee'), hint: 'Работы стало больше? Самое время поднять цену' })], set: { svc_fee: ref('data.sve_fee') } },
       ends: [{ id: 'off', label: 'Клиент уходит', color: 'red', form: [field('sve_why', 'Почему уходит', 'list', { ...must, options: LEFT })], set: { svc_state: val('off'), svc_why: ref('data.sve_why') } }],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ asks: 'helper' }), bases, 'payment_in', 'payment_remind', 'payment_late'),
+  ...tuned(moneyRecipes({ asks: 'helper', carry: ['svc_month'] }), bases, 'payment_in', 'payment_remind', 'payment_late', 'payment_some', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -280,8 +301,8 @@ export const accounting: Builtin = {
       inbox: INBOX, processes: flows(),
       rights: {
         // Специалист видит только своих клиентов, их доступы и вопросы. Сколько клиент платит фирме, ему не видно.
-        maker: { ...v.rights('maker'), inbox: 'own', caps: ['personal'], bases: { clients: { ...own, create: false, reveal: 'own', hidden: ['svc_fee', 'svc_bill', 'svc_from'] }, regular_works: own, service_works: { ...own, readonly: ['swk_billed'] } }, kinds: { jobs: run('own'), support: run('own'), sales: run('own'), clients: run('own') } },
-        helper: { ...v.rights('helper'), inbox: 'all', bases: { clients: { ...work, hidden: ['svc_access', 'svc_fee'] }, regular_works: look, service_works: { ...work, readonly: ['swk_billed'], hidden: ['swk_docs', 'swk_result'] }, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { jobs: run('own'), support: run('own'), payments: run('own') } },
+        maker: { ...v.rights('maker'), inbox: 'own', caps: ['personal'], bases: { clients: { ...own, create: false, reveal: 'own', hidden: ['svc_fee', 'svc_bill', 'svc_from'] }, regular_works: own, service_works: { ...own, readonly: ['swk_billed', 'swk_month'] } }, kinds: { jobs: run('own'), support: run('own'), sales: run('own'), clients: run('own') } },
+        helper: { ...v.rights('helper'), inbox: 'all', bases: { clients: { ...work, hidden: ['svc_access', 'svc_fee'] }, regular_works: look, service_works: { ...work, readonly: ['swk_billed', 'swk_month'], hidden: ['swk_docs', 'swk_result'] }, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { jobs: run('own'), support: run('own'), payments: run('own') } },
         owner: {
           ...v.rights('owner', true), inbox: 'all', caps: ['finance_view', 'finance_operate', 'finance_settings', 'finance_close', 'payroll_prepare', 'payroll_approve', 'reports', 'personal'],
           bases: { clients: keep, regular_works: keep, service_works: keep, payments: keep, staff: look }, kinds: { clients: lead, jobs: lead, support: lead, sales: lead, payments: lead },

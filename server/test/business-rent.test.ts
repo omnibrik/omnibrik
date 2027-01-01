@@ -119,14 +119,21 @@ test('счета идут до последнего дня: каждый мес�
 test('съезжает: объект освободится, удержание согласует управляющий, депозит закрыт, лишний счёт отменён', async () => {
   const s = await house();
   const { manager, owner } = s.as;
-  const flat = await s.add('rent_places', FLAT, manager);
+  // За собственником ремонт на 12 000: он вычтется из доли по первому же счёту.
+  const flat = await s.add('rent_places', { ...FLAT, flt_minus: 12_000_00 }, manager);
+  const share = async () => [(await one(s, 'rent_places')).flt_minus, (await pays(s))[0].rnt_less, (await pays(s))[0].rnt_give];
   await s.start('lease_in', { tin_place: [flat], tin_name: 'Ким', tin_phone: '+77010000001', tin_from: day(0), tin_until: day(40), tin_sum: 200_000_00, tin_day: day(3), tin_deposit: 150_000_00 }, manager);
   await s.done(manager, 'Подпишите договор', { tin_held: 'got' });
+  await s.tick();
+  // Договор на сорок дней: в день въезда о продлении не спрашивают, спросят ближе к концу.
+  assert.deepEqual([(await one(s, 'leases')).lea_ask, (await s.tasks(manager)).filter((x) => x.title.includes('остаётся ли'))], [day(30), []]);
+  await s.move('leases', (await s.rows('leases'))[0].id, 'lea_ask', day(0));
   await s.tick();
   await s.done(manager, 'спрашивает, остаётся ли арендатор', { ten_said: 'go', ten_why: 'move' });
   const lease = async () => one(s, 'leases');
   assert.deepEqual([(await lease()).lea_status, (await lease()).lea_why, (await one(s, 'rent_places')).flt_status], ['end', 'move', 'soon']);
   assert.equal((await pays(s)).length, 1, 'счёт за последний месяц есть');
+  assert.deepEqual(await share(), [0, 12_000_00, 168_000_00]);
   await s.done(manager, 'напоминает об аренде');
   await wake(s);
   await s.done(manager, 'принимает объект');
@@ -143,8 +150,14 @@ test('съезжает: объект освободится, удержание 
   const x = await lease();
   assert.deepEqual([x.lea_status, x.lea_held, x.lea_until, x.lea_day ?? null, x.lea_meter, (await one(s, 'rent_places')).flt_status, (await one(s, 'clients')).cl_last], ['off', 'back', day(0), null, 'Свет 300', 'fix', day(0)]);
   assert.deepEqual((await pays(s)).map((p) => p.pm_status), ['cancel']);
+  // Счёт отменился, и вычет вернулся: ремонт собственник всё ещё должен.
+  assert.deepEqual(await share(), [12_000_00, 0, 180_000_00]);
   await s.tick();
   assert.equal((await pays(s)).length, 1);
+  // Счёт оживили и снова отменили руками: второй раз вычет не прибавился.
+  const [bill] = await s.rows('payments');
+  for (const pm_status of ['wait', 'cancel']) await s.edit('payments', bill.id, { pm_status }, manager);
+  assert.deepEqual(await share(), [12_000_00, 0, 180_000_00]);
   assert.deepEqual((await figures(owner))['Почему съезжают'].rows.map((r) => r.label), ['Переезд']);
 
   // Без депозита и без спора: выезд в одну задачу, объект снова свободен, и его можно сдать.
@@ -187,6 +200,10 @@ test('поломка: ссылка, авария, деталь, другой м�
   await s.tick();
   assert.deepEqual([(await one(s, 'payments')).rnt_give, (await one(s, 'payments')).rnt_less, (await one(s, 'rent_places')).flt_minus], [168_000_00, 12_000_00, 0]);
 
+  // Счёт выставили зря и отменили руками: вычет снова ждёт следующего.
+  await s.edit('payments', (await s.rows('payments'))[0].id, { pm_status: 'cancel' }, manager);
+  assert.deepEqual([(await one(s, 'payments')).rnt_less, (await one(s, 'payments')).rnt_give, (await one(s, 'rent_places')).flt_minus], [0, 180_000_00, 12_000_00]);
+
   // Записал сам менеджер: разбил арендатор, счёт выставлен ему.
   await s.add('rent_fixes', { fix_what: 'Разбито окно', fix_place: [flat], fix_client: [who], fix_rush: 'later' }, manager);
   await s.done(manager, 'назначает мастера: Разбито окно', give({ tfx_pay: 'tenant' }));
@@ -199,5 +216,63 @@ test('поломка: ссылка, авария, деталь, другой м�
   assert.equal((await last()).data.fix_status, 'off');
   assert.deepEqual((await figures(owner))['Расходы на ремонт по объектам'].rows.map((r) => r.label), ['Абая 1, кв. 5']);
   await ok(manager.get(`/bases/${await s.base('rent_fixes')}`));
+  assert.deepEqual(await s.broken(), []);
+});
+
+test('долг удержали из депозита: счета оплачены, доход один раз, ремонт тоже в долге, собственнику своя доля', async () => {
+  const s = await house();
+  const { manager, master, owner } = s.as;
+  const flat = await s.add('rent_places', FLAT, manager);
+  const until = day(300);
+  await s.start('lease_in', { tin_place: [flat], tin_name: 'Ким', tin_email: 'kim@example.com', tin_from: day(0), tin_until: until, tin_sum: 200_000_00, tin_day: day(1), tin_deposit: 220_000_00 }, manager);
+  await s.done(manager, 'Подпишите договор', { tin_held: 'got' });
+  await s.tick();
+  await s.done(manager, 'напоминает об аренде');
+  const [lease] = await s.rows('leases');
+  await s.add('rent_fixes', { fix_what: 'Разбито окно', fix_place: [flat], fix_client: lease.data.lea_client, fix_status: 'new' }, manager);
+  await s.done(manager, 'назначает мастера', { tfx_do: 'fix', tfx_place: [flat], tfx_who: master.id, tfx_pay: 'tenant', tfx_until: day(0) });
+  await s.done(master, 'чинит: Разбито окно', { tfx_said: 'done', tfx_note: 'Вставили', tfx_sum: 30_000_00 });
+  await s.done(manager, 'спрашивает арендатора, всё ли починили');
+  const [rentBill] = await s.rows('payments');
+  await s.move('payments', rentBill.id, 'pm_until', day(-2));
+  await s.move('payments', rentBill.id, 'rnt_month', day(-2));
+  await s.tick();
+  await s.task(manager, 'узнаёт, когда придёт оплата: Ким');
+  await s.start('lease_out', { tou_lease: [lease.id], tou_day: day(0) }, manager);
+  assert.match((await s.task(manager, 'осматривает объект')).title, /Депозит 220.000, не оплачено 230.000/);
+  await s.done(manager, 'осматривает объект', { tou_state: 'free', tou_debt: 210_000_00, tou_keep: 20_000_00, tou_why: 'Дверь' });
+  await s.done(manager, 'Удержать можно не больше депозита', { tou_state: 'free', tou_debt: 210_000_00, tou_keep: 10_000_00, tou_why: 'Дверь' });
+  await s.decide(owner, 'За долг 210', true);
+  // Прежний вопрос о двухстах тысячах снят: ждать осталось только остаток.
+  assert.deepEqual((await s.tasks(manager)).filter((x) => x.title.includes('придёт оплата')), []);
+  const bills = (await pays(s)).map((r) => [r.rnt_kind, r.pm_sum, r.pm_status, r.rnt_lease?.[0] === lease.id]).sort();
+  assert.deepEqual(bills.reduce((n, [, sum, status]) => n + (status === 'paid' ? sum : 0), 0), 210_000_00);
+  assert.deepEqual(bills.filter(([, , status]) => status !== 'paid').reduce((n, [, sum]) => n + sum, 0), 20_000_00);
+  assert.ok(bills.every(([, , , ours]) => ours));
+  const book = await books(s);
+  const income = book.filter((x) => x.startsWith('+') && x.includes('Основной')).map((x) => Number(x.split(' ')[0]));
+  assert.deepEqual([income.reduce((a, b) => a + b, 0), book.filter((x) => x.startsWith('-') && x.includes('Депозиты'))], [220_000, ['-220000 Депозиты арендаторов: Депозиты возвращены']]);
+  // Доля собственника считается от оплаченной аренды и при частичной оплате.
+  const rent = (await pays(s)).filter((r) => r.rnt_kind === 'rent');
+  assert.equal(rent.reduce((n, r) => n + r.rnt_give, 0), 180_000_00);
+  assert.ok(rent.every((r) => Math.abs(r.rnt_give - r.pm_sum * 0.9) < 2), JSON.stringify(rent));
+  assert.deepEqual(await s.broken(), []);
+});
+
+test('счёт с ошибкой отменили и вернули день: он выставлен заново, а договор, который уже кончился, не лежит молча', async () => {
+  const s = await house();
+  const { manager } = s.as;
+  const flat = await s.add('rent_places', { ...FLAT, flt_status: 'on' }, manager);
+  const who = await s.add('clients', { cl_name: 'Ким', cl_phone: '+77010000001' }, manager);
+  await s.tick();
+  const id = await s.add('leases', { lea_name: 'Абая 1: Ким', lea_client: [who], lea_place: [flat], lea_from: day(-60), lea_sum: 200_000_00, lea_day: day(2), lea_first: day(2) }, manager);
+  await s.tick();
+  await s.edit('payments', (await s.rows('payments'))[0].id, { pm_status: 'cancel' }, manager);
+  await s.edit('leases', id, { lea_sum: 210_000_00, lea_day: day(2) }, manager);
+  await s.tick();
+  assert.deepEqual((await pays(s)).map((r) => [r.pm_sum, r.pm_status, r.rnt_month]), [[200_000_00, 'cancel', day(2)], [210_000_00, 'wait', day(2)]]);
+  await s.edit('leases', id, { lea_until: day(-5) }, manager);
+  await s.tick();
+  await s.task(manager, 'спрашивает, остаётся ли арендатор');
   assert.deepEqual(await s.broken(), []);
 });

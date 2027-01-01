@@ -1,28 +1,30 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Мебель, кухни, окна, двери на заказ: замер, расчёт, предоплата, изготовление, монтаж, остаток и гарантия. Цех видит размеры и срок, но не телефон и не цену.
 import type { FieldDef } from '@crm/shared/fields';
-import type { ApprovalStep, Operand } from '@crm/shared/process';
+import type { Operand, Step } from '@crm/shared/process';
 import { by, calc, count as amount, is, only, period, report } from '@crm/shared/report-samples';
 import type { Block } from '@crm/shared/section';
 import { newSlot } from '@crm/shared/slots';
-import { all, approval, back, branch, choice, CLEAR, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
+import { all, back, branch, choice, CLEAR, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { anew, arrange, bill, cash, count, offer, onlyFor, orderByHand, orderByLink, REFUSED, someone, type NewOrder, type Visit } from '../recipes/orders.ts';
-import { board } from '../recipes/steps.ts';
-import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, REPORTS, ROLES, roles, seen } from './common.ts';
+import { anew, arrange, bill, cash, count, dropPay, offer, onlyFor, orderByHand, orderByLink, owes, REFUSED, selfRow, settle, settleForm, someone, toPay, type NewOrder, type Visit } from '../recipes/orders.ts';
+import { board, unless } from '../recipes/steps.ts';
+import { reply } from '../recipes/terms.ts';
+import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, ROLES, roles, seen } from './common.ts';
+import { owe } from './front.ts';
 import { base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
 
 const ORDERS = 'bases.made_orders';
 /** Время выезда: замер короткий, монтаж занимает полдня. Мастер один на оба, поэтому накладки между ними тоже не будет. */
-const visitAt = (minutes: number): Partial<FieldDef> => ({ slot: { ...newSlot(), by: 'mko_who', minutes, step: 30, hours: [{ days: [1, 2, 3, 4, 5, 6], from: '08:00', to: '20:00' }], ahead: 120 } });
+const visitAt = (minutes: number, by = 'mko_who'): Partial<FieldDef> => ({ slot: { ...newSlot(), by, minutes, step: 30, hours: [{ days: [1, 2, 3, 4, 5, 6], from: '08:00', to: '20:00' }], ahead: 120 } });
 const orders: FieldDef[] = [
   field('mko_name', 'Заказ', 'text', { ...must, hint: 'Кухня, окно в спальню, входная дверь' }), field('mko_client', 'Клиент', 'link', { linkBaseId: CLIENTS }), field('mko_place', 'Адрес', 'text'), field('mko_phone', 'Телефон на месте', 'phone'),
   field('mko_status', 'Статус', 'list', {
     initial: { value: 'visit' },
     options: [
-      choice('visit', 'Замер', 'slate'), choice('count', 'Считаем', 'violet'), choice('sent', 'Ждём ответа', 'gold'), choice('pay', 'Ждём предоплату', 'orange'), choice('make', 'Изготовление', 'blue'), choice('ready', 'Готов', 'teal'), choice('fit', 'Монтаж', 'pink'),
+      choice('visit', 'Замер', 'slate'), choice('count', 'Считаем', 'violet'), choice('sent', 'Ждём ответа', 'gold'), choice('pay', 'Ждём предоплату', 'orange'), choice('check', 'Проверяем размеры', 'brown'), choice('make', 'Изготовление', 'blue'), choice('ready', 'Готов', 'teal'), choice('fit', 'Монтаж', 'pink'),
       choice('done', 'Закрыт', 'green'), choice('fix', 'По гарантии', 'cyan'), choice('lost', 'Отказ', 'red'),
     ],
   }),
@@ -30,29 +32,34 @@ const orders: FieldDef[] = [
   field('mko_size', 'Размеры, материал, цвет', 'long'), field('mko_files', 'Фото и чертёж', 'file'), field('mko_sum', 'Цена', 'money'), field('mko_offer', 'Расчёт', 'file'), field('mko_contract', 'Договор', 'file'), field('mko_prepay', 'Предоплата', 'money'),
   field('mko_paid', 'Оплачено', 'rollup', { linkBaseId: PAYMENTS, via: 'mko_pay', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'eq', 'paid')) }), field('mko_left', 'Осталось получить', 'formula', { resultType: 'money', expr: '{mko_sum} - {mko_paid}' }),
   field('mko_until', 'Обещали к', 'date', { hint: 'К этому дню заказ должен стоять у клиента' }), field('mko_proof', 'Фото готовой работы', 'file'), field('mko_months', 'Гарантия, месяцев', 'number', { initial: { value: 12 } }), field('mko_warranty', 'Гарантия до', 'date', { hint: 'Ставит процесс, когда заказ сдан' }),
-  field('mko_fixes', 'Обращений по гарантии', 'number', { hint: 'Считает процесс «Гарантия»' }), field('mko_why', 'Почему отказались', 'list', { options: REFUSED, showWhen: all(when('mko_status', 'eq', 'lost')) }),
+  field('mko_fixes', 'Обращений по гарантии', 'number', { hint: 'Считает процесс «Гарантия»' }), field('mko_gwho', 'Кто едет по гарантии', 'user', { hint: 'Это может быть и другой мастер' }), field('mko_gat', 'Выезд по гарантии', 'datetime', visitAt(60, 'mko_gwho')), field('mko_why', 'Почему отказались', 'list', { options: REFUSED, showWhen: all(when('mko_status', 'eq', 'lost')) }),
 ];
 const bases: Record<string, FieldDef[]> = { clients: clients(client.address, client.from), made_orders: orders, payments: payments(field('mko_pay', 'Заказ на изготовление', 'link', { linkBaseId: ORDERS })) };
 
 const his = someone('row.mko_manager', 'manager');
-const gone = when('mko_status', 'eq', 'lost');
+/** Клиент передумал: открытые задачи по заказу снимаются, и закрытый заказ сам не оживёт. then: кому об этом сказать. */
+const alive = (id: string, steps: Step[], then: Step[] = []): Step => unless(`${id}_alive`, 'Клиент отказался', all(when('mko_status', 'eq', 'lost')), steps, { then: [...then, end(`${id}_over`, 'Клиент отказался')] });
 const status = (id: string, value: string, more: Record<string, Operand> = {}) => record(id, 'update', ORDERS, 'source', { mko_status: val(value), ...more });
 const intake = (id: string, manager?: Operand): Omit<NewOrder, 'title'> => ({
   base: ORDERS, ask: [field(`${id}_what`, 'Что нужно сделать', 'text', { ...must, hint: 'Кухня, шкаф, окно, дверь' }), field(`${id}_place`, 'Адрес', 'text', must), field(`${id}_size`, 'Размеры и пожелания, если знаете', 'long')],
   set: ({ client, phone }) => ({ mko_name: ref(`data.${id}_what`), mko_client: ref(client), mko_phone: ref(phone), mko_place: ref(`data.${id}_place`), mko_size: ref(`data.${id}_size`), mko_status: val('visit'), ...(manager ? { mko_manager: manager } : {}) }),
 });
-/** Общее у замера, монтажа и гарантии: база, мастер, отказ. */
-const trip = { base: ORDERS, who: 'mko_who', lost: (why: Operand) => ({ mko_status: val('lost'), mko_why: why }), gone } satisfies Partial<Visit>;
+/** Общее у замера и монтажа: база, мастер, отказ. */
+const trip = { base: ORDERS, who: 'mko_who', lost: (why: Operand) => ({ mko_status: val('lost'), mko_why: why }) } satisfies Partial<Visit>;
 const fitting = { base: ORDERS, at: 'mko_fit' };
-const free = [choice('now', 'Заплатили сейчас', 'green'), choice('later', 'Заплатят позже', 'gold'), choice('none', 'Платить больше нечего', 'slate')];
-/** Без согласия клиента цех не начинает. Цены в тексте нет намеренно: историю заявки потом открывает и цех. */
-const confirm: ApprovalStep = {
-  ...approval('mmk_sure', { kind: 'external', label: 'Клиент' }, 'проверяет заказ: {{row.mko_name}}. {{row.mko_size}}. После согласия запускаем в работу, и поменять размеры будет нельзя', workdays(2)),
-  branches: [
-    branch('mmk_sure_yes', 'Подтверждено', null),
-    branch('mmk_sure_no', 'Отказ', null, task('mmk_edit', his, 'исправляет размеры по замечанию клиента: {{row.mko_name}}', workdays(1), [field('mmk_size', 'Размеры, материал, цвет', 'long', { ...must, default: ref('row.mko_size') })], { late: 'lead' }), record('mmk_save', 'update', ORDERS, 'source', { mko_size: ref('data.mmk_size') }), back('mmk_check', 'mmk_sure')),
-  ],
-};
+/** Без согласия клиента цех не начинает. Он отвечает по ссылке или говорит менеджеру. Цены в тексте нет намеренно: историю заявки потом открывает и цех. */
+const confirm: Step[] = [
+  ...reply('mmk_ok', {
+    who: his, client: 'row.mko_client', text: 'Здравствуйте! Проверьте, пожалуйста, заказ перед изготовлением: {{row.mko_name}}. {{row.mko_size}}. Всё верно? Ответьте на это сообщение: потом поменять размеры будет нельзя.',
+    page: 'Проверьте заказ: {{row.mko_name}}. {{row.mko_size}}. После согласия запускаем в работу, и поменять размеры будет нельзя',
+    ask: 'проверяет размеры вместе с клиентом: {{row.mko_name}}. {{row.mko_size}}. {{data.mmk_ok_how}} Ссылка, где он ответит сам, лежит в этой заявке', news: 'Клиент проверил размеры: {{row.mko_name}}. {{data.mmk_ok_said}}',
+    options: [choice('yes', 'Всё верно', 'green'), { ...choice('fix', 'Нужно исправить', 'gold'), form: [field('mmk_ok_fix', 'Что исправить', 'long', must)] }],
+  }),
+  condition('mmk_sure', 'Размеры верны?',
+    branch('mmk_sure_no', 'Нет', all(when('data.mmk_ok_said', 'eq', 'fix')),
+      task('mmk_edit', his, 'исправляет размеры по замечанию клиента: {{row.mko_name}}. {{data.mmk_ok_fix}}', workdays(1), [field('mmk_size', 'Размеры, материал, цвет', 'long', { ...must, default: ref('row.mko_size') })], { late: 'lead' }), record('mmk_save', 'update', ORDERS, 'source', { mko_size: ref('data.mmk_size') }), back('mmk_check', 'mmk_ok_say')),
+    branch('mmk_sure_yes', 'Да', null)),
+];
 const flows = () => ({
   made_link: process({
     group: null, name: 'Заявка на изделие', about: 'Клиент пишет по ссылке, что ему нужно, и заказ сразу появляется на доске. Ответить нужно за рабочий час.', icon: 'inbox', kind: 'sales', def: orderByLink('mln', { ...intake('mln'), title: 'Заявка: {{data.mln_what}}, {{data.mln_name}}' }),
@@ -65,7 +72,7 @@ const flows = () => ({
     name: 'Замер и расчёт', about: 'Начинается сам, когда появился заказ. Менеджер договаривается о замере, мастер привозит размеры, клиент получает расчёт. Согласен: заказ ждёт предоплату.', icon: 'clipboard-check', kind: 'sales',
     def: def({
       start: { kind: 'row', baseId: ORDERS, on: 'create', filter: all(when('mko_status', 'eq', 'visit')) }, title: 'Заказ: {{row.mko_name}}',
-      steps: [
+      steps: [alive('mdl', [
         ...arrange('mdl', {
           ...trip, at: 'mko_measure', desk: his, client: 'row.mko_client', action: 'договаривается о замере: {{row.mko_name}}, {{row.mko_place}}, {{row.mko_phone}}. {{row.mko_size}}', go: 'Договорились о замере', when: 'Когда замер', set: { mko_manager: ref('step.mdl_ask.@by') },
           more: [{ id: 'skip', label: 'Замер не нужен, размеры есть', color: 'teal', set: { mko_manager: ref('step.mdl_ask.@by') } }], news: 'Вам замер {{data.mdl_at}}: {{row.mko_name}}, {{row.mko_place}}',
@@ -78,7 +85,7 @@ const flows = () => ({
           ], { late: 'lead', due: { ref: 'data.mdl_late' }, view: ['row.mko_size'] }),
           condition('mdl_seen', 'Замер сделан?', branch('mdl_seen_no', 'Нет', all(when('data.mdl_done', 'eq', 'move')), ...anew('mdl', 'move', { base: ORDERS, at: 'mko_measure' })), branch('mdl_seen_yes', 'Да', null, record('mdl_card', 'update', ORDERS, 'source', { mko_size: ref('data.mdl_size'), mko_files: ref('data.mdl_files') }))))),
         ...offer('mof', {
-          base: ORDERS, desk: his, client: 'row.mko_client', status: 'mko_status', sum: 'mko_sum', file: 'mko_offer', why: 'mko_why', gone, form: ['Цена заказа', 'Расчёт'], due: workdays(1), action: 'считает цену: {{row.mko_name}}. {{row.mko_size}}',
+          base: ORDERS, desk: his, client: 'row.mko_client', status: 'mko_status', sum: 'mko_sum', file: 'mko_offer', why: 'mko_why', form: ['Цена заказа', 'Расчёт'], due: workdays(1), action: 'считает цену: {{row.mko_name}}. {{row.mko_size}}',
           text: 'Здравствуйте! Посчитали ваш заказ «{{row.mko_name}}»: {{data.mof_sum}}. Посмотрите, пожалуйста, и напишите, что решили. Если сумма не подходит, подскажем, на чём можно сэкономить.', send: 'отправляет расчёт клиенту: {{row.mko_name}}, {{row.mko_phone}}',
           ask: 'узнаёт, что решил клиент: {{row.mko_name}}, {{row.mko_phone}}',
           agreed: [
@@ -88,23 +95,26 @@ const flows = () => ({
             status('mdl_pay', 'pay', { mko_until: ref('data.mdl_until'), mko_prepay: ref('data.mdl_prepay'), mko_months: ref('data.mdl_months'), mko_contract: ref('data.mdl_doc') }),
           ],
         }),
-      ],
+      ])],
     }),
   }, bases),
   made_make: process({
     group: 'quality', gain: 'В цех попадают только оплаченные заказы с размерами, которые подтвердил клиент.',
-    name: 'Предоплата и изготовление', about: 'Дожидается предоплаты, клиент по ссылке проверяет размеры, и только тогда заказ получает цех. Не успевают: клиента предупреждают заранее.', icon: 'package', kind: 'jobs',
+    name: 'Предоплата и изготовление', about: 'Дожидается предоплаты, клиент проверяет размеры по ссылке или по телефону, и только тогда заказ получает цех. Не успевают: клиента предупреждают заранее.', icon: 'package', kind: 'jobs',
     def: def({
       start: { kind: 'row', baseId: ORDERS, on: 'change', filter: all(when('mko_status', 'eq', 'pay')) }, title: 'Изготовление: {{row.mko_name}}',
-      steps: [
+      steps: [alive('mmk', [
         condition('mmk_money', 'Есть предоплата?',
           branch('mmk_money_yes', 'Да', all(when('row.mko_prepay', 'gt', 0)),
             status('mmk_self', 'pay'), bill('mmk_bill', { what: { expr: 'текст("Предоплата: "; {row.mko_name})' }, client: 'row.mko_client', sum: 'row.mko_prepay', more: { mko_pay: ref('step.mmk_self.rowId') } }),
             { id: 'mmk_wait', kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, filter: all(when('pm_status', 'in', ['paid', 'cancel'])), baseId: PAYMENTS, target: 'step:mmk_bill', rows: 'all', within: null },
             { id: 'mmk_came', kind: 'record', op: 'find', baseId: PAYMENTS, target: 'filter', filter: all(when('mko_pay', 'has', { ref: 'step.mmk_self.rowId' }), when('pm_status', 'eq', 'cancel')), set: [] },
-            condition('mmk_off', 'Предоплату отменили?', branch('mmk_off_yes', 'Да', all(when('step.mmk_came.rowId', 'filled')), status('mmk_lost', 'lost'), end('mmk_stop', 'Предоплату отменили', 'ok')), branch('mmk_off_no', 'Нет', null))),
+            condition('mmk_off', 'Предоплату отменили?', branch('mmk_off_yes', 'Да', all(when('step.mmk_came.rowId', 'filled')),
+              task('mmk_think', his, 'решает, что с заказом: предоплаты не будет. {{row.mko_name}}', workdays(1), [field('mmk_plan', 'Что решили', 'list', { ...must, options: [choice('go', 'Делаем без предоплаты', 'green'), choice('off', 'Отказ', 'red')] })], { late: 'lead' }),
+              condition('mmk_still', 'Делаем без предоплаты?', branch('mmk_still_no', 'Нет', all(when('data.mmk_plan', 'eq', 'off')), status('mmk_lost', 'lost'), end('mmk_stop', 'Предоплату отменили')), branch('mmk_still_yes', 'Да', null))), branch('mmk_off_no', 'Нет', null))),
           branch('mmk_money_no', 'Нет', null)),
-        confirm, status('mmk_go', 'make'),
+        status('mmk_sizes', 'check'), ...confirm,
+      ]), status('mmk_go', 'make'), alive('mmq', [
         count('mmk_due', 'Цеху закончить до', 'date', { expr: 'плюсдней({row.mko_until}; -2)' }),
         task('mmk_do', role('shopfloor'), 'изготавливает: {{row.mko_name}}. {{row.mko_size}}. Закончить до {{data.mmk_due}}', workdays(5), [
           field('mmk_said', 'Заказ готов?', 'list', { ...must, options: [choice('ready', 'Готов', 'green'), choice('late', 'Не успеваем', 'red')] }), field('mmk_photo', 'Фото', 'file', { showWhen: all(when('mmk_said', 'eq', 'ready')) }),
@@ -115,7 +125,7 @@ const flows = () => ({
             task('mmk_warn', his, 'предупреждает клиента о новом сроке: {{row.mko_name}}. Цех закончит {{data.mmk_day}}. Причина: {{data.mmk_why}}', { n: 4, unit: 'hour', work: true }, [field('mmk_until', 'К какому дню обещаем теперь', 'date', must)], { late: 'lead' }),
             record('mmk_move', 'update', ORDERS, 'source', { mko_until: ref('data.mmk_until') }), back('mmk_again', 'mmk_due_step')),
           branch('mmk_ready', 'Да', null, status('mmk_done', 'ready', { mko_proof: ref('data.mmk_photo') }))),
-      ],
+      ], [notify('mmk_halt', role('shopfloor'), 'Не делаем, клиент отказался: {{row.mko_name}}')])],
     }),
   }, bases),
   made_fit: process({
@@ -123,25 +133,38 @@ const flows = () => ({
     name: 'Монтаж и остаток оплаты', about: 'Заказ готов: менеджер договаривается о дне, клиенту напоминают, мастер ставит, фотографирует и отмечает оплату. Замечания возвращают заказ к менеджеру, гарантия считается с этого дня.', icon: 'wrench', kind: 'jobs',
     def: def({
       start: { kind: 'row', baseId: ORDERS, on: 'change', filter: all(when('mko_status', 'eq', 'ready')) }, title: 'Монтаж: {{row.mko_name}}, {{row.mko_place}}',
-      steps: [
+      steps: [alive('mft', [
         ...arrange('mft', {
           ...trip, at: 'mko_fit', desk: his, client: 'row.mko_client', due: workdays(1), action: 'договаривается о монтаже: {{row.mko_name}}, {{row.mko_place}}, {{row.mko_phone}}', go: 'Договорились о монтаже', when: 'Когда монтаж', set: { mko_status: val('fit') },
           more: [{ id: 'self', label: 'Заберут сами', color: 'teal', set: { mko_who: ref('step.mft_ask.@by'), mko_fit: CLEAR } }], news: 'Вам монтаж {{data.mft_at}}: {{row.mko_name}}, {{row.mko_place}}',
           remind: 'Здравствуйте! Напоминаем: приедем на монтаж {{row.mko_fit}}, {{row.mko_place}}. Подготовьте, пожалуйста, место. Если планы изменились, ответьте на это сообщение.', call: 'напоминает клиенту о монтаже: {{row.mko_fit}}, {{row.mko_place}}, {{row.mko_phone}}',
+          silent: 'Заказ готов, а до клиента не дозвониться: {{row.mko_name}}, {{row.mko_phone}}',
         }),
-        task('mft_do', someone('row.mko_who', 'master'), 'ставит или отдаёт заказ: {{row.mko_name}}, {{row.mko_place}}, {{row.mko_phone}}, {{row.mko_fit}}. Получить с клиента {{row.mko_left}}', workdays(1), [
+        owes('mfp', 'row.mko_left'), ...toPay('mfp', 'row.mko_left'),
+        task('mft_do', someone('row.mko_who', 'master'), 'ставит или отдаёт заказ: {{row.mko_name}}, {{row.mko_place}}, {{row.mko_phone}}, {{row.mko_fit}}. {{data.mfp_word}} {{data.mfp_topay}}', workdays(1), [
           field('mft_done', 'Как прошло', 'list', { ...must, options: [choice('ok', 'Готово, клиент принял', 'green'), choice('fix', 'Есть замечания', 'red'), choice('move', 'Не получилось, договориться снова', 'gold')] }),
-          field('mft_photo', 'Фото готовой работы', 'file', onlyFor('mft_done', 'ok')), field('mft_claim', 'Что исправить', 'long', onlyFor('mft_done', 'fix')), field('mft_paid', 'Остаток оплаты', 'list', { ...onlyFor('mft_done', 'ok'), options: free }),
-          field('mft_sum', 'Сколько заплатили', 'money', { showWhen: all(when('mft_paid', 'eq', 'now')), requiredWhen: all(when('mft_paid', 'eq', 'now')), default: ref('row.mko_left') }),
+          field('mft_photo', 'Фото готовой работы', 'file', onlyFor('mft_done', 'ok')), field('mft_claim', 'Что исправить', 'long', onlyFor('mft_done', 'fix')),
+          ...settleForm('mfp', 'row.mko_left', { only: when('mft_done', 'eq', 'ok'), firm: true, day: { expr: 'плюсдней(сегодня(); 3)' }, hint: 'Взяли меньше? Впишите, сколько есть: остальное станет долгом с вашим сроком' }),
         ], { late: 'lead', due: { ref: 'data.mft_late' }, view: ['row.mko_size', 'row.mko_files', 'row.mko_left'] }),
         condition('mft_what_now', 'Клиент принял работу?',
           branch('mft_fix', 'Есть замечания', all(when('data.mft_done', 'eq', 'fix')), task('mft_plan', his, 'решает, как исправить: {{data.mft_claim}}. {{row.mko_name}}, {{row.mko_phone}}', workdays(1), [field('mft_plan_note', 'Что решили', 'long', must)], { late: 'lead' }), ...anew('mft', 'redo', fitting)),
           branch('mft_move', 'Не получилось', all(when('data.mft_done', 'eq', 'move')), ...anew('mft', 'move', fitting)),
           branch('mft_ok', 'Да', null, status('mft_close', 'done', { mko_proof: ref('data.mft_photo'), mko_warranty: { expr: 'если({row.mko_months} > 0; плюсмесяцев(сегодня(); {row.mko_months}))' } }))),
-        condition('mft_money', 'Как с остатком?',
-          branch('mft_now', 'Заплатили сейчас', all(when('data.mft_paid', 'eq', 'now'), when('data.mft_sum', 'gt', 0)), cash('mft_cash', { what: { expr: 'текст("Остаток: "; {row.mko_name})' }, client: 'row.mko_client', sum: 'data.mft_sum', more: { mko_pay: ref('step.mft_close.rowId') } })),
-          branch('mft_owe', 'Заплатят позже', all(when('data.mft_paid', 'eq', 'later'), when('row.mko_left', 'gt', 0)), bill('mft_bill', { what: { expr: 'текст("Остаток: "; {row.mko_name})' }, client: 'row.mko_client', sum: 'row.mko_left', more: { mko_pay: ref('step.mft_close.rowId') } })),
-          branch('mft_zero', 'Остальное', null)),
+        ...settle('mfp', { base: ORDERS, target: 'source', order: 'step.mft_close.rowId', sum: 'mko_sum', worth: 'row.mko_sum', link: 'mko_pay', what: { expr: 'текст("Остаток: "; {row.mko_name})' }, client: 'row.mko_client', firm: ['manager', 'owner'] }),
+      ])],
+    }),
+  }, bases),
+  made_off: process({
+    group: null, name: 'Клиент отказался от заказа', about: 'Поставили «Отказ» на любом шаге: назначенный выезд снимается, и мастер об этом узнаёт, неоплаченный счёт больше не ждут. Предоплату уже взяли? Менеджер решает, сколько вернуть.', icon: 'circle-x', kind: 'sales',
+    def: def({
+      start: { kind: 'row', baseId: ORDERS, on: 'change', filter: all(when('mko_status', 'eq', 'lost')) }, title: 'Отказ: {{row.mko_name}}',
+      steps: [
+        selfRow('mff_self', ORDERS),
+        condition('mff_trip', 'Мастер ждёт этот выезд?',
+          branch('mff_fit', 'Да, монтаж', all(when('row.mko_who', 'filled'), when('row.mko_fit', 'gte', { ref: 'today' })), notify('mff_news', { kind: 'ref', ref: 'row.mko_who' }, 'Монтаж отменили: {{row.mko_name}}, {{row.mko_fit}}'), record('mff_free', 'update', ORDERS, 'source', { mko_fit: CLEAR })),
+          branch('mff_measure', 'Да, замер', all(when('row.mko_who', 'filled'), when('row.mko_measure', 'gte', { ref: 'today' })), notify('mff_tell', { kind: 'ref', ref: 'row.mko_who' }, 'Замер отменили: {{row.mko_name}}, {{row.mko_measure}}'), record('mff_empty', 'update', ORDERS, 'source', { mko_measure: CLEAR })),
+          branch('mff_none', 'Нет', null)),
+        ...dropPay('mff', { order: 'step.mff_self.rowId', link: 'mko_pay', who: his, ask: 'решает, вернуть ли деньги клиенту: {{row.mko_name}}, заплатили {{data.mff_paid}}', comment: 'Возврат: {{row.mko_name}}' }),
       ],
     }),
   }, bases),
@@ -152,22 +175,24 @@ const flows = () => ({
       title: 'Гарантия: {{data.mwr_order}}', form: [field('mwr_order', 'Заказ', 'link', { ...must, linkBaseId: ORDERS, where: all(when('mko_status', 'eq', 'done')) }), field('mwr_what', 'Что не так', 'long', must), field('mwr_photo', 'Фото', 'file')],
       steps: [
         { ...record('mwr_open', 'update', ORDERS, 'ref:data.mwr_order', { mko_status: val('fix') }), set: [{ fieldId: 'mko_status', value: val('fix') }, { fieldId: 'mko_fixes', op: 'add', value: val(1) }] },
+        unless('mwr_alive', 'Обращение закрыли', all(when('mko_status', 'ne', 'fix')), [
         ...arrange('mwr', {
-          ...trip, of: 'data.mwr_order', at: 'mko_fit', desk: starter, client: 'data.mwr_order.mko_client', due: workdays(1), action: 'договаривается о выезде по гарантии: {{data.mwr_order}}, {{data.mwr_order.mko_phone}}. {{data.mwr_what}}. Гарантия до {{data.mwr_order.mko_warranty}}',
-          go: 'Договорились о выезде', when: 'Когда приедем', set: {}, lost: () => ({ mko_status: val('done') }), gone, news: 'Вам выезд по гарантии {{data.mwr_at}}: {{data.mwr_order}}, {{data.mwr_order.mko_place}}',
-          remind: 'Здравствуйте! Напоминаем: приедем {{data.mwr_order.mko_fit}}, {{data.mwr_order.mko_place}}. Если планы изменились, ответьте на это сообщение.', call: 'напоминает клиенту о выезде: {{data.mwr_order.mko_fit}}, {{data.mwr_order.mko_place}}, {{data.mwr_order.mko_phone}}',
+          base: ORDERS, of: 'data.mwr_order', who: 'mko_gwho', at: 'mko_gat', desk: starter, client: 'data.mwr_order.mko_client', due: workdays(1), action: 'договаривается о выезде по гарантии: {{data.mwr_order}}, {{data.mwr_order.mko_phone}}. {{data.mwr_what}}. Гарантия до {{data.mwr_order.mko_warranty}}',
+          go: 'Договорились о выезде', when: 'Когда приедем', set: {}, lost: () => ({ mko_status: val('done') }), silent: 'Клиент просил приехать по гарантии и не отвечает: {{data.mwr_order}}, {{data.mwr_order.mko_phone}}', news: 'Вам выезд по гарантии {{data.mwr_at}}: {{data.mwr_order}}, {{data.mwr_order.mko_place}}',
+          remind: 'Здравствуйте! Напоминаем: приедем {{data.mwr_order.mko_gat}}, {{data.mwr_order.mko_place}}. Если планы изменились, ответьте на это сообщение.', call: 'напоминает клиенту о выезде: {{data.mwr_order.mko_gat}}, {{data.mwr_order.mko_place}}, {{data.mwr_order.mko_phone}}',
         }),
-        task('mwr_do', someone('data.mwr_order.mko_who', 'master'), 'исправляет: {{data.mwr_what}}. {{data.mwr_order}}, {{data.mwr_order.mko_place}}, {{data.mwr_order.mko_phone}}, {{data.mwr_order.mko_fit}}', workdays(1), [
+        task('mwr_do', someone('data.mwr_order.mko_gwho', 'master'), 'исправляет: {{data.mwr_what}}. {{data.mwr_order}}, {{data.mwr_order.mko_place}}, {{data.mwr_order.mko_phone}}, {{data.mwr_order.mko_gat}}', workdays(1), [
           field('mwr_done', 'Как прошло', 'list', { ...must, options: [choice('ok', 'Исправлено', 'green'), choice('move', 'Нужно приехать ещё раз', 'gold')] }), field('mwr_proof', 'Фото после исправления', 'file', onlyFor('mwr_done', 'ok')),
           field('mwr_sum', 'Взяли с клиента', 'money', { showWhen: all(when('mwr_done', 'eq', 'ok')), hint: 'Пусто, если всё по гарантии' }),
         ], { late: 'lead', due: { ref: 'data.mwr_late' }, view: ['data.mwr_order', 'data.mwr_what', 'data.mwr_photo'] }),
-        condition('mwr_fixed', 'Исправлено?', branch('mwr_more', 'Нет', all(when('data.mwr_done', 'eq', 'move')), ...anew('mwr', 'move', { ...fitting, of: 'data.mwr_order' })), branch('mwr_close', 'Да', null, record('mwr_card', 'update', ORDERS, 'ref:data.mwr_order', { mko_status: val('done') }))),
+        condition('mwr_fixed', 'Исправлено?', branch('mwr_once', 'Нет', all(when('data.mwr_done', 'eq', 'move')), ...anew('mwr', 'move', { base: ORDERS, at: 'mko_gat', of: 'data.mwr_order' })), branch('mwr_close', 'Да', null)),
         condition('mwr_paid', 'Клиент заплатил?', branch('mwr_paid_yes', 'Да', all(when('data.mwr_sum', 'gt', 0)), cash('mwr_cash', { what: { expr: 'текст("Ремонт после гарантии: "; {data.mwr_order.mko_name})' }, client: 'data.mwr_order.mko_client', sum: 'data.mwr_sum' })), branch('mwr_paid_no', 'Нет', null)),
-        notify('mwr_news', starter, 'Исправили: {{data.mwr_order}}'),
+        notify('mwr_news', starter, 'Исправили: {{data.mwr_order}}'), record('mwr_card', 'update', ORDERS, 'ref:data.mwr_order', { mko_status: val('done') }),
+        ], { baseId: ORDERS, target: 'ref:data.mwr_order', then: [end('mwr_over', 'Обращение закрыли', 'ok')] }),
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -179,7 +204,7 @@ export const customMade: Builtin = {
   about: 'Заказ идёт по прямой: замер, расчёт, предоплата, изготовление, монтаж, остаток. Ни один расчёт не остаётся без звонка, а цех получает только размеры, которые подтвердил клиент. Гарантия и обращения по ней остаются в заказе.',
   group: 'craft', words: 'мебельщик шкаф купе гардероб столешница остекление балкон потолок натяжной жалюзи шторы лестница перила вывеска памятник ворота забор ателье пошив типография цех производство столярка сварка изготовление',
   fits: ['Кухни и шкафы на заказ', 'Окна и балконы', 'Двери и перегородки', 'Натяжные потолки', 'Жалюзи и шторы', 'Лестницы, ворота, навесы', 'Вывески', 'Ателье и пошив'],
-  lacks: 'Чертежей, раскроя и расчёта цены по размерам здесь нет: расчёт прикладывают файлом. Учёт материалов добавит шаблон «Склад». Согласие по ссылке не заменяет подпись там, где её требует закон вашей страны.', later: ['telegram', 'mail', 'site'],
+  lacks: 'Чертежей, раскроя и расчёта цены по размерам здесь нет: расчёт прикладывают файлом. Учёт материалов добавит шаблон «Склад». Деньги, которые мастер взял на монтаже, сразу считаются доходом: передал ли он их вам, проверяете вы. Согласие по ссылке не заменяет подпись там, где её требует закон вашей страны.', later: ['telegram', 'mail', 'site'],
   parts() {
     const v = views({
       reports: [
@@ -191,8 +216,7 @@ export const customMade: Builtin = {
         {
           name: 'Заказы на изготовление', icon: 'package', roles: ['manager'],
           blocks: [
-            tasks, start('made_new', 'made_warranty'), rows('board', 'Заказы', 'board', 'mko_status', ['mko_name', 'mko_client', 'mko_sum', 'mko_until']), rows('measures', 'Замеры', 'calendar', 'mko_measure', ['mko_name', 'mko_place', 'mko_who']), rows('fits', 'Монтажи', 'calendar', 'mko_fit', ['mko_name', 'mko_place', 'mko_who']),
-            show('debts', 'half', 'Кто должен', REPORTS.debts.config),
+            tasks, start('made_new', 'made_warranty'), rows('board', 'Заказы', 'board', 'mko_status', ['mko_name', 'mko_client', 'mko_sum', 'mko_until']), rows('measures', 'Замеры', 'calendar', 'mko_measure', ['mko_name', 'mko_place', 'mko_who']), rows('fits', 'Монтажи', 'calendar', 'mko_fit', ['mko_name', 'mko_place', 'mko_who']), rows('repairs', 'Выезды по гарантии', 'calendar', 'mko_gat', ['mko_name', 'mko_place', 'mko_gwho']), owe,
           ],
         },
         { name: 'Мои замеры и монтажи', icon: 'map-pin', roles: ['master'], blocks: [tasks, rows('fits', 'Монтажи', 'calendar', 'mko_fit', ['mko_name', 'mko_place', 'mko_phone']), rows('measures', 'Замеры', 'calendar', 'mko_measure', ['mko_name', 'mko_place', 'mko_phone'])] },
@@ -202,9 +226,9 @@ export const customMade: Builtin = {
           blocks: [
             show('income', 'third', 'Пришло за месяц', report('base', PAYMENTS, { view: 'number', compare: 'prev', period: period('month', 'pm_paid'), filter: only(is('pm_status', 'eq', 'paid')), measures: [calc('sum', 'Пришло', 'sum', 'pm_sum')] })),
             show('new', 'third', 'Новых заказов за месяц', report('base', ORDERS, { view: 'number', compare: 'prev', period: period('month'), measures: [amount('n', 'Заказов')] })),
-            show('left', 'third', 'Осталось получить', report('base', ORDERS, { view: 'number', period: period('all'), filter: only(is('mko_status', 'in', ['pay', 'make', 'ready', 'fit', 'done'])), measures: [calc('sum', 'Осталось', 'sum', 'mko_left')] })),
-            rows('late', 'Опаздываем', 'table', null, ['mko_name', 'mko_client', 'mko_until', 'mko_status', 'mko_manager'], only(is('mko_status', 'in', ['pay', 'make', 'ready', 'fit']), is('mko_until', 'lt', { ref: 'today' }))), rows('board', 'Все заказы', 'board', 'mko_status', ['mko_name', 'mko_client', 'mko_sum', 'mko_until']), tasks,
-            text('begin', '# С чего начать\n- **Люди.** Роль «Мастер» получает тот, кто ездит на замер и монтаж, роль «Цех» тот, кто изготавливает.\n- **Ссылка.** Адрес формы для заявок лежит в процессе «Заявка на изделие», его можно поставить в профиль и на сайт.\n- **Гарантия.** Обычно она 12 месяцев. Другой срок впишите, когда оформляете заказ.'),
+            show('left', 'third', 'Осталось получить', report('base', ORDERS, { view: 'number', period: period('all'), filter: only(is('mko_status', 'in', ['pay', 'check', 'make', 'ready', 'fit', 'done'])), measures: [calc('sum', 'Осталось', 'sum', 'mko_left')] })),
+            rows('late', 'Опаздываем', 'table', null, ['mko_name', 'mko_client', 'mko_until', 'mko_status', 'mko_manager'], only(is('mko_status', 'in', ['pay', 'check', 'make', 'ready', 'fit']), is('mko_until', 'lt', { ref: 'today' }))), rows('board', 'Все заказы', 'board', 'mko_status', ['mko_name', 'mko_client', 'mko_sum', 'mko_until']), tasks,
+            text('begin', '# С чего начать\n- **Люди.** Роль «Мастер» получает тот, кто ездит на замер и монтаж, роль «Цех» тот, кто изготавливает.\n- **Ссылка.** Адрес формы для заявок лежит в процессе «Заявка на изделие», его можно поставить в профиль и на сайт.\n- **Гарантия.** Обычно она 12 месяцев. Другой срок впишите, когда оформляете заказ.\n- **Деньги.** Пришла оплата? Менеджер ставит «Оплачено» в списке «Кто ещё не заплатил», и доход запишется сам, а оплаченный заказ пойдёт дальше.'),
           ],
         },
       ],
@@ -212,14 +236,14 @@ export const customMade: Builtin = {
     /** Мастеру нужны адрес, размеры и сколько получить на месте, цеху только размеры и срок. */
     const prices = ['mko_client', 'mko_sum', 'mko_offer', 'mko_contract', 'mko_prepay', 'mko_paid', 'mko_why'];
     return {
-      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service') }, kinds: kinds('sales', 'jobs', 'support', 'payments'), inbox: INBOX, processes: flows(),
+      ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service', 'refunds') }, kinds: kinds('sales', 'jobs', 'support', 'payments'), inbox: INBOX, processes: flows(),
       roles: { ...roles('manager', 'owner'), master: { ...ROLES.master, about: 'Ездит на замеры и монтаж' }, shopfloor: { name: 'Цех', color: 'violet', about: 'Изготавливает заказы по подтверждённым размерам', hireable: true } },
       bases: {
         ...CORE.bases, clients: clientBase(bases.clients, 'Кто заказывает и как с ним связаться'), payments: paymentBase(bases.payments),
         made_orders: { ...base('Заказы на изготовление', 'package', 'Каждый заказ от замера до гарантии', orders), views: { ...board('mko_status'), sroki: { name: 'Сроки', type: 'calendar', config: { sort: [], columns: [], dateField: 'mko_until' } }, montazh: { name: 'Монтажи', type: 'calendar', config: { sort: [], columns: [], dateField: 'mko_fit' } } } },
       },
       rights: {
-        manager: { ...v.rights('manager'), inbox: 'all', kinds: { sales: run('all'), jobs: run('all'), support: run('all'), payments: run('own') }, bases: { clients: work, made_orders: work, payments: work } },
+        manager: { ...v.rights('manager'), inbox: 'all', kinds: { sales: run('all'), jobs: run('all'), support: run('all'), payments: run('own') }, bases: { clients: work, made_orders: work, payments: { ...work, readonly: ['pm_booked'] } } },
         master: { ...v.rights('master'), bases: { made_orders: { ...look, view: 'own', hidden: [...prices, 'mko_left'] } } },
         shopfloor: { ...v.rights('shopfloor'), bases: { made_orders: { ...look, hidden: [...prices, 'mko_left', 'mko_phone', 'mko_place', 'mko_fixes'] } } },
         owner: {

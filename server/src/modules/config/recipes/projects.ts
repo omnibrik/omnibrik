@@ -2,12 +2,12 @@
 // Общие дела: проект, встреча, публикация, неделя команды. Поручения из них уходят в процесс «Поручение сотруднику», второй раз его здесь не пишут.
 import type { FieldDef } from '@crm/shared/fields';
 import type { FormField, Operand, Ref, Step } from '@crm/shared/process';
-import { all, approval, back, branch, choice, condition, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
+import { all, approval, back, branch, choice, condition, end, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { clientBase, CLIENTS, clients, def, kinds, roles } from '../templates/common.ts';
 import { base, role, staff as people } from '../templates/kit.ts';
 import { agProjects, projectBase } from '../templates/agency.ts';
 import { book } from './book.ts';
-import { board, calendar, count, fromLimit, LIMIT } from './steps.ts';
+import { board, calendar, count, fromLimit, howMany, LIMIT } from './steps.ts';
 import { taskRecipes } from './tasks.ts';
 
 const PROJECTS = 'bases.projects';
@@ -24,6 +24,8 @@ const reports: FieldDef[] = [
   field('wrp_name', 'Сотрудник', 'text', must), field('wrp_who', 'Кто отвечает', 'user'), field('wrp_day', 'Последний день недели', 'date'), field('wrp_did', 'Что сделано', 'long'), field('wrp_next', 'Что дальше', 'long'), field('wrp_stuck', 'Что мешает', 'long'), field('wrp_help', 'Чем помогли', 'long'),
 ];
 const STAFF = 'bases.staff';
+/** Кто работает и входит в CRM: остальным задачу не отправить. */
+const working = all(when('st_user', 'filled'), when('st_status', 'ne', 'dismissed'));
 const fields = { staff: people.fields, clients: clients(), projects: agProjects, meeting_notes: notes, posts, week_reports: reports };
 
 /**
@@ -59,7 +61,7 @@ export const projects = book('tasks', () => ({
     }),
   },
   meeting: {
-    name: 'Поручения после встречи', about: 'Договорились и сделали: решения записаны, а каждое поручение ушло человеку со сроком.', icon: 'users', kind: 'work', words: 'совещание планёрка протокол договорённости итоги собрание решения задачи',
+    name: 'Поручения после встречи', about: 'Договорились и сделали: решения записаны, а каждое поручение ушло человеку со сроком.', icon: 'users', kind: 'work', every: true, words: 'совещание планёрка протокол договорённости итоги собрание решения задачи',
     def: def({
       title: 'Встреча: {{data.mee_what}}', form: [field('mee_what', 'О чём говорили', 'text', must), field('mee_day', 'Когда', 'date', { ...must, default: ref('today') }), field('mee_who', 'Кто был', 'text'), field('mee_said', 'Что решили', 'long', must), field('mee_tasks', 'Есть поручения', 'bool')],
       steps: [
@@ -99,13 +101,18 @@ export const projects = book('tasks', () => ({
   },
   week_report: {
     name: 'Отчёт команды за неделю', about: 'В конце недели каждый сам получает три вопроса. Управляющий видит ответы в одном месте и знает, что мешает, без лишней встречи.', icon: 'chart-column', kind: 'work', words: 'еженедельный отчёт пятница итоги недели команда статусы сотрудники',
+    first: 'Заведите в базе «Сотрудники» карточки и укажите в них, с каким входом в CRM работает человек: вопросы получат только они',
     asks: { day: { name: 'В какой день недели, от 1 до 7', hint: '1: понедельник, 5: пятница', at: 'start.days.0', min: 1, max: 7 }, time: { name: 'Во сколько спрашивать', kind: 'time', at: 'start.time' } },
     def: def({
       start: { kind: 'schedule', every: 'week', day: 5, days: [5], time: '15:00' }, title: 'Отчёт за неделю, {{today}}',
-      steps: [{
-        id: 'wkr_all', kind: 'each', title: 'Спросить каждого сотрудника', baseId: STAFF, filter: all(when('st_user', 'filled'), when('st_status', 'ne', 'dismissed')), order: 'old', limit: 500, sum: null,
-        branches: [branch('wkr_one', 'Каждый сотрудник', null, { id: 'wkr_ask', kind: 'subprocess', title: 'Спросить о неделе', processId: 'processes.week_answer', wait: false, inputs: [{ fieldId: 'wka_who', value: ref('step.wkr_all.st_user') }, { fieldId: 'wka_day', value: ref('today') }] })],
-      }],
+      steps: [
+        howMany('wkr_count', 'Кого спросить', STAFF, working),
+        condition('wkr_any', 'Есть кого спросить?', branch('wkr_any_no', 'Нет', all(when('data.wkr_count', 'eq', 0)), end('wkr_none', 'Спрашивать некого: заведите карточки сотрудников и укажите в них вход в CRM')), branch('wkr_any_yes', 'Да', null)),
+        {
+          id: 'wkr_all', kind: 'each', title: 'Спросить каждого сотрудника', baseId: STAFF, filter: working, order: 'old', limit: 500, sum: null,
+          branches: [branch('wkr_one', 'Каждый сотрудник', null, { id: 'wkr_ask', kind: 'subprocess', title: 'Спросить о неделе', processId: 'processes.week_answer', wait: false, inputs: [{ fieldId: 'wka_who', value: ref('step.wkr_all.st_user') }, { fieldId: 'wka_day', value: ref('today') }] })],
+        },
+      ],
     }),
   },
 }), fields, () => ({

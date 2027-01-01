@@ -77,7 +77,7 @@ export default async function routes(app: FastifyInstance) {
   app.post('/config/plan', async (req) => {
     const user = need(req, 'settings');
     const x = await resolve(req, read(target, req.body));
-    return (await planConfig(app, user, x.doc, x.o)).plan;
+    return (await planConfig(app, user, x.doc, { ...x.o, only: true })).plan;
   });
   app.post('/config/apply', async (req) => {
     const user = need(req, 'settings');

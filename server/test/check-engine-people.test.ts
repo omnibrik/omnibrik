@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { ApprovalStep, Executor, Step, TaskStep } from '@crm/shared/process';
 import { newSlot } from '@crm/shared/slots';
 import { handlerOf, on } from '../src/core/events.ts';
@@ -23,7 +25,7 @@ const task = (id: string, o: Partial<TaskStep> = {}): TaskStep => ({ id, kind: '
 const approval = (id: string, o: Partial<ApprovalStep> = {}): ApprovalStep => ({ id, kind: 'approval', who: me, action: id, form: [], mode: 'one', due: null, reject: null, watchers: [], ...o });
 const open = (requestId: string) => t.sql<{ id: string; step_id: string; assignee_id: string | null }[]>`select id, step_id, assignee_id from tasks where request_id = ${requestId} and status = 'open' order by created_at, id`;
 const team = async (name: string, parent: string | null = null) => (await t.sql<{ id: string }[]>`insert into teams (name, parent_id) values (${name}, ${parent}) returning id`)[0].id;
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 
 test('отказ не оставляет в заявке время, которое никто не занял', async () => {
   const slot = { ...newSlot(), hours: [{ days: [1, 2, 3, 4, 5, 6, 7], from: '10:00', to: '18:00' }], ahead: 60, holidays: false };

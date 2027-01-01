@@ -13,6 +13,8 @@
 .pc-steps li[data-level='4'] { margin-left: 72px; }
 .pc-steps + .hint { margin-top: 8px; }
 .pc-needs { display: grid; gap: 16px; }
+.pc-who { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.pc-twin { padding: 11px 15px; border-radius: calc(12px * var(--round)); background: var(--sunken); overflow-wrap: anywhere; }
 .pc-gap { color: var(--warn); }
 .pc-fields > summary { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; color: var(--ink-2); font-size: 13px; cursor: pointer; }
 .pc-fields > summary > span { overflow-wrap: anywhere; }

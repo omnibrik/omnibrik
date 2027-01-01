@@ -85,7 +85,7 @@ function CreateDialog({ may, team, onClose, onMade }: { may: UsersReply['roles']
 /** Блокировка и увольнение: сначала видно, что останется после человека. */
 function LeaveDialog({ user, kind, onClose }: { user: UserRow; kind: 'block' | 'dismiss'; onClose: () => void }) {
   const d = useDirectory();
-  const work = useGet<{ tasks: number; rows: number; leads: string[]; dialogs: number; shifts: number; owns: string[] }>(`/users/${user.id}/work`, { staleTime: 0 });
+  const work = useGet<{ tasks: number; rows: number; leads: string[]; dialogs: number; shifts: number; owns: string[]; ahead: { baseId: string; name: string; n: number }[] }>(`/users/${user.id}/work`, { staleTime: 0 });
   const go = useSend(() => api.post(`/users/${user.id}/${kind}`), { refresh: PEOPLE, done: kind === 'block' ? tr('Вход закрыт') : tr('Сотрудник уволен'), onDone: onClose });
   const heir = d.user(user.substituteId);
   const w = work.data;
@@ -98,6 +98,7 @@ function LeaveDialog({ user, kind, onClose }: { user: UserRow; kind: 'block' | '
           {w.rows > 0 && <li>{tr('Выданные строки ({rows}) перейдут вместе с задачами, остальные вернутся в базу.', { rows: w.rows })}</li>}
           {w.dialogs > 0 && <li>{heir?.active ? tr('Диалоги с клиентами ({n}) перейдут заместителю, если ему открыты «Входящие», иначе станут общими.', { n: w.dialogs }) : tr('Диалоги с клиентами ({n}) станут общими или достанутся тому, кому раздаются новые.', { n: w.dialogs })}</li>}
           {w.shifts > 0 && <li>{tr('Будущие смены в графике ({n}) останутся без человека: поставьте на них других.', { n: w.shifts })}</li>}
+          {w.ahead.map((x) => <li key={x.baseId}>{tr('В базе «{name}» впереди записи: {n}. Сами они никому не перейдут.', { name: x.name, n: x.n })} <Link href={`/bases/${x.baseId}`}>{tr('Передать другому')}</Link></li>)}
           {w.owns.length > 0 && <li>{tr('Без ответственного останутся процессы: {list}. Выберите нового в настройках процесса.', { list: w.owns.map((x) => tr('«{x}»', { x })).join(', ') })}</li>}
           {kind === 'dismiss' && w.leads.length > 0 && <li>{tr('Без руководителя останется: {list}.', { list: w.leads.join(', ') })}</li>}
           {kind === 'dismiss' && <li>{user.cardId ? tr('В карточке появится статус «Уволен». Расчёт и документы оформляет процесс «Увольнение».') : tr('История действий и имя сотрудника сохранятся.')}</li>}

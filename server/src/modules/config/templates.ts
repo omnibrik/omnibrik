@@ -2,6 +2,7 @@
 import { isObj, type ConfigDoc, type Obj, type TemplateInfo, type Warning } from '@crm/shared/config/doc';
 import type { TemplateCard } from '@crm/shared/config/catalog';
 import { inEvery, tr } from '@crm/shared/i18n';
+import { startedBy } from '@crm/shared/process';
 import { isAdmin } from '@crm/shared/rights';
 import type { SessionUser } from '../../core/access.ts';
 import { missing } from '../../core/errors.ts';
@@ -20,7 +21,7 @@ export function contentsOf(doc: ConfigDoc): TemplateInfo['contents'] {
     if (!isObj(part)) return [];
     // У раздела без названий (права ролей) показывать нечего: о них скажет сравнение.
     const named = p.single ? [] : Object.values(part).filter((x): x is Obj & { name: string } => isObj(x) && typeof x.name === 'string');
-    return named.length || p.single ? [{ part: p.key, title: p.title, names: named.map((x) => x.name), abouts: named.map((x) => (typeof x.about === 'string' ? x.about : '')) }] : [];
+    return named.length || p.single ? [{ part: p.key, title: p.title, names: named.map((x) => x.name), abouts: named.map((x) => (typeof x.about === 'string' ? x.about : '')), ...(p.key === 'processes' ? { starts: named.map((x) => startedBy(String((x.def as { start?: { kind?: string } } | undefined)?.start?.kind))) } : {}) }] : [];
   });
 }
 
@@ -54,8 +55,9 @@ async function cutFor(db: Db, user: SessionUser): Promise<Cut> {
   };
 }
 
-const cardOf = (b: Builtin): TemplateCard => ({
-  group: b.group, words: inEvery(() => [b.words, ...(b.fits ?? []), b.name].map((x) => tr(x)).join(' ')).join(' '), fits: (b.fits ?? []).map((x) => tr(x)), lacks: tr(b.lacks), later: b.later ?? [],
+export const cardOf = (b: Builtin): TemplateCard => ({
+  group: b.group, words: inEvery(() => `${tr(b.name)} ${tr(b.words)}`).join(' '), fits: (b.fits ?? []).map((x) => tr(x)), reach: inEvery(() => (b.fits ?? []).map((x) => tr(x)).join(' ')).join(' '),
+  narrow: b.narrow ?? !!b.hidden, lacks: tr(b.lacks), later: b.later ?? [],
 });
 export async function listTemplates(db: Db, user: SessionUser): Promise<TemplateInfo[]> {
   const own = await db<{ id: string; name: string; about: string | null; doc: ConfigDoc; created_at: Date }[]>`select id, name, about, doc, created_at from config_templates order by created_at desc`;
@@ -79,7 +81,7 @@ export async function seeTemplate(db: Db, user: SessionUser, id: string, o: { wh
 /** Шаблон целиком: чтобы сравнить и применить. Права на каждый раздел проверяет само сравнение. notes: о чём сказать до установки. */
 export async function loadTemplate(db: Db, id: string): Promise<{ doc: ConfigDoc & { name: string }; notes: Warning[] }> {
   const ready = BUILTIN.find((b) => b.id === id);
-  if (ready) return fit(db, () => toDoc(ready), { was: ready.was, title: tr(ready.name) });
+  if (ready) return fit(db, () => toDoc(ready), { was: ready.was, title: tr(ready.name), visits: ready.visits });
   const [t] = /^[0-9a-f-]{36}$/.test(id) ? await db`select name, about, doc from config_templates where id = ${id}` : [];
   if (!t) throw missing('Такого шаблона нет');
   return { doc: { ...upgradeDoc(t.doc), name: t.name, about: t.about }, notes: [] };

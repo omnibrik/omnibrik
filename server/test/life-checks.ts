@@ -17,6 +17,7 @@ export async function quiet(w: World, seconds = 25): Promise<void> {
   const left = async () => {
     const [x] = await sql<Row[]>`select (select count(*) from outbox where done_at is null and run_at <= now()) as events, (select count(*) from timers where done_at is null and (fire_at <= now() or kind = 'http')) as timers,
       (select count(*) from tasks where status = 'open' and late_at is null and due_at <= now()) as late, (select count(*) from issued_rows where status = 'active' and return_at <= now()) as back, (select count(*) from each_passes where status = 'run') as passes,
+      (select count(*) from tasks t join requests r on r.id = t.request_id and r.status in ('active', 'error') join users u on u.id = t.assignee_id where t.status = 'open' and u.status <> 'active') as orphans,
       (select count(*) from webhook_deliveries d join webhooks h on h.id = d.hook_id where ${w.L.outside.mood() === 'fine'} and d.state = 'waiting' and d.next_at <= now() and h.active and coalesce(h.rest_until, now()) <= now()) as hooks`;
     last = JSON.stringify(x);
     const sum = Object.values(x).reduce((n, y) => n + Number(y), 0);

@@ -1,15 +1,15 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Сдача в аренду: счёт каждый месяц до последнего дня договора, депозит на отдельном счёте, показания, ремонт и выплаты собственникам.
-import type { FieldDef } from '@crm/shared/fields';
+import type { FieldDef, Filter } from '@crm/shared/fields';
 import type { Executor, Operand, Step } from '@crm/shared/process';
 import { by, calc, count as amount, is, only, period, report } from '@crm/shared/report-samples';
 import type { Block } from '@crm/shared/section';
 import { all, any, approval, back, branch, choice, CLEAR, condition, end, field, money, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
-import { moneyRecipes } from '../recipes/money.ts';
+import { moneyRecipes, partPaid } from '../recipes/money.ts';
 import { bill, count, onlyFor, someone, untilDay } from '../recipes/orders.ts';
-import { whoIs } from '../recipes/pipeline.ts';
+import { newOne, whoIs } from '../recipes/pipeline.ts';
 import { board, calendar, howMany, tell, withClient } from '../recipes/steps.ts';
 import { nextMonth } from '../recipes/terms.ts';
 import { client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, ROLES, roles, seen } from './common.ts';
@@ -32,7 +32,9 @@ const places: FieldDef[] = [
 ];
 const leases: FieldDef[] = [
   field('lea_name', 'Договор', 'text', { ...must, hint: 'Объект и арендатор' }), field('lea_client', 'Арендатор', 'link', { linkBaseId: CLIENTS }), field('lea_place', 'Объект аренды', 'link', { linkBaseId: PLACES }), field('lea_status', 'Статус', 'list', { initial: { value: 'on' }, options: [choice('on', 'Действует', 'green'), choice('end', 'Заканчивается', 'gold'), choice('off', 'Закончился', 'slate')] }),
-  field('lea_from', 'Начало', 'date'), field('lea_until', 'Договор до', 'date', { hint: 'Пусто, если срока нет' }), field('lea_sum', 'Плата в месяц', 'money'), field('lea_day', 'Следующая оплата', 'date', { hint: 'За пять дней появится счёт, а дата сдвинется на месяц. После последнего месяца станет пустой' }),
+  field('lea_from', 'Начало', 'date'), field('lea_until', 'Договор до', 'date', { hint: 'Пусто, если срока нет' }),
+  // Обычно спрашивают за полтора месяца, а у короткого договора, когда осталась четверть срока: иначе вопрос пришёл бы в день въезда.
+  field('lea_ask', 'Когда спросить о продлении', 'formula', { resultType: 'date', expr: 'если(пусто({lea_until}); ""; плюсдней({lea_until}; 0 - если(пусто({lea_from}); 45; мин(45; макс(округлить(дней({lea_from}; {lea_until}) / 4; 0); 0)))))' }), field('lea_sum', 'Плата в месяц', 'money'), field('lea_day', 'Следующая оплата', 'date', { hint: 'За пять дней появится счёт, а дата сдвинется на месяц. После последнего месяца станет пустой. Счёт вышел с ошибкой? Отмените его в «Оплатах», верните сюда прежний день, и он выставится снова' }),
   field('lea_first', 'День оплаты считаем от', 'date', { hint: 'Ставит система, чтобы 31 число не стало 28-м' }), field('lea_bill', 'Когда выставить счёт', 'formula', { resultType: 'date', expr: 'плюсдней({lea_day}; -5)' }),
   field('lea_deposit', 'Депозит', 'money'), field('lea_held', 'Где депозит', 'list', { options: [choice('wait', 'Ждём', 'gold'), choice('got', 'У нас', 'blue'), choice('back', 'Закрыт', 'green')], hint: 'Ставят процессы «Заселение» и «Выезд» вместе с записью в финансах' }), field('lea_meter', 'Последние показания', 'long'),
   field('lea_debt', 'Долг', 'rollup', { linkBaseId: PAYMENTS, via: 'rnt_lease', op: 'sum', of: 'pm_sum', where: all(when('pm_status', 'eq', 'late')) }), field('lea_who', 'Кто ведёт', 'user', { owner: true, initial: { ref: 'me' } }), field('lea_act', 'Договор и акт', 'file'), field('lea_docs', 'Документы арендатора', 'file', { personal: true }),
@@ -51,6 +53,11 @@ const pays = payments(
 );
 const bases: Record<string, FieldDef[]> = { clients: tenants, rent_places: places, leases, payments: pays, rent_fixes: fixes };
 
+/** По счёту заплатили часть: эти поля у обеих строк одинаковые, а доля собственника делится вместе с суммой. */
+const CARRY = ['rnt_lease', 'rnt_place', 'rnt_kind', 'rnt_month'];
+const PARTS = ['rnt_give', 'rnt_less'];
+/** Что арендатор ещё не оплатил к дню выезда. Месяцы после него не в счёт: их счета отменяются. */
+const OWES: Filter = { match: 'all', items: [when('rnt_lease', 'has', { ref: 'data.tou_lease' }), when('pm_status', 'in', ['wait', 'late']), any(when('rnt_kind', 'ne', 'rent'), when('rnt_month', 'lte', { ref: 'data.tou_day' }))] };
 const his: Executor = { kind: 'ref', ref: 'row.lea_who', otherwise: { kind: 'role', roleId: 'roles.manager', team: 'any' } };
 const place = (id: string, at: string, status: string): Step => record(id, 'update', PLACES, `ref:${at}`, { flt_status: val(status) });
 const fix = (id: string, status: string, more: Record<string, Operand> = {}): Step => record(id, 'update', FIXES, 'source', { fix_status: val(status), ...more });
@@ -66,9 +73,10 @@ const flows = () => ({
       ],
       steps: [
         condition('tin_free', 'Объект ещё свободен?', branch('tin_free_no', 'Нет', all(when('data.tin_place.flt_status', 'in', ['on', 'fix', 'off'])), end('tin_busy', 'Этот объект уже сдан или закрыт')), branch('tin_free_yes', 'Да', null)),
+        condition('tin_dates', 'Срок договора верный?', branch('tin_dates_no', 'Нет', all(when('data.tin_until', 'lte', { ref: 'data.tin_from' })), end('tin_early', 'Договор заканчивается раньше, чем начинается. Проверьте даты')), branch('tin_dates_yes', 'Да', null)),
         place('tin_take', 'data.tin_place', 'on'),
         record('tin_lease', 'create', LEASES, 'source', { lea_name: { expr: 'текст({data.tin_place.flt_name}; ": "; если(пусто({data.tin_name}); {data.tin_client.cl_name}; {data.tin_name}))' }, lea_place: ref('data.tin_place'), lea_status: val('on'), lea_from: ref('data.tin_from'), lea_until: ref('data.tin_until'), lea_sum: ref('data.tin_sum'), lea_deposit: ref('data.tin_deposit') }),
-        condition('tin_who', 'Арендатор уже выбран?', branch('tin_chosen', 'Да', all(when('data.tin_client', 'filled')), record('tin_same', 'update', LEASES, 'step:tin_lease', { lea_client: ref('data.tin_client') })), branch('tin_new', 'Нет', null, ...withClient('tin', { name: 'data.tin_name', phone: 'data.tin_phone' }, (row, n) => [record(`tin_link${n}`, 'update', LEASES, 'step:tin_lease', { lea_client: ref(row) })]))),
+        condition('tin_who', 'Арендатор уже выбран?', branch('tin_chosen', 'Да', all(when('data.tin_client', 'filled')), record('tin_same', 'update', LEASES, 'step:tin_lease', { lea_client: ref('data.tin_client') })), branch('tin_new', 'Нет', null, ...withClient('tin', newOne('tin'), (row, n) => [record(`tin_link${n}`, 'update', LEASES, 'step:tin_lease', { lea_client: ref(row) })]))),
         // С этой минуты за оплатой следит «Аренда за месяц»: арендатор в договоре уже есть.
         record('tin_go', 'update', LEASES, 'step:tin_lease', { lea_day: ref('data.tin_day'), lea_first: ref('data.tin_day') }),
         task('tin_act', starter, 'заселяет: {{step.tin_lease.lea_name}}. Подпишите договор, снимите счётчики, сфотографируйте каждую комнату и передайте ключи', workdays(1), [
@@ -101,7 +109,7 @@ const flows = () => ({
         condition('tmo_short', 'Месяц неполный?', branch('tmo_short_yes', 'Да', all(when('data.tmo_tail', 'lt', 0)), task('tmo_check', his, 'проверяет сумму за неполный последний месяц: {{row.lea_name}}, договор до {{row.lea_until}}', workdays(1), [field('tmo_sum', 'Сколько заплатить', 'money', { ...must, default: ref('data.tmo_sum'), hint: 'Посчитано по дням. Договорились иначе? Исправьте' })])), branch('tmo_short_no', 'Нет', null)),
         count('tmo_part', 'Доля собственника', 'money', { expr: 'если(пусто({row.lea_place.flt_owner}); 0; округлить({data.tmo_sum} * (100 - {row.lea_place.flt_share}) / 100; 2))' }),
         count('tmo_less', 'Вычли за ремонт', 'money', { expr: 'мин({data.tmo_part}; {row.lea_place.flt_minus} + 0)' }), count('tmo_give', 'Отдать собственнику', 'money', { expr: '{data.tmo_part} - {data.tmo_less}' }),
-        condition('tmo_cut', 'Вычитаем за ремонт?', branch('tmo_cut_yes', 'Да', all(when('data.tmo_less', 'gt', 0)), record('tmo_paid', 'update', PLACES, 'ref:row.lea_place', { flt_minus: { expr: '{row.lea_place.flt_minus} - {data.tmo_less}' } })), branch('tmo_cut_no', 'Нет', null)),
+        condition('tmo_cut', 'Вычитаем за ремонт?', branch('tmo_cut_yes', 'Да', all(when('data.tmo_less', 'gt', 0)), { ...record('tmo_paid', 'update', PLACES, 'ref:row.lea_place', {}), set: [{ fieldId: 'flt_minus', op: 'sub', value: ref('data.tmo_less') }] }), branch('tmo_cut_no', 'Нет', null)),
         bill('tmo_bill', { what: { expr: 'текст("Аренда, "; месяц({data.tmo_at}); ": "; {row.lea_place.flt_name})' }, client: 'row.lea_client', sum: 'data.tmo_sum', until: 'data.tmo_at', more: { rnt_kind: val('rent'), rnt_month: ref('data.tmo_at'), rnt_place: ref('row.lea_place'), rnt_give: ref('data.tmo_give'), rnt_less: ref('data.tmo_less') } }),
         { id: 'tmo_find', kind: 'record', op: 'find', baseId: LEASES, target: 'filter', filter: all(when('lea_client', 'has', { ref: 'row.lea_client' }), when('lea_place', 'has', { ref: 'row.lea_place' }), when('lea_status', 'in', LIVE)), set: [] }, record('tmo_link', 'update', PAYMENTS, 'step:tmo_bill', { rnt_lease: ref('step.tmo_find.rowId') }),
         tell('tmo_say', 'row.lea_client', 'Здравствуйте! До {{data.tmo_at}} нужно оплатить аренду: {{data.tmo_sum}}. Спасибо, что платите вовремя. Если есть трудности, ответьте на это сообщение, лучше сказать сразу.', task('tmo_call', his, 'напоминает об аренде: {{row.lea_name}}, {{data.tmo_sum}} до {{data.tmo_at}}, {{row.lea_client.cl_phone}}', workdays(2))),
@@ -115,10 +123,21 @@ const flows = () => ({
       steps: [record('tgv_mark', 'update', PAYMENTS, 'source', { rnt_out: val(true) }), money('tgv_money', 'expense', 'categories.owners_out', ACCOUNT, ref('row.rnt_give'), '{{row.rnt_owner}}: {{row.pm_what}}')],
     }),
   }, bases),
-  lease_end: process({
-    group: null, name: 'Договор аренды заканчивается', about: 'За полтора месяца менеджер спрашивает, остаётся ли арендатор, и пересматривает цену. Уезжает: объект сразу помечен «Скоро освободится», и он не простоит лишний месяц. Счета идут до самого конца.', icon: 'bell', kind: 'paperwork',
+  lease_undo: process({
+    group: null, name: 'Счёт отменили: вернуть вычет', about: 'Из доли собственника вычли ремонт, а счёт потом отменили: арендатор уехал раньше или счёт выставили зря. Сумма ремонта снова ждёт следующей выплаты, и никто её не потеряет.', icon: 'rotate-ccw', kind: 'payments',
     def: def({
-      start: { kind: 'date', baseId: LEASES, field: 'lea_until', shift: { n: 45, unit: 'day', dir: 'before' }, time: '10:00', missed: true, filter: all(when('lea_status', 'eq', 'on')) }, title: 'Договор заканчивается: {{row.lea_name}}',
+      start: { kind: 'row', baseId: PAYMENTS, on: 'change', filter: all(when('pm_status', 'eq', 'cancel'), when('rnt_less', 'gt', 0), when('rnt_out', 'eq', false), when('rnt_place', 'filled')) }, title: 'Вернуть вычет: {{row.pm_what}}, {{row.rnt_less}}',
+      // Сумму запоминают и снимают со счёта до того, как прибавить к объекту: второй раз она уже не вернётся. Счёт оживят, и собственнику по нему положена вся доля.
+      steps: [
+        count('tun_sum', 'Сколько вернуть', 'money', { expr: '{row.rnt_less}' }), record('tun_mark', 'update', PAYMENTS, 'source', { rnt_less: val(0), rnt_give: { expr: '{row.rnt_give} + {data.tun_sum}' } }),
+        { ...record('tun_back', 'update', PLACES, 'ref:row.rnt_place', {}), set: [{ fieldId: 'flt_minus', op: 'add', value: ref('data.tun_sum') }] },
+      ],
+    }),
+  }, bases),
+  lease_end: process({
+    group: null, name: 'Договор аренды заканчивается', about: 'За полтора месяца, а у короткого договора ближе к концу, менеджер спрашивает, остаётся ли арендатор, и пересматривает цену. Уезжает: объект сразу помечен «Скоро освободится», и он не простоит лишний месяц. Счета идут до самого конца.', icon: 'bell', kind: 'paperwork',
+    def: def({
+      start: { kind: 'date', baseId: LEASES, field: 'lea_ask', shift: { n: 0, unit: 'day', dir: 'after' }, time: '10:00', missed: true, filter: all(when('lea_status', 'eq', 'on')) }, title: 'Договор заканчивается: {{row.lea_name}}',
       steps: [
         record('ten_mark', 'update', LEASES, 'source', { lea_status: val('end') }), count('ten_old', 'Прежний срок', 'date', { expr: '{row.lea_until}' }),
         task('ten_ask', his, 'спрашивает, остаётся ли арендатор: {{row.lea_name}}, договор до {{row.lea_until}}, {{row.lea_client.cl_phone}}', workdays(5), [
@@ -138,17 +157,21 @@ const flows = () => ({
     }),
   }, bases),
   lease_out: process({
-    group: null, name: 'Выезд', about: 'Осмотр по фото из дня въезда, счётчики и ключи. Видно депозит и долг, удержание согласует управляющий, а деньги арендатора возвращаются с отдельного счёта. Объект снова в поиске.', icon: 'truck', kind: 'jobs',
+    group: null, name: 'Выезд', about: 'Осмотр по фото из дня въезда, счётчики и ключи. Видно депозит и весь долг, удержание согласует управляющий. Удержали за долг? Эти счета сразу оплачены. Остальное возвращается арендатору с отдельного счёта.', icon: 'truck', kind: 'jobs',
     def: def({
       title: 'Выезд: {{data.tou_lease}}', form: [field('tou_lease', 'Договор аренды', 'link', { ...must, linkBaseId: LEASES, where: all(when('lea_status', 'in', LIVE)) }), field('tou_day', 'Последний день', 'date', { ...must, default: ref('today') })],
       steps: [
         condition('tou_has', 'Депозит у нас?', branch('tou_has_yes', 'Да', all(when('data.tou_lease.lea_held', 'eq', 'got')), count('tou_hold', 'Депозит у нас', 'money', { expr: '{data.tou_lease.lea_deposit} + 0' })), branch('tou_has_no', 'Нет', null, { ...count('tou_hold', 'Депозит у нас', 'money', { expr: '0' }), id: 'tou_zero' })),
-        task('tou_look', starter, 'осматривает объект и принимает ключи: {{data.tou_lease}}. Депозит {{data.tou_hold}}, долг {{data.tou_lease.lea_debt}}. {{data.tou_note}}', workdays(1), [
+        // Долг это всё, что ещё не оплачено, кроме месяцев, которых уже не будет.
+        { id: 'tou_owed_step', kind: 'total', baseId: PAYMENTS, filter: OWES, op: 'sum', of: 'pm_sum', field: field('tou_owed', 'Не оплачено', 'money') },
+        task('tou_look', starter, 'осматривает объект и принимает ключи: {{data.tou_lease}}. Депозит {{data.tou_hold}}, не оплачено {{data.tou_owed}}. {{data.tou_note}}', workdays(1), [
           field('tou_photo', 'Фото и акт', 'file'), field('tou_meter', 'Показания счётчиков', 'long'), field('tou_state', 'Что с объектом', 'list', { ...must, options: [choice('free', 'Можно сдавать', 'green'), choice('fix', 'Нужен ремонт', 'orange')] }),
-          field('tou_keep', 'Удержать из депозита', 'money', { default: val(0), hint: 'Долг или поломки. Ноль, если всё в порядке' }), field('tou_why', 'За что удерживаем', 'text', { showWhen: all(when('tou_keep', 'gt', 0)), requiredWhen: all(when('tou_keep', 'gt', 0)) }),
+          field('tou_debt', 'Удержать за долг', 'money', { default: { expr: 'мин({data.tou_owed} + 0; {data.tou_hold})' }, hint: 'Счета арендатора на эту сумму станут оплаченными' }),
+          field('tou_keep', 'Удержать за поломки', 'money', { default: val(0), hint: 'Ноль, если всё в порядке' }), field('tou_why', 'Что сломано', 'text', { showWhen: all(when('tou_keep', 'gt', 0)), requiredWhen: all(when('tou_keep', 'gt', 0)) }),
         ], { late: 'lead' }),
-        condition('tou_right', 'Удерживаем не больше депозита?', branch('tou_right_no', 'Нет', any(when('data.tou_keep', 'gt', { ref: 'data.tou_hold' }), when('data.tou_keep', 'lt', 0)), count('tou_note', 'Подсказка', 'text', { expr: '"Удержать можно не больше депозита, остальной долг лежит в «Оплатах»."' }), back('tou_fix', 'tou_look')), branch('tou_right_yes', 'Да', null)),
-        condition('tou_ask', 'Удерживаем часть депозита?', branch('tou_ask_yes', 'Да', all(when('data.tou_keep', 'gt', 0)), approval('tou_ok', role('owner'), 'согласует удержание {{data.tou_keep}} из депозита {{data.tou_hold}}: {{data.tou_lease}}. {{data.tou_why}}', workdays(1), 'tou_look')), branch('tou_ask_no', 'Нет', null)),
+        count('tou_all', 'Удерживаем всего', 'money', { expr: '{data.tou_debt} + {data.tou_keep}' }),
+        condition('tou_right', 'Удерживаем не больше депозита и долга?', branch('tou_right_no', 'Нет', any(when('data.tou_all', 'gt', { ref: 'data.tou_hold' }), when('data.tou_debt', 'gt', { ref: 'data.tou_owed' }), when('data.tou_keep', 'lt', 0), when('data.tou_debt', 'lt', 0)), count('tou_note', 'Подсказка', 'text', { expr: '"Удержать можно не больше депозита, а за долг не больше неоплаченного. Остальное останется в «Оплатах»."' }), back('tou_fix', 'tou_owed_step')), branch('tou_right_yes', 'Да', null)),
+        condition('tou_ask', 'Удерживаем часть депозита?', branch('tou_ask_yes', 'Да', all(when('data.tou_all', 'gt', 0)), approval('tou_ok', role('owner'), 'согласует удержание {{data.tou_all}} из депозита {{data.tou_hold}}: {{data.tou_lease}}. За долг {{data.tou_debt}}, за поломки {{data.tou_keep}}. {{data.tou_why}}', workdays(1), 'tou_owed_step')), branch('tou_ask_no', 'Нет', null)),
         record('tou_close', 'update', LEASES, 'ref:data.tou_lease', { lea_status: val('off'), lea_until: ref('data.tou_day'), lea_day: CLEAR, lea_meter: ref('data.tou_meter') }),
         condition('tou_ready', 'Можно сдавать?', branch('tou_ready_yes', 'Да', all(when('data.tou_state', 'eq', 'free')), place('tou_place', 'data.tou_lease.lea_place', 'free')), branch('tou_ready_no', 'Нет', null, place('tou_mend', 'data.tou_lease.lea_place', 'fix'))),
         // Уехал раньше срока: счета за месяцы, которых не будет, отменяются.
@@ -156,10 +179,21 @@ const flows = () => ({
         condition('tou_known', 'Арендатор указан?', branch('tou_known_yes', 'Да', all(when('data.tou_lease.lea_client', 'filled')), record('tou_last', 'update', CLIENTS, 'ref:data.tou_lease.lea_client', { cl_last: ref('data.tou_day') })), branch('tou_known_no', 'Нет', null)),
         condition('tou_deposit', 'Депозит у нас?',
           branch('tou_dep_yes', 'Да', all(when('data.tou_hold', 'gt', 0)),
-            count('tou_back', 'Вернуть', 'money', { expr: '{data.tou_hold} - {data.tou_keep}' }),
+            // Счета закрываются по одному, пока хватает удержанного. Доход по каждому запишет «Оплата пришла», поэтому второй раз его не возьмут.
+            count('tou_left', 'Осталось зачесть', 'money', { expr: '{data.tou_debt} + 0' }),
+            condition('tou_any', 'Есть что зачесть?',
+              branch('tou_any_yes', 'Да', all(when('data.tou_left', 'gt', 0)),
+                { id: 'tou_bill', kind: 'record', op: 'find', baseId: PAYMENTS, target: 'filter', filter: OWES, set: [] },
+                condition('tou_found', 'Счёт нашёлся?',
+                  branch('tou_found_whole', 'Да, хватает целиком', all(when('step.tou_bill.rowId', 'filled'), when('step.tou_bill.pm_sum', 'lte', { ref: 'data.tou_left' })),
+                    { ...count('tou_left', 'Осталось зачесть', 'money', { expr: '{data.tou_left} - {step.tou_bill.pm_sum}' }), id: 'tou_take' }, record('tou_paid', 'update', PAYMENTS, 'ref:step.tou_bill.rowId', { pm_status: val('paid'), pm_paid: ref('today') }), back('tou_next', 'tou_any')),
+                  branch('tou_found_part', 'Да, на часть', all(when('step.tou_bill.rowId', 'filled')), ...partPaid(['tou_got', 'tou_rest'], { at: 'step.tou_bill', part: 'data.tou_left', carry: CARRY, parts: PARTS, rest: { pm_status: val('wait'), pm_until: ref('today') } })),
+                  branch('tou_found_no', 'Нет', null))),
+              branch('tou_any_no', 'Нет', null)),
+            count('tou_back', 'Вернуть', 'money', { expr: '{data.tou_hold} - {data.tou_all}' }),
             condition('tou_some', 'Есть что вернуть?', branch('tou_some_yes', 'Да', all(when('data.tou_back', 'gt', 0)), task('tou_pay', starter, 'возвращает арендатору депозит {{data.tou_back}}: {{data.tou_lease}}', workdays(3), [field('tou_proof', 'Подтверждение перевода', 'file')], { late: 'lead' })), branch('tou_some_no', 'Нет', null)),
             record('tou_free', 'update', LEASES, 'ref:data.tou_lease', { lea_held: val('back') }), money('tou_out', 'expense', 'categories.deposit_out', DEPOSITS, ref('data.tou_hold'), 'Депозит закрыт: {{data.tou_lease}}'),
-            condition('tou_kept', 'Что-то удержали?', branch('tou_kept_yes', 'Да', all(when('data.tou_keep', 'gt', 0)), money('tou_in', 'income', 'categories.rent', ACCOUNT, ref('data.tou_keep'), 'Удержали из депозита: {{data.tou_lease}}. {{data.tou_why}}')), branch('tou_kept_no', 'Нет', null))),
+            condition('tou_kept', 'Удержали за поломки?', branch('tou_kept_yes', 'Да', all(when('data.tou_keep', 'gt', 0)), money('tou_in', 'income', 'categories.rent', ACCOUNT, ref('data.tou_keep'), 'Удержали за поломки: {{data.tou_lease}}. {{data.tou_why}}')), branch('tou_kept_no', 'Нет', null))),
           branch('tou_dep_no', 'Нет', null)),
       ],
     }),
@@ -174,7 +208,7 @@ const flows = () => ({
         { id: 'tme_lease', kind: 'record', op: 'find', baseId: LEASES, target: 'filter', filter: all(when('lea_client', 'has', { ref: 'step.tme_who.rowId' }), when('lea_status', 'in', LIVE)), set: [] },
         condition('tme_live', 'Договор действует?', branch('tme_live_no', 'Нет', all(when('step.tme_lease.rowId', 'empty')), end('tme_over', 'Не нашли действующего договора. Позвоните нам')), branch('tme_live_yes', 'Да', null)),
         task('tme_sum', someone('step.tme_lease.lea_who', 'manager'), 'считает коммунальные: {{step.tme_lease.lea_name}}. Новые показания: {{data.tme_text}}. Прежние: {{step.tme_lease.lea_meter}}', workdays(2), [field('tme_cost', 'Сколько заплатить', 'money', { ...must, hint: 'Ноль, если счёт не нужен' }), field('tme_until', 'Оплатить до', 'date', { ...must, default: { expr: 'плюсдней(сегодня(); 7)' } })], { late: 'lead' }),
-        record('tme_save', 'update', LEASES, 'step:tme_lease', { lea_meter: ref('data.tme_text') }),
+        record('tme_save', 'update', LEASES, 'ref:step.tme_lease.rowId', { lea_meter: ref('data.tme_text') }),
         condition('tme_pay', 'Нужен счёт?',
           branch('tme_pay_yes', 'Да', all(when('data.tme_cost', 'gt', 0)),
             bill('tme_bill', { what: { expr: 'текст("Коммунальные, "; месяц(сегодня()); ": "; {step.tme_lease.lea_name})' }, client: 'step.tme_who.rowId', sum: 'data.tme_cost', until: 'data.tme_until', more: { rnt_kind: val('bills'), rnt_lease: ref('step.tme_lease.rowId'), rnt_place: ref('step.tme_lease.lea_place'), rnt_meter: ref('data.tme_text'), pm_file: ref('data.tme_photo') } }),
@@ -221,14 +255,16 @@ const flows = () => ({
           branch('tfx_cost_yes', 'Да', all(when('data.tfx_sum', 'gt', 0)),
             money('tfx_money', 'expense', 'categories.repairs', ACCOUNT, ref('data.tfx_sum'), '{{row.fix_place}}: {{row.fix_what}}'),
             condition('tfx_payer', 'Кто платит?',
-              branch('tfx_tenant', 'Арендатор', all(when('row.fix_pay', 'eq', 'tenant'), when('row.fix_client', 'filled')), bill('tfx_card', { what: { expr: 'текст("Ремонт: "; {row.fix_what})' }, client: 'row.fix_client', sum: 'data.tfx_sum', days: 5, more: { rnt_kind: val('fix'), rnt_place: ref('row.fix_place') } })),
-              branch('tfx_owner', 'Собственник', all(when('row.fix_pay', 'eq', 'owner')), record('tfx_minus', 'update', PLACES, 'ref:row.fix_place', { flt_minus: { expr: '{row.fix_place.flt_minus} + {data.tfx_sum}' } })), branch('tfx_we', 'Мы', null))),
+              branch('tfx_tenant', 'Арендатор', all(when('row.fix_pay', 'eq', 'tenant'), when('row.fix_client', 'filled')),
+                // Договор нужен счёту, чтобы при выезде ремонт попал в долг.
+                { id: 'tfx_lease', kind: 'record', op: 'find', baseId: LEASES, target: 'filter', filter: all(when('lea_client', 'has', { ref: 'row.fix_client' }), when('lea_place', 'has', { ref: 'row.fix_place' }), when('lea_status', 'in', LIVE)), set: [] }, bill('tfx_card', { what: { expr: 'текст("Ремонт: "; {row.fix_what})' }, client: 'row.fix_client', sum: 'data.tfx_sum', days: 5, more: { rnt_kind: val('fix'), rnt_place: ref('row.fix_place'), rnt_lease: ref('step.tfx_lease.rowId') } })),
+              branch('tfx_owner', 'Собственник', all(when('row.fix_pay', 'eq', 'owner')), { ...record('tfx_minus', 'update', PLACES, 'ref:row.fix_place', {}), set: [{ fieldId: 'flt_minus', op: 'add', value: ref('data.tfx_sum') }] }), branch('tfx_we', 'Мы', null))),
           branch('tfx_cost_no', 'Нет', null)),
         condition('tfx_known', 'Арендатор известен?', branch('tfx_known_yes', 'Да', all(when('row.fix_client', 'filled')), tell('tfx_say', 'row.fix_client', 'Здравствуйте! Мы закончили: {{row.fix_what}}. {{data.tfx_note}} Всё ли в порядке? Если нет, просто ответьте на это сообщение.', task('tfx_call', role('manager'), 'спрашивает арендатора, всё ли починили: {{row.fix_what}}, {{row.fix_place}}, {{row.fix_phone}}', workdays(1)))), branch('tfx_known_no', 'Нет', null)),
       ],
     }),
   }, bases),
-  ...tuned(moneyRecipes({ category: 'categories.rent' }), bases, 'payment_in', 'payment_late'),
+  ...tuned(moneyRecipes({ category: 'categories.rent', carry: CARRY, parts: PARTS }), bases, 'payment_in', 'payment_late', 'payment_some', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };

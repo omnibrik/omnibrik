@@ -48,6 +48,12 @@ const STOP = ['стоп', 'отписаться', 'не пишите мне'];
 const stop: ProcessDef = def({
   start: { kind: 'client', channels: [], words: STOP, on: 'any', baseId: CLIENTS }, title: 'Просит не писать: {{client.name}}',
   steps: [
+    // Написал только это слово: сомнений нет. В длинном сообщении «стоп» бывает и о другом, поэтому его читает человек.
+    condition('mls_clear', 'Кроме этой просьбы ничего нет?',
+      branch('mls_clear_yes', 'Да', { match: 'any', items: STOP.map((w) => when('client.text', 'eq', w)) }),
+      branch('mls_clear_no', 'Нет', null,
+        task('mls_check', role('manager'), 'читает сообщение: просит ли клиент больше не писать? {{client.name}}: {{client.text}}', workdays(1), [field('mls_said', 'Просит не писать?', 'list', { ...must, options: [choice('yes', 'Да', 'green'), choice('no', 'Нет, это о другом', 'slate')] })], { late: 'lead' }),
+        condition('mls_about', 'Просит не писать?', branch('mls_about_no', 'Нет', all(when('data.mls_said', 'eq', 'no')), end('mls_other', 'Клиент писал о другом', 'ok')), branch('mls_about_yes', 'Да', null)))),
     condition('mls_known', 'Клиент найден?',
       branch('mls_yes', 'Да', all(when('row.cl_name', 'filled')), record('mls_off', 'update', CLIENTS, 'source', { cl_agree: val(false) })),
       branch('mls_no', 'Нет', null, task('mls_find', role('manager'), 'находит клиента и снимает отметку «Можно писать о новостях»: {{client.name}}, {{client.text}}', workdays(1)))),
@@ -80,7 +86,7 @@ export const mailing: Builtin = {
       bases: { ...CORE.bases, clients: clientBase(people), mailings: base('Рассылки', 'mail', 'Что отправляли и сколько дошло', mailings) },
       processes: {
         mailing: process({ group: 'clients', gain: 'Новость узнают все, кто разрешил писать, а лишних писем никто не получит.', name: 'Рассылка клиентам', about: 'Считает получателей, ждёт разрешения управляющего и отправляет каждому своё сообщение. После отправки видно, кому дошло.', icon: 'mail', kind: 'clients', def: letter }, bases),
-        mailing_stop: process({ group: 'clients', gain: 'Просьбу не писать выполняют сразу, и жаловаться клиенту не на что.', name: 'Клиент ответил «стоп»', about: 'Отметка «Можно писать о новостях» снимается сама, а клиент получает короткий ответ.', icon: 'circle-x', kind: 'clients', def: stop }, bases),
+        mailing_stop: process({ group: 'clients', gain: 'Просьбу не писать выполняют сразу, и жаловаться клиенту не на что.', words: 'отписаться отписка не писать новости', name: 'Клиент ответил «стоп»', about: 'Отметка «Можно писать о новостях» снимается сама, а клиент получает короткий ответ. Написал не только это? Сначала сообщение прочитает менеджер.', icon: 'circle-x', kind: 'clients', def: stop }, bases),
       },
       rights: {
         manager: { ...v.rights('manager'), inbox: 'all', bases: { clients: work, mailings: look }, kinds: { clients: run('all') } },

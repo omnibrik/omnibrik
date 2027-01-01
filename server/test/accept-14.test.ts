@@ -2,6 +2,7 @@
 // Агент подключён с обычными разрешениями и работает настоящим клиентом MCP. Процесс из его черновика потом проходят живые люди.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { agent, type AgentClient } from './agent-kit.ts';
 import { add, decide, hire, lead, mine, ok, only, request, shut, start, testApp, work, type Person, type TestApp } from './accept-kit.ts';
 
@@ -17,7 +18,7 @@ before(async () => {
   await ok(t.admin.put('/finance/main', { currency: 'USD' }));
   await t.settle();
   await add(seller, await t.id('bases', 'orders'), { ord_buyer: 'Покупатель Незабудкин', ord_amount: '9182.73', ord_contact: '+12025550163' });
-  await ok(t.admin.post('/finance/operations', { kind: 'income', accountId: await t.id('accounts', 'Основной'), categoryId: await t.id('categories', 'Прочие доходы'), amount: '9182.73', date: new Date().toISOString().slice(0, 10), comment: 'Тайная премия' }));
+  await ok(t.admin.post('/finance/operations', { kind: 'income', accountId: await t.id('accounts', 'Основной'), categoryId: await t.id('categories', 'Прочие доходы'), amount: '9182.73', date: ourToday(), comment: 'Тайная премия' }));
   await ok(t.admin.post('/secrets', { name: 'Доставка', value: 'klyuch-7391' }));
   await start(boss, await t.id('processes', 'assignment'), { as_who: seller.id, as_what: 'Тайная премия для Незабудкина' });
   a = await agent(t, t.admin, {});

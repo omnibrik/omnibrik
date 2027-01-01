@@ -233,7 +233,10 @@ test('готовые процессы проходят проверку и пу�
   assert.equal(list.length, SEED_PROCESSES.length);
   const access = (await t.admin.get('/me')).body.access;
   for (const p of list) {
-    assert.deepEqual(checkDef(p.draft, await loadWorld(t.sql, access, p.id)).issues, [], p.name);
+    // Основную валюту ещё не выбрали: о ней зарплатным процессам напоминают один раз, и публикации это не мешает.
+    const issues = checkDef(p.draft, await loadWorld(t.sql, access, p.id)).issues;
+    assert.deepEqual(issues.filter((i) => !/основную валюту/.test(i.text)), [], p.name);
+    assert.equal(issues.length, ['payroll', 'advance', 'dismissal'].includes(p.key) ? 1 : 0, p.name);
     assert.equal(p.published, 1, p.name);
     assert.deepEqual(readDef(p.draft), p.draft, `${p.name}: разбор ничего не теряет`);
   }

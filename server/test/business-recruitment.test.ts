@@ -9,13 +9,12 @@ const agency = async (): Promise<Stand> => { const x = await Stand.of('recruitme
 after(async () => { for (const s of stands) await s.close(); });
 const one = async (s: Stand, base: string, n = 0) => (await s.rows(base))[n].data;
 const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
-/** Собеседование уже прошло: напоминание сделано, ожидания закончились. */
-async function met(s: Stand, id: string): Promise<void> {
+/** Собеседование уже прошло: напомнили, и с тех пор прошло четыре часа. */
+async function met(s: Stand): Promise<void> {
   await s.tick();
   await s.done(s.as.recruiter, 'напоминает о собеседовании');
-  await wake(s);
-  await wake(s);
-  assert.ok(id);
+  await s.move('applications', (await s.rows('applications')).find((r) => r.data.apl_step === 'meet')!.id, 'apl_meet', -4);
+  await s.tick();
 }
 
 test('вакансия заказчика до конца гарантии: счёт в первый день, замена бесплатно, гарантия прошла', async () => {
@@ -42,9 +41,9 @@ test('вакансия заказчика до конца гарантии: сч
   const page = await answer(s, 'apply_show', { hrs_said: 'meet', hrs_when: 'Завтра после обеда' });
   assert.ok(page.includes('Два года опыта') && !page.includes('Асем') && !page.includes('77010000010'), page);
   await s.done(recruiter, 'Удобно: Завтра после обеда', { hrs_deal: 'ok', hrs_at: at(5), hrs_place: 'Абая 10' });
-  await met(s, job.id);
+  await met(s);
   await s.done(recruiter, 'узнаёт у обеих сторон', { hrm_said: 'more', hrm_at: at(8), hrm_place: 'Абая 10' });
-  await met(s, job.id);
+  await met(s);
   await s.done(recruiter, 'узнаёт у обеих сторон', { hrm_said: 'take', hrm_first: day(0) });
   assert.equal((await app()).apl_step, 'offer');
   await s.tick();
@@ -66,7 +65,7 @@ test('вакансия заказчика до конца гарантии: сч
   await s.done(recruiter, 'смотрит резюме и говорит с человеком: Марат', { hrt_said: 'show', hrt_note: 'Опыт пять лет' });
   await s.done(manager, 'узнаёт у заказчика', { hrs_said: 'meet', hrs_when: 'Сегодня' });
   await s.done(recruiter, 'договаривается о собеседовании', { hrs_deal: 'ok', hrs_at: at(4), hrs_place: 'Абая 10' });
-  await met(s, job.id);
+  await met(s);
   await s.done(recruiter, 'узнаёт у обеих сторон', { hrm_said: 'take', hrm_first: day(0) });
   await s.tick();
   await s.done(recruiter, 'проверяет, вышел ли человек', { hrd_said: 'yes' });
@@ -92,6 +91,12 @@ test('вакансия заказчика до конца гарантии: сч
   assert.deepEqual(Object.keys(await screens(s, manager)), ['Вакансии и заказчики']);
   assert.ok('Подбор сегодня' in (await screens(s, owner)));
   assert.ok('Сколько дней закрываем вакансию' in (await figures(owner)));
+  // Рекрутер читает все заявки о подборе, но ни вознаграждения, ни телефона заказчика в них нет.
+  for (const { id: request, process } of await s.requests()) {
+    const card = await recruiter.get(`/requests/${request}`);
+    if (['vacancy_new', 'apply_start'].includes(process)) assert.equal(card.status, 200, process);
+    if (card.status === 200) assert.ok(!/6000000|60.000|77010000001/.test(JSON.stringify(card.body)), `${process}: ${JSON.stringify(card.body).match(/.{80}(6000000|60.000|77010000001).{40}/)?.[0]}`);
+  }
   // Телефон кандидата знает рекрутер, а телефон заказчика менеджер.
   assert.ok(!JSON.stringify(await s.rows('candidates', manager)).includes('7701000001') && !JSON.stringify(await s.rows('clients', recruiter)).includes('77010000001'));
 });
@@ -106,16 +111,17 @@ test('ищем себе: решает управляющий, счёта нет,
   await s.done(recruiter, 'говорит с человеком: Асем', { hrt_said: 'no', hrt_why: 'skill' });
   await s.done(recruiter, 'вежливо сообщает об отказе: Асем');
   const line = letters();
-  await s.done(recruiter, 'говорит с человеком: Болат', { hrt_said: 'keep' });
+  await s.done(recruiter, 'говорит с человеком: Болат', { hrt_said: 'keep', hrt_rule: true });
   assert.match(line.sent[0].text, /^Здравствуйте! Спасибо, что откликнулись/);
   line.off();
   await s.done(recruiter, 'говорит с человеком: Вера', { hrt_said: 'show', hrt_note: 'Сильный кандидат' });
   await s.done(owner, 'решает, встретиться ли с кандидатом: Вера', { hrs_said: 'meet', hrs_when: 'В среду' });
-  await s.done(recruiter, 'договаривается о собеседовании', { hrs_deal: 'no', hrs_cause: 'other' });
+  await s.edit('candidates', (await s.rows('candidates'))[2].id, { rcp_agree: true }, recruiter);
+  await s.done(recruiter, 'договаривается о собеседовании', { hrs_deal: 'no', hrs_cause: 'other', hrs_keep: true });
   await s.done(recruiter, 'говорит с человеком: Гульнар', { hrt_said: 'show', hrt_note: 'Десять лет опыта' });
   await s.done(owner, 'решает, встретиться ли с кандидатом: Гульнар', { hrs_said: 'meet', hrs_when: 'Сегодня' });
   await s.done(recruiter, 'договаривается о собеседовании', { hrs_deal: 'ok', hrs_at: at(3), hrs_place: 'Офис' });
-  await met(s, job.id);
+  await met(s);
   await s.done(recruiter, 'узнаёт у обеих сторон', { hrm_said: 'take', hrm_first: day(0) });
   await s.tick();
   await s.done(recruiter, 'проверяет, вышел ли человек', { hrd_said: 'yes' });
@@ -134,5 +140,40 @@ test('ищем себе: решает управляющий, счёта нет,
   const [, bolat, vera] = (await s.rows('candidates')).map((r) => r.data);
   assert.deepEqual([bolat.rcp_next, vera.cdt_name, vera.cdt_phone ?? null, vera.cdt_status], [day(90), 'Данные удалены', null, 'no']);
   assert.ok(due);
+  assert.deepEqual(await s.broken(), []);
+});
+
+test('сумму не вписали: менеджер впишет, и счёт уйдёт; встреча задним числом не зависает; в запас только по решению и с разрешением', async () => {
+  const s = await agency();
+  const { recruiter, manager } = s.as;
+  const vacancy = { hrv_for: 'client', hrv_name: 'Кофейня', hrv_email: 'cafe@example.com', hrv_what: 'Бариста', hrv_terms: 'Центр', hrv_count: 3, hrv_days: 90, hrv_who: recruiter.id };
+  assert.equal((await manager.post(`/processes/${await s.process('vacancy_new')}/start`, { data: vacancy })).status, 400, 'без суммы не отправить');
+  await s.start('vacancy_new', { ...vacancy, hrv_fee: 0 }, manager);
+  await s.done(recruiter, 'начинает поиск');
+  const [job] = await s.rows('vacancies');
+  await s.edit('vacancies', job.id, { vac_fee: null }, manager);
+  for (const [i, name] of ['Асем', 'Болат', 'Вера'].entries()) await s.start('apply_new', { hrl_job: [job.id], hrl_name: name, hrl_email: `p${i}@example.com` }, recruiter);
+  const talk = async (name: string, hrs_at: string) => {
+    await s.done(recruiter, `говорит с человеком: ${name}`, { hrt_said: 'show', hrt_note: 'Хороший' });
+    await s.done(manager, `узнаёт у заказчика, встретится ли он с кандидатом: ${name}`, { hrs_said: 'meet', hrs_when: 'Сегодня' });
+    await s.done(recruiter, `договаривается о собеседовании: ${name}`, { hrs_deal: 'ok', hrs_at, hrs_place: 'Абая 10' });
+  };
+  // Записали через час после встречи: спрашивают сразу, а напоминание о прошедшем не уходит.
+  await talk('Асем', at(-4));
+  await s.tick();
+  assert.deepEqual((await s.tasks(recruiter)).filter((x) => x.title.includes('Напоминает о собеседовании')), []);
+  await s.done(recruiter, 'узнаёт у обеих сторон, как прошло собеседование: Асем', { hrm_said: 'take', hrm_first: day(0) });
+  await s.tick();
+  await s.done(recruiter, 'проверяет, вышел ли человек', { hrd_said: 'yes' });
+  await s.done(manager, 'вписывает, сколько заказчик платит за человека', { hrd_fee: 60_000_00 });
+  assert.deepEqual((await s.rows('payments')).map((r) => r.data.pm_sum), [60_000_00]);
+  // Не пришёл: через полгода о нём не напомнят. Оставить просят, но разрешения нет: тоже. Разрешил: в запасе.
+  for (const [name, n] of [['Болат', 1], ['Вера', 2]] as const) {
+    await talk(name, at(-4));
+    await s.tick();
+    if (n === 2) await s.edit('candidates', (await s.rows('candidates'))[2].id, { rcp_agree: true }, recruiter);
+    await s.done(recruiter, `узнаёт у обеих сторон, как прошло собеседование: ${name}`, { hrm_said: 'self', hrm_why: 'miss', hrm_keep: true });
+  }
+  assert.deepEqual((await s.rows('candidates')).map((r) => [r.data.cdt_status, !!r.data.rcp_next]), [['take', false], ['no', false], ['keep', true]]);
   assert.deepEqual(await s.broken(), []);
 });

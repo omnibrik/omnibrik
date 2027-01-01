@@ -82,7 +82,7 @@ export async function paperReady(run: Run, token: Token, step: PaperStep, d: Doc
 /** Клиент ответил, просьбу закрыли или вышел срок. agreed null: ответа не было. */
 export async function consentDone(run: Run, token: Token, step: PaperStep, agreed: boolean | null, note = ''): Promise<void> {
   await run.stopTimers(token);
-  run.steps[step.id] = { ...run.steps[step.id], agreed: agreed === true };
+  run.steps[step.id] = { ...run.steps[step.id], agreed: agreed === true, answered: agreed !== null };
   await run.log('paper', agreed ? tr('Клиент согласился с документом') : agreed === false ? tr('Клиент не согласился с документом') : tr('Согласия с документом нет: клиент не ответил'), { stepId: step.id, comment: note || null });
   delete token.wait;
   await run.enter(token, step, branchesOf(step)[agreed ? 0 : 1]?.steps ?? []);

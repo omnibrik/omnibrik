@@ -17,6 +17,10 @@ export interface Recipe {
   asks?: Record<string, Ask>;
   /** Какие базы роль правит руками, а не только через задачу: { packer: ['stock_counts'] }. Новой роли каталог даст это право сам. */
   hands?: Record<string, string[]>;
+  /** Кнопку нажимает любой сотрудник. */
+  every?: boolean;
+  /** Что завести, чтобы процесс заработал, если по его шагам этого не видно. */
+  first?: string;
   def: ProcessDef;
 }
 export interface Book {
@@ -41,4 +45,4 @@ export const recipe = (from: Book, ...keys: string[]): Record<string, unknown> =
  * В каталог такой вариант не попадает: общий там уже стоит.
  */
 export const tuned = (recipes: Record<string, Recipe>, bases: Record<string, FieldDef[]>, ...keys: string[]): Record<string, unknown> =>
-  Object.fromEntries(keys.map((k) => { const { words: _, asks: _a, hands: _h, ...r } = recipes[k]; return [k, process({ ...r, group: null }, bases)]; }));
+  Object.fromEntries(keys.map((k) => { const { words: _, asks: _a, hands: _h, every: _e, first: _f, ...r } = recipes[k]; return [k, process({ ...r, group: null }, bases)]; }));

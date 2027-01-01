@@ -13,7 +13,7 @@ import { AppError, bad, conflict } from '../../../core/errors.ts';
 import { getOperation, narrow, scopesOf } from '../../../core/operations.ts';
 import type { Db } from '../../../db.ts';
 import { catalogAnswers, catalogAsk, catalogFound, catalogNeed, catalogOne } from '../../api/ops/catalog.ts';
-import { readyFor } from '../../config/catalog.ts';
+import { planCatalog, readyFor } from '../../config/catalog.ts';
 import { applyConfig, openNames, planConfig, readContext } from '../../config/engine.ts';
 import { mapDef, restoreHidden } from '../../config/def-map.ts';
 import { stepText } from '../../config/def-text.ts';
@@ -234,8 +234,11 @@ export const processTools: Tool[] = [
     async run({ search, process, ...answers }, a) {
       if (!process) return data({ items: catalogFound(search).map((x) => ({ id: x.id, name: x.name, group: PROCESS_GROUPS[x.group].name, about: x.about, start: x.start })) }, tr('Подробно о процессе: process_catalog с process'));
       const item = catalogOne(process);
-      const x = await readyFor(a.sql, a.user, item.id, answers);
-      return data({ id: item.id, name: x.name, about: item.about, start: x.item.start, steps: x.item.steps.map((s) => `${'  '.repeat(s.level)}${s.text}`), needs: x.needs.map(catalogNeed), asks: x.asks.map(catalogAsk), blanks: x.blanks, notes: x.notes }, tr('Создать черновик: create_from_catalog с тем же process, numbers, use и fields. Об одном и том же, но по-разному названном, спросите человека'));
+      const x = await planCatalog(a.app, a.user, item.id, answers, limitsOf(a));
+      const problems = x.plan.problems.map((p) => p.text);
+      return data({
+        id: item.id, name: x.name, about: item.about, start: x.item.start, steps: x.item.steps.map((s) => `${'  '.repeat(s.level)}${s.text}`), needs: x.needs.map(catalogNeed), asks: x.asks.map(catalogAsk), starts: x.start, blanks: x.blanks, notes: x.notes, todo: x.todo, problems,
+      }, problems.length ? tr('Создать пока нельзя, причины в problems. Поправьте ответы в use и fields и посмотрите ещё раз') : tr('Создать черновик: create_from_catalog с тем же process, numbers, use, fields, open и start. Об одном и том же, но по-разному названном, и о том, кому открыть процесс, спросите человека'));
     },
   }),
   tool({
@@ -245,10 +248,10 @@ export const processTools: Tool[] = [
     async run({ process, dry_run: dry, ...answers }, a) {
       const x = await readyFor(a.sql, a.user, catalogOne(process).id, answers);
       const r = await save(a, 'create_from_catalog', x.doc as unknown as Obj, { dry, key: x.key });
-      if (dry) return data({ dry_run: true, ...r, blanks: x.blanks, notes: x.notes });
+      if (dry) return data({ dry_run: true, ...r, blanks: x.blanks, notes: x.notes, todo: x.todo });
       const p = await open(a, x.key);
       const { issues } = await review(a, p.def, p);
-      return data({ key: x.key, name: x.name, rev: p.rev, url: url(p.id), history: r.history, changes: r.changes, warnings: r.warnings, blanks: x.blanks, notes: x.notes, issues }, next(a, issues));
+      return data({ key: x.key, name: x.name, rev: p.rev, url: url(p.id), history: r.history, changes: r.changes, warnings: r.warnings, blanks: x.blanks, notes: x.notes, todo: x.todo, issues }, next(a, issues));
     },
   }),
   tool({

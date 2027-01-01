@@ -3,6 +3,8 @@ import { isEmpty, type RowData } from '@crm/shared/fields';
 import { unconfirmed } from '@crm/shared/ai';
 import { tr } from '@crm/shared/i18n';
 import type { ProcessDef } from '@crm/shared/process';
+import { allSteps } from '@crm/shared/tree';
+import { getAction } from '../../core/actions.ts';
 import { bad } from '../../core/errors.ts';
 import { emit, notify, on } from '../../core/events.ts';
 import { loadFields, toRow, type RowEvent } from '../../core/rows.ts';
@@ -46,6 +48,8 @@ export interface StartOptions {
 
 export async function startRequest(db: Db, p: Published, o: StartOptions): Promise<Run> {
   if (p.def.teams && !(o.teamId && p.def.teams.includes(o.teamId))) throw bad('Этот процесс доступен другим командам');
+  // Иначе заявка прошла бы все согласования и остановилась в самом конце.
+  for (const s of allSteps(p.def.steps)) { const wants = s.kind === 'action' ? getAction(s.action)?.wants : undefined; if (wants) throw bad(wants); }
   const { form, title } = p.def;
   // Счётчик номеров назад не отматывается. Номер выдаётся, когда форма принята: иначе каждое «Заполните поле» оставляло бы в номерах дыру. Нужен самой форме: выдаётся сразу.
   const early = /\breq\.no\b/.test(JSON.stringify(form));
@@ -87,12 +91,22 @@ export async function startAuto(db: Db, p: Published, o: Omit<StartOptions, 'dat
 
 // ——— По изменению строки ———
 
+/** Дату поменяли, а потом вернули прежнюю: это снова впереди или снова настало, и процесс по ней начнётся ещё раз. Поэтому отметка о прежней дате снимается вместе с ней. */
+async function forgetDates(tx: Db, e: RowEvent): Promise<void> {
+  for (const [field, was] of Object.entries(e.before ?? {})) {
+    if (typeof was !== 'string' || was === e.after?.[field] || !/^\d{4}-\d\d-\d\d/.test(was)) continue;
+    await tx`delete from date_runs d using processes p, process_versions v where d.row_id = ${e.rowId} and p.id = d.process_id and v.process_id = p.id and v.version = p.published
+      and v.def -> 'start' ->> 'kind' = 'date' and v.def -> 'start' ->> 'field' = ${field} and (d.moment = ${was} or d.moment like ${`${was}@%`})`;
+  }
+}
+
 on('row', async (tx, e: RowEvent) => {
   await wakeBase(tx, e.baseId);
   for (const t of await tx<{ id: number }[]>`select id from timers where kind = 'change' and done_at is null and payload ->> 'rowId' = ${e.rowId}`) {
     await emit(tx, 'engine_change', { timerId: t.id, after: e.after });
   }
   if (e.event === 'delete' || !e.after) return;
+  await forgetDates(tx, e);
   const list = await tx<{ id: string }[]>`select p.id from processes p join process_versions v on v.process_id = p.id and v.version = p.published
     where p.archived_at is null and not p.is_block and v.def -> 'start' ->> 'kind' = 'row' and v.def -> 'start' ->> 'baseId' = ${e.baseId} order by p.created_at`;
   if (!list.length) return;

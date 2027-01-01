@@ -69,7 +69,7 @@ export const quality = book('quality', () => ({
     }),
   },
   incident: {
-    name: 'Происшествие', about: 'Травму, поломку или утечку не замолчат: управляющий узнаёт сразу, причину находят, а позже проверяют, не повторилось ли.', icon: 'shield', kind: 'quality', words: 'авария травма инцидент поломка чп несчастный случай пожар кража безопасность',
+    name: 'Происшествие', about: 'Травму, поломку или утечку не замолчат: управляющий узнаёт сразу, причину находят, а позже проверяют, не повторилось ли.', icon: 'shield', kind: 'quality', every: true, words: 'авария травма инцидент поломка чп несчастный случай пожар кража безопасность',
     asks: { days: { name: 'Через сколько дней проверить, не повторилось ли', at: 'inr_wait.due.n', min: 1, max: 365 } },
     def: def({
       title: 'Происшествие: {{data.inr_what}}', form: [field('inr_what', 'Что случилось', 'text', must), field('inr_where', 'Где', 'text', must), field('inr_at', 'Когда', 'datetime', { ...must, default: ref('now') }), field('inr_hurt', 'Есть пострадавшие', 'bool'), field('inr_file', 'Фото', 'file')],

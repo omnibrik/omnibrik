@@ -5,7 +5,8 @@ import { isOpenLink, leaksOutside, mayShowOutside, outerTitle } from './choose.t
 import { codeMark, codeSteps } from './code.ts';
 import { aiRefs, bringsAnswer, guarded, moves, NEEDS_PERSON, unconfirmed, unseenByPerson } from './ai.ts';
 import { live, tr } from './i18n.ts';
-import { conditionReady, isCovered, isDyn, isEmpty, isGroup, kindOf, MAX_SOON, ownerFieldOf, parseValue, soonDays, sumStored, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json, type RowData } from './fields.ts';
+import { paidTwice } from './motivation.ts';
+import { conditionReady, hopeless, isCovered, isDyn, isEmpty, isGroup, kindOf, MAX_SOON, OPS, ownerFieldOf, parseValue, soonDays, sumStored, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json, type RowData } from './fields.ts';
 import { textRefs, type FormField, type Operand, type ProcessDef, type Step } from './process.ts';
 import { baseGrant, can, seesSource, type Access, type Cap } from './rights.ts';
 import { clientShow, seeOf, settled } from './sight.ts';
@@ -46,6 +47,7 @@ const ownPart = (s: Step): unknown => {
 const AMOUNT: FieldDef = live({ id: 'amount', name: 'Сумма', type: 'money' });
 const CURRENCY: FieldDef = live({ id: 'currency', name: 'Валюта', type: 'currency' });
 const RATE: FieldDef = live({ id: 'rate', name: 'Курс', type: 'number' });
+const DAY: FieldDef = live({ id: 'day', name: 'День операции', type: 'date' });
 const SHARE: FieldDef = live({ id: 'share', name: 'Доля', type: 'number' });
 /** Постоянное значение настройки; undefined, если оно станет известно только в заявке. */
 const constant = (o: Operand | null | undefined): Json | undefined => (o && 'value' in o ? o.value : undefined);
@@ -58,8 +60,8 @@ const typeOf = kindOf;
 export function tidyDef(def: ProcessDef, world: Pick<PublishWorld, 'base' | 'action' | 'form' | 'accountCurrency'>): { def: ProcessDef; issues: Issue[] } {
   const issues: Issue[] = [];
   const values = valueMap(processValues(def, world));
-  const add = (stepId: string, text: string) => {
-    if (!issues.some((i) => i.stepId === stepId && i.text === text)) issues.push({ stepId, text });
+  const add = (stepId: string, text: string, warn = false) => {
+    if (!issues.some((i) => i.stepId === stepId && i.text === text)) issues.push({ stepId, text, ...(warn ? { warn } : {}) });
   };
 
   /** near: соседние значения, из них берётся валюта суммы. unsure: валюту знает только заявка, поэтому сумму переведёт движок. */
@@ -83,6 +85,8 @@ export function tidyDef(def: ProcessDef, world: Pick<PublishWorld, 'base' | 'act
   };
   const condition = (id: string, c: Condition, find: (id: string) => FieldDef | undefined, beside: Filter): Condition => {
     const field = find(c.field);
+    // Заявки идут и с таким условием, поэтому это предупреждение: прежний процесс можно публиковать, как и раньше.
+    if (field && hopeless(field, c.op)) add(id, tr('Поле «{name}» нельзя сравнивать так: «{op}». Условие никогда не выполнится, выберите в нём другое сравнение', { name: field.name, op: OPS[c.op] }), true);
     if (!field || !conditionReady(c) || c.value === undefined || isDyn(c.value)) return c;
     const type = typeOf(field);
     if (c.op === 'has' && type !== 'multi') return c;
@@ -139,7 +143,7 @@ export function tidyDef(def: ProcessDef, world: Pick<PublishWorld, 'base' | 'act
         const currency = operand(s.id, CURRENCY, s.currency);
         const code = currency ? constant(currency) : s.accountId && s.op !== 'accrual' ? world.accountCurrency(s.accountId) : undefined;
         const unsure = !!currency && isEmpty(code);
-        return { ...s, amount: operand(s.id, { ...AMOUNT, currency: code ? String(code) : undefined }, s.amount, undefined, unsure), ...(currency === undefined ? {} : { currency }) };
+        return { ...s, amount: operand(s.id, { ...AMOUNT, currency: code ? String(code) : undefined }, s.amount, undefined, unsure), ...(currency === undefined ? {} : { currency }), ...(s.day ? { day: operand(s.id, DAY, s.day) } : {}) };
       }
       case 'convert': {
         const from = operand(s.id, CURRENCY, s.from);
@@ -564,11 +568,18 @@ const mentionsRef = (text: string, ref: string): boolean => {
   return false;
 };
 
+/** Процесс и правило комиссий из «Мотивации» платят за одно и то же: сам процесс этого не видит, а человек получит деньги дважды. */
+function payIssues(def: ProcessDef, world: PublishWorld): Issue[] {
+  if (!world.sight?.pay) return [];
+  const stepId = allSteps(def.steps).find((s) => s.kind === 'money' && s.op === 'accrual')?.id ?? 'start';
+  return paidTwice(def, { id: world.processId ?? '', name: '' }, world.sight.pay).map((text) => ({ stepId, warn: true, text }));
+}
+
 const emptyUser = (def: ProcessDef, id: string) => allSteps(def.steps).some((s) => s.id === id && peopleOf(s).some((w) => w.kind === 'user' && !w.userId));
 
 export function checkDef(raw: ProcessDef, world: PublishWorld): { def: ProcessDef; issues: Issue[] } {
   const { def, issues } = tidyDef(raw, world);
   const own = validate(def, world).map((i) => (i.text === tr('Выбранный сотрудник больше не работает') && emptyUser(def, i.stepId) ? { ...i, text: tr('Не выбран сотрудник') } : i));
-  const list = [...own, ...issues, ...linkIssues(def, world), ...authorIssues(def, world), ...careIssues(def, world), ...sightIssues(def, world)];
+  const list = [...own, ...issues, ...linkIssues(def, world), ...authorIssues(def, world), ...careIssues(def, world), ...payIssues(def, world), ...sightIssues(def, world)];
   return { def, issues: list.filter((x, i) => list.findIndex((y) => y.stepId === x.stepId && y.text === x.text) === i) };
 }

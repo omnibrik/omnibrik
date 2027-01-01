@@ -66,7 +66,7 @@ export function OuterForm({ page, url, starts, post = (body) => api.post(url, bo
   if (send.isSuccess && !done) {
     // Человек пришёл за временем: называем его ещё раз, чтобы он мог записать.
     const times = page.zone ? form.filter((f) => isSlot(f) && typeof values[f.id] === 'string') : [];
-    return <Message icon={<CircleCheck size={26} />} title={starts ? tr('Заявка отправлена') : tr('Ответ отправлен')} text={tr('Спасибо! Больше ничего делать не нужно, страницу можно закрыть.')}>
+    return <Message icon={<CircleCheck size={26} />} title={starts ? tr('Заявка отправлена') : tr('Ответ отправлен')} text={(send.data as { said?: string } | undefined)?.said ?? tr('Спасибо! Больше ничего делать не нужно, страницу можно закрыть.')}>
       {form.filter((f) => isStay(f) && typeof values[f.id] === 'string' && typeof values[f.stay!.until] === 'string').map((f) => <p key={f.id} className="tk-when">{f.name}: <b><StayDays from={String(values[f.id]).split('|')[0]} until={String(values[f.stay!.until])} /></b></p>)}
       {times.map((f) => <p key={f.id} className="tk-when">{f.name}: <b><SlotTime at={String(values[f.id]).split('|')[0]} zone={page.zone!} /></b></p>)}
     </Message>;

@@ -18,7 +18,7 @@ import { SAVE_TEXT, touched, useAutosave, useBackTo, useSavedDraft } from './dra
 import { when } from './parts';
 
 /**
- * Запуск процесса: форма запуска в окне. После отправки открывает первую задачу, если она досталась мне, иначе заявку.
+ * Запуск процесса: форма запуска в окне. После отправки открывает первую задачу, если она досталась мне, иначе заявку. stay: остаёмся на месте, а задача или заявка открывается из сообщения.
  * Общий компонент: им пользуются списки процессов, карточка строки, главная и разделы.
  */
 export interface StartDialogProps {
@@ -31,6 +31,8 @@ export interface StartDialogProps {
   dialogId?: string;
   /** Чем заполнить форму: запускают из сообщения чата. Черновик и здесь не хранится. */
   first?: { data: RowData; labels?: Record<string, string> };
+  /** Запускают один за другим, и страница под окном нужна дальше: календарь за стойкой. */
+  stay?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -38,7 +40,7 @@ export interface StartDialogProps {
 /** Постоянные начальные значения видны сразу. Те, что зависят от заявки, подставит сервер. */
 export const initial = (form: FormField[]): RowData => Object.fromEntries(form.flatMap((f) => (f.default && 'value' in f.default ? [[f.id, f.default.value]] : [])));
 
-function StartForm({ processId, rowId, about, dialogId, first, onOpenChange, saved }: StartDialogProps & { saved: SavedDraft | null }) {
+function StartForm({ processId, rowId, about, dialogId, first, stay, onOpenChange, saved }: StartDialogProps & { saved: SavedDraft | null }) {
   const me = useMe();
   const d = useDirectory();
   const [, go] = useLocation();
@@ -67,9 +69,10 @@ function StartForm({ processId, rowId, about, dialogId, first, onOpenChange, sav
     onDone: (r) => {
       auto.close();
       onOpenChange(false);
-      say(tr('Заявка № {no} создана', { no: r.no }));
-      go(r.taskId ? `/tasks/${r.taskId}` : `/requests/${r.requestId}`);
-      void refresh('/tasks', '/requests', '/inbox');
+      const next = () => go(r.taskId ? `/tasks/${r.taskId}` : `/requests/${r.requestId}`);
+      say(tr('Заявка № {no} создана', { no: r.no }), stay ? next : undefined, r.taskId ? tr('Открыть задачу') : tr('Открыть заявку'));
+      if (!stay) next();
+      void refresh('/tasks', '/requests', '/inbox', ...(stay ? ['/bases'] : []));
     },
   });
   // Запускать от чужой команды могут не все. Остальным выбор не показываем: сервер всё равно откажет.

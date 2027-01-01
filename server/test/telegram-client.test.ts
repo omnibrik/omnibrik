@@ -181,6 +181,20 @@ test('переписка: сообщение во «Входящих», отве
   assert.match(failed.error, /остановил бота/);
 });
 
+test('заявка закончилась сразу: бот говорит, чем, а не «Заявка отправлена»', async () => {
+  const full = await publishDef(t, [{ id: 'e', kind: 'end', label: 'Мест нет. Вы в листе ожидания', outcome: 'ok', show: true } as Step], { ...LINK, form: [field('name', 'Имя', 'text', { required: true })] });
+  await ok(t.admin.patch(`/telegram/bots/${shopId}`, { menu: [item({ kind: 'start', name: 'Записаться', command: 'join', processId: full })] }));
+  const c = new Phone(shop, 790, { first_name: 'Олег' });
+  c.say('/join');
+  await wait();
+  c.say('Олег');
+  await wait();
+  c.press('Отправить', c.last);
+  await wait();
+  const said = c.got.map((x) => String(x.params.text));
+  assert.deepEqual([said.includes('Мест нет. Вы в листе ожидания'), said.includes('Заявка отправлена.')], [true, false], said.join(' | '));
+});
+
 test('клиент запускает только процесс по ссылке и получает текст, заданный в процессе', async () => {
   const inner = await publishDef(t, [task(anna.id)]);
   const say: Step = { id: 'say', kind: 'message', text: 'Заявку приняли, {{data.name}}. Ответим до вечера', files: [], wait: false, reply: null, due: null } as unknown as Step;

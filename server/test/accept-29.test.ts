@@ -2,13 +2,15 @@
 // И каждый клиент видит в кабинете только себя. Полный обход чужих заявок, файлов и переписки: portal.test.ts.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { newPortalProcess } from '@crm/shared/portal';
 import { newSlot } from '@crm/shared/slots';
 import { enter, fakeSender, forgetLimits, kit, makeBase, nextIp, ok, publish, step, testApp, type Browser, type TestApp } from './portal-kit.ts';
 
 let t: TestApp;
 let k: Awaited<ReturnType<typeof kit>>;
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 before(async () => {
   t = await testApp();
   fakeSender('email', 'email');

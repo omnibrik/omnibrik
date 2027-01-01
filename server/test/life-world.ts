@@ -276,7 +276,9 @@ export async function build(L: Stand, seed: number): Promise<World> {
   await A('PUT', '/finance/main', { currency: 'USD' });
   const install = async (body: object) => {
     const plan = await A('POST', '/config/plan', body);
-    assert.deepEqual([plan.problems, plan.warnings.filter((x: { kind: string }) => ['note', 'loss'].includes(x.kind))], [[], []]);
+    // Премия «За задачу» здесь нарочно стоит поверх оплаты в самом процессе: о двойных деньгах система предупреждает верно.
+    const odd = plan.warnings.filter((x: { kind: string; text: string }) => ['note', 'loss'].includes(x.kind) && !/получит их дважды/.test(x.text));
+    assert.deepEqual([plan.problems, odd], [[], []]);
     return A('POST', '/config/apply', { ...body, stamp: plan.stamp });
   };
   await install({ templateId: 'stock', publish: true });

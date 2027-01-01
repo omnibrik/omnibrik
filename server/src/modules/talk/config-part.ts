@@ -6,7 +6,7 @@ import type { AssignRule, InboxSettings } from '@crm/shared/talk';
 import { loadInbox } from '../../core/channels.ts';
 import { bad } from '../../core/errors.ts';
 import type { Db } from '../../db.ts';
-import { collection, describeProps } from '../config/describe.ts';
+import { collection, describeProps, withFields } from '../config/describe.ts';
 import type { Names } from '../config/names.ts';
 import { registerConfigPart, type ApplyContext } from '../config/registry.ts';
 
@@ -54,7 +54,8 @@ registerConfigPart<Inbox>({
     };
   },
   diff({ before, after, name }) {
-    const lines = describeProps(inbox.shape, before, after, name);
+    const open = (x: Inbox) => withFields(x, ['phone', 'email', 'nick']);
+    const lines = describeProps(inbox.shape, open(before), open(after), name);
     return lines.length ? [{ part: 'inbox', path: 'inbox', kind: 'change', title: tr('Входящие'), lines }] : [];
   },
   async apply(ctx) {

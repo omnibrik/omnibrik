@@ -38,7 +38,9 @@ test('заявка по ссылке, смета, клиент согласил�
   assert.ok((await s.notices(manager)).some((x) => x.includes('Клиент ответил по смете')));
   await s.done(manager, 'Дешевле', offer('agm', { agm_sum: 90_000_01 }));
   await answer(s, 'project_lead', { agm_said: 'yes' });
-  assert.deepEqual((await s.tasks(manager)).map((x) => x.title), [], 'ответ клиента закрыл и задачу менеджера');
+  // Ответ клиента закрыл и задачу менеджера. Осталось сказать о первом платеже: писать некуда.
+  await s.done(manager, 'говорит клиенту о первом платеже');
+  assert.deepEqual(await s.tasks(manager), []);
   const p = await one(s, 'projects');
   assert.deepEqual([p.ap_name, p.ap_status, p.ap_budget, p.ap_manager, p.apx_total, p.apx_left], ['Сайт кофейни', 'work', 90_000_01, manager.id, 90_000_01, 90_000_01]);
   const pays = (await s.rows('payments')).map((r) => r.data);
@@ -83,6 +85,7 @@ test('клиент позвонил: думает, отказался. Втор�
   await s.done(manager, 'готовит смету: Дана. Вывеска', offer('agm', { agm_what: 'Вывеска', agm_first: 100_000_00 }));
   await s.done(manager, 'узнаёт ответ по смете', { agm_said: 'yes' });
   assert.deepEqual((await s.rows('payments')).map((r) => [r.data.pm_what, r.data.pm_sum]), [['Вывеска: предоплата', 100_000_00]]);
+  await s.done(manager, 'говорит клиенту о первом платеже');
   assert.deepEqual((await figures(manager))['Почему не начали проект'].rows.map((r) => r.label), ['Не отвечают']);
   // Не дозвонились три раза: заявка закрылась сама.
   await s.link('project_lead', { agm_name: 'Тихий', agm_phone: '+77010000009', agw_want: 'Ролик' });
@@ -172,4 +175,53 @@ test('агентство версии 1.3.0: прежние процессы ц�
   assert.deepEqual(await s.money(), [['income', 30_000_00], ['income', 10_000_00]]);
   assert.deepEqual([(await one(s, 'projects')).apx_total, (await s.rows('clients')).length], [110_000_00, 1]);
   assert.deepEqual(await s.broken(), []);
+});
+
+test('клиент знает, как платить, до согласия и после; счёт берётся из плана; отменённый проект денег не просит, а полученное возвращают', async () => {
+  const s = await studio();
+  const { manager, owner } = s.as;
+  const line = letters();
+  await s.start('project_new', { agm_name: 'Ким', agm_phone: '+77010000001', agn_want: 'Сайт' }, manager);
+  await s.done(manager, 'готовит смету', offer('agm'));
+  assert.match(line.sent[0].text, /Предоплата 40.000 в течение трёх дней, остаток 60.000 частями раз в месяц, всего частей: 3, первая до .*, всего 100.000\. Сдадим до/);
+  await answer(s, 'project_new', { agm_said: 'yes' });
+  assert.match(line.sent[1].text, /Первый платёж: 40.000, оплатить нужно до/);
+  const [{ id }] = await s.rows('projects');
+  const [first] = await s.rows('payments');
+  // Счёт на предоплату: вторая строка на те же деньги не появляется, а лишнее сверх сметы не проходит.
+  await s.start('project_bill', { adb_project: [id], adb_pay: [first.id] }, manager);
+  assert.match(line.sent[2].text, /Счёт: Сайт кофейни: предоплата, 40.000/);
+  await s.start('project_bill', { adb_project: [id], adb_for: 'Предоплата', adb_sum: 40_000_00, adb_until: day(3) }, manager);
+  assert.match((await s.requests()).at(-1)!.result!, /больше, чем «Всего по проекту»/);
+  assert.equal((await s.rows('payments')).length, 4);
+  await s.edit('payments', first.id, { pm_status: 'paid' }, manager);
+  await s.edit('projects', id, { ap_status: 'cancel' }, manager);
+  assert.deepEqual((await s.rows('payments')).map((r) => r.data.pm_status), ['paid', 'cancel', 'cancel', 'cancel']);
+  await s.done(manager, 'решает, сколько вернуть клиенту: Сайт кофейни', { adf_sum: 25_000_00, adf_why: 'Начали' });
+  await s.done(owner, 'возвращает клиенту');
+  assert.deepEqual([await s.money(), (await one(s, 'projects')).apx_gave, await s.broken()], [[['income', 40_000_00], ['expense', 25_000_00]], 25_000_00, []]);
+  line.off();
+});
+
+test('цену доп. работы специалист не видит и в своей заявке, а отменённый проект снимает вопросы по нему', async () => {
+  const s = await studio();
+  const { manager, maker } = s.as;
+  const client = await s.add('clients', { cl_name: 'Ким', cl_phone: '+77010000001' }, manager);
+  const id = await s.add('projects', { ap_name: 'Сайт', ap_client: [client], ap_manager: manager.id, ap_budget: 100_000_00, ap_status: 'work', ap_until: day(2) }, manager);
+  await s.start('project_extra', { adx_project: [id], adx_what: 'Перевод' }, maker);
+  const request = (await s.requests()).find((r) => r.process === 'project_extra')!.id;
+  await s.start('project_task', { project: [id], tk_who: maker.id, tk_what: 'Сверстать' }, manager);
+  await s.task(maker, 'делает: Сверстать');
+  await s.done(manager, 'решает, как делаем', { adx_kind: 'paid', adx_sum: 77_777_00, adx_days: 0 });
+  await s.done(manager, 'узнаёт, согласен ли клиент', { adx_said: 'yes' });
+  const mine = await maker.get(`/requests/${request}`);
+  assert.equal(mine.status, 200);
+  assert.ok(!/7777700|77.?777/.test(JSON.stringify(mine.body)), JSON.stringify(mine.body).match(/.{60}77.?777.{40}/)?.[0]);
+  assert.match(JSON.stringify((await manager.get(`/requests/${request}`)).body), /7777700/);
+  await s.tick();
+  await s.task(manager, 'проверяет, успеваем ли: Сайт');
+  await s.edit('projects', id, { ap_status: 'review' }, manager);
+  await s.task(manager, 'показывает результат клиенту');
+  await s.edit('projects', id, { ap_status: 'cancel' }, manager);
+  assert.deepEqual([await s.tasks(manager), await s.tasks(maker), (await one(s, 'projects')).ap_status, await s.broken()], [[], [], 'cancel', []]);
 });

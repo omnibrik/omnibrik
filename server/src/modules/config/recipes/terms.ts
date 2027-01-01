@@ -1,11 +1,11 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Условия и деньги по ним: клиент отвечает сам по ссылке или говорит ответ сотруднику, а сумма раскладывается на предоплату и платежи по месяцам.
-import type { ListOption } from '@crm/shared/fields';
+import type { Filter, ListOption } from '@crm/shared/fields';
 import type { Executor, FormField, Operand, Ref, Step, TaskStep } from '@crm/shared/process';
 import { all, any, back, branch, choice, CLEAR, condition, end, field, must, notify, record, ref, task, val, when, workdays } from '../../../seed/processes.ts';
 import { PAYMENTS } from '../templates/common.ts';
 import { bill, count, REFUSED, untilDay } from './orders.ts';
-import { tell } from './steps.ts';
+import { tell, unless } from './steps.ts';
 
 type Values = Record<string, Operand | typeof CLEAR>;
 
@@ -71,19 +71,22 @@ export interface Terms extends Omit<Reply, 'options'> {
   yes: Step[];
   /** Причина лежит в data.<id>_why. Дальше заявка закрывается отказом. */
   no: Step[];
+  /** Дело отменили, пока клиент думал: вопрос снимается, и поздний ответ его уже не оживит. Пишется как у unless. */
+  gone?: { asked: string; when: Filter };
 }
 /** Условия уходят клиенту, и к разговору возвращаются, пока он не ответит: согласен, думает, просит изменить или не подходит. */
-export function terms(id: string, { redo, agree = 'Согласен', yes, no, ...o }: Terms): Step[] {
+export function terms(id: string, { redo, agree = 'Согласен', yes, no, gone, ...o }: Terms): Step[] {
   const answered = (x: string) => all(when(`data.${id}_said`, 'eq', x));
-  return [
-    ...reply(id, {
+  const [told, asked] = reply(id, {
       ...o, options: [
         { ...choice('yes', agree, 'green') }, { ...choice('think', 'Нужно подумать', 'gold'), form: [field(`${id}_day`, 'Когда вернуться к разговору', 'date', must)] },
         { ...choice('change', 'Нужно изменить', 'blue'), form: [field(`${id}_wish`, 'Что изменить', 'long', must)] }, { ...choice('no', 'Не подходит', 'red'), form: [field(`${id}_why`, 'Почему', 'list', { ...must, options: REFUSED })] },
       ],
-    }),
+    });
+  return [
+    told, gone ? unless(`${id}_live`, gone.asked, gone.when, [asked], { then: [end(`${id}_gone`, gone.asked, 'ok')] }) : asked,
     condition(`${id}_what`, 'Что ответил клиент?',
-      branch(`${id}_think`, 'Нужно подумать', answered('think'), untilDay(`${id}_wait`, `data.${id}_day`), back(`${id}_again`, `${id}_both`)),
+      branch(`${id}_think`, 'Нужно подумать', answered('think'), untilDay(`${id}_wait`, `data.${id}_day`), back(`${id}_again`, gone ? `${id}_live` : `${id}_both`)),
       branch(`${id}_change`, 'Нужно изменить', answered('change'), back(`${id}_redo`, redo)),
       branch(`${id}_no`, 'Не подходит', answered('no'), ...no, end(`${id}_end`, 'Клиент отказался')),
       branch(`${id}_yes`, agree, null, ...yes)),
@@ -127,6 +130,28 @@ export function split(id: string, o: Split): Step[] {
         { ...count(`${id}_rest`, 'Осталось заплатить', 'money', { expr: `{${x.rest}} - {${x.part}}` }), id: `${id}_carry` },
         condition(`${id}_more`, 'Есть ещё платежи?', branch(`${id}_more_yes`, 'Да', all(when(x.no, 'lt', { ref: x.times })), back(`${id}_loop`, `${id}_no_step`)), branch(`${id}_more_no`, 'Нет', null))),
       branch(`${id}_after_no`, 'Нет', null)),
+  ];
+}
+
+/**
+ * Как платить, одной фразой: её ставят в сообщение и на страницу, где клиент соглашается, {{data.<id>_pay}}. Шаг стоит после right. Фраза кончается сокращённым месяцем, поэтому точку после неё не ставят, а продолжают запятой.
+ * Клиент должен знать о предоплате и частях до согласия, а не из напоминания о долге.
+ */
+export function howToPay(id: string): Step {
+  const [sum, first, times, day] = ['sum', 'first', 'count', 'day'].map((x) => `{data.${id}_${x}}`);
+  // Под именем expr слова формулы попадают в словарь переводов.
+  const parts = { expr: `текст("частями раз в месяц, всего частей: "; ${times}; ", первая до "; когда(${day}))` };
+  return count(`${id}_pay`, 'Как платить', 'text', {
+    expr: `если(${first} > 0; текст("Предоплата "; деньги(${first}); " в течение трёх дней"; если(${sum} > ${first}; текст(", остаток "; деньги(${sum} - ${first}); " "; если(${times} > 1; ${parts.expr}; текст("до "; когда(${day})))); "")); если(${times} > 1; текст("Оплата "; ${parts.expr}); текст("Оплатить нужно до "; когда(${day}))))`,
+  });
+}
+/** Клиент согласился: сколько и до какого дня внести первым. Писать некуда? Попросит сотрудник. Шаги стоят после split. says: тексты целиком, с {{data.<id>_start}} и {{data.<id>_by}}. */
+export function firstPay(id: string, o: { client: Ref; who: Executor; says: { client: string; who: string } }): Step[] {
+  const [sum, first, times, day] = ['sum', 'first', 'count', 'day'].map((x) => `{data.${id}_${x}}`);
+  return [
+    count(`${id}_start`, 'Первый платёж', 'money', { expr: `если(${first} > 0; ${first}; если(${times} > 1; округлить(${sum} / ${times}; 2); ${sum}))` }),
+    count(`${id}_by`, 'Первый платёж до', 'date', { expr: `если(${first} > 0; плюсдней(сегодня(); 3); ${day})` }),
+    tell(`${id}_thanks`, o.client, o.says.client, task(`${id}_ring`, o.who, o.says.who, workdays(1))),
   ];
 }
 

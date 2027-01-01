@@ -1,6 +1,6 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Товар: приход, продажа, списание и позиции заказа. Остаток один на все шаблоны, и меняют его только эти шаги: поэтому он сходится, кто бы и откуда ни продавал.
-import type { FieldDef } from '@crm/shared/fields';
+import type { FieldDef, Filter } from '@crm/shared/fields';
 import type { Executor, FormField, Operand, Ref, Step } from '@crm/shared/process';
 import { calc, is, only, period, report } from '@crm/shared/report-samples';
 import { all, any, back, branch, choice, CLEAR, condition, end, field, hours, money, must, notify, record, ref, task, val, when } from '../../../seed/processes.ts';
@@ -8,7 +8,7 @@ import { def, GOODS, PAYMENTS } from '../templates/common.ts';
 import { ACCOUNT, base, process, role } from '../templates/kit.ts';
 import type { Recipe } from './book.ts';
 import { workHours } from './fixing.ts';
-import { cash, count, onlyFor, pause, untilDay } from './orders.ts';
+import { askPay, cash, count, onlyFor, pause, untilDay } from './orders.ts';
 import { howMany, tell } from './steps.ts';
 
 // ——— Движение товара ———
@@ -50,7 +50,7 @@ export const goodsRecipes = ({ keeper = 'keeper' }: { keeper?: string } = {}): R
     }),
   },
   stock_sale: {
-    name: 'Продажа товара', about: 'Отнимает остаток. Если товара не хватает, продажа не проходит, а управляющий складом узнаёт об этом.', icon: 'shopping-cart', kind: 'stock',
+    name: 'Продажа товара', about: 'Отнимает остаток. Если товара не хватает, продажа не проходит, а управляющий складом узнаёт об этом. Остаток пустой? Товар не считают, и продать его можно.', icon: 'shopping-cart', kind: 'stock',
     def: def({
       title: 'Продажа: {{data.sa_goods}}, {{data.sa_count}} шт.',
       form: [
@@ -61,21 +61,41 @@ export const goodsRecipes = ({ keeper = 'keeper' }: { keeper?: string } = {}): R
         right('sa', 'data.sa_count'),
         // В базе, которая была раньше, цена бывает и пустой. Узнать об этом нужно до списания, а не после.
         condition('sa_priced', 'Цена указана?', branch('sa_known', 'Да', all(when('data.sa_goods.gd_price', 'gt', 0))), branch('sa_free', 'Нет', null, notify('sa_ask', role(keeper), 'У товара «{{data.sa_goods}}» нет цены: продажа остановлена, остаток не тронут'), end('sa_unpriced', 'У товара нет цены'))),
-        {
-          ...record('sa_take', 'update', GOODS, 'ref:data.sa_goods', {}), set: [{ fieldId: 'gd_left', op: 'sub', value: ref('data.sa_count'), min: val(0) }],
-          branches: [
-            branch('sa_enough', 'Хватило', null,
-              { id: 'sa_calc', kind: 'calc', field: field('sa_sum', 'Сумма продажи', 'money'), expr: '{data.sa_goods.gd_price} * {data.sa_count}' },
-              record('sa_move', 'create', MOVES, 'source', { mv_what: { expr: 'текст("Продажа: "; {data.sa_goods.gd_name})' }, mv_goods: ref('data.sa_goods'), mv_kind: val('out'), mv_count: ref('data.sa_count'), mv_sum: ref('data.sa_sum'), mv_address: ref('data.sa_address') }),
-              money('sa_money', 'income', 'categories.sales', ACCOUNT, ref('data.sa_sum'), 'Продажа: {{data.sa_goods}}, {{data.sa_count}} шт.')),
-            branch('sa_short', 'Не хватило', null, notify('sa_tell', role(keeper), 'Не хватило товара «{{data.sa_goods}}»: просили {{data.sa_count}}'), end('sa_none', 'Нет в наличии')),
-          ],
-        },
+        condition('sa_kept', 'Остаток этого товара ведут?',
+          branch('sa_kept_yes', 'Да', all(when('data.sa_goods.gd_left', 'filled')), {
+            ...record('sa_take', 'update', GOODS, 'ref:data.sa_goods', {}), set: [{ fieldId: 'gd_left', op: 'sub', value: ref('data.sa_count'), min: val(0) }],
+            branches: [
+              branch('sa_enough', 'Хватило', null), branch('sa_short', 'Не хватило', null, notify('sa_tell', role(keeper), 'Не хватило товара «{{data.sa_goods}}»: просили {{data.sa_count}}'), end('sa_none', 'Нет в наличии')),
+            ],
+          }),
+          branch('sa_kept_no', 'Нет', null)),
+        { id: 'sa_calc', kind: 'calc', field: field('sa_sum', 'Сумма продажи', 'money'), expr: '{data.sa_goods.gd_price} * {data.sa_count}' },
+        record('sa_move', 'create', MOVES, 'source', { mv_what: { expr: 'текст("Продажа: "; {data.sa_goods.gd_name})' }, mv_goods: ref('data.sa_goods'), mv_kind: val('out'), mv_count: ref('data.sa_count'), mv_sum: ref('data.sa_sum'), mv_address: ref('data.sa_address') }),
+        money('sa_money', 'income', 'categories.sales', ACCOUNT, ref('data.sa_sum'), 'Продажа: {{data.sa_goods}}, {{data.sa_count}} шт.'),
+      ],
+    }),
+  },
+  stock_back: {
+    name: 'Покупатель вернул товар', about: 'Целая вещь снова в остатке, испорченная списана, а возвращённые деньги сразу в расходах. Пробили продажу по ошибке? Верните её так же.', icon: 'arrow-left-right', kind: 'stock',
+    def: def({
+      title: 'Возврат: {{data.sb_goods}}, {{data.sb_count}} шт.',
+      form: [
+        pick('sb_goods'), field('sb_count', 'Сколько вернули', 'number', { ...must, default: val(1) }), field('sb_sum', 'Сколько денег отдали', 'money', { hint: 'Пусто, если деньги не возвращали' }),
+        field('sb_state', 'Что с товаром', 'list', { ...must, options: [choice('good', 'Можно продать снова', 'green'), choice('bad', 'Испорчен, на полку нельзя', 'red')] }), field('sb_why', 'Почему вернули', 'text'),
+      ],
+      steps: [
+        right('sb', 'data.sb_count'),
+        record('sb_move', 'create', MOVES, 'source', { mv_what: { expr: 'текст("Возврат: "; {data.sb_goods.gd_name})' }, mv_goods: ref('data.sb_goods'), mv_kind: val('back'), mv_count: ref('data.sb_count'), mv_sum: ref('data.sb_sum') }),
+        condition('sb_shelf', 'Можно продать снова?',
+          branch('sb_bad', 'Нет', all(when('data.sb_state', 'eq', 'bad')), record('sb_off', 'create', MOVES, 'source', { mv_what: { expr: 'текст("Списание после возврата: "; {data.sb_goods.gd_name})' }, mv_goods: ref('data.sb_goods'), mv_kind: val('off'), mv_count: ref('data.sb_count') })),
+          branch('sb_good', 'Да', all(when('data.sb_goods.gd_left', 'filled')), plus('sb_add', 'data.sb_goods', ref('data.sb_count'))), branch('sb_free', 'Да, но остаток не ведут', null)),
+        condition('sb_paid', 'Деньги отдали?', branch('sb_paid_yes', 'Да', all(when('data.sb_sum', 'gt', 0)), money('sb_out', 'expense', 'categories.refunds', ACCOUNT, ref('data.sb_sum'), 'Возврат: {{data.sb_goods}}, {{data.sb_count}} шт.'), notify('sb_tell', role(keeper), 'Вернули деньги за товар: {{data.sb_goods}}, {{data.sb_count}} шт., {{data.sb_sum}}. {{data.sb_why}}')), branch('sb_paid_no', 'Нет', null)),
       ],
     }),
   },
   stock_check: {
-    name: 'Что пора заказать', about: 'По рабочим дням утром считает товары, которых осталось меньше нужного.', icon: 'clipboard-check', kind: 'stock',
+    name: 'Что пора заказать', about: 'По рабочим дням считает товары, которых осталось меньше нужного.', icon: 'clipboard-check', kind: 'stock',
+    asks: { time: { name: 'Во сколько проверять', kind: 'time', at: 'start.time' } },
     def: def({
       start: { kind: 'schedule', every: 'day', day: 1, time: '09:00', workdays: true }, title: 'Что пора заказать',
       steps: [
@@ -119,11 +139,14 @@ export interface Lines {
   key: string;
 }
 export const lineOf = (o: Lines, name: string): string => `${o.key}_${name}`;
-/** order: база заказов. Цена записывается в позицию, когда товар отложен: новая цена в прайсе старый заказ не меняет. */
-export const lineFields = (o: Lines, order: string, ...more: FieldDef[]): FieldDef[] => {
+/**
+ * order: база заказов, fresh: какие из них ещё не подтвердили. Товар откладывается один раз, поэтому позже добавлять некуда: нужен новый заказ.
+ * Цена записывается в позицию, когда товар отложен: новая цена в прайсе старый заказ не меняет.
+ */
+export const lineFields = (o: Lines, order: string, fresh: Filter, ...more: FieldDef[]): FieldDef[] => {
   const x = (name: string) => lineOf(o, name);
   return [
-    field(x('name'), 'Позиция', 'text', { hint: 'Пусто: впишется название товара' }), field(x('order'), 'Заказ', 'link', { ...must, linkBaseId: order }), field(x('goods'), 'Товар', 'link', { linkBaseId: GOODS, where: all(when('gd_status', 'ne', 'off')), hint: 'Нет в базе? Впишите название и цену сами' }),
+    field(x('name'), 'Позиция', 'text', { hint: 'Пусто: впишется название товара' }), field(x('order'), 'Заказ', 'link', { ...must, linkBaseId: order, where: fresh, hint: 'Здесь только новые заказы. Заказ уже подтвердили? Оформите на добавку новый' }), field(x('goods'), 'Товар', 'link', { linkBaseId: GOODS, where: all(when('gd_status', 'ne', 'off')), hint: 'Нет в базе? Впишите название и цену сами' }),
     field(x('count'), 'Количество', 'number', { ...must, initial: { value: 1 } }), field(x('price'), 'Цена', 'money', { hint: 'Пусто: возьмётся из базы «Товары»' }), field(x('sum'), 'Сумма', 'formula', { resultType: 'money', expr: `{${x('count')}} * {${x('price')}}` }),
     field(x('state'), 'Что с товаром', 'list', { initial: { value: 'wait' }, options: [choice('wait', 'Ждёт', 'slate'), choice('taken', 'Отложен', 'green'), choice('none', 'Не хватает', 'red'), choice('cut', 'Убрали из заказа', 'gold'), choice('back', 'Вернулся', 'violet')] }),
     field(x('left'), 'Остаток на складе', 'lookup', { via: x('goods'), of: 'gd_left', partial: true }), field(x('list'), 'Цена в прайсе', 'lookup', { via: x('goods'), of: 'gd_price', partial: true }), ...more,
@@ -299,7 +322,7 @@ export function payFirst(id: string, o: PayFirst): Step[] {
     {
       id: `${id}_race`, kind: 'parallel', join: 'first', branches: [
         branch(`${id}_paid`, 'Оплата пришла', null, { id: `${id}_see`, kind: 'wait', mode: 'change', due: { n: 1, unit: 'day' }, until: null, filter: all(when('pm_status', 'in', ['paid', 'cancel'])), baseId: PAYMENTS, target: bill }),
-        branch(`${id}_time`, 'Срок вышел', null, tell(`${id}_say`, o.client, o.text, task(`${id}_ask`, o.who, o.ask, workHours(2))), untilDay(`${id}_wait`, `data.${id}_dead`), pause(`${id}_morning`, hours(9))),
+        branch(`${id}_time`, 'Срок вышел', null, tell(`${id}_say`, o.client, o.text, ...askPay(id, o.who, o.ask, workHours(2), bill)), untilDay(`${id}_wait`, `data.${id}_dead`), pause(`${id}_morning`, hours(9))),
       ],
     },
     condition(`${id}_what`, 'Оплата пришла?',
@@ -318,16 +341,3 @@ export function payFirst(id: string, o: PayFirst): Step[] {
 }
 /** Деньги уже взяли: строка в «Оплатах», а доход запишет процесс «Оплата пришла», один раз. */
 export const paidNow = (id: string, o: Pick<PayFirst, 'order' | 'link' | 'what' | 'client' | 'sum'>): Step => cash(id, { what: o.what, client: o.client, sum: o.sum, more: { [o.link]: ref(o.order) } });
-/** Заказ отменили: неоплаченный счёт больше не ждут, а если деньги уже взяли, сотрудник решает, сколько вернуть. Сколько пришло, лежит в data.<id>_paid. */
-export function dropPay(id: string, o: { order: Ref; link: string; who: Executor; ask: string; comment: string }): Step[] {
-  const his = (...s: string[]) => all(when(o.link, 'has', { ref: o.order }), when('pm_status', 'in', s));
-  return [
-    { ...record(`${id}_stop`, 'update', PAYMENTS, 'filter', { pm_status: val('cancel') }), filter: his('wait', 'late') } as Step,
-    { id: `${id}_paid_step`, kind: 'total', baseId: PAYMENTS, filter: his('paid'), op: 'sum', of: 'pm_sum', field: field(`${id}_paid`, 'Клиент уже заплатил', 'money') },
-    condition(`${id}_owe`, 'Клиент уже платил?',
-      branch(`${id}_owe_yes`, 'Да', all(when(`data.${id}_paid`, 'gt', 0)),
-        task(`${id}_back`, o.who, o.ask, { n: 1, unit: 'workday' }, [field(`${id}_sum`, 'Сколько вернули', 'money', { hint: 'Пусто или ноль: не возвращаем' })], { late: 'lead' }),
-        condition(`${id}_gave`, 'Деньги вернули?', branch(`${id}_gave_yes`, 'Да', all(when(`data.${id}_sum`, 'gt', 0)), money(`${id}_out`, 'expense', 'categories.refunds', ACCOUNT, ref(`data.${id}_sum`), o.comment)), branch(`${id}_gave_no`, 'Нет', null))),
-      branch(`${id}_owe_no`, 'Нет', null)),
-  ];
-}

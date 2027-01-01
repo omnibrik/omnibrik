@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { same } from '@crm/shared/config/doc';
 import { tr } from '@crm/shared/i18n';
 import { mainCurrency } from '@crm/shared/money';
-import { commissionPhrase, paidRefusals, refusalText, type CommissionDef, type CommissionsReply, type RuleOptions, type RuleRow } from '@crm/shared/motivation';
+import { commissionPhrase, paidRefusals, rateless, refusalText, type CommissionDef, type CommissionsReply, type RuleOptions, type RuleRow } from '@crm/shared/motivation';
 import { can } from '@crm/shared/rights';
 import { read } from '../../core/read.ts';
 import { companySql, need } from '../../core/access.ts';
@@ -16,11 +16,12 @@ import { addMonths, month, needEvery } from '../finance/common.ts';
 import { checkMonth } from './check.ts';
 import { commissionRows } from './list.ts';
 import { reverseCommission, retryCommission } from './pay.ts';
-import { changed, checkRule, commissionBody, id, loadGrades, loadOptions, namesOf, one, title, troubles } from './rules.ts';
+import { changed, checkRule, commissionBody, id, loadGrades, loadOptions, namesOf, one, title, troubles, twice } from './rules.ts';
 
 const PAGE = 100;
 const name = title(120);
-const body = z.object({ name, def: commissionBody });
+/** ready: правило включено или его сейчас включат, поэтому проверяется всё. Выключенное сохраняется и без ставки: её впишет тот, кто решает, сколько платить. */
+const body = z.object({ name, def: commissionBody, ready: z.boolean().default(false) });
 
 /** Нынешняя версия каждого правила словами и с тем, что в нём сломалось. */
 export async function ruleRows(db: Db): Promise<RuleRow[]> {
@@ -32,7 +33,7 @@ export async function ruleRows(db: Db): Promise<RuleRow[]> {
     order by r.archived_at nulls first, r.position, r.created_at`;
   return rows.map((r) => ({
     id: r.id, name: r.name, active: r.active, archived: !!r.archived_at, version: r.version, def: r.def, text: commissionPhrase(r.def, names, mainCurrency()),
-    broken: Object.values(troubles(r.def, options, grades))[0] ?? null, warn: paidRefusals(r.def, options).map(refusalText)[0] ?? null, accrued: Number(r.accrued), problems: Number(r.problems),
+    broken: Object.values(troubles(r.def, options, grades, r.active))[0] ?? null, warn: twice(r.def, options)[0] ?? paidRefusals(r.def, options).map(refusalText)[0] ?? null, rateless: rateless(r.def), accrued: Number(r.accrued), problems: Number(r.problems),
   }));
 }
 
@@ -68,7 +69,7 @@ export default async function commissions(app: FastifyInstance) {
     needEvery(u, 'motivation');
     const b = read(body, req.body);
     return sql.begin(async (tx) => {
-      const def = await checkRule(tx, u, b.def);
+      const def = await checkRule(tx, u, b.def, b.ready);
       await unique(tx, b.name, null);
       const [r] = await tx<{ id: string }[]>`insert into commission_rules (name, position) values (${b.name}, (select coalesce(max(position), -1) + 1 from commission_rules)) returning id`;
       await saveVersion(tx, r.id, 1, def, u.id);
@@ -86,7 +87,7 @@ export default async function commissions(app: FastifyInstance) {
     await sql.begin(async (tx) => {
       const old = await hold(tx, ruleId);
       if (b.name) await unique(tx, b.name, ruleId);
-      const def = b.def ? await checkRule(tx, u, b.def) : old.def;
+      const def = b.def ? await checkRule(tx, u, b.def, b.ready || old.active) : old.def;
       const version = same(def, old.def) ? old.version : old.version + 1;
       if (version > old.version) await saveVersion(tx, ruleId, version, def, u.id);
       await tx`update commission_rules set name = ${b.name ?? old.name}, version = ${version} where id = ${ruleId}`;

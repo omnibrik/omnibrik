@@ -9,13 +9,13 @@ import { own as show, text } from '../../views/samples.ts';
 import { holdFlow, payFor, wasHere } from '../recipes/bookings.ts';
 import { tuned } from '../recipes/book.ts';
 import { workHours } from '../recipes/fixing.ts';
-import { dropPay } from '../recipes/goods.ts';
 import { moneyRecipes } from '../recipes/money.ts';
-import { count, onlyFor, REFUSED, someone, untilDay } from '../recipes/orders.ts';
+import { askPay, count, dropPay, onlyFor, REFUSED, someone, untilDay } from '../recipes/orders.ts';
 import { aboutUs, aboutUsSet, byHand, callMe, inquiry, whoIs } from '../recipes/pipeline.ts';
 import { board, calendar, howMany, tell } from '../recipes/steps.ts';
 import { terms } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
+import { owe } from './front.ts';
 import { ACCOUNT, base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
 import { samplePapers } from './paperwork.ts';
 
@@ -42,7 +42,7 @@ const parties: FieldDef[] = [
 ];
 const lines: FieldDef[] = [
   field('ptl_name', 'Что нужно', 'text', { ...must, hint: 'Ведущий, торт, аренда зала, меню на гостя' }), field('ptl_party', 'Праздник', 'link', { ...must, linkBaseId: PARTIES }), field('ptl_who', 'Подрядчик', 'link', { linkBaseId: MEN }),
-  field('ptl_count', 'Количество', 'number', { ...must, initial: { value: 1 } }), field('ptl_price', 'Цена для клиента', 'money'), field('ptl_sum', 'Сумма', 'formula', { resultType: 'money', expr: '{ptl_count} * {ptl_price}' }), field('ptl_cost', 'Сколько платим мы', 'money', { hint: 'За всё, а не за штуку. Клиент этого не видит' }),
+  field('ptl_count', 'Количество', 'number', { ...must, initial: { value: 1 } }), field('ptl_price', 'Цена для клиента', 'money'), field('ptl_sum', 'Сумма', 'formula', { resultType: 'money', expr: '{ptl_count} * {ptl_price}' }), field('ptl_cost', 'Сколько платим мы', 'money', { hint: 'За всё, а не за штуку. Клиент этого не видит' }), field('ptl_paid', 'Уже заплатили', 'money', { hint: 'Складывает процесс «Заплатили подрядчику»' }),
   field('ptl_state', 'Договорились?', 'list', { initial: { value: 'need' }, options: [choice('need', 'Ещё нет', 'orange'), choice('asked', 'Ждём ответ', 'gold'), choice('sure', 'Да, подтвердили', 'green'), choice('paid', 'Рассчитались', 'blue'), choice('own', 'Делаем сами', 'teal'), choice('off', 'Убрали из сметы', 'slate')] }),
   field('ptl_hour', 'К какому часу', 'text'), field('ptl_day', 'День праздника', 'lookup', { via: 'ptl_party', of: 'pty_day', partial: true }),
 ];
@@ -146,7 +146,7 @@ const final: ProcessDef = def({
     condition('pyz_owe', 'Клиент ещё должен?',
       branch('pyz_owe_yes', 'Да', all(when('data.pyz_rest', 'gt', 0)),
         record('pyz_bill', 'create', PAYMENTS, 'source', { pm_what: { expr: 'текст("Остаток: "; {row.pty_name})' }, pm_client: ref('row.pty_client'), pm_sum: ref('data.pyz_rest'), pm_until: { expr: 'если(дней(сегодня(); {row.pty_day}) > 1; плюсдней({row.pty_day}; -1); сегодня())' }, pm_status: val('wait'), pty_pay: ref('step.pyz_self.rowId') }),
-        tell('pyz_say', 'row.pty_client', 'Здравствуйте! До праздника осталось совсем немного: {{row.pty_day}}, {{row.pty_time}}. {{data.pyz_crowd}} Осталось оплатить {{data.pyz_rest}}, до {{step.pyz_bill.pm_until}}.', task('pyz_call', manager, 'просит оплатить остаток: {{row.pty_client}}, {{row.pty_name}}, {{data.pyz_rest}}, до {{step.pyz_bill.pm_until}}', workHours(4)))),
+        tell('pyz_say', 'row.pty_client', 'Здравствуйте! До праздника осталось совсем немного: {{row.pty_day}}, {{row.pty_time}}. {{data.pyz_crowd}} Осталось оплатить {{data.pyz_rest}}, до {{step.pyz_bill.pm_until}}.', ...askPay('pyzr', manager, 'просит оплатить остаток: {{row.pty_client}}, {{row.pty_name}}, {{data.pyz_rest}}, до {{step.pyz_bill.pm_until}}', workHours(4), 'step:pyz_bill'))),
       branch('pyz_owe_no', 'Нет', null)),
   ],
 });
@@ -173,15 +173,29 @@ const day: ProcessDef = def({
 const after: ProcessDef = def({
   start: onDay(1, 'after', '11:00', ['done']), title: 'После праздника: {{row.pty_name}}',
   steps: [
-    self('pya_self'), sum('pya_cost', 'Подрядчикам', LINES, 'ptl_cost', mine('pya_self', 'need', 'asked', 'sure')),
+    self('pya_self'), sum('pya_cost', 'Подрядчикам по смете', LINES, 'ptl_cost', mine('pya_self', 'need', 'asked', 'sure')), sum('pya_gave', 'Из них уже заплатили', LINES, 'ptl_paid', mine('pya_self', 'need', 'asked', 'sure')),
+    count('pya_rest', 'Осталось заплатить подрядчикам', 'money', { expr: 'макс({data.pya_cost} - {data.pya_gave}; 0)' }),
     condition('pya_owe', 'Нужно рассчитаться с подрядчиками?',
-      branch('pya_owe_yes', 'Да', all(when('data.pya_cost', 'gt', 0)),
-        task('pya_pay', manager, 'рассчитывается с подрядчиками: {{row.pty_name}}, по смете {{data.pya_cost}}', workdays(2), [field('pya_sum', 'Сколько заплатили всего', 'money', { ...must, default: ref('data.pya_cost') }), field('pya_doc', 'Чеки и расписки', 'file')], { late: 'lead' }),
-        money('pya_out', 'expense', 'categories.contractors', ACCOUNT, ref('data.pya_sum'), 'Подрядчики: {{row.pty_name}}'), { ...record('pya_mark', 'update', LINES, 'filter', { ptl_state: val('paid') }), filter: mine('pya_self', 'need', 'asked', 'sure') } as Step),
+      branch('pya_owe_yes', 'Да', all(when('data.pya_rest', 'gt', 0)),
+        task('pya_pay', manager, 'рассчитывается с подрядчиками: {{row.pty_name}}, осталось {{data.pya_rest}}', workdays(2), [field('pya_sum', 'Сколько заплатили сейчас', 'money', { ...must, default: ref('data.pya_rest'), hint: 'Всё уже отдали раньше? Впишите ноль' }), field('pya_doc', 'Чеки и расписки', 'file')], { late: 'lead' }),
+        condition('pya_some', 'Сумма больше нуля?', branch('pya_some_yes', 'Да', all(when('data.pya_sum', 'gt', 0)), money('pya_out', 'expense', 'categories.contractors', ACCOUNT, ref('data.pya_sum'), 'Подрядчики: {{row.pty_name}}')), branch('pya_some_no', 'Нет', null)), { ...record('pya_mark', 'update', LINES, 'filter', { ptl_state: val('paid') }), filter: mine('pya_self', 'need', 'asked', 'sure') } as Step),
       branch('pya_owe_no', 'Нет', null)),
     tell('pya_say', 'row.pty_client', 'Здравствуйте! Спасибо, что доверили нам праздник. Всё ли понравилось? Напишите пару слов в ответ, нам это важно. Будем рады и отзыву на картах.',
       task('pya_call', manager, 'узнаёт, всё ли понравилось, и просит отзыв: {{row.pty_client}}, {{row.pty_name}}', workdays(2), [field('pya_mark', 'Что сказал клиент', 'list', { ...must, options: [choice('good', 'Всё понравилось', 'green'), choice('fine', 'В целом хорошо', 'gold'), choice('bad', 'Недоволен', 'red')] }), field('pya_words', 'Его слова', 'long')]),
       condition('pya_bad', 'Клиент недоволен?', branch('pya_bad_yes', 'Да', all(when('data.pya_mark', 'eq', 'bad')), notify('pya_tell', role('owner'), 'Клиент недоволен праздником: {{row.pty_client}}, {{row.pty_name}}. {{data.pya_words}}')), branch('pya_bad_no', 'Нет', null))),
+  ],
+});
+/** Подрядчикам платят и заранее: аванс сразу в расходах, а после праздника останется остаток. */
+const payMan: ProcessDef = def({
+  title: 'Подрядчику: {{data.pyp_line}}, {{data.pyp_sum}}',
+  form: [
+    field('pyp_line', 'За что платим', 'link', { ...must, linkBaseId: LINES, where: all(when('ptl_state', 'in', ['need', 'asked', 'sure'])), hint: 'Строка сметы. Рассчитались полностью? Строка закроется сама' }), field('pyp_sum', 'Сколько заплатили', 'money', must), field('pyp_doc', 'Чек или расписка', 'file'),
+  ],
+  steps: [
+    condition('pyp_right', 'Сумма больше нуля?', branch('pyp_right_yes', 'Да', all(when('data.pyp_sum', 'gt', 0))), branch('pyp_right_no', 'Нет', null, end('pyp_stop', 'Сумма должна быть больше нуля'))),
+    { ...record('pyp_add', 'update', LINES, 'ref:data.pyp_line', {}), set: [{ fieldId: 'ptl_paid', op: 'add', value: ref('data.pyp_sum') }] } as Step,
+    money('pyp_out', 'expense', 'categories.contractors', ACCOUNT, ref('data.pyp_sum'), 'Подрядчик: {{data.pyp_line}}, {{data.pyp_line.ptl_party}}'),
+    condition('pyp_all', 'Заплатили всё?', branch('pyp_all_yes', 'Да', all(when('data.pyp_line.ptl_cost', 'gt', 0), when('step.pyp_add.ptl_paid', 'gte', { ref: 'data.pyp_line.ptl_cost' })), record('pyp_shut', 'update', LINES, 'ref:data.pyp_line', { ptl_state: val('paid') })), branch('pyp_all_no', 'Нет', null)),
   ],
 });
 const year: ProcessDef = def({
@@ -212,13 +226,14 @@ const flows = () => ({
       ask: 'просит предоплату {{row.pty_pre}} до {{row.pty_hold}}: {{row.pty_client}}, {{row.pty_name}}', late: 'решает, что с датой: предоплата не пришла. {{row.pty_name}}, {{row.pty_day}}', news: 'Предоплата пришла, дата подтверждена: {{row.pty_name}}, {{row.pty_day}}',
     }),
   }, bases),
-  party_week: process({ group: 'visits', gain: 'Никто не забудет приехать: каждого подрядчика подтвердили за неделю.', name: 'Подтвердить подрядчиков', about: 'За неделю до праздника координатору приходит задача обзвонить всех, кто ещё не подтвердил день и час. Не все ответили? Напомнят снова.', icon: 'users', kind: 'jobs', def: week }, bases),
-  party_final: process({ group: 'visits', gain: 'Число гостей, меню и деньги уточнены до праздника, а не в его разгар.', name: 'Гости, меню и остаток оплаты', about: 'За три дня менеджер уточняет, сколько будет гостей и что изменилось, а клиент получает счёт на остаток.', icon: 'clipboard-check', kind: 'jobs', def: final }, bases),
+  party_week: process({ group: 'visits', gain: 'Никто не забудет приехать: каждого подрядчика подтвердили заранее.', asks: { days: { name: 'За сколько дней до праздника подтверждать', at: 'start.shift.n', min: 1, max: 60 } }, name: 'Подтвердить подрядчиков', about: 'Заранее, до праздника, координатору приходит задача обзвонить всех, кто ещё не подтвердил день и час. Не все ответили? Напомнят снова.', icon: 'users', kind: 'jobs', def: week }, bases),
+  party_final: process({ group: 'visits', gain: 'Число гостей, меню и деньги уточнены до праздника, а не в его разгар.', asks: { days: { name: 'За сколько дней до праздника уточнять', at: 'start.shift.n', min: 1, max: 30 } }, name: 'Гости, меню и остаток оплаты', about: 'Незадолго до праздника менеджер уточняет, сколько будет гостей и что изменилось, а клиент получает счёт на остаток.', icon: 'clipboard-check', kind: 'jobs', def: final }, bases),
   party_day: process({ group: 'visits', gain: 'Накануне видно, что не готово, и ещё есть время это исправить.', name: 'День праздника', about: 'Накануне координатор проходит чек-лист: площадка, меню, подрядчики, звук. В сам день отмечает, как всё прошло.', icon: 'list-checks', kind: 'jobs', def: day }, bases),
-  party_after: process({ group: 'clients', gain: 'С подрядчиками рассчитались, расход записан, а клиента спросили, всё ли понравилось.', name: 'После праздника', about: 'На следующий день: расчёт с подрядчиками одной суммой в финансы и просьба об отзыве.', icon: 'star', kind: 'jobs', def: after }, bases),
-  party_year: process({ group: 'clients', gain: 'Клиент возвращается каждый год, потому что о его празднике вы вспомнили первыми.', name: 'Отметить праздник снова', about: 'Дни рождения и корпоративы повторяются. За два месяца до новой даты клиента зовут снова.', icon: 'repeat', kind: 'clients', def: year }, bases),
+  party_after: process({ group: 'clients', gain: 'С подрядчиками рассчитались, расход записан, а клиента спросили, всё ли понравилось.', name: 'После праздника', about: 'На следующий день: остаток подрядчикам одной суммой в финансы и просьба об отзыве.', icon: 'star', kind: 'jobs', def: after }, bases),
+  party_year: process({ group: 'clients', gain: 'Клиент возвращается каждый год, потому что о его празднике вы вспомнили первыми.', asks: { days: { name: 'Через сколько дней после праздника звать снова', hint: '300: за два месяца до новой даты', at: 'start.shift.n', min: 200, max: 360 } }, name: 'Отметить праздник снова', about: 'Дни рождения и корпоративы повторяются. Незадолго до новой даты клиента зовут снова.', icon: 'repeat', kind: 'clients', def: year }, bases),
   party_off: process({ group: null, name: 'Праздник отменили', about: 'Счета больше не ждут, координатор отменяет подрядчиков, а если клиент уже заплатил, менеджеру придёт задача вернуть деньги.', icon: 'circle-x', kind: 'jobs', def: off }, bases),
-  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late'),
+  party_paid: process({ group: null, name: 'Заплатили подрядчику', about: 'Аванс или вся сумма, до праздника или в сам день: расход сразу в финансах, а после праздника останется отдать только остаток.', icon: 'wallet', kind: 'payments', def: payMan }, bases),
+  ...tuned(moneyRecipes(), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
@@ -242,9 +257,9 @@ export const events: Builtin = {
         {
           name: 'Праздники⟨мероприятия⟩', icon: 'star', roles: ['manager'],
           blocks: [
-            tasks, start('party_new'), rows('board', 'Все праздники', PARTIES, 'board', 'pty_status', ['pty_name', 'pty_day', 'pty_guests', 'pty_sum']),
+            tasks, start('party_new', 'party_paid'), rows('board', 'Все праздники', PARTIES, 'board', 'pty_status', ['pty_name', 'pty_day', 'pty_guests', 'pty_sum']),
             { id: 'add', kind: 'form', width: 'half', title: 'Добавить в смету', baseId: LINES, fields: ['ptl_party', 'ptl_name', 'ptl_who', 'ptl_state', 'ptl_count', 'ptl_price', 'ptl_cost', 'ptl_hour'] },
-            { ...rows('lines', 'О чём ещё нужно договориться', LINES, 'table', null, ['ptl_name', 'ptl_party', 'ptl_who', 'ptl_day', 'ptl_state'], only(is('ptl_state', 'in', ['need', 'asked']))), width: 'half' }, month,
+            { ...rows('lines', 'О чём ещё нужно договориться', LINES, 'table', null, ['ptl_name', 'ptl_party', 'ptl_who', 'ptl_day', 'ptl_state'], only(is('ptl_state', 'in', ['need', 'asked']))), width: 'half' }, owe, month,
           ],
         },
         {
@@ -261,7 +276,7 @@ export const events: Builtin = {
             show('gain', 'third', 'Заработали за месяц', report('base', PARTIES, { view: 'number', compare: 'prev', period: period('month', 'pty_day'), filter: only(is('pty_status', 'eq', 'done')), measures: [calc('sum', 'После подрядчиков', 'sum', 'pty_gain')] })),
             show('wait', 'third', 'Ждём от клиентов', report('base', PAYMENTS, { view: 'number', period: period('all'), filter: only(is('pm_status', 'in', ['wait', 'late'])), measures: [calc('sum', 'Ждём', 'sum', 'pm_sum')] })),
             tasks, { ...rows('near', 'Праздники на месяц вперёд', PARTIES, 'table', null, ['pty_name', 'pty_day', 'pty_sum', 'pty_left', 'pty_gain'], only(is('pty_status', 'in', ['hold', 'sure']), is('pty_day', 'soon', 31))), width: 'half' }, month,
-            text('begin', '# С чего начать\n- **Люди.** На странице «Сотрудники» дайте роль «Менеджер» тому, кто говорит с клиентами, и «Координатор» тому, кто готовит праздник. Работаете один? Возьмите обе роли себе.\n- **Подрядчики.** Впишите тех, с кем работаете: ведущих, музыку, декор, кухню.\n- **Праздники, которые уже договорены.** Добавьте их в базу со статусом «Подтверждён»: задачи придут к их датам.\n- **Смета.** Строки добавляет менеджер на своей странице. Клиент видит только свою цену, ваши расходы нет.\n- **Ссылка.** Адрес формы для клиентов лежит в процессе «Заявка на праздник».\n\nВсё готово? Удалите этот блок.'),
+            text('begin', '# С чего начать\n- **Люди.** На странице «Сотрудники» дайте роль «Менеджер» тому, кто говорит с клиентами, и «Координатор» тому, кто готовит праздник. Работаете один? Возьмите обе роли себе.\n- **Подрядчики.** Впишите тех, с кем работаете: ведущих, музыку, декор, кухню.\n- **Праздники, которые уже договорены.** Добавьте их в базу со статусом «Подтверждён»: задачи придут к их датам.\n- **Смета.** Строки добавляет менеджер на своей странице. Клиент видит только свою цену, ваши расходы нет.\n- **Деньги.** Пришла оплата? Менеджер ставит «Оплачено» в списке «Кто ещё не заплатил». Дали подрядчику аванс: кнопка «Заплатили подрядчику».\n- **Ссылка.** Адрес формы для клиентов лежит в процессе «Заявка на праздник».\n\nВсё готово? Удалите этот блок.'),
           ],
         },
       ],
@@ -273,14 +288,14 @@ export const events: Builtin = {
         ...CORE.bases, clients: clientBase(hosts), parties: { ...base('Праздники⟨мероприятия⟩', 'star', 'Что празднуем, когда, сколько гостей и на какую сумму', parties), views: { ...board('pty_status'), ...calendar('pty_day') } },
         party_lines: base('Сметы праздников', 'receipt', 'Из чего состоит праздник: цена для клиента, расход и подрядчик', lines), contractors: base('Подрядчики', 'users', 'Ведущие, музыка, декор, кухня и как с ними связаться', men), payments: paymentBase(bases.payments),
       },
-      papers: samplePapers({ source: PARTIES, bases: { clients: { name: 'Клиенты', fields: hosts }, parties: { name: 'Праздники⟨мероприятия⟩', fields: parties }, party_lines: { name: 'Сметы праздников', fields: lines.filter((f) => f.id !== 'ptl_cost') } }, total: 'pty_sum', rows: { field: 'ptl_state', in: ['need', 'asked', 'sure', 'paid', 'own'] } }, {
+      papers: samplePapers({ source: PARTIES, bases: { clients: { name: 'Клиенты', fields: hosts }, parties: { name: 'Праздники⟨мероприятия⟩', fields: parties }, party_lines: { name: 'Сметы праздников', fields: lines.filter((f) => !['ptl_cost', 'ptl_paid'].includes(f.id)) } }, total: 'pty_sum', rows: { field: 'ptl_state', in: ['need', 'asked', 'sure', 'paid', 'own'] } }, {
         party_invoice: { sample: 'invoice', name: 'Смета и счёт на праздник', about: 'Что входит в праздник, цены и сумма к оплате' }, party_contract: { sample: 'contract', name: 'Договор на праздник', about: 'Образец текста. Проверьте его с юристом' },
       }),
       rights: {
-        manager: { ...v.rights('manager'), inbox: 'all', kinds: { sales: run('all'), jobs: run('all'), payments: run('own'), clients: run('all') }, bases: { clients: work, parties: work, party_lines: { ...work, remove: 'all' }, contractors: work, payments: work } },
+        manager: { ...v.rights('manager'), inbox: 'all', kinds: { sales: run('all'), jobs: run('all'), payments: run('own'), clients: run('all') }, bases: { clients: work, parties: work, party_lines: { ...work, remove: 'all' }, contractors: work, payments: { ...work, readonly: ['pm_booked'] } } },
         party_host: {
           ...v.rights('party_host'), kinds: { jobs: run('own') },
-          bases: { clients: { ...look, hidden: ['cl_note', 'cl_email'] }, parties: { ...look, hidden: ['pty_sum', 'pty_pre', 'pty_hold', 'pty_paid', 'pty_left', 'pty_cost', 'pty_gain'] }, party_lines: { ...work, hidden: ['ptl_price', 'ptl_sum', 'ptl_cost'] }, contractors: { ...work, hidden: ['pct_price'] } },
+          bases: { clients: { ...look, hidden: ['cl_note', 'cl_email'] }, parties: { ...look, hidden: ['pty_sum', 'pty_pre', 'pty_hold', 'pty_paid', 'pty_left', 'pty_cost', 'pty_gain'] }, party_lines: { ...work, hidden: ['ptl_price', 'ptl_sum', 'ptl_cost', 'ptl_paid'] }, contractors: { ...work, hidden: ['pct_price'] } },
         },
         owner: { ...v.rights('owner', true), inbox: 'all', caps: ['finance_view', 'finance_operate', 'payroll_prepare', 'finance_settings', 'finance_close', 'payroll_approve', 'reports'], kinds: { sales: lead, jobs: lead, payments: lead, clients: lead }, bases: { clients: keep, parties: keep, party_lines: keep, contractors: keep, payments: keep, staff: look } },
       },

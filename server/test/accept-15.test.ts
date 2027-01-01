@@ -2,6 +2,7 @@
 // Условия выполнены: процесс «Повышение» дошёл до тимлида, после одобрения ставка выросла. Сделка настоящая: готовый процесс «P2P-сделка».
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { emptyCommission } from '@crm/shared/motivation';
 import { drain, emit } from '../src/core/events.ts';
 import { decide, hire, lead, mine, ok, request, start, testApp, work, type Person, type TestApp } from './accept-kit.ts';
@@ -10,7 +11,7 @@ let t: TestApp;
 let [boss, anna, findir, finance]: Person[] = [];
 let deal = '';
 const g = {} as Record<'line' | 'one' | 'two', string>;
-const month = new Date().toISOString().slice(0, 7);
+const month = ourToday().slice(0, 7);
 before(async () => {
   t = await testApp();
   [boss, findir, finance] = [await hire(t, 'Тимлид', ['lead'], 'Команда 1'), await hire(t, 'Финдиректор', ['findir']), await hire(t, 'Финансист', ['finance'])];

@@ -1,6 +1,8 @@
 // Бронь по дням: одно место не займут дважды, день выезда свободен для нового заезда, а своя отмена его освобождает.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { FormField } from '@crm/shared/process';
 import { newPortalProcess } from '@crm/shared/portal';
 import { newStay, type StayRules } from '@crm/shared/slots';
@@ -15,7 +17,7 @@ let flats: Awaited<ReturnType<typeof makeBase>>;
 let stays: string;
 const F: Record<string, string> = {};
 const P: Record<string, string> = {};
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 
 before(async () => {
   t = await testApp();

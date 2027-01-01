@@ -166,7 +166,7 @@ test('увольнение сразу закрывает вход, переда�
   await t.sql.begin((tx) => createRow(tx, services, { srv_name: 'Выданный сервис' }, { userId: null, silent: true }));
   const issuing = await publish({ steps: [{ id: 'give', kind: 'issue', baseId: services, filter: everything, who: { kind: 'user', userId: leaver.id }, perTake: 1, perDay: null, repeat: 'once', scope: [], cooldownDays: null, order: 'old', returnHours: null, short: 'partial', exclusive: false, editable: [] } as never, task(lead.id)] });
   await ok(t.admin.post(`/processes/${issuing}/start`, { teamId: team[2] }));
-  assert.deepEqual(await ok(hr.get(`/users/${leaver.id}/work`)), { tasks: 1, rows: 1, leads: [], dialogs: 0, shifts: 0, owns: [] });
+  assert.deepEqual(await ok(hr.get(`/users/${leaver.id}/work`)), { tasks: 1, rows: 1, leads: [], dialogs: 0, shifts: 0, owns: [], ahead: [] });
 
   assert.equal((await leaver.get('/me')).status, 200);
   await ok(hr.post(`/users/${leaver.id}/dismiss`));

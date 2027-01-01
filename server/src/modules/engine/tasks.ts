@@ -30,7 +30,7 @@ import { openLinks } from './outside.ts';
 import { formRefusals } from './pick.ts';
 import { NOBODY, type People, type Person } from './people.ts';
 import { Run, type Token } from './run.ts';
-import { refusedText, stepName, stepTemplate } from './steps.ts';
+import { stepName, stepTemplate } from './steps.ts';
 import { addDue, instant, nextDate } from './time.ts';
 import { PICK_TABLES, type Values } from './values.ts';
 
@@ -129,6 +129,8 @@ async function addTask(run: Run, token: Token, step: HumanStep, o: { assigneeId?
 /** Заявка пришла на задачу или подтверждение. */
 export async function openStep(run: Run, token: Token, step: HumanStep): Promise<void> {
   token.wait = 'task';
+  // Человек сам продолжает начатое или просит решить ещё раз: это не возврат на доработку.
+  if (token.by !== undefined && (step.kind === 'approval' || (run.steps[step.id] && (run.steps[step.id].userId ?? null) === token.by))) delete token.note;
   const many = step.kind === 'approval' && step.mode !== 'one';
   const crew = await run.crew(step.who, !many, await run.barred(step));
   if (crew.kind === 'external') {
@@ -145,6 +147,7 @@ export async function openStep(run: Run, token: Token, step: HumanStep): Promise
   else await addTask(run, token, step, { roleId: crew.roleId, teamId: crew.teamId, pool: crew.ids, shift: crew.shift });
   // Комментарий увидел первый исполнитель после возврата, дальше он не нужен.
   delete token.note;
+  delete token.by;
 }
 
 // ——— Ответ исполнителя ———
@@ -338,6 +341,7 @@ async function settle(o: Opened, doer: Doer, status: 'done' | 'rejected', data: 
   run.state.autos = 0;
   const form = formOf(step);
   run.state.said = said(run.values, form, data, comment);
+  run.state.saidBy = userId;
   await run.db`update tasks set status = ${status}, assignee_id = coalesce(assignee_id, ${userId}), done_by = ${userId}, done_at = now(), comment = ${comment || null}, result = ${run.db.json(data as never)} where id = ${task.id}`;
   if (userId && task.role_id) run.state.workers[task.role_id] = userId;
   const people = task.role_id && !task.assignee_id ? (await run.people()).holders(task.role_id, task.team_id).map((p) => p.id) : [];
@@ -431,14 +435,14 @@ async function countVotes(run: Run, token: Token, step: ApprovalStep): Promise<v
   if (passed) return agreed ? run.enter(token, step, agreed.steps) : run.leave(token);
   if (refused) return refuse(run, token, step, refused);
   const comment = no.map((v) => v.comment).filter(Boolean).join('\n');
-  if (!step.reject) return run.close('failed', refusedText(step));
+  if (!step.reject) return run.refused(step);
   await run.log('return_to', tr('Заявка возвращена на шаг «{step}»', { step: stepName(run.step(step.reject)) }), { stepId: step.id, comment });
   await run.jump(token, step.reject, comment);
 }
 /** Заявка идёт по ветке «Отказ». Дойдёт до её конца и закроется, если автор не выбрал «Продолжить дальше»: об этом знает Run.leave. */
 async function refuse(run: Run, token: Token, step: ApprovalStep, branch: Branch): Promise<void> {
   const closes = closesAfter(step, branch.id);
-  if (closes && !branch.steps.length) return run.close('failed', refusedText(step));
+  if (closes && !branch.steps.length) return run.refused(step);
   await run.log('note', tr('Заявка идёт по ветке «{branch}»', { branch: branch.label || tr('Отказ') }), { stepId: step.id });
   const rest = run.state.tokens.filter((t) => t !== token);
   // Заявка уже закрывается, и делать что-то в соседних ветках незачем. Если отказ умеет вернуть её на шаг, они ещё пригодятся.
@@ -560,14 +564,14 @@ export async function shiftTask(db: Db, id: string): Promise<void> {
   await run.save();
 }
 
-/** Исполнитель уволен, заблокирован или ушёл в отпуск: задача переходит другому. */
-export async function rescueTask(db: Db, id: string): Promise<void> {
+/** Исполнитель уволен, заблокирован или ушёл в отпуск: задача переходит другому. false: передать её сейчас некому. */
+export async function rescueTask(db: Db, id: string): Promise<boolean> {
   // Пока до неё дошла очередь, задачу сделали или отменили: передавать уже нечего.
   const found = await openTask(db, { id }, null).catch((e) => { if (e instanceof AppError && e.status === 409) return null; throw e; });
-  if (!found) return;
+  if (!found) return true;
   const { run, task, token, step } = found;
   const people = await run.people();
-  if (task.external || (task.assignee_id && people.here(task.assignee_id))) return;
+  if (task.external || (task.assignee_id && people.here(task.assignee_id))) return true;
   const voters = token.voters;
   const barred = await run.barred(step);
   if (!voters && task.role_id) {
@@ -575,25 +579,28 @@ export async function rescueTask(db: Db, id: string): Promise<void> {
     const rule = shiftRule(step);
     if (rule && free.length) {
       // Свободная задача ждёт тех, кто выйдет на смену: за этим следит shiftTask.
-      if (!task.assignee_id) return;
+      if (!task.assignee_id) return true;
       await people.loadShift(db);
       await giveToShift(run, task, rule, tr('{name} не может выполнить', { name: people.name(task.assignee_id) ?? '' }));
-      return run.save();
+      await run.save();
+      return true;
     }
     if (free.length > 1 && task.assignee_id) {
       await toPool(run, task);
-      return run.save();
+      await run.save();
+      return true;
     }
-    if (free.length > 1) return;
+    if (free.length > 1) return true;
     if (free.length === 1) {
       await assign(run, task, free[0].id, task.assignee_id ? tr('{name} не может выполнить', { name: people.name(task.assignee_id) ?? '' }) : null);
-      return run.save();
+      await run.save();
+      return true;
     }
   }
   const others = await db<{ id: string }[]>`select coalesce(done_by, assignee_id) as id from tasks where request_id = ${run.id} and step_id = ${task.step_id} and visit = ${task.visit} and id <> ${task.id} and status <> 'cancelled' and coalesce(done_by, assignee_id) is not null`;
   const except = [...(voters ?? []).filter((v) => v !== task.assignee_id), ...others.map((x) => x.id), ...barred];
   const next = task.assignee_id ? people.stand(task.assignee_id, run.teamId, except) : { id: people.heir(run.teamId, except) ?? '', why: tr('нет сотрудника с этой ролью') };
-  if (next?.id === task.assignee_id) return;
+  if (next?.id === task.assignee_id) return false;
   if (next?.id) await assign(run, task, next.id, next.why);
   else if (voters && step.kind === 'approval') {
     // Заменить некем: все остальные уже голосуют. Решение принимают без этого голоса.
@@ -601,8 +608,10 @@ export async function rescueTask(db: Db, id: string): Promise<void> {
     token.voters = voters.filter((v) => v !== task.assignee_id);
     await run.log('substitute', tr('«{title}»: {name} не может ответить, решение примут остальные', { title: task.title, name: people.name(task.assignee_id) ?? '' }), { stepId: task.step_id });
     await countVotes(run, token, step);
-    return run.go();
+    await run.go();
+    return true;
   }
   await run.save();
+  return !!next?.id;
 }
 
