@@ -22,7 +22,7 @@ export function Brand({ channel, icon, size = 18 }: { channel: string; icon: str
   );
 }
 
-/** Логотип с названием на своём фоне. */
-export const BrandPill = ({ channel, icon, name }: { channel: string; icon: string; name: string }) => (
-  <span className="brand-pill" data-brand={brandOf(channel)} title={name}><Brand channel={channel} icon={icon} size={16} /><span>{name}</span></span>
+/** Логотип с названием на своём фоне. title: полное название, если на плашке короткое. */
+export const BrandPill = ({ channel, icon, name, title = name }: { channel: string; icon: string; name: string; title?: string }) => (
+  <span className="brand-pill" data-brand={brandOf(channel)} title={title}><Brand channel={channel} icon={icon} size={16} /><span>{name}</span></span>
 );

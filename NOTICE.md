@@ -43,6 +43,7 @@ Running the Software yourself and giving other companies or people access to it 
 | Component | License | Where |
 |---|---|---|
 | Onest typeface | SIL Open Font License 1.1 | `server/fonts`, text in `server/fonts/LICENSE` |
+| Messenger logos in the inbox | Drawings from Simple Icons, CC0 1.0; the marks belong to the services | `web/src/ui/Brand.tsx` |
 | Libraries from the npm registry | Free licenses only, listed in `package-lock.json` | `node_modules` after installation |
 
 Their own licenses apply to them. Names and logos of other companies mentioned in the interface and documentation belong to their owners.

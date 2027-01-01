@@ -47,7 +47,7 @@ function Item({ d, open, search }: { d: DialogCard; open: boolean; search: strin
       <span className="inbox-top"><b>{d.name}</b><time dateTime={d.lastAt} title={clock(d.lastAt)}>{when(d.lastAt)}</time></span>
       <span className="inbox-text"><span>{said}</span>{(d.unread > 0 || d.marked) && <b className="nav-count" aria-label={d.unread ? tr('Новых сообщений: {n}', { n: d.unread }) : tr('Не прочитано')}>{d.unread ? (d.unread > 99 ? '99+' : d.unread) : ''}</b>}</span>
       <span className="inbox-foot">
-        {d.channels.map((c) => <span key={c} className="inbox-way"><BrandPill channel={c} icon={channels.icon(c)} name={channels.name(c)} /></span>)}
+        {d.channels.map((c) => <span key={c} className="inbox-way"><BrandPill channel={c} icon={channels.icon(c)} name={channels.name(c).split(',')[0]} title={channels.name(c)} /></span>)}
         <span className="inbox-whose"><span>{d.assigneeId ? (d.assigneeId === me.id ? tr('Ваш') : dir.user(d.assigneeId)?.name) : tr('Никто не взял')}</span></span>
         {d.waitingSince && !d.closed && <span className={left !== null && left <= 0 ? 'inbox-failed' : 'inbox-wait'}>{left !== null && left <= 0 ? tr('Срок ответа вышел') : left !== null && left < HURRY ? tr('Ответить до {at}', { at: clock(d.until!) }) : tr('Ждёт ответа')}</span>}
         {d.failed && <span className="inbox-failed"><TriangleAlert size={13} /> {tr('Не ушло')}</span>}
