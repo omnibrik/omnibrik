@@ -4,7 +4,7 @@ This is written for the people who work with CRM, not for programmers. The same 
 
 A version number has three parts. The third one grows: fixes, install them without a second thought. The second one grows: there are new features. The first one grows: the version needs attention, read the “To do” section.
 
-## 1.4.0, 2027-01-01
+## 1.4.0, 2027-01-02
 
 You no longer have to start from scratch. The system now has two catalogs: whole ready-made businesses and single processes. Pick the closest one and adjust it to your needs.
 
