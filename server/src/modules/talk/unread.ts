@@ -135,9 +135,9 @@ export default async function unread(app: FastifyInstance) {
   app.get('/inbox/alerts/:id', async (req): Promise<ClientAlert> => {
     const u = needInbox(req);
     const { id } = read(one, req.params);
-    const [m] = await sql<{ dialog_id: string; no: number; name: string; text: string; channel: string; kind: string; removed: boolean }[]>`select m.dialog_id, d.no, d.name, left(m.text, 200) as text, c.channel, m.kind, m.removed_at is not null as removed
+    const [m] = await sql<{ dialog_id: string; no: number; name: string; text: string; channel: string; kind: string; unsure: boolean; removed: boolean }[]>`select m.dialog_id, d.no, d.name, left(m.text, 200) as text, c.channel, m.kind, coalesce((m.call ->> 'unsure')::boolean, false) as unsure, m.removed_at is not null as removed
       from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id where m.id = ${id} and m.incoming and ${dialogsSql(sql, u).where}`;
     if (!m) throw missing('Такого сообщения нет');
-    return { dialogId: m.dialog_id, name: (await addressCover(sql, u)).dialog(m), text: m.removed ? '' : m.text.replace(/\s+/g, ' ').trim() || (m.kind === 'call' ? tr('Пропущенный звонок') : fileWords((await filesOf(sql, 'client_files', [id])).get(id) ?? [])), channel: m.channel };
+    return { dialogId: m.dialog_id, name: (await addressCover(sql, u)).dialog(m), text: m.removed ? '' : m.text.replace(/\s+/g, ' ').trim() || (m.unsure ? tr('Звонок. Чем закончился, неизвестно') : m.kind === 'call' ? tr('Пропущенный звонок') : fileWords((await filesOf(sql, 'client_files', [id])).get(id) ?? [])), channel: m.channel };
   });
 }

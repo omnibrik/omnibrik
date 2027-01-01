@@ -8,8 +8,10 @@ import type { ReadableStream } from 'node:stream/web';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mark, phrase, tr } from '@crm/shared/i18n';
 import type { AccountAsk, GuideStep } from '@crm/shared/talk';
+import { BRIDGE_NEVER } from '@crm/shared/upgrade/bridges';
 import { accountFailed, accountsChanged, accountWorks, freeName, tellAdmins, wakeQueue, type Account } from '../../core/accounts.ts';
 import { receiveAct, type Act } from '../../core/channel-acts.ts';
+import { hiddenWay } from '../../core/channel-rules.ts';
 import { ChannelError, outOfTime, receive, registerChannel, timeFor, type Outgoing, type OutgoingFile, type Sent } from '../../core/channels.ts';
 import { conflict, missing } from '../../core/errors.ts';
 import { inLang } from '../../core/lang.ts';
@@ -24,8 +26,8 @@ import { nameOfUser, wayOf } from './talk.ts';
 export const BUSINESS = 'telegram_business';
 /** Бот отвечает только там, где клиент писал за последние сутки: https://core.telegram.org/bots/api#businessbotrights, can_reply. */
 const HOURS = 24;
-/** Чаты самого Телеграма: служебные сообщения и коды входа, коды других сервисов, BotFather с ключами ботов, «Ответы», безымянный администратор, канал, защита от спама. Номера из https://github.com/tdlib/td, UserManager.cpp */
-const SERVICE = [777000, 489000, 93372553, 1271266957, 1087968824, 136817688, 5434988373];
+/** Чаты самого Телеграма: служебные сообщения и коды входа, коды других сервисов, BotFather с ключами ботов и остальные. Перечень один на оба способа подключить аккаунт. */
+const SERVICE = BRIDGE_NEVER.tg!.map((chat) => Number(chat.slice('user:'.length)));
 
 interface Link {
   id: string;
@@ -73,7 +75,8 @@ async function takeConnection(sql: Sql, bot: Bot, c: TgConnection): Promise<void
       account = named;
     }
     if (account) await tellState(tx, account, now);
-    else if (!old && (await tx`select 1 from telegram_business where account_id is null and refused_at is null limit 6`).length < 6) {
+    // Официальные способы компания не показывает: подтвердить такой аккаунт негде. Просьба дождётся, пока их покажут.
+    else if (!old && (await hiddenWay(tx, BUSINESS)) === null && (await tx`select 1 from telegram_business where account_id is null and refused_at is null limit 6`).length < 6) {
       await tellAdmins(tx, phrase('Аккаунт Телеграма «{name}» подключил вашего бота. Если это аккаунт компании, подтвердите его', { name: [now.name, at(now.username)].filter(Boolean).join(', ') }));
     }
     await accountsChanged(tx);

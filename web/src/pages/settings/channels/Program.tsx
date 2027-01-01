@@ -1,14 +1,18 @@
 // Программа моста: чужая, стоит отдельно и держит связь с мессенджером. Версия, лицензия, ход работы службы, обновить и вернуть.
 import '../system/system.css';
 import { Check, ExternalLink, TriangleAlert } from 'lucide-react';
+import { Link } from 'wouter';
 import { tr } from '@crm/shared/i18n';
 import { AGREEMENTS } from '@crm/shared/messengers';
 import { BRIDGE_JOB_STAGES, BRIDGE_STAGES, type BridgeDo, type BridgesPage, type BridgeView } from '@crm/shared/upgrade/bridges';
 import { api, useGet, useSend } from '../../../app/api';
 import { Brand } from '../../../ui/Brand';
 import { ConfirmButton, Pill } from '../../../ui/kit';
+import { slug } from '../../help/pages';
 import { day, size, when } from '../system/words';
 import { PAGE, type State } from './Account';
+import { KeysLine } from './Keys';
+import { netWords } from './nets';
 
 /** Пока служба работает, спрашиваем сами: живое обновление могло потеряться вместе со связью. */
 export const useBridges = () => useGet<BridgesPage>('/bridges', { refetchInterval: (q) => (q.state.data?.bridges.some((b) => b.job) ? 3000 : false) });
@@ -28,6 +32,12 @@ export function Going({ job }: { job: NonNullable<BridgeView['job']> }) {
     </div>
   );
 }
+/** Программа не поставилась или не работает: таблица в справке говорит, что проверить. */
+export const HelpOn = ({ channel }: { channel: string }) => <Link className="link" href={`/help/${netWords(channel).help}?at=${encodeURIComponent(slug(tr('Если не работает')))}`}>{tr('Что проверить')}</Link>;
+/** Рядом уже работает другой мост: сколько памяти свободно, стоит посмотреть до установки. */
+export const Room = ({ b }: { b: BridgeView }) => b.version === null && b.room && !b.job ? (b.room.free < b.room.most
+  ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('На сервере свободно {free} МБ памяти. Обычно программе хватает 50–60 МБ, но занять она может до {most}. Если памяти не хватит, медленнее станет вся CRM.', b.room)}</span></p>
+  : <p className="hint">{tr('На сервере свободно {free} МБ памяти. Программе обычно хватает 50–60 МБ, а больше {most} ей не дадут.', b.room)}</p>) : null;
 /** Чья это программа. Лицензию и исходники именно этой версии просит показать сама лицензия. */
 export function About({ b }: { b: BridgeView }) {
   const p = b.program;
@@ -52,6 +62,7 @@ export function Update({ b, busy, onYes }: { b: BridgeView; busy: boolean; onYes
 export function Program({ b, icon = 'box', list, off, onConnect }: { b: BridgeView; icon?: string; list: BridgesPage['list']; off: BridgesPage['off']; onConnect?: () => void }) {
   const ask = useAskBridge(b.net);
   const look = useLook();
+  const words = netWords(b.channel);
   const closed = off?.text;
   const state: State = off?.id === 'closed' && b.version ? { color: 'slate', text: tr('Закрыто на этом сервере') } : stateOf(b);
   const next = closed ? null : b.next;
@@ -65,26 +76,29 @@ export function Program({ b, icon = 'box', list, off, onConnect }: { b: BridgeVi
         <Pill color={state.color}>{state.text}</Pill>
       </div>
       {b.job && <Going job={b.job} />}
-      {closed && <p className="mail-note">{closed}{b.numbers > 0 && ` ${tr('Чтобы убрать программу, сначала отключите номера.')}`}</p>}
+      {closed && <p className="mail-note">{b.numbers > 0 ? `${closed.replace(/\.$/, '')}. ${words.offFirst}` : closed}</p>}
       {b.error && !b.job && !closed && <p className="form-error" role="alert">{b.failed ? tr(b.failed.do === 'back' ? 'Вернуть версию {version} не вышло {at}. {why}' : 'Обновить до {version} не вышло {at}. {why}', { version: b.failed.version, at: when(b.failed.at), why: b.error }) : b.error}</p>}
+      {b.error && !b.job && !closed && <HelpOn channel={b.channel} />}
       {b.stopped && <p className="mail-warn" role="alert"><TriangleAlert size={16} /><span>{tr('Эту версию больше не ставят. {why}', { why: b.stopped })}</span></p>}
       {b.version && next && !b.job && (
         <div className={next.urgent ? 'mail-warn' : 'mail-note'} role={next.urgent ? 'alert' : undefined}>
           {next.urgent && <TriangleAlert size={16} />}
-          <div><b>{next.urgent ? tr('Срочно обновите до версии {version}', { version: next.version }) : tr('Есть проверенная версия {version}', { version: next.version })}</b><p>{[next.why, `${day(next.date)}, ${size(next.bytes)}.`, b.state === 'off' && tr('Сначала включите программу: удалось ли обновление, видно только по номерам на связи.')].filter(Boolean).join(' ')}</p></div>
+          <div><b>{next.urgent ? tr('Срочно обновите до версии {version}', { version: next.version }) : tr('Есть проверенная версия {version}', { version: next.version })}</b><p>{[next.why, `${day(next.date)}, ${size(next.bytes)}.`, b.state === 'off' && words.onFirst].filter(Boolean).join(' ')}</p></div>
         </div>
       )}
-      {waits && <p>{tr('Программа готова, осталось подключить номер. CRM покажет код, а вы наведёте на него камеру телефона.')}</p>}
+      {waits && <p>{words.ready}</p>}
+      {!closed && <KeysLine b={b} busy={busy} />}
+      {!closed && <Room b={b} />}
       <About b={b} />
       <div className="row wrap">
-        {waits && <button type="button" className="btn primary" disabled={busy} onClick={waits}>{tr('Подключить номер')}</button>}
+        {waits && <button type="button" className="btn primary" disabled={busy} onClick={waits}>{words.add}</button>}
         {b.version && next && b.state !== 'off' && <Update b={b} busy={busy} onYes={ask.mutate} />}
         {!b.version && next && !b.job && <button type="button" className="btn primary" disabled={busy} onClick={will('install', next.version)}>{tr('Поставить⟨программу⟩')}</button>}
         {b.state === 'off' && !closed && <button type="button" className="btn primary" disabled={busy} onClick={will('start')}>{tr('Включить')}</button>}
         {b.version && !closed && (b.state === 'on' || b.state === 'down') && <button type="button" className={b.state === 'down' && !next ? 'btn primary' : 'btn'} disabled={busy} onClick={will('restart')}>{tr('Перезапустить')}</button>}
-        {b.previous && !closed && b.state !== 'off' && <ConfirmButton calm disabled={busy} title={tr('Вернуть версию {version}?', { version: b.previous })} text={tr('Связь прервётся на пару минут. Номера останутся подключены, а переписка не изменится.')} confirm={tr('Вернуть')} onConfirm={will('back')}>{tr('Вернуть версию {version}', { version: b.previous })}</ConfirmButton>}
-        {b.version && !closed && b.state !== 'off' && b.numbers > 0 && <ConfirmButton disabled={busy} title={tr('Остановить программу моста?')} text={tr('Пока она выключена, сообщения не приходят и не уходят: {n} {n|номер|номера|номеров}. Сами номера останутся подключены.', { n: b.numbers })} confirm={tr('Остановить')} onConfirm={will('stop')}>{tr('Остановить')}</ConfirmButton>}
-        {b.version && b.numbers === 0 && (!off || off.id === 'closed' || off.id === 'password') && <ConfirmButton disabled={busy} title={tr('Убрать программу моста с сервера?')} text={tr('Номеров через неё не подключено. Понадобится снова: CRM поставит её заново.')} confirm={tr('Убрать')} onConfirm={will('remove')}>{tr('Убрать программу')}</ConfirmButton>}
+        {b.previous && !closed && b.state !== 'off' && <ConfirmButton calm disabled={busy} title={tr('Вернуть версию {version}?', { version: b.previous })} text={words.kept} confirm={tr('Вернуть')} onConfirm={will('back')}>{tr('Вернуть версию {version}', { version: b.previous })}</ConfirmButton>}
+        {b.version && !closed && b.state !== 'off' && b.numbers > 0 && <ConfirmButton disabled={busy} title={tr('Остановить программу моста?')} text={words.stops(b.numbers)} confirm={tr('Остановить')} onConfirm={will('stop')}>{tr('Остановить')}</ConfirmButton>}
+        {b.version && b.numbers === 0 && (!off || off.id === 'closed' || off.id === 'password') && <ConfirmButton disabled={busy} title={tr('Убрать программу моста с сервера?')} text={words.unused} confirm={tr('Убрать')} onConfirm={will('remove')}>{tr('Убрать программу')}</ConfirmButton>}
       </div>
       {b.version && !b.job && !closed && (
         <p className="hint" role="status">

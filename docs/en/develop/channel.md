@@ -74,6 +74,8 @@ Every connection has its own queue. `alive` says whether it works now: while it 
 
 The number works, but this particular client can no longer be answered from here, for example because you decided not to take their chat? Return the reason from `shut(db, contactId)`. The employee sees it instead of the reply box, and nobody can send a message there: not the screen, not a process, not an agent.
 
+Replies work, but the service won’t let you write to strangers for now? Return the reason from `firstWait(db, account)`: people see it before sending, along with the time if you name it. Messages to those people themselves are refused by `shut`.
+
 ## Editing, deleting, reactions
 
 Declare in `acts` what the service can do and for how many minutes after sending (0: no limit), and write `act`.

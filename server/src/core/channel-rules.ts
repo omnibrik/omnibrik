@@ -1,6 +1,9 @@
 // Можно ли сейчас написать по этому адресу и почему нет. Единственное место, где это решается: отсюда ответ берут queueMessage, выбор адреса и экран.
 // Канал «по одному» (oneByOne) это обычный аккаунт компании в чужом мессенджере: за рассылку и письма незнакомым его блокируют навсегда.
+import { CHOICES } from '@crm/shared/choices';
 import { tr } from '@crm/shared/i18n';
+import { MESSENGERS } from '@crm/shared/messengers';
+import { config } from '../config.ts';
 import type { Db } from '../db.ts';
 import { findAccount } from './accounts.ts';
 import { getChannel, offLimits } from './channels.ts';
@@ -67,4 +70,16 @@ export async function refusal(db: Db, c: Place, how: How = {}): Promise<Refusal 
     : tr('{late}. {what}', { late: channel.replyHours === undefined ? tr('Клиент давно не писал, и обычный ответ «{name}» уже не примет', { name }) : tr('После сообщения клиента прошло больше {n} {n|часа|часов|часов}, и обычный ответ «{name}» уже не примет', { n: channel.replyHours, name }),
       what: channel.templates ? tr('Отправьте одобренный шаблон или дождитесь его сообщения') : channel.lateReply ? tr(channel.lateReply) : tr('Дождитесь его сообщения') });
   return no(text, !!channel.templates);
+}
+
+// ——— Какие способы подключения показывать ———
+
+/** Официальный способ мессенджера, который можно подключить и с обычного аккаунта. Бот, почта и сайт сюда не относятся: их настраивают на своих страницах. */
+const twoWays = (channel: string): boolean => !getChannel(channel)?.page && MESSENGERS.some((m) => m.ways.some((w) => !w.official) && m.ways.some((w) => w.official && w.channel === channel));
+/** Показывать ли официальные способы всем: так ответила компания, или хозяин сервера других не оставил, и без них подключать было бы нечего. */
+export const showsOfficial = async (db: Db): Promise<boolean> => config.messengers === 'official' || (await choiceOf(db, 'officialWays'));
+/** Почему этим способом здесь сейчас не подключают: компания его не показывает. null: можно. Уже подключённое видно всегда, и второй такой же номер рядом с ним завести можно. */
+export async function hiddenWay(db: Db, channel: string): Promise<string | null> {
+  if (!twoWays(channel) || (await showsOfficial(db)) || (await db`select 1 from channel_accounts where channel = ${channel} and archived_at is null limit 1`).length) return null;
+  return tr('Официальное подключение «{name}» здесь не показывают: так решила компания. Включить его может администратор в «Настройках», «Правила»: «{rule}»', { name: tr(getChannel(channel)?.name ?? channel), rule: tr(CHOICES.officialWays.ask) });
 }

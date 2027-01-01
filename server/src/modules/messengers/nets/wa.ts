@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { mark, phrase, tr } from '@crm/shared/i18n';
 import { BRIDGE_NEVER, BRIDGES } from '@crm/shared/upgrade/bridges';
-import { DOMAIN, MAX_FILE, type Wire } from '../kit.ts';
+import { DOMAIN, MAX_FILE, tail, type Wire } from '../kit.ts';
 import type { Kind, Moved, Net, Notice } from './index.ts';
 
 const SERVER = 's.whatsapp.net';
@@ -121,8 +121,8 @@ export const wa: Net = {
     already: () => tr('Номер уже подключён'),
     noBridge: () => tr('Программа моста не отвечает. Запустите её на этой странице и покажите код ещё раз'),
     silent: () => ({ why: phrase('Программа моста не ответила. Подождите минуту и покажите код ещё раз') }),
-    refused: (code) => phrase('WhatsApp не дал войти. Проверьте, что телефон в сети и в «Связанных устройствах» есть место, и покажите код ещё раз. Код причины: {code}', { code: code || '-' }),
-    other: (old, now) => phrase('В этом подключении раньше был другой номер: он заканчивается на {old}, а вошли с номера на {now}. Войдите с прежнего номера, а этот подключите отдельно', { old, now }),
+    refused: (code) => ({ why: phrase('WhatsApp не дал войти. Проверьте, что телефон в сети и в «Связанных устройствах» есть место, и покажите код ещё раз. Код причины: {code}', { code: code || '-' }) }),
+    other: (old, now) => phrase('В этом подключении раньше был другой номер: он заканчивается на {old}, а вошли с номера на {now}. Войдите с прежнего номера, а этот подключите отдельно', { old: tail(old.own), now: tail(now.own) }),
     moved: (name, how) => phrase('Этот номер уже был здесь под названием «{name}». Его переписка теперь в этом подключении. {who}', { name, who: phrase(WHO[how]) }),
     left: () => tr('Номер отключён от CRM'),
     unsure: () => tr('CRM не смогла убедиться, что номер вышел. Удалите её сами: в WhatsApp на телефоне, «Связанные устройства»'),

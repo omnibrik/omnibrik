@@ -24,11 +24,12 @@ If a connection breaks, the message says that the administrator already knows. T
 
 ### If the number also works on the phone
 
-This is how WhatsApp from a regular number is connected. You may then see these marks in a conversation:
+This is how WhatsApp from a regular number and Telegram from a regular account are connected. You may then see these marks in a conversation:
 
 - **From the phone**: someone replied from the app, not from the CRM. The system doesn’t know who, but the conversation no longer waits for a reply.
+- **Sent** and then right away **Read**: Telegram doesn’t report delivery, this isn’t an error.
 - **Not confirmed**: the messenger didn’t say whether the message got through. Click **Retry**: if it did get through, the client won’t get a second one.
-- “A message that can only be seen in WhatsApp”: for example, a view-once photo. Open it on the company’s phone.
+- “A message that can only be seen in WhatsApp” or “…in Telegram”: for example, a view-once photo. Open it on the company’s phone.
 
 ## Find what you need
 

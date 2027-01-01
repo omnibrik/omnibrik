@@ -2,35 +2,38 @@
 // Службы здесь нет: её файлы пишет проверка. Весь путь с настоящей службой в bridges-path.test.ts.
 import assert from 'node:assert/strict';
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import type { BridgeAsk, BridgeJob, BridgesFile, BridgesPage } from '@crm/shared/upgrade/bridges';
+import { BRIDGE_MEMORY, type BridgeAsk, type BridgeJob, type BridgesFile, type BridgesPage } from '@crm/shared/upgrade/bridges';
 import { config } from '../src/config.ts';
 import { hear } from '../src/core/bus.ts';
 import { trust } from '../src/modules/bridges/list.ts';
+import { numbersIn } from '../src/modules/bridges/state.ts';
 import { bridgesIdle, bridgesTick, hurryBridges, patience } from '../src/modules/bridges/work.ts';
 import { hub } from '../src/modules/system/source.ts';
 import { makeKey } from './api-kit.ts';
 import { ok } from './channels-kit.ts';
 import { testApp, type Client, type TestApp } from './helpers.ts';
-import { entry, packList } from './upgrade-bridges-kit.ts';
+import { APP, entry, packList, type Entries } from './upgrade-bridges-kit.ts';
 import { newKey } from './upgrade-kit.ts';
 
 const dir = mkdtempSync(resolve(import.meta.dirname, '.files-'));
 const at = (...x: string[]) => resolve(dir, ...x);
 const [key, alien] = [newKey(), newKey()];
+/** Мостов два, и у каждой работы сказано, чей он. Сколько аккаунтов у Телеграма, решает проверка. */
+let accounts = 0;
 const was = { systemDir: config.systemDir, dataDir: config.dataDir, inner: config.innerHosts, messengers: config.messengers, hub: { ...hub }, trust: { ...trust }, patience: { ...patience } };
-const [v12, v13] = [Buffer.from('программа 12'), Buffer.from('программа 13')];
+const [v12, v13, tg12] = [Buffer.from('программа 12'), Buffer.from('программа 13'), Buffer.from('программа Телеграма')];
 let list = '';
 /** Что отдаёт страница авторов. */
 let programs: Record<string, Buffer> = {};
 const asked: string[] = [];
 const github = createServer((req, res) => {
   asked.push(`${req.url} ${req.headers['user-agent']} ${req.headers.authorization ?? ''}`.trim());
-  const body = req.url === '/our/crm/releases/download/bridges/bridges.json' ? list : programs[/\/v([\d.]+)\/mautrix-whatsapp-amd64$/.exec(req.url!)?.[1] ?? ''];
+  const body = req.url === '/our/crm/releases/download/bridges/bridges.json' ? list : programs[/\/v([\d.]+)\/mautrix-whatsapp-amd64$/.exec(req.url!)?.[1] ?? ''] ?? (req.url === '/mautrix/telegram/releases/download/v0.2612.0/mautrix-telegram-amd64' ? tg12 : undefined);
   return body ? void res.end(body) : void res.writeHead(404).end();
 });
 
@@ -53,6 +56,7 @@ const pulse = (alive: boolean, signs: object = {}) => {
 };
 const page = (): Promise<BridgesPage> => ok(t.admin.get('/bridges'));
 const wa = async () => (await page()).bridges[0];
+const tg = async () => (await page()).bridges.find((b) => b.net === 'tg')!;
 const asks = (): BridgeAsk[] => (existsSync(at('data/ask')) ? readdirSync(at('data/ask')) : []).map((x) => JSON.parse(readFileSync(at('data/ask', x), 'utf8')) as BridgeAsk);
 /** Дежурный процесс прошёл круг и всё, что он начал, закончилось. */
 const tick = async () => {
@@ -66,7 +70,9 @@ const tick = async () => {
 const ask = (body: object, who = t.admin) => who.post('/bridges/wa/ask', body);
 const why = (r: { body: any }): string => r.body.error.message;
 const notices = async (who = t.admin) => (await t.sql<{ text: string }[]>`select text from notifications where user_id = ${who.id} order by created_at, id`).map((x) => x.text);
-const publish = (no: number, entries: object[], secret = key.secret) => void (list = packList(no, entries, secret));
+const publish = (no: number, entries: Entries, secret = key.secret) => void (list = packList(no, entries, secret));
+const putApp = (body: object, who = t.admin) => who.put('/bridges/tg/app', body);
+const appAt = () => at('data/bridges/app-tg.json');
 const both = (more: object = {}) => [entry('0.2613.0', v13, more), entry('0.2612.0', v12)];
 
 before(async () => {
@@ -75,6 +81,7 @@ before(async () => {
   const web = `http://127.0.0.1:${(github.address() as AddressInfo).port}`;
   t = await testApp();
   junior = await t.user({ roles: ['junior'] });
+  numbersIn.set('tg', async () => ({ all: accounts, online: 0 }));
   Object.assign(config, { innerHosts: [web.slice(7)], dataDir: at('data') });
   Object.assign(hub, { web, repo: 'our/crm' });
   Object.assign(trust, { keys: [key.open], own: at('own.json') });
@@ -87,7 +94,8 @@ beforeEach(async () => {
   write();
   programs = { '0.2612.0': v12, '0.2613.0': v13 };
   list = '';
-  await t.sql`delete from settings where key in ('bridges', 'choices')`;
+  accounts = 0;
+  await t.sql`delete from settings where key in ('bridges', 'choices', 'bridge_app')`;
   await t.sql`delete from notifications`;
 });
 after(async () => {
@@ -101,7 +109,7 @@ after(async () => {
 
 test('где мост не поставить: причина на странице, в подключении и в ответе на просьбу одна и та же', async () => {
   for (const r of [junior.get('/bridges'), junior.post('/bridges/look'), ask({ do: 'install' }, junior)]) assert.equal((await r).status, 403);
-  assert.equal((await t.admin.post('/bridges/tg/ask', { do: 'install' })).status, 404);
+  assert.equal((await t.admin.post('/bridges/x/ask', { do: 'install' })).status, 404);
   const cases: [string, () => void, RegExp][] = [
     ['plain', () => void (config.systemDir = ''), /без службы на сервере/], ['folder', () => write((f) => void (f.off = 'folder')), /запущена из папки/], ['image', () => write((f) => void (f.off = 'image')), /docker compose build --pull/],
     ['arch', () => write((f) => void (f.off = 'arch')), /процессора/], ['closed', () => void (config.messengers = 'official'), /только официальные/], ['closed', () => void (config.messengers = 'off'), /мессенджеры выключены/], ['copy', () => void (config.sandbox = true), /пробной копии/],
@@ -178,7 +186,7 @@ test('просьба: файл скачан и сверен, службе ушл
   const b = await wa();
   assert.deepEqual([b.state, b.job, b.error, b.memory, b.next], ['on', null, null, 47, null]);
   assert.deepEqual(readdirSync(at('data/bridges')), ['bridges.json']);
-  assert.deepEqual(await notices(), ['Программа моста поставлена. Теперь подключите номер: покажите код с этой страницы телефону']);
+  assert.deepEqual(await notices(), ['WhatsApp. Программа моста поставлена. Теперь подключите номер: откройте страницу «Каналы» и покажите код телефону']);
   assert.equal((await t.sql`select 1 from audit_log where action in ('ask_service', 'bridge') and entity = 'system'`).length, 2);
 });
 
@@ -290,7 +298,7 @@ test('новая версия: о ней сказано один раз. Сро�
   assert.match((await wa()).error!, /код 3\. Работает прежняя версия/);
   // Какая версия не прижилась, видно и на кнопке: её не предлагают как новую.
   assert.deepEqual([(await wa()).failed?.do, (await wa()).failed?.version], ['update', '0.2613.0']);
-  assert.match((await notices()).at(-1)!, /^Обновить программу моста: не вышло\. Мост запускается/);
+  assert.match((await notices()).at(-1)!, /^WhatsApp\. Обновить программу моста: не вышло\. Мост запускается/);
   assert.equal((await ask({ do: 'update' })).status, 200, 'а человек может');
 });
 
@@ -321,4 +329,156 @@ test('ИИ-агент: видит мост и номера, ставит и пе
   const fields = (await reader.ok('messengers.list')).channels.find((c: any) => c.id === 'whatsapp_bridge').fields;
   assert.deepEqual(fields.map((f: any) => [f.id, f.options.map((o: any) => o.value)]), [['vanish', ['wipe', 'keep']], ['calls', ['wait', 'note', 'off']]]);
   assert.deepEqual((await ok(t.admin.post('/config/export', {}))).parts.channels.whatsapp.data, { vanish: 'keep', calls: 'note' });
+});
+
+// ——— Ключи приложения Телеграма ———
+
+/** Слово во всех таблицах базы. */
+async function inBase(word: string): Promise<string[]> {
+  const tables = await t.sql<{ name: string }[]>`select format('%I.%I', schemaname, tablename) as name from pg_tables where schemaname not in ('pg_catalog', 'information_schema')`;
+  const found: string[] = [];
+  for (const { name } of tables) if ((await t.sql.unsafe(`select 1 from ${name} r where r::text like '%${word}%' limit 1`)).length) found.push(name);
+  return found;
+}
+
+test('ключи: вписать может только право на настройки и после свежего входа, перепутанные и чужие узнаём сразу', async () => {
+  assert.equal((await putApp(APP, junior)).status, 403);
+  assert.equal((await junior.del('/bridges/tg/app')).status, 403);
+  assert.equal((await t.admin.put('/bridges/wa/app', { id: APP.id, hash: APP.hash })).status, 404, 'WhatsApp они не нужны');
+  await t.sql`update sessions set proved_at = now() - interval '1 day'`;
+  for (const r of [putApp({ id: APP.id, hash: APP.hash }), t.admin.del('/bridges/tg/app')]) assert.equal((await r).body.error.code, 'prove');
+  await t.sql`update sessions set proved_at = now()`;
+  const cases: [object, RegExp][] = [
+    [{}, /число из строки App api_id/], [{ id: APP.id }, /из строки App api_hash/], [{ id: APP.hash, hash: String(APP.id) }, /перепутаны местами/], [{ id: 'моё приложение', hash: APP.hash }, /"id":"App api_id это число/], [{ id: 1.5, hash: APP.hash }, /"id":"App api_id это число/],
+    [{ id: 0, hash: APP.hash }, /"id":"App api_id это число/], [{ id: 9_999_999_999, hash: APP.hash }, /"id":"App api_id это число/], [{ id: APP.id, hash: APP.hash.slice(1) }, /"hash":"В App api_hash ровно 32 знака, а здесь 31/], [{ id: APP.id, hash: `${APP.hash.slice(1)}ы` }, /"hash":"App api_hash это 32 знака/],
+    [{ id: 2040, hash: APP.hash }, /"id":"Это ключи чужой программы/], [{ id: APP.id, hash: '0'.repeat(32) }, /чужой программы/],
+  ];
+  for (const [body, like] of cases) {
+    const r = await putApp(body);
+    assert.equal(r.status, 400, JSON.stringify(body));
+    assert.match(JSON.stringify(r.body.error), like);
+  }
+  assert.deepEqual([(await tg()).app, existsSync(appAt()), 'app' in (await wa())], [null, false, false]);
+  config.messengers = 'official';
+  assert.match(why(await putApp({ id: APP.id, hash: APP.hash })), /только официальные/);
+});
+
+test('ключи: в базе запечатаны, службе лежат файлом, наружу видно только номер, кто и когда', async (c) => {
+  const said: string[] = [];
+  for (const name of ['log', 'error', 'warn'] as const) c.mock.method(console, name, (...x: unknown[]) => void said.push(x.map(String).join(' ')));
+  // Скопировали с пробелом и большими буквами: это те же ключи.
+  const p = await ok<BridgesPage>(putApp({ id: ` ${APP.id} `, hash: ` ${APP.hash.toUpperCase()}\n` }));
+  const b = p.bridges.find((x) => x.net === 'tg')!;
+  const [{ name }] = await t.sql<{ name: string }[]>`select name from users where id = ${t.admin.id}`;
+  assert.deepEqual([b.app?.id, b.app?.by, Date.now() - Date.parse(b.app!.at) < 60_000, Object.keys(b.app!).length], [APP.id, name, true, 3]);
+  assert.deepEqual(JSON.parse(readFileSync(appAt(), 'utf8')), APP);
+  if (process.platform !== 'win32') assert.equal(statSync(appAt()).mode & 0o777, 0o600);
+  await tick();
+  const key = await makeKey(t, t.admin, { scopes: { messengers: { '*': 'write' } } });
+  const answers = [p, await page(), await key.ok('bridges.state'), await ok(t.admin.get('/channels')), await ok(t.admin.post('/config/export', {})), await ok(t.admin.get('/audit'))].map((x) => JSON.stringify(x));
+  for (const x of [...answers, ...said]) assert.ok(!x.includes(APP.hash), 'api_hash вышел наружу');
+  assert.deepEqual(await inBase(APP.hash), []);
+  assert.ok(!answers[4].includes(String(APP.id)), 'в перенос настройки ключи не идут');
+  const [line] = await t.sql<{ title: string; data: object }[]>`select title, data from audit_log where title like 'Ключи приложения%' order by id desc limit 1`;
+  assert.deepEqual([line.title, line.data], ['Ключи приложения вписаны: Телеграм', { net: 'tg' }]);
+  assert.equal((await key.ok('bridges.state')).bridges.find((x: any) => x.net === 'tg').needs_keys, false);
+});
+
+test('ключи: без них программу не поставить, с ними файл лежит раньше просьбы, а после восстановления из копии кладётся снова', async () => {
+  publish(1, { wa: both(), tg: [entry('0.2612.0', tg12, {}, 'tg')] });
+  await ok(t.admin.post('/bridges/look'));
+  const install = () => t.admin.post('/bridges/tg/ask', { do: 'install' });
+  assert.match(why(await install()), /Сначала впишите ключи Телеграма/);
+  await ok(putApp({ id: APP.id, hash: APP.hash }));
+  await tick();
+  rmSync(appAt());
+  await ok(install());
+  // Обычный круг, не первый после запуска: файл кладёт сама просьба.
+  await bridgesTick(t.sql);
+  await bridgesIdle();
+  assert.deepEqual(asks().map((a) => [a.net, a.do, a.version]), [['tg', 'install', '0.2612.0']]);
+  assert.deepEqual(JSON.parse(readFileSync(appAt(), 'utf8')), APP);
+  assert.deepEqual(readFileSync(at('data/bridges/mautrix-telegram-0.2612.0-amd64')), tg12);
+  assert.ok(!JSON.stringify(asks()).includes(APP.hash) && !JSON.stringify(asks()).includes(String(APP.id)), 'в самой просьбе ключей нет');
+  // База из копии, папка данных новая: CRM запустилась и положила файл сама.
+  rmSync(at('data/bridges'), { recursive: true });
+  await tick();
+  assert.deepEqual(JSON.parse(readFileSync(appAt(), 'utf8')), APP);
+  // Пробная копия в общую папку не пишет.
+  rmSync(appAt());
+  config.sandbox = true;
+  await tick();
+  assert.equal(existsSync(appAt()), false);
+});
+
+test('ключи: сервер сменил файл secret.key, и прочитать их нечем. Страница просит вписать заново, прежний файл цел', async () => {
+  await ok(putApp({ id: APP.id, hash: APP.hash }));
+  await t.sql`update settings set value = jsonb_set(value, '{tg,sealed}', ${t.sql.json(Buffer.alloc(60, 7).toString('base64'))}) where key = 'bridge_app'`;
+  await tick();
+  assert.equal((await tg()).app, null);
+  assert.deepEqual(JSON.parse(readFileSync(appAt(), 'utf8')), APP, 'мост пока работает с ними');
+  await ok(putApp({ id: APP.id, hash: APP.hash }));
+  assert.equal((await tg()).app?.id, APP.id);
+});
+
+test('ключи сменили: работающий мост перезапустится, выключенный и не поставленный не трогаем. Служба занята: не сохраняется ничего', async () => {
+  const next = { id: 27182818, hash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' };
+  await ok(putApp({ id: APP.id, hash: APP.hash }));
+  await tick();
+  assert.deepEqual(asks(), []);
+  const set = (on: boolean) => write((f) => void (f.nets.tg = { version: '0.2612.0', since: '', previous: null, on }));
+  set(false);
+  await ok(putApp(next));
+  await tick();
+  assert.deepEqual(asks(), []);
+  set(true);
+  stands('0.2612.0');
+  await ok(ask({ do: 'restart' }));
+  assert.equal((await putApp({ id: APP.id, hash: APP.hash })).status, 409);
+  await tick();
+  assert.deepEqual([asks().map((a) => a.net), (await tg()).app?.id, JSON.parse(readFileSync(appAt(), 'utf8')).id], [['wa'], next.id, next.id]);
+  rmSync(at('data/ask'), { recursive: true });
+  write((f) => void (f.last.wa = job('', 'restart')));
+  await t.sql`delete from settings where key = 'bridges'`;
+  await ok(putApp({ id: APP.id, hash: APP.hash }));
+  await tick();
+  assert.deepEqual([asks().map((a) => [a.net, a.do]), JSON.parse(readFileSync(appAt(), 'utf8')).id], [[['tg', 'restart']], APP.id]);
+  assert.equal((await wa()).state, 'down', 'о соседнем мосте просьбы нет');
+});
+
+test('ключи убирают последними: сначала аккаунты и программу', async () => {
+  await ok(putApp({ id: APP.id, hash: APP.hash }));
+  const drop = () => t.admin.del('/bridges/tg/app');
+  write((f) => void (f.nets.tg = { version: '0.2612.0', since: '', previous: null, on: true }));
+  assert.match(why(await drop()), /Сначала уберите программу моста/);
+  accounts = 1;
+  assert.match(why(await t.admin.post('/bridges/tg/ask', { do: 'remove' })), /Сначала отключите аккаунты/);
+  write((f) => void delete f.nets.tg);
+  assert.match(why(await drop()), /Сначала отключите аккаунты/);
+  accounts = 0;
+  const p = await ok<BridgesPage>(drop());
+  assert.deepEqual([p.bridges.find((b) => b.net === 'tg')!.app, existsSync(appAt())], [null, false]);
+  await ok(drop());
+  const titles = (await t.sql<{ title: string }[]>`select title from audit_log where title like 'Ключи приложения убраны%'`).map((x) => x.title);
+  assert.deepEqual(titles, ['Ключи приложения убраны: Телеграм'], 'второй раз убирать нечего, и записи нет');
+});
+
+test('второй мост: страница говорит, сколько памяти свободно. Работы двух мостов не путаются', async () => {
+  assert.deepEqual([(await wa()).room, (await tg()).room], [undefined, undefined]);
+  stands('0.2612.0');
+  const { room } = await tg();
+  assert.ok(room!.free > 0 && room!.most === BRIDGE_MEMORY);
+  assert.equal((await wa()).room, undefined, 'этот уже стоит');
+  pulse(true);
+  write((f) => { f.nets.tg = { version: '0.2612.0', since: '', previous: null, on: true }; f.job = { ...job('11111111-1111-4111-8111-111111111111', 'restart', { result: null, finishedAt: null }), net: 'tg' }; });
+  assert.deepEqual([(await wa()).state, (await wa()).job, (await tg()).state, (await tg()).job?.text], ['on', null, 'busy', 'Служба перезапускает программу моста.']);
+  // Телеграм упал, WhatsApp работает: сказано о том, кто упал.
+  patience.down = 0;
+  write((f) => void (f.job = null));
+  await tick();
+  await tick();
+  assert.deepEqual(await notices(), ['Программа моста не работает: сообщения из Телеграма не приходят и не уходят. Откройте «Каналы» и перезапустите её']);
+  write((f) => void (f.last.tg = { ...job('22222222-2222-4222-8222-222222222222', 'install', { to: '0.2612.0' }), net: 'tg' }));
+  await tick();
+  assert.equal((await notices()).filter((x) => x === 'Телеграм. Программа моста поставлена. Теперь подключите аккаунт на странице «Каналы»').length, 1);
 });

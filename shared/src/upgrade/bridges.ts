@@ -14,6 +14,8 @@ export interface BridgeKind {
   channel: string;
   /** Мессенджер для людей. */
   name: string;
+  /** То же после слов «из» и «для», если по-русски название меняется. */
+  of?: string;
   /** Страница справки: риски, подключение и что делать, когда сервер не выходит на GitHub. */
   page: string;
   /** Имя файла программы. Оно же название для людей: это чужая программа, и зовётся она по-своему. */
@@ -22,17 +24,18 @@ export interface BridgeKind {
 }
 export const BRIDGES: Record<BridgeNet, BridgeKind> = {
   wa: { channel: 'whatsapp_bridge', name: mark('WhatsApp'), page: mark('WhatsApp с обычного номера'), program: 'mautrix-whatsapp', home: 'https://github.com/mautrix/whatsapp' },
-  tg: { channel: 'telegram_bridge', name: mark('Телеграм'), page: mark('Телеграм с обычного аккаунта'), program: 'mautrix-telegram', home: 'https://github.com/mautrix/telegram' },
+  tg: { channel: 'telegram_bridge', name: mark('Телеграм'), of: mark('Телеграма'), page: mark('Телеграм с обычного аккаунта'), program: 'mautrix-telegram', home: 'https://github.com/mautrix/telegram' },
   ig: { channel: 'instagram_bridge', name: mark('Instagram'), page: mark('Instagram с обычного аккаунта'), program: 'mautrix-instagram', home: 'https://github.com/mautrix/meta' },
   x: { channel: 'x_bridge', name: mark('X (Твиттер)'), page: mark('X с обычного аккаунта'), program: 'mautrix-twitter', home: 'https://github.com/mautrix/twitter' },
 };
 /**
  * Чаты, которых CRM не берёт никогда: статусы, объявления сервиса и его помощники. Перечень один на службу и CRM: служба вписывает его в настройку моста до первого запуска, CRM проверяет сама.
- * У Телеграма это чаты самого Телеграма (777000: туда приходят коды входа), коды других сервисов, BotFather, «Ответы», безымянный администратор, канал и защита от спама.
+ * У Телеграма это чаты самого Телеграма (777000: туда приходят коды входа, 333000, 42777, 489001), коды других сервисов, BotFather, «Ответы», безымянный администратор, канал и защита от спама.
+ * 777000, 333000, 42777 и 489001 названы в UserObject.java из https://github.com/DrKLO/Telegram, остальные в UserManager.cpp из https://github.com/tdlib/td. Тем же перечнем пользуется и официальный способ: telegram/business.ts.
  */
 export const BRIDGE_NEVER: Partial<Record<BridgeNet, readonly string[]>> = {
   wa: ['status@broadcast', '0@s.whatsapp.net', '16505361212@s.whatsapp.net', '13135550002@s.whatsapp.net', '867051314767696@bot'],
-  tg: ['user:777000', 'user:489000', 'user:333000', 'user:93372553', 'user:1271266957', 'user:1087968824', 'user:136817688', 'user:5434988373'],
+  tg: ['user:777000', 'user:489000', 'user:489001', 'user:333000', 'user:42777', 'user:93372553', 'user:1271266957', 'user:1087968824', 'user:136817688', 'user:5434988373'],
 };
 export const BRIDGE_LICENSE = { name: 'AGPL-3.0', url: 'https://www.gnu.org/licenses/agpl-3.0.html' };
 export const isBridgeNet = (x: unknown): x is BridgeNet => typeof x === 'string' && Object.hasOwn(BRIDGES, x);
@@ -231,8 +234,8 @@ export interface BridgeJob {
 /** Почему службы мостов здесь нет. plain: CRM запустили без службы, так бывает и на Windows. folder: служба есть, но CRM работает из папки. image: старый образ Docker. arch: не тот процессор. password: в Docker базу открывает пароль, который знают все. */
 export type BridgesOff = 'plain' | 'folder' | 'image' | 'arch' | 'copy' | 'closed' | 'password';
 export const BRIDGES_OFF: Record<BridgesOff, string> = live({
-  plain: 'Здесь это подключение не поставить: CRM запущена без службы на сервере. Нужен сервер с Ubuntu, на который CRM поставили командой установки, или Docker. Официальные подключения работают и здесь.',
-  folder: 'Здесь это подключение не поставить: CRM запущена из папки, и отделить от неё чужую программу нечем. Нужен сервер с Ubuntu, на который CRM поставили командой установки, или Docker. Официальные подключения работают и здесь.',
+  plain: 'Здесь это подключение не поставить: CRM запущена без службы на сервере. Нужен сервер с Ubuntu, на который CRM поставили командой установки, или Docker.',
+  folder: 'Здесь это подключение не поставить: CRM запущена из папки, и отделить от неё чужую программу нечем. Нужен сервер с Ubuntu, на который CRM поставили командой установки, или Docker.',
   image: 'Этот образ Docker собран раньше, чем появилось такое подключение. Соберите его заново на сервере: docker compose build --pull, потом docker compose up -d.',
   arch: 'Для процессора этого сервера такой программы нет.',
   password: 'Сначала смените пароль базы: сейчас он обычный, его знают все, а программа моста работает рядом с базой. Как это сделать, написано в справке, страница «Docker на сервере», раздел «Сменить пароль базы».',
@@ -292,6 +295,8 @@ export interface BridgePulse {
   /** Когда это было в последний раз. */
   signs: Partial<Record<BridgeSign, string>>;
 }
+/** Сколько памяти, МБ, мосту позволено занять: предел стоит в службе crm-bridge@. Обычно он занимает намного меньше. */
+export const BRIDGE_MEMORY = 400;
 /** Сколько минут мост ждёт ответа CRM. Своих повторов ему хватает примерно на 17, дальше он теряет то, что уже принял. */
 export const BRIDGE_PATIENCE = 15;
 /** Файл не обновлялся дольше: присмотра уже нет, даже если файл остался. */
@@ -324,8 +329,13 @@ export interface BridgeApp {
   /** Наружу не показывается никогда: ни на экран, ни в журнал. */
   hash: string;
 }
-/** Каким сетям нужны свои ключи. */
-export const needsApp = (net: BridgeNet): boolean => net === 'tg';
+/** Каким сетям нужны свои ключи и что сказать, пока их нет. Говорит это и CRM до просьбы, и служба до работы. */
+const APPS: Partial<Record<BridgeNet, string>> = {
+  tg: mark('Сначала впишите ключи Телеграма на странице «Каналы». Их получают один раз на my.telegram.org, без них программа моста не запустится'),
+};
+export const needsApp = (net: BridgeNet): boolean => !!APPS[net];
+export const appLacks = (net: BridgeNet): Phrase => phrase(APPS[net] ?? '');
+export const appFile = (net: BridgeNet): string => `app-${net}.json`;
 /** Файл пишет CRM, поэтому служба читает его как чужой: лишнее поле или не тот вид, и ключей нет. */
 export function readBridgeApp(x: unknown): BridgeApp | null {
   if (!isObj(x) || Object.keys(x).some((k) => !['net', 'id', 'hash'].includes(k)) || !isBridgeNet(x.net) || !needsApp(x.net)) return null;
@@ -346,6 +356,8 @@ export interface BridgeView {
   previous: string | null;
   /** null: неизвестно. */
   memory: number | null;
+  /** Рядом уже стоит другой мост, а этот ещё нет: сколько памяти свободно на сервере и сколько он может занять, МБ. Не запрет, а совет посмотреть до установки. */
+  room?: { free: number; most: number };
   /** Чем занята служба. loading: CRM ещё скачивает файл у авторов. waits: служба доделывает другое, например резервную копию. */
   job: { do: BridgeDo; stage: BridgeStage | 'loading' | 'waits'; text: string; startedAt: string } | null;
   /** Последняя неудача словами: что случилось и что делать. */

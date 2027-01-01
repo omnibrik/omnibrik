@@ -1,6 +1,6 @@
 // Тексты файлов для моста: его настройка, дополнение к службе systemd, описание рядом с программой. Только сборка, как в files.ts: ничего не читает и не запускает.
 import { isIP } from 'node:net';
-import { tr } from '@crm/shared/i18n';
+import { mark, tr } from '@crm/shared/i18n';
 import { PROJECT } from '@crm/shared/project';
 import { BRIDGE_LICENSE, BRIDGE_NEVER, BRIDGES, type BridgeApp, type BridgeDoor, type BridgeFile, type BridgeNeeds, type BridgeNet, type BridgeRelease } from '@crm/shared/upgrade/bridges';
 import { userOf, VAR } from './files.ts';
@@ -16,6 +16,16 @@ interface NetConfig {
   /** app: ключи приложения, которые компания получила у сервиса. Они нужны не всем: needsApp. */
   network: (app: BridgeApp | null) => Record<string, any>;
   backfill: Record<string, unknown>;
+  words: NetWords;
+}
+/** Где служба говорит о тех, кто работает через мост: в WhatsApp это номера, в остальных сетях аккаунты. */
+interface NetWords {
+  /** Мост ответил, а на связь они за {n} минут не вернулись. */
+  quiet: string;
+  /** Новая версия не заработала, и прежняя вернулась со своими прежними данными. */
+  older: string;
+  /** О чём спросить, прежде чем убрать мост. */
+  remove: string;
 }
 const CONFIGS: Partial<Record<BridgeNet, NetConfig>> = {
   wa: {
@@ -30,6 +40,40 @@ const CONFIGS: Partial<Record<BridgeNet, NetConfig>> = {
       history_sync: { max_initial_conversations: 0, request_full_sync: false, media_requests: { auto_request_media: false }, backwards_on_demand: false },
     }),
     backfill: { enabled: false },
+    words: {
+      quiet: mark('Мост запустился, но номера за {n} {n|минуту|минуты|минут} не вернулись на связь'),
+      older: mark('{why}. Работает прежняя версия с данными на миг обновления. Если номер не вернётся на связь, подключите его заново'),
+      remove: mark('Мост уберётся вместе с ключами номеров. Переписка останется, а номера придётся подключить заново. Сначала отключите их на странице «Каналы»: иначе мост останется в «Связанных устройствах» телефона.'),
+    },
+  },
+  tg: {
+    bot: 'telegrambot',
+    network: (app) => {
+      if (!app) throw new Error('Мосту Телеграма нужны ключи приложения');
+      return {
+        api_id: app.id, api_hash: app.hash,
+        // Это имя человек увидит в телефоне, в «Устройствах». Версия там самого моста: под Telegram Desktop не маскируемся.
+        device_info: { device_model: PROJECT, system_version: '', app_version: 'auto', lang_code: 'en', system_lang_code: 'en' },
+        // Слов «удалённый аккаунт» здесь быть не должно: CRM записала бы их вместо настоящего имени клиента. Дефис она считает пустым именем.
+        displayname_template: '{{or .FullName .Username "-"}}',
+        animated_sticker: { target: 'disable', convert_from_webm: false },
+        // Ни старых чатов, ни участников групп.
+        member_list: { max_initial_sync: 0, sync_broadcast_channels: false },
+        sync: { update_limit: 0, create_limit: 0, login_sync_limit: 0, direct_chats: false, topic_update_limit: 0, topic_create_limit: 0 },
+        takeout: { dialog_sync: false, forward_backfill: false, backward_backfill: false },
+        max_telegram_delete: 95, saved_message_avatar: '',
+        // Один аккаунт не переименует людей другого.
+        contact_avatars: false, contact_names: false,
+        bridge_communities: false, disable_view_once: true, video_url_preview_as_file: false,
+      };
+    },
+    // Старую переписку не берёт, а написанное, пока мост стоял, догружает.
+    backfill: { enabled: true, max_initial_messages: 0, max_catchup_messages: 100, queue: { enabled: false, manual: false } },
+    words: {
+      quiet: mark('Мост запустился, но аккаунты за {n} {n|минуту|минуты|минут} не вернулись на связь'),
+      older: mark('{why}. Работает прежняя версия с данными на миг обновления. Если аккаунт не вернётся на связь, подключите его заново'),
+      remove: mark('Мост уберётся вместе с ключами сеансов. Переписка и ключи с my.telegram.org останутся, а аккаунты придётся подключить заново. Сначала отключите их на странице «Каналы»: иначе сеанс CRM останется в телефоне, «Настройки», «Устройства».'),
+    },
   },
 };
 /** Сети, для которых эта версия умеет собрать настройку. Остальные в типах названы заранее. */
@@ -39,6 +83,7 @@ const configOf = (net: BridgeNet): NetConfig => {
   if (!own) throw new Error(`Настройки для моста ${net} нет`);
   return own;
 };
+export const wordsFor = (net: BridgeNet): NetWords => configOf(net).words;
 export interface ConfigPaths {
   /** Папка моста: база и ключи номеров. */
   data: string;

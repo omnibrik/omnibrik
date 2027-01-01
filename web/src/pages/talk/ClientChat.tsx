@@ -166,7 +166,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   const wayOf = (m: ClientMessage) => { const c = contacts.length > 1 ? contacts.find((x) => x.id === m.contactId) : undefined; return c && channels.place(c.channel, ours(c)); };
   const options = [
     ...open.map((c) => ({ value: c.id, label: [channels.place(c.channel, ours(c)), c.name || channels.who(c)].filter(Boolean).join(': ') })),
-    ...first.map((x) => { const label = `${channels.place(x.channel, x.accountName)}: ${x.address}`; return { value: wayKey(x), label: open.length ? tr('Написать первым. {way}', { way: label }) : label }; }),
+    ...first.map((x) => { const label = `${channels.place(x.channel, x.accountName)}: ${x.address}`; return { value: wayKey(x), label: open.length ? tr('Написать первыми. {way}', { way: label }) : label }; }),
   ];
   // Дальше тема продолжается сама, поэтому спрашиваем её только у первого письма.
   const asksSubject = channel?.id === 'mail' && !messages.some((m) => m.channel === 'mail' && (!contact || m.contactId === contact.id));
@@ -177,7 +177,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   }, [ready]);
   // Того, что до клиента не дошло, он не видел: отвечать на это нечем. А где поля ответа нет, кнопке некуда вести.
   const quotable = (m: ClientMessage) => canWrite && m.status !== 'failed' && open.some((c) => c.id === m.contactId && !c.closed);
-  const byTemplate = contact ? !!contact.closed && contact.template : !!start?.template;
+  const byTemplate = contact ? !!contact.closed && contact.template : !!start?.template && !start.wait;
   const put = async (body: object) => {
     const full = { ...body, contactId: contact?.id, ...(contact || !start ? {} : { first: { channel: start.channel, address: start.address, account: start.account } }) };
     const same = JSON.stringify(full);
@@ -210,7 +210,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
         {contact?.until && !contact.closed && <small title={tr('Обычным сообщением можно ответить до {at}', { at: clock(contact.until) })}>{phone ? (isNextDay(contact.until) ? tr('до завтра, {time}', { time: hour(contact.until) }) : tr('до {time}', { time: clock(contact.until) })) : tr('Ответить до {at}', { at: clock(contact.until) })}</small>}
       </p>
       {contact?.closed && <p className="chat-note" role="status">{contact.closed}</p>}
-      {start && (start.template ? <p className="chat-note">{tr('Клиент ещё не писал сюда: первым уйдёт только одобренный шаблон')}</p> : channel.oneByOne && <p className="chat-note">{tr('Вы пишете первыми. Пишите только тем, кто вас ждёт: за одинаковые сообщения незнакомым людям сервис блокирует номер')}</p>)}
+      {start?.wait ? <p className="chat-note" role="status">{start.wait}</p> : start && (start.template ? <p className="chat-note">{tr('Клиент ещё не писал сюда: первым уйдёт только одобренный шаблон')}</p> : channel.oneByOne && <p className="chat-note">{tr('Вы пишете первыми. Пишите только тем, кто вас ждёт: за одинаковые сообщения незнакомым людям сервис блокирует аккаунт')}</p>)}
     </>
   );
 
@@ -240,7 +240,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
         {typing && !further && <p className="hint chat-typing" role="status">{tr('Клиент печатает…')}</p>}
         {below && !further && <button type="button" className="btn small chat-below" onClick={() => { toEnd(); setBelow(false); }}><ArrowDown size={14} /> {tr('Новые сообщения')}</button>}
       </div>
-      {!canWrite || !channel ? <p className="hint chat-closed">{why ?? tr('Ответить некуда: канал этого клиента сообщений не принимает.')}</p> : contact?.closed || byTemplate ? (
+      {!canWrite || !channel ? <p className="hint chat-closed">{why ?? tr('Ответить некуда: канал этого клиента сообщений не принимает.')}</p> : contact?.closed || start?.wait || byTemplate ? (
         <div className="talk-form">
           {head}
           {byTemplate && channel.price && <p className="hint">{channel.price}</p>}

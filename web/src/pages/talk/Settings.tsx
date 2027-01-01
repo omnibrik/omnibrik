@@ -77,13 +77,14 @@ function Main({ saved }: { saved: InboxSettings }) {
             onChange={(v) => { const list = d.base(v)?.fields ?? []; setS({ ...s, baseId: v === '-' ? null : v, phoneField: first(list, 'phone'), emailField: first(list, 'email'), nickField: null }); }} />
           {save.error?.fields.baseId ? <small className="form-error" role="alert">{save.error.fields.baseId}</small> : <small className="hint">{tr('По телефону и почте система сама узнаёт клиента и собирает его переписку из разных каналов.')}</small>}
         </div>
-        {s.baseId && (
+        {s.baseId && (<>
           <div className="inbox-fields">
             {field('phoneField', tr('Телефон'), ['phone', 'text'])}
             {field('emailField', tr('Почта'), ['email', 'text'])}
             {field('nickField', tr('Ник'), ['text'])}
           </div>
-        )}
+          <small className="hint">{tr('По телефону и нику клиенту можно написать первым, если подключению это разрешено. Ник в Телеграме это @имя.')}</small>
+        </>)}
       </section>
       <section className="inbox-section">
         <h2>{tr('Кому достаётся новый диалог')}</h2>

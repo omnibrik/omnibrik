@@ -22,6 +22,8 @@ before(async () => {
   meta = await fakeMeta();
   w = await world();
   t = w.t;
+  // Официальные способы по умолчанию не показываем: channel-rules.ts, hiddenWay.
+  await ok(t.admin.put('/choices/officialWays', { value: true }));
   meta.instagram.set(KEY, { user_id: ME, username: 'our_shop' });
   meta.people['501'] = { name: 'Мария Л.', username: 'maria.l' };
 });

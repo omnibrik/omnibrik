@@ -27,8 +27,8 @@ export async function upload(sql: Sql, req: IncomingMessage, name: string): Prom
 }
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const idIn = (url: unknown): string | null => { const id = /^mxc:\/\/crm\.local\/([\w-]+)$/.exec(String(url ?? ''))?.[1] ?? ''; return UUID.test(id) ? id : null; };
-/** Свой адрес файла, который отправляет сотрудник. */
-export const fileUrl = (id: string): string => `mxc://${DOMAIN}/f${id}`;
+/** Адрес файла для моста. ours: его отправляет сотрудник, остальные прислал сам мост. */
+export const fileUrl = (id: string, ours = true): string => `mxc://${DOMAIN}/${ours ? 'f' : ''}${id}`;
 
 /** Мосту отдаём только то, что он прислал сам, и то, что приложено к нашим сообщениям этого канала. */
 export async function download(sql: Sql, net: Net, id: string, res: ServerResponse): Promise<void> {

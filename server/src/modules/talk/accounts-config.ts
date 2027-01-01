@@ -27,8 +27,8 @@ const early = (b: Item): string | null => (getChannel(b.channel) ? null : tr('П
 registerConfigPart(
   collection<Item>({
     // Состояние связи в этой же таблице меняется само, поэтому под общий замок она не ставится.
-    tables: [], key: 'channels', title: mark('Каналы'), one: mark('Подключение'), cap: 'settings', outside: true, needs: ['roles', 'teams', 'modules'], watch: ['/channels'], whole: ['data'],
-    about: mark('Номера и аккаунты компании в мессенджерах: кому открыты и как через них пишут. Ключей в документе нет: после переноса человек вписывает их в «Настройках», «Каналы» и нажимает «Проверить». Номер WhatsApp через мост (канал whatsapp_bridge) после переноса входит заново: человек показывает телефону код там же. Почтовые ящики лежат в разделе mailboxes, боты Телеграма в разделе telegramBots.'),
+    tables: [], key: 'channels', title: mark('Каналы'), one: mark('Подключение'), cap: 'settings', outside: true, needs: ['roles', 'teams', 'modules', 'choices'], watch: ['/channels'], whole: ['data'],
+    about: mark('Номера и аккаунты компании в мессенджерах: кому открыты и как через них пишут. Ключей в документе нет: после переноса человек вписывает их в «Настройках», «Каналы» и нажимает «Проверить». Номер WhatsApp и аккаунт Телеграма через мост (каналы whatsapp_bridge и telegram_bridge) после переноса входят заново: человек показывает телефону код там же. Официальные способы (whatsapp, instagram, telegram_business) подключают, только когда их показывает правило officialWays из раздела choices. Почтовые ящики лежат в разделе mailboxes, боты Телеграма в разделе telegramBots.'),
     item: account,
     objects: async (db) => (await db`select id, name, archived_at from channel_accounts order by created_at, name`).map((a) => ({ id: a.id, name: a.name, archived: !!a.archived_at })),
     async read({ db, ref }) {

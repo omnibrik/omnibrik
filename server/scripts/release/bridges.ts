@@ -30,6 +30,16 @@ export const LIST: Omit<BridgeList, 'at'> = {
         },
       },
     ],
+    tg: [
+      {
+        version: '0.2612.0', date: '2026-12-16', mark: 'ok', urgent: false, why: {}, crm: '1.5.0',
+        source: 'https://github.com/mautrix/telegram/tree/v0.2612.0',
+        files: {
+          amd64: { url: 'https://github.com/mautrix/telegram/releases/download/v0.2612.0/mautrix-telegram-amd64', size: 59_725_936, sha256: 'e531139934eecac58e7286f5534d99e52864d7a5e987660e4177500972b97c2b' },
+          // arm64 у авторов есть, но на таком сервере его ещё не запускали: 56060304 байт, 34b8ce1db3889b1ab0b7f8d21e8676bf0e0e3d3903760149a2e0b68f84f68ff0.
+        },
+      },
+    ],
   },
 };
 

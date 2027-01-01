@@ -11,12 +11,13 @@ import { netOf } from '@crm/shared/upgrade/bridges';
 import { api, useGet, useSend } from '../../../app/api';
 import { Brand } from '../../../ui/Brand';
 import { ConfirmButton, Empty, Loading, Pill } from '../../../ui/kit';
-import { ChoiceGroupList } from '../Choices';
+import { ChoiceGroupList, useChoices } from '../Choices';
 import { Account, keyOf, PAGE, stateOf, titleOf, type Kind, type State } from './Account';
 import { AccountDialog } from './AccountDialog';
 import { LeftDialog, NumberCard, numberState, type Left } from './Number';
 import { PersonalDialog } from './Personal';
 import { Program, useBridges } from './Program';
+import { isOfficial, shownWays } from './ways';
 import { NumberWizard } from './Wizard';
 
 /** Отключённое подключение: переписка на месте, а ключи стёрты, поэтому после возвращения их впишут заново. */
@@ -45,35 +46,40 @@ function Ask({ ask, onMade }: { ask: AccountAsk; onMade: (id: string) => void })
   );
 }
 const COLOR: Record<ChannelState['tone'], string> = { ok: 'green', warn: 'orange', bad: 'red', off: 'slate' };
-/** Мессенджер и все способы его подключить рядом, чтобы разница была видна до выбора. */
-function Messenger({ m, accounts, state, onAdd }: { m: MessengerView; accounts: AccountView[]; state: (a: AccountView) => State; onAdd: (channel: string) => void }) {
+/** Мессенджер и способы его подключить рядом, чтобы разница была видна до выбора. later: программы для этого способа ещё нет, и готовиться к нему рано. tucked: официальный способ здесь тоже есть, но компания его не показывает. */
+function Messenger({ m, accounts, state, later, tucked, onAdd }: { m: MessengerView; accounts: AccountView[]; state: (a: AccountView) => State; later: (channel: string) => boolean; tucked: boolean; onAdd: (channel: string) => void }) {
   const both = m.ways.some((w) => !w.official);
+  // Мессенджеры выключены на этом сервере целиком, а не только неофициальные. Бот живёт на своей странице, и его это не касается.
+  const none = !m.ways.some((w) => w.page === null && w.state !== 'off');
   return (
-    <li className="mail-box">
+    <li className="mail-box" id={`messenger-${m.id}`}>
       <div className="channel-name"><Brand channel={m.id} icon={m.icon} size={28} /><h3>{m.name}</h3></div>
       <ul className="channel-ways">
         {m.ways.map((w) => {
           const mine = accounts.filter((a) => a.channel === w.channel);
           // Подключено ещё не значит работает: число стоит у каждого состояния отдельно.
           const states = mine.map(state);
-          const none = w.official && w.channel === null;
+          const lacks = w.official && w.channel === null;
+          const soon = !lacks && (w.channel === null || w.state === 'soon' || (!mine.length && later(w.channel)));
           // Мосту нужен свой сервер: там, где его не поставить, остаются причина и официальные способы рядом.
           const shut = !!w.obstacle && !!w.channel && netOf(w.channel) !== null;
           return (
             <li key={w.id}>
               <div className="channel-way">
                 <b>{w.name}</b>
-                {none ? <Pill color="slate">{tr('Пока нет')}</Pill> : both && (w.official ? <span className="channel-mark"><BadgeCheck size={14} /> {tr('разрешено сервисом')}</span> : <span className="channel-mark" data-risk>{tr('неофициально')}</span>)}
+                {lacks ? <Pill color="slate">{tr('Пока нет')}</Pill> : soon ? <Pill color="slate">{tr('Скоро')}</Pill> : both && (!w.official || isOfficial(m, w)) && (w.official ? <span className="channel-mark"><BadgeCheck size={14} /> {tr('разрешено сервисом')}</span> : <span className="channel-mark" data-risk>{tr('неофициально')}</span>)}
                 {w.status && <Pill color={COLOR[w.status.tone]}>{w.status.text}</Pill>}
                 {states.filter((s, i) => states.findIndex((x) => x.text === s.text) === i).map((s) => <Pill key={s.text} color={s.color}>{`${s.text}: ${states.filter((x) => x.text === s.text).length}`}</Pill>)}
               </div>
-              <ul className="channel-lines">{w.lines.map((x) => <li key={x}>{x}</li>)}</ul>
+              {(!soon || w.channel !== null) && <ul className="channel-lines">{w.lines.map((x) => <li key={x}>{x}</li>)}</ul>}
+              {isOfficial(m, w) && !lacks && <p className="hint">{tr('На живых аккаунтах этот способ ещё не проверен.')}</p>}
               {w.obstacle && w.state === 'ready' && <p className="mail-warn"><TriangleAlert size={16} /><span>{w.obstacle}</span></p>}
-              {w.state === 'off' ? <p className="hint">{w.official ? tr('На этом сервере мессенджеры выключены') : tr('На этом сервере разрешены только официальные подключения')}</p>
-                : w.channel === null || w.state === 'soon' ? w.official ? null : <p className="hint">{tr('Ещё не готово. Появится в следующих версиях.')}</p>
-                : shut ? null
+              {w.state === 'off' ? <p className="hint">{w.official || none ? tr('На этом сервере мессенджеры выключены') : tr('На этом сервере разрешены только официальные подключения')}</p>
+                : lacks ? null
+                : soon ? <p className="hint">{w.channel === null || w.state === 'soon' ? tr('Ещё не готово. Появится в следующих версиях.') : tr('Программу для этого способа мы ещё проверяем. Как только проверим, здесь появится кнопка «Подключить».')}</p>
+                : shut ? tucked && <p className="hint">{tr('Можно попробовать официальное подключение. Как его показать, написано внизу страницы.')}</p>
                 : w.page ? <Link className="btn" href={w.page}>{tr('Настроить')}</Link>
-                : <button type="button" className="btn" onClick={() => onAdd(w.channel!)}><Plus size={16} /> {mine.length ? tr('Подключить ещё') : tr('Подключить')}</button>}
+                : <button type="button" className={w.official || mine.length ? 'btn' : 'btn primary'} onClick={() => onAdd(w.channel!)}><Plus size={16} /> {mine.length ? tr('Подключить ещё') : tr('Подключить')}</button>}
             </li>
           );
         })}
@@ -85,6 +91,7 @@ function Messenger({ m, accounts, state, onAdd }: { m: MessengerView; accounts: 
 export default function Channels() {
   const { data, error } = useGet<ChannelsPage>('/channels');
   const { data: bridges } = useBridges();
+  const { data: rules } = useChoices();
   const numbers = useGet<MessengersPage>('/messengers').data?.numbers ?? [];
   /** Открытое окно. key: подключение, которое в нём правят. Его нет, пока заводят новое. */
   const [edit, setEdit] = useState<{ channel: string; key: string | null } | null>(null);
@@ -123,10 +130,14 @@ export default function Channels() {
   // Каналы модулей: в списке мессенджеров их нет.
   const own = new Set(data.messengers.flatMap((m) => m.ways.map((w) => w.channel)));
   // Программа нужна, пока стоит, ставится или её ждёт номер. Ещё никто не подключал: о ней скажет мастер.
-  const programs = (bridges?.bridges ?? []).filter((b) => b.version !== null || b.job || (!bridges!.off && (b.error || data.accounts.some((a) => a.channel === b.channel))));
+  const programs = (bridges?.bridges ?? []).filter((b) => b.version !== null || b.job || b.app || (!bridges!.off && (b.error || data.accounts.some((a) => a.channel === b.channel))));
   const adds = data.channels.filter((c) => c.connects && !own.has(c.id));
-  /** Официальный способ того же мессенджера, если его здесь можно подключить. */
-  const officialOf = (channel: string) => data.messengers.find((m) => m.ways.some((w) => w.channel === channel))?.ways.find((w) => w.official && w.channel && w.state === 'ready')?.channel ?? null;
+  const rule = rules?.values.officialWays === true;
+  const { messengers, only, hidden, tucked } = shownWays(data, rule);
+  /** Проверенной программы для этой сети ещё нет, и ключи просить рано. Список просто не скачался: об этом скажет мастер. */
+  const later = (channel: string): boolean => { const b = bridges?.bridges.find((x) => x.channel === channel); return !!b && b.app !== undefined && b.version === null && !b.next && !b.job && !bridges!.off && !bridges!.list.error && bridges!.list.checkedAt !== null; };
+  /** Официальный способ того же мессенджера, если его здесь видно и можно подключить. */
+  const officialOf = (channel: string) => messengers.find((m) => m.ways.some((w) => w.channel === channel))?.ways.find((w) => w.official && w.channel && w.state === 'ready')?.channel ?? null;
   const official = enter && officialOf(enter.channel);
   return (
     <div className="settings-parts mail">
@@ -155,7 +166,7 @@ export default function Channels() {
       <section>
         <h2>{tr('Что можно подключить')}</h2>
         <p className="hint">{tr('Клиенты пишут на номера и аккаунты компании, а сотрудники отвечают прямо во «Входящих» и в заявках.')}</p>
-        <ul className="mail-boxes">{data.messengers.map((m) => <Messenger key={m.id} m={m} accounts={data.accounts} state={state} onAdd={add} />)}</ul>
+        <ul className="mail-boxes">{messengers.map((m) => <Messenger key={m.id} m={m} accounts={data.accounts} state={state} later={later} tucked={tucked.includes(m.id)} onAdd={add} />)}</ul>
         {adds.length > 0 && (
           <div className="channel-adds">
             {adds.map((c) => (
@@ -166,7 +177,13 @@ export default function Channels() {
           </div>
         )}
       </section>
-      <ChoiceGroupList group="clients" only={(id) => id === 'coldDays' || id === 'clientGone' || id === 'holdHours' || (id === 'bridgeUpdates' && programs.length > 0)} title={tr('Правила переписки')} />
+      <ChoiceGroupList group="clients" only={(id) => id === 'coldDays' || id === 'clientGone' || id === 'holdHours' || (id === 'bridgeUpdates' && programs.length > 0) || (id === 'officialWays' && rule && !only)} title={tr('Правила переписки')} />
+      {hidden && (
+        <div className="channel-official">
+          <p>{tr('Есть и официальные подключения: WhatsApp и Instagram через Meta, обычный аккаунт Телеграма через своего бота. На живых аккаунтах мы их ещё не проверяли.')}</p>
+          {rules?.may.includes('officialWays') ? <Link className="link" href="/settings/choices#officialWays">{tr('Как их показать')}</Link> : <p>{tr('Показать их здесь может администратор.')}</p>}
+        </div>
+      )}
       {enter && <NumberWizard channel={kind(enter.channel)} id={enter.id} name={data.accounts.find((a) => a.id === enter.id)?.name} taken={data.accounts.map((a) => a.name)} onMade={(id) => setEnter({ ...enter, id })} onClose={() => { setEnter(null); if (enter.id) see(`account-${enter.id}`); }} onOfficial={official ? () => { setEnter(null); add(official); } : undefined} />}
       {personal && <PersonalDialog id={personal.id!} channel={personal.channel} name={personal.name} onClose={() => setPersonal(null)} />}
       {left && <LeftDialog left={left} onClose={() => setLeft(null)} />}

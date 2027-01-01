@@ -43,6 +43,8 @@ export const accountOf = (user: string): string | null => {
 /** Это собеседник, а не мы и не сам мост. */
 export const isPerson = (net: Net, user: string): boolean => net.ghost.test(user);
 
+/** Срок, который назвал сервис, до целой минуты вверх: сказали «до 14:20», значит, в 14:20 уже можно. */
+export const minuteUp = (at: Date): Date => new Date(Math.ceil(at.getTime() / 60_000) * 60_000);
 /** Конец телефона или внутреннего номера. Больше о чате и человеке в журнал не пишется. */
 export const tail = (id: string): string => id.replace(/:crm\.local$/, '').replace(/@[a-z.]+$/, '').replace(/\D/g, '').slice(-2) || '--';
 export const grumble = (net: Net, what: string, e: unknown): void => console.error(tr('Мост {net}: {what}', { net: net.id, what }), faultOf(e));

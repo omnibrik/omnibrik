@@ -60,17 +60,17 @@ Some channels write from an ordinary company account. Messengers block such a nu
 
 The same rules apply to the **Retry** button of a message that wasn’t sent.
 
-An official number accepts ordinary replies only for some time after the client’s message. After that, and for the first message, you need a template approved by the messenger itself.
+### WhatsApp and Telegram from a regular number and account
 
-How to connect WhatsApp, Instagram and a regular Telegram account: [step by step, with the difference between the ways](messengers.md).
+They’re connected with a code on the screen: **Settings**, **Channels**, **From a regular number** for WhatsApp and **From a regular account, by QR code** for Telegram. This is unofficial, and the messenger may block the number or the account. So the CRM first shows a warning and asks you to agree.
 
-### WhatsApp from a regular number, unofficially
+Every such connection has its own card. It shows whether it works and why not, who accepted the risk, and what to do with calls. The **Personal** button keeps conversations with family and friends only on the phone. The connection is kept by a separate third-party program: it’s installed and updated from the same page.
 
-A number from your phone is connected with a code on the screen: **Settings**, **Channels**, **From a regular number**. WhatsApp doesn’t allow this and may block the number forever, so CRM first shows a warning and asks you to agree.
+Risks, connecting, updates and what to do when it fails: [WhatsApp from a regular number](whatsapp.md), [Telegram from a regular account](telegram.md).
 
-Such a number has its own card. It shows whether the number works and why not, who accepted the risk, and what to do with disappearing messages and calls. The **Personal** button keeps conversations with family and friends only on the phone. The connection is kept by a separate third-party program: it’s installed and updated from the same page.
+### Official connections
 
-Risks, connecting, updates and what to do when it fails: [WhatsApp from a regular number](whatsapp.md).
+WhatsApp and Instagram through Meta and a regular Telegram account through a bot haven’t been tested on live accounts yet, so the page usually doesn’t show them. An official number accepts ordinary replies only for some time after the client’s message; after that, and for the first message, you need a template approved by the messenger itself. [How the ways differ and how to show the official ones](messengers.md#official-connections).
 
 ## Making it easier to reply
 

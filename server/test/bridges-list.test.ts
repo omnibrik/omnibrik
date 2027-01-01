@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { test } from 'node:test';
 import { AGREEMENTS, MESSENGERS, NUMBER_FIELDS, numberRules, usualNumberRules } from '@crm/shared/messengers';
-import { archOf, beats, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, bridgesToSign, netOf, readBridgeAsk, readBridgeList, readBridgeNeeds, type BridgeAsk } from '@crm/shared/upgrade/bridges';
+import { appFile, appLacks, archOf, beats, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, bridgesToSign, needsApp, netOf, readBridgeApp, readBridgeAsk, readBridgeList, readBridgeNeeds, type BridgeAsk, type BridgeNet } from '@crm/shared/upgrade/bridges';
 import { signText } from '../src/modules/system/release.ts';
 
 const key = () => {
@@ -73,6 +73,15 @@ test('список запретов читается как чужой файл'
   const now = Date.parse('2027-01-01T00:01:00Z');
   const pulse = (at: string) => ({ at, startedAt: at, version: '0.2612.0', memory: 47, signs: {} });
   assert.deepEqual([beats(pulse('2027-01-01T00:00:30Z'), now), beats(pulse('2026-12-31T23:59:00Z'), now), beats(null, now)], [true, false, false]);
+});
+
+test('ключи приложения читаются как чужой файл, и нужны они только Телеграму', () => {
+  const app = { net: 'tg', id: 31415926, hash: '0f1e2d3c4b5a69788796a5b4c3d2e1f0' };
+  assert.deepEqual(readBridgeApp(app), app);
+  for (const x of [{ ...app, url: 'https://evil.test' }, { ...app, net: 'wa' }, { ...app, net: '../tg' }, { ...app, id: 0 }, { ...app, id: -1 }, { ...app, id: 1.5 }, { ...app, id: 2 ** 31 }, { ...app, id: '31415926' }, { ...app, hash: app.hash.toUpperCase() }, { ...app, hash: `${app.hash}\n` }, { net: 'tg', id: 1 }, null, [], 'ключи']) assert.equal(readBridgeApp(x), null);
+  assert.deepEqual((Object.keys(BRIDGES) as BridgeNet[]).filter(needsApp), ['tg']);
+  assert.match(appLacks('tg').text, /my\.telegram\.org/);
+  assert.equal(appFile('tg'), 'app-tg.json');
 });
 
 test('у каждого моста есть способ на странице «Каналы», а правила номера безопасны без ответа', () => {

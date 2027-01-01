@@ -12,15 +12,24 @@ const PHRASES = new Set([
   'Sending delayed transient disconnect notice', 'Keepalive restored after timeouts, sending connected event', 'Not reconnecting as the maximum number of unknown error reconnects has been reached',
   'Failed to update global bridge state', 'Failed to update bridge state', 'Got disconnected event before QR codes ran out', 'Got client outdated error',
   'Request failed', 'Access', 'Handling event in appservice transaction channel is taking long',
+  // Телеграм: связь, вход, отправка и выход.
+  'Connecting client', 'Client running, starting updates', 'Client exited with error', 'Client exited unexpectedly', 'Update manager exited with error', 'Disconnect complete', 'Getting difference has been failing for a while, sending bridge state',
+  'user does not have an auth key, sending bad credentials state', "Server didn't find our auth key, reconnecting", 'Login client exited with error', 'Telegram request failed', 'Flood wait error while getting difference',
+  'failed to send message to Telegram', 'Telegram failed to process image, retrying as file', 'failed to logout on Telegram', 'Logged out and deleted user state',
 ]);
 const LEVELS = new Set(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic']);
-const PARTS = new Set(['analytics', 'backfill queue', 'crypto', 'debug api', 'disappear loop', 'main', 'matrix_state', 'provisioning', 'typing updater', 'whatsapp', 'whatsmeow']);
+const PARTS = new Set(['analytics', 'backfill queue', 'crypto', 'debug api', 'disappear loop', 'main', 'matrix_state', 'provisioning', 'qr login', 'telegram', 'telegram_client', 'typing updater', 'whatsapp', 'whatsmeow']);
 /** Вид ошибки. В её тексте бывает что угодно, поэтому из него берётся только узнанное. */
 const ERRORS = [
   /\bHTTP [1-5]\d\d\b/, /\bM_(?:BAD_JSON|EXCLUSIVE|FORBIDDEN|INVALID_PARAM|LIMIT_EXCEEDED|MISSING_TOKEN|NOT_FOUND|NOT_JSON|ROOM_IN_USE|TOO_LARGE|UNKNOWN|UNKNOWN_TOKEN|UNRECOGNIZED|USER_IN_USE)\b/, /rate-?overlimit/, /\binfo query returned status [1-5]\d\d\b/, /\bstatus code [1-5]\d\d\b/,
   /\bconnection (?:refused|reset)\b/, /\bno such (?:file|host)\b/, /\bcontext (?:canceled|deadline exceeded)\b/, /\btimed? ?out\b/, /\bEOF\b/, /\bnot-authorized\b/, /\bitem-not-found\b/, /\bdatabase is locked\b/, /\bdisk I\/O error\b/, /\bno space left on device\b/, /\bunsupported database schema version\b/,
+  // Отказ самого Телеграма. Число после кода, например срок ожидания, не берём: вид у него уже не строгий.
+  /\brpc error code -?\d{3}: [A-Z]{2,}(?:_[A-Z]+)+\b/,
 ];
-const LIMITED = /rate-?overlimit|\bstatus(?: code)? 429\b/;
+/** Сервис просит обращаться реже. */
+const LIMITED = /rate-?overlimit|\bstatus(?: code)? 429\b|\brpc error code \d{3}: (?:FLOOD_WAIT|FLOOD_PREMIUM_WAIT|PEER_FLOOD)\b|^Flood wait error while getting difference$/;
+/** Мост ответил «готово», а сам сервис выхода не подтвердил. У каждого моста свои слова. */
+const STAYED = ['Failed to log out', 'failed to logout on Telegram'];
 
 export interface LogLine {
   /** null: личного или лишнего в ней столько, что показывать нечего. */
@@ -41,7 +50,7 @@ export function cleanLine(line: string): LogLine {
   }
   const message = typeof x.message === 'string' ? x.message : '';
   const error = typeof x.error === 'string' ? x.error : '';
-  const sign: BridgeSign | null = message === 'Failed to log out' ? 'logout' : LIMITED.test(message) || LIMITED.test(error) ? 'limited' : null;
+  const sign: BridgeSign | null = STAYED.includes(message) ? 'logout' : LIMITED.test(message) || LIMITED.test(error) ? 'limited' : null;
   const level = typeof x.level === 'string' && LEVELS.has(x.level) ? x.level : '-';
   const loud = ['warn', 'error', 'fatal', 'panic'].includes(level);
   const status = Number.isInteger(x.status_code) && (x.status_code as number) >= 100 && (x.status_code as number) < 600 ? (x.status_code as number) : null;

@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Json } from '@crm/shared/fields';
 import { mark, phrase, recall, told, tr, type Phrase } from '@crm/shared/i18n';
+import { nickOf } from '@crm/shared/messengers';
 import { phoneFrom, phoneKey, type PhoneRule } from '@crm/shared/phones';
 import { emptyInbox, fileWords, templateText, USUAL_REACTIONS, USUAL_VOICE, type ActKind, type AddressKind, type Call, type AccountAsk, type AccountFact, type ChannelState, type ChannelView, type ConnectField, type GuideStep, type InboxSettings, type MessageTemplate } from '@crm/shared/talk';
 import { config } from '../config.ts';
@@ -113,6 +114,8 @@ export interface Channel {
   alive?: (db: Db, account: string) => Promise<true | string>;
   /** Почему именно этому клиенту отсюда сейчас не написать, хотя остальным можно: его чат больше не берём. Это видно вместо поля ответа, поэтому отвечайте быстро. null: можно. */
   shut?: (db: Db, contactId: string) => Promise<string | null>;
+  /** Почему через это подключение сейчас нельзя написать первым, хотя отвечать можно: сервис попросил не писать незнакомым. Это видно ещё до отправки. null: можно. */
+  firstWait?: (db: Db, account: string) => Promise<string | null>;
   /** Сколько сообщений одного подключения отправлять разом. Обычно 8. */
   atOnce?: number;
   /** Время сообщения ставит отправитель, а не сервис: порядок диалогов по нему не строим. */
@@ -284,10 +287,10 @@ export interface CardsEvent {
 }
 
 const clean = (text: string | undefined, max: number) => (text ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
-/** typed: номер написал человек, а не прислал сервис. Местный номер тогда получает код страны. */
+/** typed: адрес написал человек, а не прислал сервис. Местный номер тогда получает код страны, а из ссылки на человека берётся его ник. */
 export function plainAddress(kind: AddressKind, raw: string, rule: PhoneRule | null, typed = false): string {
   const s = clean(raw, 500);
-  return kind === 'phone' ? (typed ? phoneKey : phoneFrom)(s, rule) : kind === 'email' ? s.toLowerCase() : kind === 'nick' ? s.replace(/^@/, '').toLowerCase() : s;
+  return kind === 'phone' ? (typed ? phoneKey : phoneFrom)(s, rule) : kind === 'email' ? s.toLowerCase() : kind === 'nick' ? ((typed && nickOf(s)) || s.replace(/^@/, '').toLowerCase()) : s;
 }
 
 /** Опоздание меньше этого считаем обычным: часы сервера и сервиса расходятся, а время бывает с точностью до секунды. */
@@ -400,7 +403,7 @@ async function brief(tx: Db, text: string, files: string[], call = false): Promi
   if (said || !files.length) return said;
   return fileWords(await tx<{ name: string; mime: string }[]>`select name, mime from files where id = any(${files}::uuid[])`).slice(0, 200);
 }
-const fullCall = (c: Partial<Call>): Call => ({ state: c.state ?? 'ended', seconds: Math.max(0, Math.round(c.seconds ?? 0)), missed: c.missed ?? false, recording: c.recording ?? null, userIds: c.userIds ?? [] });
+const fullCall = (c: Partial<Call>): Call => ({ state: c.state ?? 'ended', seconds: Math.max(0, Math.round(c.seconds ?? 0)), missed: c.missed ?? false, recording: c.recording ?? null, userIds: c.userIds ?? [], ...(c.unsure ? { unsure: true } : {}) });
 
 /** Телефония присылает звонок несколько раз: зазвонил, взяли трубку, закончился, готова запись. */
 async function updateCall(tx: Db, old: { id: string; dialog_id: string; call: Call }, patch: Partial<Call>, files: string[]): Promise<void> {
@@ -410,6 +413,10 @@ async function updateCall(tx: Db, old: { id: string; dialog_id: string; call: Ca
   if (call.missed && !old.call.missed) {
     await tx`update dialogs set waiting_since = coalesce(waiting_since, now()), in_at = now() where id = ${old.dialog_id}`;
     await emit(tx, 'client_message', { messageId: old.id, opened: false, auto: false } satisfies ClientEvent);
+  } else if (old.call.missed && !call.missed) {
+    // Считали пропущенным, а на самом деле ответили: если ждать больше нечего, диалог уходит из «Без ответа».
+    await tx`update dialogs d set waiting_since = null where id = ${old.dialog_id} and waiting_since is not null and not exists (select 1 from client_messages x where x.dialog_id = d.id and x.incoming and x.removed_at is null
+      and (x.kind = 'text' or coalesce((x.call ->> 'missed')::boolean, false)) and x.created_at >= d.waiting_since)`;
   }
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${old.dialog_id}` });
 }
@@ -894,7 +901,9 @@ async function deliver(sql: Sql, id: string): Promise<void> {
     // Модуль объявил канал «по одному», а подключение в настройках не заводили: предел отправки действует и на него.
     const a = channel.oneByOne ? await sql.begin((tx) => ensureAccount(tx, c.channel, c.account, [tr(channel.name), c.account].filter(Boolean).join(', '))) : await findAccount(sql, c.channel, c.account);
     if (a?.archived_at) throw new ChannelError(tr('Подключение «{name}» отключено, и писать через него нельзя', { name: a.name }), { fatal: true });
-    if (a && channel.oneByOne && (await nthTime(sql, `channel:${c.channel}:${c.account}`, 60)) > a.per_minute) {
+    // Считаем сообщения, а не попытки: то, что сервис попросил повторить, рассылкой не становится. Человек нажал «Повторить»: это снова новое, и created_at у него другой.
+    const fresh = !!a && channel.oneByOne && (await nthTime(sql, `channel-message:${id}:${m.created_at.getTime()}`, 86_400)) === 1;
+    if (a && fresh && (await nthTime(sql, `channel:${c.channel}:${c.account}`, 60)) > a.per_minute) {
       await pauseAccount(sql, a, phrase('За минуту ушло больше сообщений, чем разрешено этому подключению: {n}. Проверьте, что это не рассылка, и включите отправку снова', { n: a.per_minute }));
       throw new ChannelError(tr('Отправка остановлена'), { retryAfter: 0 });
     }

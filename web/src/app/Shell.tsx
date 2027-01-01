@@ -162,8 +162,8 @@ function useScroll(path: string) {
   const places = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     const box = main.current!;
-    // Адрес с «#look» ведёт к месту на странице: прежняя прокрутка увела бы от него.
-    const top = wentAhead(path) || location.hash === '#look' ? 0 : (places.current.get(path) ?? 0);
+    // Адрес с «#…» ведёт к месту на странице: прежняя прокрутка увела бы от него.
+    const top = wentAhead(path) || location.hash.length > 1 ? 0 : (places.current.get(path) ?? 0);
     box.scrollTop = top;
     // Список может дорисоваться чуть позже: ждём его недолго и не спорим с человеком, если он уже листает сам.
     let left = top ? 20 : 0;

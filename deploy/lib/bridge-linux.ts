@@ -65,6 +65,7 @@ export function bridgeHands(s: Site): BridgeHands {
       forgetIds(user(net));
       await systemctl('daemon-reload');
     },
+    logs: (net) => `sudo crm logs ${s.name} ${net}`,
     async others(net) {
       const near = (await listSites()).filter((x) => x.name !== s.name);
       return (await Promise.all(near.map((x) => bridgesFile(x.name)))).flatMap((f) => [f?.nets[net]?.version, f?.nets[net]?.previous, ...(f?.job?.net === net ? [f.job.from, f.job.to] : [])]).filter((v) => typeof v === 'string');

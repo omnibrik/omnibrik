@@ -92,6 +92,12 @@ export function Choices() {
   const [text, setText] = useState('');
   const [own, setOwn] = useState(false);
   useEffect(searchWords, []);
+  // Ссылка с другой страницы ведёт к одному вопросу. Прокрутка самой страницы успевает раньше.
+  useEffect(() => {
+    const at = data && location.hash ? document.getElementById(location.hash.slice(1)) : null;
+    const timer = at && setTimeout(() => { at.scrollIntoView({ block: 'center' }); at.setAttribute('data-spot', ''); }, 120);
+    return () => { if (timer) clearTimeout(timer); };
+  }, [!data]);
   if (error) return <Empty title={tr('Правила не загрузились')} text={error.message} />;
   if (!data) return <Loading />;
   // Сервер могли обновить, а страница ещё прежняя: незнакомые ей правила она пропускает.

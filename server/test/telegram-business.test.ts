@@ -18,6 +18,8 @@ const CLIENT = { id: 9001, is_bot: false, first_name: 'Мария', last_name: '
 before(async () => {
   tg = await telegram();
   t = await testApp();
+  // Официальные способы по умолчанию не показываем: channel-rules.ts, hiddenWay.
+  await ok(t.admin.put('/choices/officialWays', { value: true }));
   bot = tg.bot(8101, 'desk_bot');
   await connect(t, bot, { name: 'Касса' });
   anna = await t.user({ roles: ['lead'], team: 'Команда 1', name: 'Анна' });
@@ -98,7 +100,7 @@ test('клиент пишет аккаунту, менеджер отвечае�
 test('коды входа, группы, боты и «Избранное» во «Входящие» не попадают и в базе не остаются', async () => {
   const before = (await talks()).length;
   const hidden = 'Код входа 12345';
-  for (const chat of [{ id: 777000, type: 'private', first_name: 'Telegram' }, { id: 489000, type: 'private', first_name: 'Verification Codes' }, { id: OWNER.id, type: 'private', first_name: 'Избранное' }, { id: 93372553, type: 'private', first_name: 'BotFather', username: 'BotFather' }, { id: -100500, type: 'supergroup', title: 'Семья' }] as TgMessage['chat'][]) {
+  for (const chat of [{ id: 777000, type: 'private', first_name: 'Telegram' }, { id: 489000, type: 'private', first_name: 'Verification Codes' }, { id: 42777, type: 'private', first_name: 'Telegram' }, { id: OWNER.id, type: 'private', first_name: 'Избранное' }, { id: 93372553, type: 'private', first_name: 'BotFather', username: 'BotFather' }, { id: -100500, type: 'supergroup', title: 'Семья' }] as TgMessage['chat'][]) {
     says('c-2', { chat, from: { id: chat.id, is_bot: false, first_name: 'X' }, text: hidden });
     bot.put({ edited_business_message: msg('c-2', { chat, from: { id: chat.id, is_bot: false, first_name: 'X' }, text: hidden }) });
   }

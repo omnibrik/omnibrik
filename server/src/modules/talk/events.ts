@@ -236,7 +236,7 @@ on('client_message', async (tx, e: ClientEvent) => {
     const told = await tx<{ user_id: string }[]>`select distinct user_id from notifications where user_id = any(${ids}::uuid[]) and link = ${link} and kind = 'client' and read_at is null`;
     await ring(tx, ids, m.id);
     const fresh = ids.filter((id) => !told.some((t) => t.user_id === id));
-    for (const [name, to] of await namesFor(tx, fresh, dialog as unknown as { name: string; no: number })) await notify(tx, to, phrase(m.kind === 'call' ? 'Пропущенный звонок: {name}' : 'Написал клиент: {name}', { name }), link, 'client');
+    for (const [name, to] of await namesFor(tx, fresh, dialog as unknown as { name: string; no: number })) await notify(tx, to, phrase(m.call?.unsure ? 'Звонок, который мог остаться без ответа: {name}' : m.kind === 'call' ? 'Пропущенный звонок: {name}' : 'Написал клиент: {name}', { name }), link, 'client');
   }
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
 });

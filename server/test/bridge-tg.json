@@ -1,0 +1,137 @@
+{
+ "network": {
+  "api_id": 31415926,
+  "api_hash": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+  "device_info": {
+   "device_model": "Omnibrik CRM",
+   "system_version": "",
+   "app_version": "auto",
+   "lang_code": "en",
+   "system_lang_code": "en"
+  },
+  "displayname_template": "{{or .FullName .Username \"-\"}}",
+  "animated_sticker": {
+   "target": "disable",
+   "convert_from_webm": false
+  },
+  "member_list": {
+   "max_initial_sync": 0,
+   "sync_broadcast_channels": false
+  },
+  "sync": {
+   "update_limit": 0,
+   "create_limit": 0,
+   "login_sync_limit": 0,
+   "direct_chats": false,
+   "topic_update_limit": 0,
+   "topic_create_limit": 0
+  },
+  "takeout": {
+   "dialog_sync": false,
+   "forward_backfill": false,
+   "backward_backfill": false
+  },
+  "max_telegram_delete": 95,
+  "saved_message_avatar": "",
+  "contact_avatars": false,
+  "contact_names": false,
+  "bridge_communities": false,
+  "disable_view_once": true,
+  "video_url_preview_as_file": false
+ },
+ "homeserver": {
+  "address": "unix:/run/crm-hs/crm.sock",
+  "domain": "crm.local",
+  "software": "standard",
+  "retry_limit": 8,
+  "status_endpoint": "http://crm/_crm/state",
+  "message_send_checkpoint_endpoint": "http://crm/_crm/sent"
+ },
+ "appservice": {
+  "hostname": "/run/crm-bridge/main-tg/bridge.sock",
+  "as_token": "AS",
+  "hs_token": "HS",
+  "bot": {
+   "username": "telegrambot",
+   "displayname": "",
+   "avatar": ""
+  }
+ },
+ "database": {
+  "type": "sqlite3-fk-wal",
+  "uri": "file:/var/lib/crm-bridge/main-tg/bridge.db?_txlock=immediate"
+ },
+ "bridge": {
+  "command_prefix": "cmd-1",
+  "personal_filtering_spaces": false,
+  "split_portals": true,
+  "deduplicate_matrix_messages": true,
+  "portal_event_buffer": 64,
+  "send_reconnect_wait": "30s",
+  "unknown_error_auto_reconnect": "1m",
+  "bridge_status_notices": "none",
+  "bridge_mute": false,
+  "phone_numbers_in_profile": true,
+  "portal_create_filter": {
+   "mode": "deny",
+   "list": [
+    "user:777000",
+    "user:489000",
+    "user:489001",
+    "user:333000",
+    "user:42777",
+    "user:93372553",
+    "user:1271266957",
+    "user:1087968824",
+    "user:136817688",
+    "user:5434988373",
+    {
+     "id": "user:5011111111",
+     "receiver": "5022222222"
+    },
+    "channel:1200000009"
+   ]
+  },
+  "permissions": {
+   "crm.local": "user",
+   "@admin:crm.local": "admin"
+  }
+ },
+ "matrix": {
+  "message_status_events": false,
+  "message_error_notices": false,
+  "federate_rooms": false,
+  "ghost_extra_profile_info": true,
+  "sync_direct_chat_list": false
+ },
+ "provisioning": {
+  "shared_secret": "SH",
+  "allow_matrix_auth": false
+ },
+ "double_puppet": {
+  "secrets": {
+   "crm.local": "as_token:AS"
+  }
+ },
+ "backfill": {
+  "enabled": true,
+  "max_initial_messages": 0,
+  "max_catchup_messages": 100,
+  "queue": {
+   "enabled": false,
+   "manual": false
+  }
+ },
+ "encryption": {
+  "allow": false
+ },
+ "logging": {
+  "min_level": "info",
+  "writers": [
+   {
+    "type": "stdout",
+    "format": "json"
+   }
+  ]
+ }
+}

@@ -8,10 +8,13 @@ export class BridgeError extends Error {
   /** 0: ответа не было. */
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string) {
+  /** Через сколько секунд мост просит повторить. 0: срока он не назвал. */
+  readonly after: number;
+  constructor(status: number, code: string, after = 0) {
     super(code);
     this.status = status;
     this.code = code;
+    this.after = after;
   }
 }
 interface Ask {
@@ -35,7 +38,7 @@ const ask = (door: BridgeDoor, token: string, method: string, path: string, o: A
       let answer: Wire = {};
       try { answer = JSON.parse(Buffer.concat(parts).toString() || '{}') as Wire; } catch { /* не JSON: хватит и кода */ }
       if ((r.statusCode ?? 0) < 300) done(answer);
-      else fail(new BridgeError(r.statusCode ?? 0, String(answer.errcode ?? 'M_UNKNOWN')));
+      else fail(new BridgeError(r.statusCode ?? 0, String(answer.errcode ?? 'M_UNKNOWN'), Math.ceil(Math.max(0, Number(answer.retry_after_ms) || 0) / 1000)));
     });
   });
   q.on('timeout', () => q.destroy(new BridgeError(0, 'TIMEOUT')));
@@ -66,12 +69,14 @@ export const answered = (door: BridgeDoor, text: string): void => {
   const at = list.findIndex((w) => text.split(/[\s`'"(),]+/).includes(w.about));
   if (at >= 0) list.splice(at, 1)[0].go(text);
 };
-/** Команда мосту. Мост выполняет их по очереди. about: номер чата, который будет в ответе. Ответа ждём не дольше wait, 0: не ждём. Возвращает слова бота, null: их не было. */
-export async function command(door: BridgeDoor, text: string, about: string, wait = 0): Promise<string | null> {
+/** Команда мосту. Мост выполняет их по очереди. about: номер чата, который будет в ответе. Ответа ждём не дольше wait, 0: не ждём. Возвращает слова бота, null: их не было. signal: ждать уже незачем. */
+export async function command(door: BridgeDoor, text: string, about: string, wait = 0, signal?: AbortSignal): Promise<string | null> {
   const said = wait ? new Promise<string | null>((done) => {
     const list = waiting.get(door.bridge) ?? waiting.set(door.bridge, []).get(door.bridge)!;
     const mine: Waiter = { about, go: (x) => { clearTimeout(timer); done(x); } };
-    const timer = setTimeout(() => { if (list.includes(mine)) list.splice(list.indexOf(mine), 1); done(null); }, wait);
+    const stop = () => { clearTimeout(timer); if (list.includes(mine)) list.splice(list.indexOf(mine), 1); done(null); };
+    const timer = setTimeout(stop, wait);
+    signal?.addEventListener('abort', stop, { once: true });
     list.push(mine);
   }) : null;
   const id = `$cmd-${randomBytes(9).toString('hex')}`;

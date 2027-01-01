@@ -10,13 +10,14 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { BridgeJob, BridgePulse, BridgesFile } from '@crm/shared/upgrade/bridges';
 import { filesIn, PROGRAM } from '../scripts/release/stage.ts';
 import { databaseUrl, root } from '../src/config.ts';
-import { entry, fakeBridge, packList, PRIVATE, socketName } from './upgrade-bridges-kit.ts';
+import { APP, entry, fakeBridge, packList, PRIVATE, socketName } from './upgrade-bridges-kit.ts';
 import { freePort, newKey } from './upgrade-kit.ts';
 
 const dir = mkdtempSync(resolve(import.meta.dirname, '.files-'));
 const at = (...x: string[]) => resolve(dir, ...x);
 const [key, v1, v2, broken] = [newKey(), fakeBridge('0.2612.0'), fakeBridge('0.2701.0'), fakeBridge('0.2702.0', 'crash')];
 const sockets = { bridge: socketName(dir, 'b'), crm: socketName(dir, 'c'), pulse: at('pulse.json') };
+const second = { bridge: socketName(dir, 'b2'), crm: socketName(dir, 'c2'), pulse: at('pulse2.json') };
 let port = 0;
 let box: ChildProcess | null = null;
 let log = '';
@@ -28,17 +29,17 @@ const json = <T>(path: string): T | null => {
   }
 };
 const state = () => json<BridgesFile>(at('data/system/state/bridges.json'));
-const pulse = () => json<BridgePulse>(sockets.pulse);
+const pulse = (of = sockets) => json<BridgePulse>(of.pulse);
 const until = async (what: string, ok: () => unknown, seconds = 90) => {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) if (await ok()) return;
   throw new Error(`Не дождались: ${what}\n${log.slice(-3000)}`);
 };
 const crm = (path: string) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { connection: 'close' } }).then((r) => r.ok, () => false);
-const die = () => new Promise<void>((done) => request({ socketPath: sockets.bridge, path: '/die' }, () => done()).on('error', () => done()).end());
+const die = (of = sockets) => new Promise<void>((done) => request({ socketPath: of.bridge, path: '/die' }, () => done()).on('error', () => done()).end());
 async function up(env: NodeJS.ProcessEnv = { CRM_BOX_BRIDGE_USER: 'crmb' }): Promise<void> {
   box = spawn(process.execPath, [at('image/deploy/box.ts')], {
     cwd: at('image'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    env: { ...process.env, NODE_TEST_CONTEXT: undefined, DATABASE_URL: databaseUrl('postgres'), CRM_DATA: at('data'), CRM_PORT: String(port), CRM_BOX_WORK: resolve(import.meta.dirname, 'upgrade-bridges-helper.ts'), BOX_KEY: key.open, BOX_SOCKETS: JSON.stringify(sockets), BOX_PID: at('helper.pid'), ...env },
+    env: { ...process.env, NODE_TEST_CONTEXT: undefined, DATABASE_URL: databaseUrl('postgres'), CRM_DATA: at('data'), CRM_PORT: String(port), CRM_BOX_WORK: resolve(import.meta.dirname, 'upgrade-bridges-helper.ts'), BOX_KEY: key.open, BOX_SOCKETS: JSON.stringify({ wa: sockets, tg: second }), BOX_PID: at('helper.pid'), ...env },
   });
   for (const x of [box.stdout!, box.stderr!]) x.on('data', (d) => (log += d));
   await until('CRM ответила', () => crm('/api/health'));
@@ -57,10 +58,11 @@ function begin(a: object): string {
   writeFileSync(at('data/ask', `${id}.json`), JSON.stringify({ id, by: 'Анна', kind: 'bridge', net: 'wa', ...a }));
   return id;
 }
-async function ask(a: object): Promise<BridgeJob> {
+async function ask(a: { net?: 'wa' | 'tg'; [key: string]: unknown }): Promise<BridgeJob> {
   const id = begin(a);
-  await until('служба закончила', () => state()?.last.wa?.id === id);
-  return state()!.last.wa!;
+  const last = () => state()?.last[a.net ?? 'wa'];
+  await until('служба закончила', () => last()?.id === id);
+  return last()!;
 }
 
 before(async () => {
@@ -71,16 +73,18 @@ before(async () => {
   writeFileSync(at('image/server/src/main.ts'), `import { rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 // После упавшей остаётся файл сокета: настоящая CRM его тоже убирает сама. В Windows это канал, и файла у него нет.
-if (process.platform !== 'win32') rmSync(${JSON.stringify(sockets.crm)}, { force: true });
+const hears = ${JSON.stringify([sockets.crm, second.crm])};
+if (process.platform !== 'win32') for (const x of hears) rmSync(x, { force: true });
 writeFileSync(${JSON.stringify(at('crm-env.json'))}, JSON.stringify(Object.keys(process.env)));
 createServer((q, r) => (q.url === '/die' ? process.exit(9) : r.end('{"ok":true}'))).listen(Number(process.env.CRM_PORT), '127.0.0.1');
-createServer((q, r) => { q.resume(); r.end('{}'); }).listen(${JSON.stringify(sockets.crm)});
+for (const x of hears) createServer((q, r) => { q.resume(); r.end('{}'); }).listen(x);
 process.on('message', (m) => m === 'stop' && process.exit(0)).on('disconnect', () => process.exit(0));
 `);
   // Правила копий помощник спрашивает у программы, а базы у этой CRM нет.
   writeFileSync(at('image/server/src/modules/system/inner.ts'), `console.log('@crm ' + JSON.stringify({ timezone: 'UTC', today: '2027-01-01', mayBackup: false, try: 'never', days: 7, weeks: 0, months: 0 }));\n`);
   mkdirSync(at('data/bridges'), { recursive: true });
-  writeFileSync(at('data/bridges/bridges.json'), packList(1, [entry('0.2702.0', broken), entry('0.2701.0', v2), entry('0.2612.0', v1)], key.secret));
+  writeFileSync(at('data/bridges/bridges.json'), packList(1, { wa: [entry('0.2702.0', broken), entry('0.2701.0', v2), entry('0.2612.0', v1)], tg: [entry('0.2612.0', v1, {}, 'tg')] }, key.secret));
+  writeFileSync(at('data/bridges/mautrix-telegram-0.2612.0-amd64'), v1);
   for (const [version, body] of [['0.2612.0', v1], ['0.2701.0', v2], ['0.2702.0', broken]] as const) writeFileSync(at('data/bridges', `mautrix-whatsapp-${version}-amd64`), body);
 });
 after(async () => {
@@ -122,6 +126,29 @@ test('упала CRM: её поднимают, а мост не трогают. 
   await die();
   await until('новый мост', () => pulse() && pulse()!.startedAt !== first);
   assert.equal(marks(), before);
+});
+
+test('второй мост в том же контейнере: свои папки и процесс. Упал или убрали один, другой работает', async () => {
+  const first = pulse()!.startedAt;
+  assert.match((await ask({ net: 'tg', do: 'install', version: '0.2612.0' })).error!.text, /Сначала впишите ключи Телеграма/);
+  writeFileSync(at('data/bridges/app-tg.json'), JSON.stringify(APP));
+  const job = await ask({ net: 'tg', do: 'install', version: '0.2612.0' });
+  assert.equal(job.result, 'ok', `${JSON.stringify(job.error)}\n${log.slice(-3000)}`);
+  await until('пульс второго', () => pulse(second));
+  assert.ok(existsSync(at('data/system/bridges/tg/0.2612.0/mautrix-telegram')) && existsSync(at('data/system/bridge-data/tg/config.json')));
+  const started = pulse(second)!.startedAt;
+  await die(second);
+  await until('второй поднялся', () => pulse(second) && pulse(second)!.startedAt !== started);
+  assert.equal(pulse()!.startedAt, first, 'первый ничего не заметил');
+  // Контейнер перезапустили: поднимаются оба.
+  await down();
+  assert.deepEqual([pulse(), pulse(second)], [null, null]);
+  await up();
+  await until('работают оба', () => pulse() && pulse(second));
+  const again = pulse()!.startedAt;
+  assert.equal((await ask({ net: 'tg', do: 'remove' })).result, 'ok');
+  assert.deepEqual([pulse(second), existsSync(at('data/system/bridge-data/tg')), existsSync(at('data/system/bridges/wa/0.2612.0')), pulse()!.startedAt], [null, false, true, again]);
+  for (const x of [...PRIVATE, APP.hash]) assert.ok(!log.includes(x), 'личного и ключей в журнале контейнера нет');
 });
 
 // Перед обновлением данные моста копирует cp вместе с владельцами файлов.

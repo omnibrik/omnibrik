@@ -9,7 +9,7 @@ import { bridgesOff, doorOf } from '../bridges/state.ts';
 import { tail } from './kit.ts';
 import { leaveNumber } from './login.ts';
 import { NETS, type Net } from './nets/index.ts';
-import { askStates, bridgeWorks, countNumbers, findNumber, holds, tellNeeds, viewOf } from './numbers.ts';
+import { ahead, askStates, bridgeWorks, countNumbers, findNumber, holds, isHeld, setState, tellNeeds, viewOf } from './numbers.ts';
 import { forgetPeople } from './people.ts';
 import { act, send } from './send.ts';
 import { isShutChat, PERSONAL } from './skip.ts';
@@ -22,6 +22,8 @@ const fields = (net: Net): ConnectField[] => numberFields(net.id).map((id) => ({
 async function check(sql: Sql, net: Net, a: Account): Promise<void> {
   const n = await findNumber(sql, a.id);
   if (!n?.own || n.state === 'new') throw new ChannelError(net.words.enterFirst());
+  // Ограничение, о котором мост не знает, снимает только эта проверка: правду скажет следующая отправка.
+  if (isHeld(n)) await setState(sql, n.id, 'wait', null);
   const door = await doorOf(net.id);
   if (door && (await bridgeWorks(net))) await askStates(sql, net, door);
   const now = viewOf((await findNumber(sql, a.id))!, await bridgeWorks(net), 0);
@@ -31,7 +33,14 @@ async function check(sql: Sql, net: Net, a: Account): Promise<void> {
 async function shut(db: Db, net: Net, contactId: string): Promise<string | null> {
   const off = bridgesOff();
   if (off && off.id !== 'copy' && off.id !== 'closed') return net.words.away();
-  return (await isShutChat(db, contactId)) ? tr(PERSONAL) : null;
+  return (await isShutChat(db, contactId)) ? tr(PERSONAL) : notYet(db, net, contactId);
+}
+/** Сервис попросил не писать незнакомым, а с этим человеком ещё не говорили: до срока сообщение всё равно не ушло бы. */
+async function notYet(db: Db, net: Net, contactId: string): Promise<string | null> {
+  if (!net.words.cold) return null;
+  const [x] = await db<{ until: Date }[]>`select n.cold_until as until from contacts c join messenger_accounts n on n.account_id::text = c.account where c.id = ${contactId} and n.cold_until > now()
+    and not exists (select 1 from client_messages m where m.contact_id = c.id and (m.incoming or m.status in ('sent', 'delivered', 'read')))`;
+  return x ? net.words.cold.why(x.until) : null;
 }
 async function facts(db: Db, net: Net, a: Account): Promise<AccountFact[]> {
   const n = await findNumber(db, a.id);
@@ -42,6 +51,7 @@ async function facts(db: Db, net: Net, a: Account): Promise<AccountFact[]> {
 const open = (sql: Sql, net: Net): void => registerChannel({
   id: net.channel, ...net.face, note: mark('неофициально'), address: 'id', oneByOne: true,
   act: (x) => act(sql, net, x), send: (m) => send(sql, net, m), alive: (db, id) => holds(db, net, id), shut: (db, id) => shut(db, net, id),
+  firstWait: async (db, id) => { const until = (await findNumber(db, id))?.cold_until ?? null; return (ahead(until) && net.words.cold?.why(until)) || null; },
   connect: {
     fields: fields(net), obstacle: () => bridgesOff()?.text ?? null, check: (_sql, a) => check(sql, net, a), facts: (db, a) => facts(db, net, a),
     options: async () => Object.fromEntries(numberFields(net.id).map((id) => [id, Object.entries(NUMBER_FIELDS[id].options).map(([value, label]) => ({ value, label: tr(label) }))])),

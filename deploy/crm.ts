@@ -1,16 +1,17 @@
 // Команда crm: всё, что хозяин сервера делает с копиями CRM. Подробно: deploy/README.md.
 import { readdir, readFile } from 'node:fs/promises';
+import { freemem } from 'node:os';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { langFrom, phrase, tr, type Lang } from '@crm/shared/i18n';
-import { BRIDGES, isBridgeNet, type BridgeDo, type BridgeNet } from '@crm/shared/upgrade/bridges';
+import { BRIDGE_MEMORY, BRIDGES, isBridgeNet, type BridgeDo, type BridgeNet } from '@crm/shared/upgrade/bridges';
 import { compareVersions, type Job } from '@crm/shared/upgrade/system';
 import { AppError, bad } from '../server/src/core/errors.ts';
 // Вместе с ним загружаются переводы.
 import '../server/src/core/lang.ts';
 import { needSign, openRelease } from '../server/src/modules/system/release.ts';
-import { bridgeUnit, READY_NETS } from './lib/bridge-files.ts';
+import { bridgeUnit, READY_NETS, wordsFor } from './lib/bridge-files.ts';
 import { bridgeHands } from './lib/bridge-linux.ts';
 import { BridgeState, mendBridges, readyBridge, serveBridge } from './lib/bridges.ts';
 import { checkSite } from './lib/check.ts';
@@ -312,10 +313,13 @@ const COMMANDS: Record<string, Command> = {
     if (!named && READY_NETS.length > 1) throw bad(tr('Мостов несколько, назовите один: {names}', { names: READY_NETS.join(', ') }));
     const net = named ?? READY_NETS[0];
     const b = bridgeHands(s);
-    if (what === 'remove') await sure(tr('Мост уберётся вместе с ключами номеров. Переписка останется, а номера придётся подключить заново. Сначала отключите их на странице «Каналы»: иначе мост останется в «Связанных устройствах» телефона.'), s.name);
+    if (what === 'remove') await sure(tr(wordsFor(net).remove), s.name);
     const job = await locked(s.name, async () => {
       const h = await handsOf(s);
       await mendBridges(h, b);
+      // Не запрет: обычно мост занимает намного меньше.
+      const near = Object.keys((await new BridgeState(h, b).load()).nets).some((x) => x !== net);
+      if (what === 'install' && near) say(tr('Это не первый мост на сервере. Памяти свободно {free} МБ, а занять он может до {most} МБ', { free: Math.floor(freemem() / 1024 ** 2), most: BRIDGE_MEMORY }));
       return serveBridge(h, b, { net, do: what, by: null, ...(o.file ? { file: resolve(o.file) } : {}), ...(o.list ? { list: resolve(o.list) } : {}) });
     });
     const why = job.error ? tr(job.error.text, job.error.params) : '';

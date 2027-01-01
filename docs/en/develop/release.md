@@ -88,10 +88,10 @@ A snapshot is a made-up company that uses every feature of the version, with req
 
 ## The list of bridges
 
-[WhatsApp from a regular number](../admin/whatsapp.md) works through a third-party program. Its new versions come out about once a month, sometimes urgently, and without your signature no CRM installs them. So once a month:
+[WhatsApp from a regular number](../admin/whatsapp.md) and [Telegram from a regular account](../admin/telegram.md) work through third-party programs. Their new versions come out about once a month, sometimes urgently, and without your signature no CRM installs them. So once a month:
 
-1. Every week GitHub itself installs the authors’ latest version next to the CRM and goes as far as the code on the screen. If all is well, an issue appears with a ready entry for the list.
-2. Check this version on a trial server with a real number.
+1. Every week GitHub itself installs the latest version of each program next to the CRM and goes as far as the code on the screen, or, for Telegram, where the code needs real keys, until it is ready. If all is well, an issue appears with a ready entry for the list.
+2. Check this version on a trial server with a real number or account.
 3. Add the entry to the top of `LIST` in `server/scripts/release/bridges.ts` and raise `no`.
 4. `node server/scripts/release/bridges.ts --send`. The command compares the checksum with GitHub, signs the list with the release key and publishes it. This needs no new CRM release, working systems see it by themselves.
 

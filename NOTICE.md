@@ -48,7 +48,7 @@ Running the Software yourself and giving other companies or people access to it 
 
 Their own licenses apply to them. Names and logos of other companies mentioned in the interface and documentation belong to their owners.
 
-Bridges are separate programs for connecting messengers with a regular number, such as mautrix-whatsapp (AGPL-3.0, https://github.com/mautrix/whatsapp). They are not part of the Software and are not distributed with it: neither the release file nor the Docker image contains them. When an administrator asks for a bridge, the company's own server downloads it, unmodified, from its authors' page. It runs as a separate process and exchanges messages with the Software over an open protocol. The Elastic License 2.0 and the permissions above do not apply to it, its own license does. The text of that license is in `deploy/files/AGPL-3.0.txt`, and the address of the source code of the installed version is shown next to the program in the settings and in the file `SOURCE.txt` on the server.
+Bridges are separate programs for connecting messengers with a regular number or account, such as mautrix-whatsapp (AGPL-3.0, https://github.com/mautrix/whatsapp) for WhatsApp and mautrix-telegram (AGPL-3.0, https://github.com/mautrix/telegram) for Telegram. They are not part of the Software and are not distributed with it: neither the release file nor the Docker image contains them. When an administrator asks for a bridge, the company's own server downloads it, unmodified, from its authors' page. It runs as a separate process and exchanges messages with the Software over an open protocol. The Elastic License 2.0 and the permissions above do not apply to bridges, their own license does. The text of that license is in `deploy/files/AGPL-3.0.txt`, and the address of the source code of the installed version is shown next to the program in the settings and in the file `SOURCE.txt` on the server.
 
 ---
 
@@ -60,6 +60,6 @@ Omnibrik CRM распространяется по лицензии Elastic Lice
 2. Ставить, настраивать и сопровождать CRM другой компании, в том числе за деньги, можно на сервере, который принадлежит этой компании или арендован на её имя.
 3. Модуль или программа, которые общаются с CRM только через объект `crm`, API `/api/v1`, веб-хуки и MCP, могут иметь любую лицензию. Примеры из `examples/modules`, заготовки `npm run module` и код из `docs` можно брать в свои работы на любых условиях.
 
-Мосты это отдельные программы, через которые подключают обычный номер мессенджера, например mautrix-whatsapp (AGPL-3.0). В CRM они не входят и вместе с ней не распространяются: сервер компании сам скачивает их у авторов, без изменений, когда об этом просит администратор. Действует на них их собственная лицензия.
+Мосты это отдельные программы, через которые подключают обычный номер или аккаунт мессенджера, например mautrix-whatsapp для WhatsApp и mautrix-telegram для Телеграма (обе AGPL-3.0). В CRM они не входят и вместе с ней не распространяются: сервер компании сам скачивает их у авторов, без изменений, когда об этом просит администратор. Действует на них их собственная лицензия.
 
 Держать CRM у себя и давать другим компаниям или людям работать в ней по сети, за деньги или бесплатно, можно только по письменному договору с владельцем проекта.

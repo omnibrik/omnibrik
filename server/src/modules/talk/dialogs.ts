@@ -3,6 +3,7 @@ import { veiled } from '@crm/shared/choose';
 import { isCovered, isEmpty, type FieldDef, type RowData } from '@crm/shared/fields';
 import { told, tr, type Phrase } from '@crm/shared/i18n';
 import type { MailMark } from '@crm/shared/mail';
+import { nickOf } from '@crm/shared/messengers';
 import type { PhoneRule } from '@crm/shared/phones';
 import { emptyDef, textRefs } from '@crm/shared/process';
 import { can, inboxScope, isAdmin, reachOf, upOf } from '@crm/shared/rights';
@@ -169,8 +170,8 @@ export async function messagesOf(db: Db, u: SessionUser, dialogId: string, o: Me
   const page = await pageOf(db, u, dialogId, o, PAGE);
   return { messages: page.messages, more: true, newer: page.more };
 }
-/** Вместо того, что видно только в телефоне, стоят слова системы, первой строкой. Каждый читает их на своём языке, а подпись клиента ниже остаётся как есть. */
-const shownText = (text: string, meta: { hidden?: unknown; words?: Phrase } | null): string => (meta?.hidden === 'phone' && meta.words ? [told(meta.words), ...text.split('\n').slice(1)].join('\n') : text);
+/** Слова самой системы стоят в сообщении первой строкой: «видно только в телефоне», «переслано», «контакт». Каждый читает их на своём языке, а подпись клиента ниже остаётся как есть. */
+const shownText = (text: string, meta: { hidden?: unknown; words?: Phrase } | null): string => (meta?.words?.text ? [told(meta.words), ...text.split('\n').slice(1)].join('\n') : text);
 /** Одна страница по порядку. own: вместе с самим сообщением after. more: в эту сторону есть ещё. */
 async function pageOf(db: Db, u: SessionUser, dialogId: string, o: MessagesAsk, size: number, own = false): Promise<{ messages: ClientMessage[]; more: boolean }> {
   const after = o.after ? db`and (m.at, m.id) ${own ? db`>=` : db`>`} (select at, id from client_messages where id = ${o.after})` : db``;
@@ -277,10 +278,12 @@ interface FirstAddress extends FirstWay {
 function firstAddresses(channels: Channel[], settings: Pick<InboxSettings, 'baseId' | 'phoneField' | 'emailField' | 'nickField'>, baseId: string, data: RowData, rule: PhoneRule | null): FirstAddress[] {
   if (baseId !== settings.baseId) return [];
   const fields = { phone: settings.phoneField, email: settings.emailField, nick: settings.nickField };
-  return channels.flatMap((c) => (c.address === 'id' ? [c.firstBy ?? []].flat() : [c.address]).flatMap((kind) => {
+  return channels.flatMap((c) => (c.address === 'id' ? [c.firstBy ?? []].flat() : [c.address]).flatMap((kind, _i, kinds) => {
     const fieldId = fields[kind];
     const raw = fieldId ? data[fieldId] : undefined;
     if (!fieldId || isEmpty(raw)) return [];
+    // В поле ника бывает и прочерк: там, где человека найдут и по телефону, мешать он не должен.
+    if (kind === 'nick' && kinds.length > 1 && !nickOf(String(raw))) return [];
     const plain = plainAddress(kind, String(raw), rule, true);
     if (!plain) return [];
     const inner = c.address === 'id';
@@ -298,10 +301,12 @@ interface Known {
 async function throughAccounts(db: Db, list: FirstAddress[], u: SessionUser, known: Known | null): Promise<FirstAddress[]> {
   const rows = list.length ? await db<Account[]>`select a.* from channel_accounts a where archived_at is null and paused_at is null ${known ? db`and status is distinct from 'error'` : db``} and channel = any(${[...new Set(list.map((x) => x.channel))]})
     and not exists (select 1 from contacts c where c.dialog_id = ${known?.dialogId ?? null} and c.channel = a.channel and c.account = a.account) order by created_at` : [];
+  const waits = new Map<string, string>();
+  for (const a of rows) { const why = await getChannel(a.channel)?.firstWait?.(db, a.account); if (why) waits.set(a.id, why); }
   return list.flatMap((x) => {
     const c = getChannel(x.channel)!;
     if (!c.connect && !c.oneByOne) return known ? [] : [x];
-    return rows.filter((a) => a.channel === x.channel && opensTo(a, u.access) && (!c.oneByOne || a.first) && isFilled(c, a) && !(known?.shared && isClosed(a))).map((a) => ({ ...x, account: a.account, accountName: a.name }));
+    return rows.filter((a) => a.channel === x.channel && opensTo(a, u.access) && (!c.oneByOne || a.first) && isFilled(c, a) && !(known?.shared && isClosed(a))).map((a) => ({ ...x, account: a.account, accountName: a.name, ...(waits.has(a.id) ? { wait: waits.get(a.id) } : {}) }));
   });
 }
 /** С какого подключения начнёт процесс: команды заявки, а нет такого, открытого всем. */

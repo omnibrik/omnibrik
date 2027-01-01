@@ -11,6 +11,7 @@ import { Chips, ConfirmButton, Dialog, NumberField, Picker, Select, Toggle } fro
 import { say } from '../../../ui/toast';
 import { Copy } from '../api/parts';
 import { BotDialog } from '../telegram/BotDialog';
+import { Unseen } from './Account';
 import { rulesOf } from './nets';
 
 const REFRESH = ['/channels', '/inbox/channels', '/inbox', '/messengers'];
@@ -159,12 +160,13 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
           <>
             <div className="input-field"><span>{tr('Роли')}</span><Chips options={d.roles.map((r) => ({ value: r.id, label: r.name, color: r.color }))} value={rules.roleIds} onChange={(roleIds) => set({ roleIds })} />{line('roleIds')}</div>
             <div className="input-field"><span>{tr('Команды')}</span><Picker multiple label={tr('Команды')} placeholder={tr('Не выбраны')} value={rules.teamIds} options={d.teams.map((t) => ({ value: t.id, label: t.name }))} onChange={(teamIds) => set({ teamIds })} />{line('teamIds')}</div>
+            <Unseen roleIds={rules.roleIds} teamIds={rules.teamIds} />
             <p className="hint">{rules.roleIds.length + rules.teamIds.length ? tr('Переписку этого подключения не увидят даже те, кому открыты все «Входящие». Администратор видит всё, а тот, кому передали диалог, увидит этот диалог целиком.') : tr('Никто не выбран: подключение останется открыто всем, у кого есть «Входящие».')}</p>
           </>
         )}
         {channel.oneByOne && (
           <>
-            <p className="mail-warn"><TriangleAlert size={16} /><span>{tr('Это обычный аккаунт. За рассылки и сообщения незнакомым сервис может заблокировать номер навсегда, и вернуть его мы не сможем. Поэтому рассылок здесь нет, а остальное включаете вы.')}</span></p>
+            <p className="mail-warn"><TriangleAlert size={16} /><span>{tr('Это обычный аккаунт. За рассылки и сообщения незнакомым сервис может заблокировать его навсегда, и вернуть его мы не сможем. Поэтому рассылок здесь нет, а остальное включаете вы.')}</span></p>
             <Toggle on={rules.first} onChange={(first) => set({ first })}>{tr('Сотрудники могут писать первыми')}</Toggle>
             {rules.first && <div className="input-field"><span>{tr('Скольким новым людям за сутки')}</span><NumberField label={tr('Скольким новым людям за сутки')} min={1} max={1000} value={rules.firstDaily} onChange={(firstDaily) => set({ firstDaily })} />{line('firstDaily')}</div>}
             <Toggle on={rules.robots} onChange={(robots) => set({ robots })}>{tr('Процессы и ИИ-агенты могут отвечать')}</Toggle>

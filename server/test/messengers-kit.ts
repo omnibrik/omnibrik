@@ -1,5 +1,6 @@
 // Поддельный мост: говорит с CRM теми же запросами и в том же порядке, что и настоящий, но к мессенджеру не обращается. Сделан из поддельного моста пробы на живом номере и сверен с исходниками mautrix-go v0.34.0.
 // Служба тоже поддельная: файл входа и пульс кладёт он сам. Сеть задаёт параметр net: у WhatsApp чат это «цифры@s.whatsapp.net», у остальных «user:цифры», как у Телеграма.
+// Телеграм ведёт себя так, как показали живая проба 1 января 2027 и исходники mautrix-telegram v0.2612.0: «доставлено» не бывает, повтор с тем же числом сервис отвергает, файл с тем же номером второй раз не присылается, по телефону ищут не чаще раза в три секунды.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,8 +8,8 @@ import { createServer, request, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { NumberView } from '@crm/shared/messengers';
-import { BRIDGES } from '@crm/shared/upgrade/bridges';
+import { numberFields, usualNumberRules, type NumberView } from '@crm/shared/messengers';
+import { BRIDGE_NEVER, BRIDGES } from '@crm/shared/upgrade/bridges';
 import type { BridgeDoor, BridgeNeeds, BridgeNet } from '@crm/shared/upgrade/bridges';
 import { config } from '../src/config.ts';
 import type { TestApp } from './helpers.ts';
@@ -42,7 +43,7 @@ export interface News {
   text?: string;
   content?: Wire;
   type?: string;
-  file?: { name: string; mime: string; data: Buffer; caption?: string; voice?: boolean };
+  file?: { name: string; mime: string; data: Buffer; caption?: string; voice?: boolean; /** Номер файла в самом сервисе: тот же номер мост второй раз не присылает, а называет прежний адрес. */ id?: string };
   ts?: number;
   /** Удаление: какое событие. by: кто удаляет. */
   redact?: string;
@@ -59,6 +60,7 @@ export interface Someone {
   phone?: string;
   nick?: string;
   photo?: Buffer;
+  bot?: boolean;
 }
 /** Что мост спросит после кода. password: спрашивает, пока не подойдёт. wait: подтвердить на телефоне, code: сверить число. Остальное отдаётся как есть. */
 export type Question = { password: string } | { wait: 'nothing' | 'code'; code?: string; back?: boolean } | { step: Wire };
@@ -111,6 +113,21 @@ export class FakeBridge {
   answers: Wire[] = [];
   /** На просьбу войти мост молчит: так ведёт себя Телеграм с чужими ключами. */
   mute = false;
+  /** Какие чаты закрыты в самой настройке моста. Просьбы закрыть ещё он забывает при перезапуске. У WhatsApp мост о них не спрашивают. */
+  closed: string[];
+  /** На просьбу закрыть чат бот моста не отвечает. */
+  hush = false;
+  /** Телефон → чат: сервис находит человека по телефону, хотя в карточке его не показывает. */
+  phones = new Map<string, string>();
+  /** Мост поставили заново: этих людей по одному номеру он не откроет, пока не найдёт их по имени или телефону. */
+  keyless = new Set<string>();
+  /** Сколько миллисекунд должно пройти между поисками по телефону. */
+  slow = 0;
+  /** Когда искали в последний раз. */
+  searched = 0;
+  /** Мост упал бы от такого запроса: пусто, пока всё хорошо. */
+  broken = '';
+  private files = new Map<string, string>();
   /** Мост думает над ответом человека, пока это не закончится. */
   think: Promise<unknown> | null = null;
   /** Кто вошёл: имя, @имя и телефон аккаунта. */
@@ -126,6 +143,7 @@ export class FakeBridge {
   constructor(given?: BridgeDoor, net: BridgeNet = given?.net ?? 'wa') {
     this.given = !!given;
     this.net = net;
+    this.closed = net === 'tg' ? [...BRIDGE_NEVER.tg!] : [];
     this.bot = `@${WORDS[net]}bot:crm.local`;
     this.dir = mkdtempSync(join(tmpdir(), 'crm-bridge-'));
     const name = randomBytes(6).toString('hex');
@@ -143,6 +161,7 @@ export class FakeBridge {
   ghost = (chat: string): string => ghostOf(chat, this.net);
   async start(): Promise<void> {
     this.starts = Date.now();
+    if (this.net === 'tg') this.filter = new Set([...this.closed, ...this.denied()]);
     const server = createServer((req, res) => {
       const parts: Buffer[] = [];
       req.on('data', (x: Buffer) => parts.push(x));
@@ -170,6 +189,8 @@ export class FakeBridge {
     config.systemDir = '';
     rmSync(this.dir, { recursive: true, force: true });
   }
+  /** Запреты, которые служба вписывает в настройку из файла CRM. */
+  private denied(): string[] { try { return this.needs().deny.map((x) => `${x.chat} ${x.receiver}`); } catch { return []; } }
   needs = (): BridgeNeeds => JSON.parse(readFileSync(this.door.needs, 'utf8')) as BridgeNeeds;
 
   // ——— Запросы к CRM ———
@@ -209,7 +230,7 @@ export class FakeBridge {
   /** Рассказ о человеке: имя и телефон, каждое своим запросом, вместе с тем, что CRM не нужно. Так мост рассказывает и о чужих людях из групп, в которых состоит аккаунт: контакт ли это, не говорит. */
   async meet(chat: string, x: Someone): Promise<void> {
     const ghost = this.ghost(chat);
-    const say = [x.name, x.phone, x.nick].join('|');
+    const say = [x.name, x.phone, x.nick, x.bot ? 'bot' : ''].join('|');
     if (this.told.get(ghost) === say) return;
     this.told.set(ghost, say);
     const at = `/_matrix/client/v3/profile/${encodeURIComponent(ghost)}`;
@@ -218,6 +239,7 @@ export class FakeBridge {
     await this.ask('PUT', `${at}/displayname`, { displayname: x.name ?? '-' }, ghost);
     const ids = this.idsOf(x);
     if (ids.length) await this.ask('PUT', `${at}/com.beeper.bridge.identifiers`, { 'com.beeper.bridge.identifiers': ids }, ghost);
+    if (this.net !== 'wa') await this.ask('PUT', `${at}/com.beeper.bridge.is_network_bot`, { 'com.beeper.bridge.is_network_bot': !!x.bot }, ghost);
     for (const key of ['com.beeper.bridge.remote_id', 'com.beeper.bridge.service']) await this.ask('PUT', `${at}/${key}`, { [key]: WORDS[this.net] }, ghost);
     if (x.photo) {
       const { body } = await this.ask('POST', '/_matrix/media/v3/upload?filename=avatar.jpg', undefined, ghost, { raw: x.photo, type: 'image/jpeg' });
@@ -226,12 +248,12 @@ export class FakeBridge {
       await this.ask('PUT', `${at}/avatar_url`, { avatar_url: body.content_uri }, ghost);
     }
   }
-  private someone(chat: string): Someone { const [name, phone, nick] = (this.told.get(this.ghost(chat)) ?? '').split('|'); return { name, phone, nick }; }
+  private someone(chat: string): Someone { const [name, phone, nick, bot] = (this.told.get(this.ghost(chat)) ?? '').split('|'); return { name, phone, nick, bot: !!bot }; }
   private idsOf = (x: Pick<Someone, 'phone' | 'nick'>): string[] => [...(x.phone ? [`tel:+${x.phone}`] : []), ...(x.nick ? [`${WORDS[this.net]}:${x.nick}`] : [])];
   /** Строка о человеке из базы моста. */
   private cardOf(ghost: string): Wire { const [name, phone, nick] = (this.told.get(ghost) ?? '').split('|'); return { id: ghost.slice(1).split(':')[0].replace(/^[a-z]+_/, ''), name: name || '-', mxid: ghost, identifiers: this.idsOf({ phone, nick }) }; }
   /** Чат создаётся так же, как в настоящем мосте: сначала люди, потом комната. Приглашённых он не называет, зато у администраторов группы в ней свои права. */
-  async open(chat: string, own: string, x: Pick<News, 'name' | 'phone' | 'nick' | 'group' | 'admins'> = {}): Promise<Answer> {
+  async open(chat: string, own: string, x: Pick<News, 'name' | 'phone' | 'nick' | 'group' | 'admins'> & Pick<Someone, 'bot'> = {}): Promise<Answer> {
     const group = this.net === 'wa' ? chat.endsWith('@g.us') : !chat.startsWith('user:');
     if (group) {
       this.groups++;
@@ -261,8 +283,10 @@ export class FakeBridge {
       } else if (x.name !== undefined) await this.meet(x.chat, x);
       let content: Wire = x.content ?? { msgtype: 'm.text', body: x.text ?? '' };
       if (x.file) {
-        const up = await this.ask('POST', `/_matrix/media/v3/upload?filename=${encodeURIComponent(x.file.name)}`, undefined, who, { raw: x.file.data, type: x.file.mime });
+        const known = x.file.id && this.files.get(x.file.id);
+        const up = known ? { status: 200, body: { content_uri: known } } : await this.ask('POST', `/_matrix/media/v3/upload?filename=${encodeURIComponent(x.file.name)}`, undefined, who, { raw: x.file.data, type: x.file.mime });
         if (up.status !== 200) return up;
+        if (x.file.id) this.files.set(x.file.id, String(up.body.content_uri));
         content = { msgtype: x.file.mime.startsWith('image/') ? 'm.image' : x.file.mime.startsWith('audio/') ? 'm.audio' : x.file.mime.startsWith('video/') ? 'm.video' : 'm.file', body: x.file.caption ?? x.file.name, filename: x.file.name, url: up.body.content_uri, info: { mimetype: x.file.mime }, ...(x.file.voice ? { 'org.matrix.msc3245.voice': {} } : {}), ...x.content };
       }
       const txn = encodeURIComponent(x.txn ?? `go${randomBytes(6).toString('hex')}`);
@@ -291,7 +315,7 @@ export class FakeBridge {
     g.step = { ...x, login_id: g.id, txn_id: `bls_${randomBytes(10).toString('hex')}` };
     return [200, g.step];
   }
-  private qr = (): Wire => ({ type: 'display_and_wait', step_id: `fi.mau.${WORDS[this.net]}.login.qr`, display_and_wait: { type: 'qr', data: `2@${randomBytes(60).toString('base64')}` } });
+  private qr = (): Wire => ({ type: 'display_and_wait', step_id: `fi.mau.${WORDS[this.net]}.login.${this.net === 'tg' ? 'show_qr' : 'qr'}`, display_and_wait: { type: 'qr', data: this.net === 'tg' ? `tg://login?token=${randomBytes(24).toString('base64url')}` : `2@${randomBytes(60).toString('base64')}` } });
   /** Следующий вопрос, а когда они кончились, вход. */
   private async next(g: Going): Promise<[number, Wire]> {
     const q = g.left[0];
@@ -366,6 +390,7 @@ export class FakeBridge {
     }
     if (path.endsWith('/whoami')) { const l = this.logins.get(user); return [200, { logins: l ? [{ id: l.phone, name: l.profile?.name ?? '', profile: l.profile ?? {}, state: { state_event: l.state, error: l.error } }] : [] }]; }
     if (path.endsWith('/contacts')) return this.logins.has(user) ? [200, { contacts: [...this.book].map((x) => this.cardOf(x)) }] : [403, { errcode: 'FI.MAU.NOT_LOGGED_IN' }];
+    if (this.net === 'tg' && /\/(resolve_identifier|create_dm)\//.test(path)) return this.find(path, user);
     if (path.includes('/resolve_identifier/')) { const who = decodeURIComponent(path.split('/resolve_identifier/')[1]); return this.told.has(who) ? [200, this.cardOf(who)] : [404, { errcode: 'M_NOT_FOUND' }]; }
     if (path.includes('/login/start/')) {
       if (this.mute) await new Promise(() => {});
@@ -399,11 +424,35 @@ export class FakeBridge {
     }
     return [404, { errcode: 'M_UNRECOGNIZED' }];
   }
+  /** Телеграм ищет человека по @имени и по телефону, а по одному номеру открывает только того, кого уже знает. */
+  private async find(path: string, user: string): Promise<[number, unknown]> {
+    const [, what, raw] = /\/(resolve_identifier|create_dm)\/(.+)$/.exec(path)!;
+    const whom = decodeURIComponent(raw);
+    const own = this.logins.get(user)?.phone;
+    if (!own) return [400, { errcode: 'FI.MAU.NOT_LOGGED_IN' }];
+    if (this.missing.has(whom)) return [404, { errcode: 'M_NOT_FOUND' }];
+    if (whom.startsWith('+')) {
+      const left = this.searched + this.slow - Date.now();
+      if (left > 0) return [429, { errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: left }];
+      this.searched = Date.now();
+    }
+    const ghost = this.told.has(whom) ? whom : /^\d+$/.test(whom) ? this.ghost(`user:${whom}`)
+      : whom.startsWith('+') && this.phones.has(whom.slice(1)) ? this.ghost(this.phones.get(whom.slice(1))!)
+      : [...this.told].find(([, x]) => x.toLowerCase().split('|').slice(1, 3).includes(whom.slice(1).toLowerCase()))?.[0];
+    if (!ghost) return [404, { errcode: 'M_NOT_FOUND' }];
+    const chat = `user:${ghost.replace(/\D/g, '')}`;
+    if (/^[+@]/.test(whom) && ghost !== whom) this.keyless.delete(chat);
+    else if (!this.told.has(ghost) || this.keyless.has(chat)) return [500, { errcode: 'M_UNKNOWN' }];
+    if (what === 'resolve_identifier') return [200, this.cardOf(ghost)];
+    const made = this.rooms.has(roomOf(chat, own)) ? null : await this.open(chat, own, this.someone(chat));
+    return !made || made.status === 200 ? [made ? 201 : 200, { ...this.cardOf(ghost), dm_room_mxid: roomOf(chat, own) }] : [500, { errcode: 'M_UNKNOWN' }];
+  }
   private async outgoing(e: Wire): Promise<void> {
     if (e.sender === ADMIN) {
       const text = String(e.content.body);
       assert.ok(text.startsWith(`${this.door.prefix} `));
       const [, word, chat, own] = text.slice(this.door.prefix.length + 1).split(' ');
+      if (this.hush) return;
       this.commands.push([word, chat, own].filter(Boolean).join(' '));
       const key = [chat, own].filter(Boolean).join(' ');
       const had = this.filter.has(key);
@@ -417,6 +466,14 @@ export class FakeBridge {
     if (!this.rooms.has(e.room_id)) return void this.check(e, 'BRIDGE', 'PERM_FAILURE', 'room is not a portal');
     if (this.fate === 'silent') return;
     await this.check(e, 'BRIDGE', 'SUCCESS');
+    const tg = this.net === 'tg';
+    if (tg) {
+      // Правку файла без его адреса настоящий мост не переживает: он падает целиком.
+      if (e.content?.['m.relates_to']?.rel_type === 'm.replace' && e.content['m.new_content'].msgtype !== 'm.text' && !/^mxc:\/\/crm\.local\/f?[0-9a-f-]{36}$/.test(String(e.content['m.new_content'].url))) return void (this.broken = 'правка файла без адреса');
+      const n = BigInt(/^~txn:network:(\d+)$/.exec(e.event_id)?.[1] ?? '0');
+      if (n <= 0n || n >= 2n ** 63n) return void (this.broken = 'номер посылки не подходит');
+      if (this.reached.includes(e.event_id)) return void this.check(e, 'REMOTE', 'PERM_FAILURE', 'rpc error code 500: RANDOM_ID_DUPLICATE');
+    }
     if (typeof this.fate === 'object') return void this.check(e, 'REMOTE', this.fate.status ?? 'PERM_FAILURE', this.fate.info);
     if (e.content?.url) {
       const file = await this.ask('GET', `/_matrix/client/v1/media/download/${String(e.content.url).slice(6)}`, undefined, this.bot);
@@ -425,7 +482,7 @@ export class FakeBridge {
     // Тот же номер второй раз у собеседника не появится.
     if (!this.reached.includes(e.event_id)) this.reached.push(e.event_id);
     await this.check(e, 'REMOTE', 'SUCCESS');
-    if (this.fate === 'ok') await this.check(e, 'REMOTE', 'DELIVERED');
+    if (this.fate === 'ok' && !tg) await this.check(e, 'REMOTE', 'DELIVERED');
   }
 }
 
@@ -441,7 +498,7 @@ export async function until<T>(t: TestApp, what: () => Promise<T>, ms = 10_000):
 export const numberView = (t: TestApp, id: string): Promise<NumberView> => ok(t.admin.get(`/messengers/${id}`));
 /** Подключение с входом по QR, как это делает человек. */
 export async function connectNumber(t: TestApp, b: FakeBridge, name: string, phone: string, more: Record<string, unknown> = {}): Promise<string> {
-  const { id } = await ok<{ id: string }>(t.admin.post('/channels/accounts', { channel: BRIDGES[b.net].channel, name, data: { vanish: 'wipe', calls: 'wait' }, ...more }));
+  const { id } = await ok<{ id: string }>(t.admin.post('/channels/accounts', { channel: BRIDGES[b.net].channel, name, data: Object.fromEntries(numberFields(b.net).map((k) => [k, usualNumberRules()[k]])), ...more }));
   await enter(t, b, id, phone);
   return id;
 }

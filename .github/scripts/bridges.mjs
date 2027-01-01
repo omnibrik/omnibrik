@@ -1,4 +1,5 @@
 // Проверка мостов: подписанный список и новая версия авторов. Настоящая программа моста ставится рядом с настоящей CRM и доходит до кода на экране. Номера здесь нет, поэтому дальше кода вход не идёт и никому ничего не отправляется.
+// Телеграм кода не покажет: для него нужны ключи приложения, а они у каждой компании свои. Ключи здесь выдуманные, и вход доходит до последнего, что можно проверить без них: программа сама подтвердила, что чаты с кодами входа закрыты.
 //   node .github/scripts/bridges.mjs list                                             сверить выложенный список и LIST с файлами авторов, узнать их последние версии
 //   node .github/scripts/bridges.mjs sign <сеть> <версия>[,<версия>] <файл>           список из этих версий, подписанный одноразовым ключом CRM_TRIAL_KEY
 //   node .github/scripts/bridges.mjs walk <адрес> <имя> <список> <сеть> <версия>[,<версия>]   от root на одноразовом сервере, где компания создана, но в неё ещё не входили
@@ -7,7 +8,7 @@
 // Саму программу никуда не сохраняем: ни во вложения Actions, ни в кэш. Распространять её мы не имеем права без исходников, и незачем: она лежит у авторов.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createPrivateKey, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -17,12 +18,15 @@ import { client, need, passwordIn, step } from './client.mjs';
 const root = resolve(import.meta.dirname, '../..');
 const [act, ...args] = process.argv.slice(2);
 const from = (path) => import(new URL(`../../${path}`, import.meta.url).href);
-const { BRIDGES } = await from('shared/src/upgrade/bridges.ts');
+const { BRIDGES, BRIDGE_NEVER, needsApp } = await from('shared/src/upgrade/bridges.ts');
+const { numberFields } = await from('shared/src/messengers.ts');
 /** Страница авторов и файл программы. Их называет сам проект, второго перечня здесь нет. */
 const homeOf = (net) => BRIDGES[net].home.replace('https://github.com/', '');
 const programOf = (net) => BRIDGES[net].program;
 /** Куда мост должен достучаться, чтобы работать. */
-const SITES = { wa: 'https://web.whatsapp.com' };
+const SITES = { wa: 'https://web.whatsapp.com', tg: 'https://web.telegram.org' };
+/** Ключи приложения, за которыми никого нет: такого номера Телеграм ещё не выдавал. */
+const APP = { id: 2_147_480_000, hash: '0f1e2d3c4b5a69788796a5b4c3d2e1f0' };
 const api = async (path) => {
   const r = await fetch(`https://api.github.com/repos/${path}`, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'crm-bridges', ...(process.env.GH_TOKEN ? { authorization: `Bearer ${process.env.GH_TOKEN}` } : {}) }, signal: AbortSignal.timeout(30_000) });
   if (!r.ok) throw new Error(`GitHub: ${path}: ${r.status}`);
@@ -97,6 +101,8 @@ async function shut(net, name, unit, user) {
   const [uid, gid] = [run('id', '-u', user), run('getent', 'group', `crm_${name}`).split(':')[2]];
   const inside = (...x) => fine('nsenter', '-t', pid, '-m', '-S', uid, '-G', gid, '--', ...x);
   need(run('ps', '-o', 'user=', '-p', pid).startsWith('crmb_'), 'Работает от своего пользователя');
+  // Программа запущена присмотром и берёт пределы у него.
+  need(/^Max core file size\s+0\s+0\s/m.test(readFileSync(`/proc/${pid}/limits`, 'utf8')), 'Снимка памяти с ключами после падения не останется');
   need(inside('/usr/bin/test', '-S', '/run/crm-hs/crm.sock'), 'Сокет CRM виден');
   for (const path of ['/etc/crm', '/run/postgresql', `/var/lib/crm/${name}/data/secret.key`, `/var/lib/crm/${name}/data`, '/var/backups/crm', '/root']) need(!inside('/usr/bin/ls', path), `Закрыто: ${path}`);
   const group = `/sys/fs/cgroup${readFileSync(`/proc/${pid}/cgroup`, 'utf8').trim().split('\n').at(-1).replace(/^0::/, '')}/cgroup.procs`;
@@ -112,21 +118,46 @@ async function shut(net, name, unit, user) {
   need(!run('ss', '-Hltnp').split('\n').some((x) => x.includes(`pid=${pid},`) || x.includes('mautrix')), 'Открытых портов нет');
   console.log(`    Память: присмотр и мост вместе ${Math.round(Number(run('systemctl', 'show', '-p', 'MemoryCurrent', '--value', unit)) / 1024 / 1024)} МБ`);
 }
-/** Вход до кода на экране. Код никто не снимает, через несколько секунд останавливаем. */
+/** Вход так далеко, как можно без аккаунта. Код никто не снимает, через несколько секунд останавливаем. */
 async function code(net, crm, pass) {
   // Чужую программу подключают только те, кто недавно вводил пароль.
   await crm.login(pass);
-  const { id } = (await crm.call('POST', '/channels/accounts', { channel: BRIDGES[net].channel, name: `Проба ${randomUUID().slice(0, 4)}`, data: { vanish: 'wipe', calls: 'wait' } })).body;
+  const data = Object.fromEntries(Object.entries({ vanish: 'wipe', calls: 'wait' }).filter(([k]) => numberFields(net).includes(k)));
+  const { id } = (await crm.call('POST', '/channels/accounts', { channel: BRIDGES[net].channel, name: `Проба ${randomUUID().slice(0, 4)}`, data })).body;
   await until('мост готов ко входу', async () => (await crm.call('POST', `/messengers/${id}/login`, { agree: 1 }, { soft: true })).status === 200);
-  const login = await until('код на экране', async () => {
-    const { login: l } = (await crm.call('GET', `/messengers/${id}`)).body;
-    if (l && !['starting', 'qr'].includes(l.step)) throw new Error(`Вход закончился раньше кода: ${l.step}. ${l.why ?? ''}`);
-    return l?.qr && l;
-  }, 90);
-  need(login.qr.startsWith('<svg') && login.n === 1, `${BRIDGES[net].name}: код есть, CRM его показала`);
-  await crm.call('DELETE', `/messengers/${id}/login`);
-  await until('вход остановлен', async () => (await crm.call('GET', `/messengers/${id}`)).body.login?.step === 'canceled');
+  const now = async () => (await crm.call('GET', `/messengers/${id}`)).body.login;
+  if (needsApp(net)) {
+    // Сначала CRM спрашивает мост, закрыты ли служебные чаты, и без его подтверждения вход не начинает: тогда причина была бы другой, без fix. Потом мост с такими ключами молчит.
+    const l = await until('CRM заметила, что ключи не подходят', async () => { const x = await now(); return x && !['starting', 'qr'].includes(x.step) && x; }, 120);
+    need(l.step === 'failed' && l.fix === 'keys', `${BRIDGES[net].name}: запреты подтверждены самой программой, а о ключах сказано понятно (${l.step}. ${l.why ?? ''})`);
+  } else {
+    const login = await until('код на экране', async () => {
+      const l = await now();
+      if (l && !['starting', 'qr'].includes(l.step)) throw new Error(`Вход закончился раньше кода: ${l.step}. ${l.why ?? ''}`);
+      return l?.qr && l;
+    }, 90);
+    need(login.qr.startsWith('<svg') && login.n === 1, `${BRIDGES[net].name}: код есть, CRM его показала`);
+    await crm.call('DELETE', `/messengers/${id}/login`);
+    await until('вход остановлен', async () => (await now())?.step === 'canceled');
+  }
   await crm.call('DELETE', `/channels/accounts/${id}`);
+}
+/** Ключи приложения: без них программу не поставить, а с ними они лежат только там, где их читает сам мост. */
+async function keys(net, name, crm, pass) {
+  await crm.login(pass);
+  const no = await crm.call('POST', `/bridges/${net}/ask`, { do: 'install' }, { soft: true });
+  need(no.status === 400 && /my\.telegram\.org/.test(no.body.error.message), 'Без ключей приложения программа не ставится, и сказано, где их взять');
+  const page = (await crm.call('PUT', `/bridges/${net}/app`, APP)).body;
+  need(page.bridges.find((b) => b.net === net).app.id === APP.id && !JSON.stringify(page).includes(APP.hash), 'Ключи вписаны, секретный наружу не отдаётся');
+  need(statSync(`/var/lib/crm/${name}/data/bridges/app-${net}.json`).mode % 0o1000 === 0o600, 'Файл с ключами закрыт');
+}
+/** С чем мост запущен на самом деле: настройку собирает служба, и читать её может только он. */
+function config(net, name) {
+  const at = `/var/lib/crm-bridge/${name}-${net}/config.json`;
+  const c = JSON.parse(readFileSync(at, 'utf8'));
+  need(statSync(at).mode % 0o1000 === 0o600 && statSync(`/var/lib/crm-bridge/${name}-${net}`).mode % 0o1000 === 0o700, 'Настройку моста читает только он сам');
+  need(BRIDGE_NEVER[net].every((x) => c.bridge.portal_create_filter.list.includes(x)), 'Служебные чаты закрыты до первого запуска');
+  if (needsApp(net)) need(c.network.api_id === APP.id && c.network.api_hash === APP.hash, 'Мост получил те ключи, которые вписали');
 }
 /** Какие настройки появились, пропали или сменились у самих авторов: новое умолчание может тихо включить лишнее. Описаний из их файла не берём. */
 function settings(net, versions) {
@@ -155,19 +186,25 @@ async function walk(at, name, file, net, versions) {
   const [unit, user] = [`crm-bridge@${name}-${net}.service`, `crmb_${name}-${net}`];
   const crm = client(at);
   const pass = `Proverka-${randomUUID()}`;
+  const end = needsApp(net) ? 'до ключей' : 'до кода';
   const given = passwordIn(readFileSync(`/var/lib/crm/${name}/data/admin.txt`, 'utf8'));
   await crm.login(given);
   await crm.call('POST', '/me/password', { current: given, next: pass });
   const view = async () => (await crm.call('GET', '/bridges')).body.bridges.find((b) => b.net === net);
   const on = (version) => until(`мост ${version} работает`, async () => { const b = await view(); return b.state === 'on' && b.version === version; });
 
+  if (needsApp(net)) {
+    step('Ключи приложения');
+    await keys(net, name, crm, pass);
+  }
   step(`Поставить ${first}: сервер скачивает программу у авторов`);
   need((await crm.call('GET', '/bridges')).body.off === null, 'CRM знает, что здесь мост поставить можно');
   bridge('install', '--list', file, ...(next ? ['--file', fetched(net, first)] : []));
   await on(first);
   step('Чужая программа отделена от CRM');
   await shut(net, name, unit, user);
-  step('Вход до кода');
+  config(net, name);
+  step(`Вход ${end}`);
   await code(net, crm, pass);
 
   if (next) {
@@ -184,6 +221,12 @@ async function walk(at, name, file, net, versions) {
   }
   const version = next ?? first;
 
+  step('Выключить и включить');
+  bridge('stop');
+  need((await view()).state === 'off' && !fine('pgrep', '-u', user), 'Выключен, ни одного процесса не осталось');
+  bridge('start');
+  await on(version);
+
   step('CRM упала: мост не перезапускается, он держит непереданное');
   const pid = run('systemctl', 'show', '-p', 'MainPID', '--value', unit);
   run('systemctl', 'kill', '-s', 'KILL', `crm@${name}.service`);
@@ -198,12 +241,19 @@ async function walk(at, name, file, net, versions) {
   command('check');
 
   step('В журнале нет ни кодов, ни номеров');
-  const log = run('journalctl', '-u', unit, '-o', 'cat', '--no-pager');
+  const logOf = (...units) => run('journalctl', ...units.flatMap((u) => ['-u', u]), '-o', 'cat', '--no-pager');
+  const log = logOf(unit);
   need(log.length > 0 && !/2@|\d{11,}|s\.whatsapp\.net/.test(log), 'Чужих данных в журнале нет');
+  if (needsApp(net)) need(!logOf(unit, `crm@${name}.service`, `crm-tend@${name}.service`).includes(APP.hash), 'Ключей приложения нет ни в журнале моста, ни в журналах CRM и службы');
 
   step('Убрать');
   bridge('remove', '--yes');
   need(!existsSync(`/var/lib/crm-bridge/${name}-${net}`) && !fine('id', user) && (await view()).state === 'none', 'Не осталось ни программы, ни ключей, ни пользователя');
+  if (!needsApp(net)) return;
+  need((await view()).app?.id === APP.id, 'Ключи приложения остались: при новой установке их не спросят');
+  await crm.login(pass);
+  await crm.call('DELETE', `/bridges/${net}/app`);
+  need((await view()).app === null && !existsSync(`/var/lib/crm/${name}/data/bridges/app-${net}.json`), 'Ключи приложения убраны');
 }
 /** Тот же путь, что у сервера без выхода на GitHub: файл принёс администратор. */
 function fetched(net, version) {
@@ -215,11 +265,12 @@ function fetched(net, version) {
 async function tell(net, version, to) {
   const r = await releaseOf(net, version);
   const diff = process.env.BRIDGE_DIFF && existsSync(process.env.BRIDGE_DIFF) ? readFileSync(process.env.BRIDGE_DIFF, 'utf8') : '';
-  writeFileSync(to, `Версия ${version} поставилась рядом с CRM, дошла до кода на экране, обновилась с прежней и вернулась обратно. С настоящим номером её здесь не проверяли.
+  const far = needsApp(net) ? 'подтвердила, что служебные чаты закрыты' : 'дошла до кода на экране';
+  writeFileSync(to, `Версия ${version} поставилась рядом с CRM, ${far}, обновилась с прежней и вернулась обратно. С настоящим номером или аккаунтом её здесь не проверяли.
 
 Что сделать владельцу:
 
-1. Проверьте её на пробном сервере с настоящим номером: сообщение туда и обратно, файл, ответ с телефона.
+1. Проверьте её на пробном сервере с настоящим номером или аккаунтом: вход, сообщение туда и обратно, файл, ответ с телефона.
 2. Допишите сверху в \`LIST.nets.${net}\` в \`server/scripts/release/bridges.ts\` и поднимите \`no\`. В \`crm\` поставьте наименьшую версию CRM, с которой проверяли:
 
 \`\`\`ts

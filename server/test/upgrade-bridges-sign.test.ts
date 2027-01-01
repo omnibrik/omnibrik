@@ -6,12 +6,13 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
-import { bridgeFor, bridgeRefusal, readBridgeList, type BridgeList } from '@crm/shared/upgrade/bridges';
+import { bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, readBridgeList, type BridgeList, type BridgeNet } from '@crm/shared/upgrade/bridges';
 import { RELEASE_KEYS } from '@crm/shared/upgrade/keys';
 import { LIST, needNext, needSame, sendBridges, signBridges } from '../scripts/release/bridges.ts';
 import { hub } from '../scripts/release/send.ts';
 import { readFeed, writeFeed } from '../src/modules/system/release.ts';
 import { root } from '../src/config.ts';
+import { READY_NETS } from '../../deploy/lib/bridge-files.ts';
 import { newKey } from './upgrade-kit.ts';
 
 const key = newKey();
@@ -27,7 +28,8 @@ const real = { ...hub };
 const asked: string[] = [];
 let assets: { id: number; name: string; size: number; state: string; text?: string }[] = [];
 let made: Record<string, unknown> | null = null;
-let authors: object[] = [];
+/** Что лежит у авторов, по хранилищам. */
+let authors: Record<string, object[]> = {};
 const server = createServer((req, res) => {
   let text = '';
   req.on('data', (x) => (text += x)).on('end', () => {
@@ -35,7 +37,7 @@ const server = createServer((req, res) => {
     asked.push(`${req.method} ${req.url}`);
     const give = (x: unknown, code = 200) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(x));
     const release = () => ({ id: 1, html_url: 'https://github.test/x', assets });
-    if (at.startsWith('/repos/mautrix/')) return give({ assets: authors });
+    if (at.startsWith('/repos/mautrix/')) return give({ assets: authors[at.split('/')[3]] ?? [] });
     if (req.method === 'GET') return made ? give(release()) : give({}, 404);
     if (req.method === 'DELETE') { assets = assets.filter((a) => a.id !== Number(at.split('/').at(-1))); return give(null, 200); }
     if (req.method === 'PATCH') { const a = assets.find((x) => x.id === Number(at.split('/').at(-1)))!; a.name = (JSON.parse(text) as { name: string }).name; return give(a); }
@@ -65,6 +67,19 @@ test('первая запись: подписывается, читается с
   assert.ok((await readBridgeList(text, RELEASE_KEYS)).wrong, 'временный ключ настоящие CRM не примут');
 });
 
+test('в списке есть все мосты, которые умеет служба, и только со страниц их авторов', async () => {
+  assert.deepEqual(Object.keys(LIST.nets).sort(), [...READY_NETS].sort());
+  for (const [net, all] of Object.entries(list.nets) as [BridgeNet, (typeof list.nets)['wa'] & object][]) for (const r of all) {
+    const { home, program } = BRIDGES[net];
+    assert.equal(r.source, `${home}/tree/v${r.version}`);
+    for (const [arch, f] of Object.entries(r.files)) assert.equal(f.url, `${home}/releases/download/v${r.version}/${program}-${arch}`);
+  }
+  const tg = bridgeIn(list, 'tg', '0.2612.0')!;
+  assert.deepEqual([tg.files.amd64!.size, tg.files.amd64!.sha256], [59_725_936, 'e531139934eecac58e7286f5534d99e52864d7a5e987660e4177500972b97c2b']);
+  assert.equal(bridgeFor(list, 'tg', { crm: '1.4.9', arch: 'amd64' }), null, 'старая CRM Телеграма не умеет');
+  assert.match(bridgeRefusal(tg, { crm: '1.5.0', arch: 'arm64' })!.text, /процессора/);
+});
+
 test('подписи списка мостов и выпусков CRM друг к другу не подходят', async () => {
   const text = await signBridges(list, key.secret);
   assert.throws(() => readFeed(text, [key.open]), /Подпись не сходится/);
@@ -79,18 +94,21 @@ test('опечатка, забытый номер и пропавшая верс
   const stop = copy((l) => (wa(l).mark = 'stop'));
   assert.throws(() => needNext(stop, list), /поставьте no: 2/);
   needNext({ ...stop, no: 2 }, list);
-  assert.throws(() => needNext({ no: 2, nets: { wa: [] } }, list), /wa 0\.2612\.0/);
+  assert.throws(() => needNext({ no: 2, nets: { wa: [] } }, list), /wa 0\.2612\.0, tg 0\.2612\.0/);
   assert.throws(() => needNext(list, { ...list, no: 5 }), /меньше прежнего/);
 });
 
 test('сумма и размер сверяются со страницей авторов', async () => {
-  const f = wa(list).files.amd64!;
-  authors = [{ name: 'mautrix-whatsapp-amd64', size: f.size, digest: `sha256:${f.sha256}` }];
+  const [f, g] = [wa(list).files.amd64!, list.nets.tg![0].files.amd64!];
+  const fine = { whatsapp: [{ name: 'mautrix-whatsapp-amd64', size: f.size, digest: `sha256:${f.sha256}` }], telegram: [{ name: 'mautrix-telegram-amd64', size: g.size, digest: `sha256:${g.sha256}` }] };
+  authors = fine;
   await needSame(list);
-  assert.equal(asked.at(-1), 'GET /repos/mautrix/whatsapp/releases/tags/v0.2612.0');
-  authors = [{ name: 'mautrix-whatsapp-amd64', size: f.size, digest: `sha256:${'0'.repeat(64)}` }];
-  await assert.rejects(needSame(list), /у авторов/);
-  authors = [];
+  assert.deepEqual(asked.slice(-2), ['GET /repos/mautrix/whatsapp/releases/tags/v0.2612.0', 'GET /repos/mautrix/telegram/releases/tags/v0.2612.0']);
+  for (const net of ['whatsapp', 'telegram'] as const) {
+    authors = { ...fine, [net]: [{ ...fine[net][0], digest: `sha256:${'0'.repeat(64)}` }] };
+    await assert.rejects(needSame(list), /у авторов/);
+  }
+  authors = {};
   await assert.rejects(needSame(list), /нет файла/);
   await assert.rejects(needSame(copy((l) => (wa(l).files.amd64!.url = 'https://evil.test/x'))), /выпуске авторов/);
 });

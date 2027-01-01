@@ -40,7 +40,7 @@ function Popup({ id }: { id: string }) {
     <aside className="call-pop" role="status" aria-label={tr('Звонок')}>
       <header>
         <I size={18} />
-        <span>{c.call.state === 'ended' ? (c.call.missed ? tr('Пропущенный звонок') : tr('Звонок закончен')) : c.call.state === 'talk' ? tr('Идёт разговор') : c.incoming ? tr('Звонит клиент') : tr('Звоним клиенту')}</span>
+        <span>{c.call.state === 'ended' ? (c.call.unsure ? tr('Звонок. Чем закончился, неизвестно') : c.call.missed ? tr('Пропущенный звонок') : tr('Звонок закончен')) : c.call.state === 'talk' ? tr('Идёт разговор') : c.incoming ? tr('Звонит клиент') : tr('Звоним клиенту')}</span>
         <IconButton label={tr('Скрыть')} side="left" onClick={hideCall}><X size={16} /></IconButton>
       </header>
       <b>{c.row?.title ?? c.name}</b>

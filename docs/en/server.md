@@ -116,7 +116,7 @@ You can name the old second place on the new server too: the old backups stay th
 | `crm logs main --follow` | The server log |
 | `crm backup main` | Make a backup now |
 | `crm set main --memory 4G` | The memory limit. In the same way `--processes 3`, `--url …`, `--env CRM_OFFICE=/usr/bin/soffice` |
-| `crm bridge main wa` | The WhatsApp bridge: whether it is installed and running. More [below](#the-whatsapp-bridge) |
+| `crm bridge main wa`, `crm bridge main tg` | The WhatsApp and Telegram bridges: whether they are installed and running. More [below](#messenger-bridges) |
 | `crm admin reset main` | A one-time password if the administrator cannot sign in |
 | `crm remove main` | Stop and delete in 30 days. Changed your mind: `crm keep main` |
 
@@ -135,9 +135,9 @@ sudo crm new main crm.example.com --from /root/main.tar.gz   # on the new one
 
 Then stop the old system, otherwise both will write to your clients. The file holds the whole company together with the key: pass it privately and erase it.
 
-## The WhatsApp bridge
+## Messenger bridges
 
-[WhatsApp from a regular number](admin/whatsapp.md) works through a bridge. It is a separate third-party program: it is not part of the CRM, and the server downloads it from its authors when an administrator presses **Install** on the **Channels** page. Usually you do not need the commands.
+[WhatsApp from a regular number](admin/whatsapp.md) and [Telegram from a regular account](admin/telegram.md) work through a bridge. These are separate third-party programs, one for each messenger: they are not part of the CRM, and the server downloads them from their authors when an administrator presses **Install** on the **Channels** page. Usually you do not need the commands. The examples below are for WhatsApp, for Telegram write `tg` instead of `wa`.
 
 ```sh
 sudo crm bridge main wa            # what is installed and whether it runs
@@ -148,9 +148,11 @@ sudo crm bridge main wa remove     # remove together with the keys of the number
 sudo crm logs main wa              # the log: no phone numbers, names or texts in it
 ```
 
-The server cannot reach GitHub? Download the file `mautrix-whatsapp-amd64` from the authors’ page and name it: `sudo crm bridge main wa install --file mautrix-whatsapp-amd64`. The server still checks it against the signed list and will not install a different one.
+The server cannot reach GitHub? Download the file `mautrix-whatsapp-amd64` from the authors’ page and name it: `sudo crm bridge main wa install --file mautrix-whatsapp-amd64`. The file for Telegram is called `mautrix-telegram-amd64`. The server still checks it against the signed list and will not install a different one.
 
-The bridge has its own user, a memory limit of 400 MB and no open ports. The company’s files, the database and the internal network are closed to it. If the CRM goes down, the bridge waits for it and passes on the messages it has received. The keys of the numbers are in `/var/lib/crm-bridge/main-wa` and are not included in a backup: after a move you sign in to the number again.
+The Telegram bridge needs keys: enter them on the **Channels** page first, otherwise the command refuses and says why.
+
+Every bridge has its own user, a memory limit of 400 MB and no open ports. The company’s files, the database and the internal network are closed to it. If the CRM goes down, the bridge waits for it and passes on the messages it has received. The sign-ins of numbers and accounts are in `/var/lib/crm-bridge/main-wa` and `/var/lib/crm-bridge/main-tg` and are not included in a backup: after a move you sign in again.
 
 ## Server settings
 

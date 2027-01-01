@@ -2,14 +2,14 @@
 
 Clients write to a regular WhatsApp number that lives on your phone, and employees reply right in the **Inbox**. The phone keeps working, you don’t pay Meta, and there’s no time limit for replies. But WhatsApp doesn’t allow this.
 
-Don’t want to risk the number? There’s an [official way](messengers.md#whatsapp): it costs money, and the number leaves the app on the phone.
+There’s also an [official way](messengers.md#official-connections): it costs money, the number leaves the app on the phone, and we haven’t tested it on live numbers yet.
 
 ## What you’re risking
 
 - WhatsApp may restrict or block the number forever, and we won’t be able to get it back. Connect a work number that you are ready to lose.
 - From the minute you connect, all direct chats of this number come to the Inbox. Groups, statuses, channels and old conversations aren’t taken.
 - Codes from banks and services may come to this number. Open it only to those who may see them.
-- A few minutes after you sign in, the CRM gets the phone’s contacts: names and numbers. It uses them to name those who write. Photos aren’t stored.
+- A few minutes after you sign in, the CRM gets the phone’s contacts: names and numbers. It uses them to name those who write. Photos aren’t stored. The program also sees the names of people from your groups, but the CRM erases them within 10 minutes.
 - When an employee replies, the client sees that their messages were read. This can’t be turned off.
 - The phone has to go online at least once every two weeks, or WhatsApp will disconnect the CRM.
 
@@ -21,14 +21,15 @@ If in doubt, ask a lawyer: your company is responsible for conversations with cl
 
 - A server where the CRM was installed with the [install command](../server.md), or [Docker](../docker.md). This way doesn’t work if the CRM runs from a folder or on Windows: instead of a button you’ll see why.
 - An Intel or AMD processor (x86-64). This connection hasn’t been tested on ARM servers yet, so the CRM won’t offer it there.
-- About 200 MB of free memory and internet access on the server.
+- Free memory. The bridge program usually needs 50–60 MB, but it can take up to 400: check that this much is free.
+- Internet access on the server.
 - The phone with this number and a second screen, for example a computer: the code is scanned with the phone’s camera.
 
 ## Connect
 
 1. **Settings**, **Channels**, WhatsApp. Click **Connect** next to **From a regular number**.
-2. Read the warning and agree. The CRM remembers who agreed and when.
-3. Name the number and choose who can open it. Nobody else sees the conversations, even if they can see the whole Inbox. Administrators see everything. Passed a conversation to a coworker who can’t open the number? They see that conversation in full, and the CRM warns about it before you pass it.
+2. Read the warning and agree. The CRM remembers who agreed and when, and won’t ask again even if you continue tomorrow.
+3. Name the number and choose who can open it. Nobody else sees the conversations, even if they can see the whole Inbox. Administrators see everything anyway, so choose the role that replies to clients: it needs access to the Inbox. Passed a conversation to a coworker who can’t open the number? They see that conversation in full, and the CRM warns about it before you pass it.
 4. **Install**. The CRM downloads the bridge program, compares it with the verified one and starts it. It usually takes a couple of minutes, and you can close the window.
 5. Enter personal numbers that you don’t want to take and click **Show the code**.
 6. In WhatsApp on the phone, open “Linked devices”, “Link a device” and point the camera. The code changes by itself: the first one lives for a minute, the next five for 20 seconds each.
@@ -46,6 +47,8 @@ The conversation looks like any other, with “unofficial” next to the channel
 - A client calls: a record stays in the conversation. You can only answer the call on the phone.
 - View-once photos and videos can be seen only on the phone, the CRM keeps a mark.
 - **Not confirmed** means that WhatsApp didn’t say whether the message got through. Click **Retry**: if it did, the client won’t get a second one.
+
+An employee doesn’t see a conversation that an administrator or a coworker has taken, even if the number is open to them. Usually a role sees its own conversations and the ones nobody has taken. Need more? That’s the [role’s access](people.md) to the Inbox.
 
 The **Edit** button on the number’s card:
 
@@ -107,12 +110,13 @@ The reason is on the card. For anything serious, the administrator gets a notifi
 | **Sign in again** | The button on the card, and the code again. This happens if the CRM was removed from “Linked devices” or the phone was offline for a long time |
 | **The number is restricted** | Open WhatsApp on the phone: it says for how long. Don’t write through the CRM until then. Blocked completely? Contact WhatsApp support from the app |
 | **The bridge program isn’t running** | **Restart** on the program’s card. Didn’t help: `sudo crm bridge main wa` on the server and `sudo crm logs main wa`. Docker doesn’t have these commands, the log is in `docker compose logs crm` |
+| The bridge program didn’t install | Wait a minute and try again. Didn’t help: check that the server has enough free memory and open the log: `sudo crm logs main wa`, in Docker `docker compose logs crm`. The reason is in the last lines |
 | **Closed on this server** | The owner of the server left only official connections. You can disconnect the number and remove the program, nothing else will work |
 | It asks to change the database password | This happens in Docker: [how to change it](../docker.md#change-the-database-password) |
 | The codes ran out and you couldn’t sign in | Show the code again. If it fails for every number, WhatsApp may have changed the sign-in. Check whether there’s a new version of the program |
-| WhatsApp asks for a passkey | Such a number can’t be connected this way. Use another one or the official way |
+| WhatsApp asks for a passkey | Such a number can’t be connected this way. Use another one |
 | The CRM didn’t respond for more than 15 minutes | Some messages from that time may not have arrived. Look at the latest chats on the phone |
-| The server can’t reach GitHub | Download the file from the [authors’ page](https://github.com/mautrix/whatsapp/releases) and [install it with a command](../server.md#the-whatsapp-bridge). In Docker you [put the file into the data folder](../docker.md#a-bridge-without-access-to-github) and press the same button |
+| The server can’t reach GitHub | Download the file from the [authors’ page](https://github.com/mautrix/whatsapp/releases) and [install it with a command](../server.md#messenger-bridges). In Docker you [put the file into the data folder](../docker.md#a-bridge-without-access-to-github) and press the same button |
 
 ## If you need to forbid this
 

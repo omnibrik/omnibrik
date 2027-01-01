@@ -15,19 +15,20 @@ import { atomic } from '../engine/run.ts';
 import { answered } from './bridge.ts';
 import { absent, accountOf, ADMIN, ADMIN_ROOM, DOMAIN, grumble, isPerson, later, MAX_FILE, refused, userOf, WireError, type Wire } from './kit.ts';
 import { loginTick, stopLogins } from './login.ts';
-import { download, dropMedia, upload } from './media.ts';
+import { download, dropMedia, fileUrl, upload } from './media.ts';
 import { NETS, type Net } from './nets/index.ts';
 import { askStates, takeState, tellNeeds, watchWaits } from './numbers.ts';
-import { forgetIdle, forgetStrangers, needPerson, profileOf, takeProfile } from './people.ts';
+import { BOT, forgetIdle, forgetStrangers, needPerson, profileOf, takeProfile } from './people.ts';
 import { takeFates } from './send.ts';
-import { isPersonal, keepOut, teach } from './skip.ts';
-import { loadRoom, newEvent, takeEvent, takeJoin, takeMove, takeRead, takeTyping, type Room } from './take.ts';
+import { CREATED, loadRoom, newEvent, type Room } from './rooms.ts';
+import { isPersonal, keepOut, shutBot, teach } from './skip.ts';
+import { takeEvent, takeJoin, takeMove, takeRead, takeTyping, watchCalls, watchRooms } from './take.ts';
 
 const MAX_JSON = 2 * 1024 * 1024;
 /** Комната моста: «!чат.номер:crm.local». */
 const ROOM = /^!(.+)\.(\d+):crm\.local$/;
 /** Кем может назваться мост этой сети. */
-const isOurs = (net: Net, user: string): boolean => user === net.bot || user === ADMIN || isPerson(net, user) || accountOf(user) !== null;
+const isOurs = (net: Net, user: string): boolean => user === net.bot || user === ADMIN || isPerson(net, user) || accountOf(user) !== null || !!net.crowd?.test(user);
 
 interface Ask {
   sql: Sql;
@@ -123,7 +124,7 @@ async function create(a: Ask): Promise<Wire> {
     await teach(net, a.door, 'deny', [chat], own, 2000);
     throw refused();
   }
-  const first: Wire = { [key('m.room.create')]: fact(a.user, { creator: a.user, room_version: '10' }), [key('m.room.power_levels')]: fact(a.user, b.power_level_content_override ?? {}), [key('m.room.join_rules')]: fact(a.user, { join_rule: 'invite' }) };
+  const first: Wire = { [CREATED]: fact(a.user, { creator: a.user, room_version: '10' }), [key('m.room.power_levels')]: fact(a.user, b.power_level_content_override ?? {}), [key('m.room.join_rules')]: fact(a.user, { join_rule: 'invite' }) };
   for (const s of state) if (keeps(String(s.type))) first[key(String(s.type), String(s.state_key ?? ''))] = fact(a.user, s.content ?? {});
   for (const u of [a.user, ...((Array.isArray(b.invite) ? b.invite : []) as unknown[]).map(String)]) first[key('m.room.member', u)] = fact(a.user, { membership: u === a.user ? 'join' : 'invite' });
   await addRoom(a, id, taker, chat, first);
@@ -141,7 +142,7 @@ async function setFact(a: Ask, room: Room, type: string, state: string, content:
   return { event_id: x.id };
 }
 const factsOf = async (a: Ask, room: Room): Promise<Wire> => (await a.sql<{ state: Wire }[]>`select state from messenger_rooms where id = ${room.id}`)[0]?.state ?? {};
-const factsLike = async (a: Ask, id: string, type: string): Promise<Wire[]> => { const room = await roomAt(a, id); return Object.entries(await factsOf(a, room)).filter(([k]) => k.startsWith(`${type} `) || !type).map(([k, x]) => shown(room.id, k, x as Wire)); };
+const factsLike = async (a: Ask, id: string, type: string): Promise<Wire[]> => { const room = await roomAt(a, id); return Object.entries(await factsOf(a, room)).filter(([k]) => k.startsWith(`${type} `) || (!type && k.includes(' '))).map(([k, x]) => shown(room.id, k, x as Wire)); };
 
 // ——— Лента ———
 
@@ -166,7 +167,7 @@ async function oldEvent(a: Ask): Promise<Wire> {
   const room = await roomAt(a, a.p[0]);
   const [e] = await a.sql`select e.*, m.text, m.removed_at, (select f.id from client_files x join files f on f.id = x.file_id where x.message_id = m.id order by x.position limit 1) as file from messenger_events e left join client_messages m on m.id = e.message_id where e.id = ${a.p[1]} and e.room_id = ${room.id}`;
   if (!e) throw absent('Event not found');
-  const content = e.type === 'message' ? { msgtype: e.kind || 'm.text', body: e.text ?? '', ...(e.file ? { url: `mxc://${DOMAIN}/${e.here ? 'f' : ''}${e.file}` } : {}) } : {};
+  const content = e.type === 'message' ? { msgtype: /^m\./.test(e.kind) ? e.kind : e.kind ? 'm.notice' : 'm.text', body: e.text ?? '', ...(e.file ? { url: fileUrl(e.file, e.here) } : {}) } : {};
   return { type: { message: 'm.room.message', edit: 'm.room.message', react: 'm.reaction', remove: 'm.room.redaction', other: 'm.room.message' }[e.type as string], event_id: e.id, room_id: room.id, sender: e.sender, origin_server_ts: (e.at as Date).getTime(), content, ...(e.removed_at ? { unsigned: { redacted_because: {} } } : {}) };
 }
 async function seen(a: Ask, event: string): Promise<void> {
@@ -209,7 +210,10 @@ on('PUT', `${C}/profile/*/*`, async (a) => {
   mine(a);
   const value = (await a.body())[a.p[1]];
   if (a.p[1] === 'avatar_url') await dropMedia(a.sql, value);
-  else if (isPerson(a.net, a.user)) await takeProfile(a.sql, a.net, a.user, a.p[1], value);
+  else if (isPerson(a.net, a.user)) {
+    await takeProfile(a.sql, a.net, a.user, a.p[1], value);
+    if (a.p[1] === BOT && value === true) await shutBot(a.sql, a.net, a.door, a.user);
+  }
 });
 on('DELETE', `${C}/profile/*/*`, async (a) => { mine(a); if (isPerson(a.net, a.user)) await takeProfile(a.sql, a.net, a.user, a.p[1], null); });
 
@@ -407,6 +411,8 @@ class Line {
       this.asked = Date.now();
       await askStates(sql, net, this.door);
       await watchWaits(sql, net);
+      await watchCalls(sql, net);
+      await watchRooms(sql, net);
       await tellNeeds(sql, net);
     }
     if (!this.cleaning && Date.now() - this.cleaned > 60_000) {
@@ -438,13 +444,14 @@ class Line {
 export async function sweep(sql: Sql): Promise<void> {
   await atomic(sql, async (tx) => {
     await tx`update messenger_events set txn = null where txn is not null and created_at < now() - interval '7 days'`;
-    await tx`delete from messenger_media where created_at < now() - interval '1 day'`;
+    // Один и тот же стикер или снимок мост второй раз не присылает, а называет прежний: пока файл стоит в переписке, помним, что он от моста.
+    await tx`delete from messenger_media m using files f where f.id = m.id and m.created_at < now() - interval '1 day' and f.used_at is null`;
   });
 }
 
-/** База этого процесса → его сокеты: у каждой сети свой, и замок у каждой свой. */
-const lines = new Map<Sql, Map<string, Line>>();
-const linesOf = (sql: Sql): Map<string, Line> => lines.get(sql) ?? lines.set(sql, new Map()).get(sql)!;
+/** База этого процесса → его сокеты: у каждой сети свой, и замок у каждой свой. Ключом служат настройки соединения: у маршрутов и у остановки сервера оно обёрнуто, а настройки у обёртки те же (core/inside.ts). */
+const lines = new Map<object, Map<string, Line>>();
+const linesOf = ({ options }: Sql): Map<string, Line> => lines.get(options) ?? lines.set(options, new Map()).get(options)!;
 /** Почему сокет не открылся в прошлый раз: об одном и том же второй раз молчим. */
 const refusals = new WeakMap<Sql, Map<string, string>>();
 /** Раз в секунду у дежурного процесса: мост поставили, а сокет никто не держит. Кто взял замок, держит сокет сам, даже если дежурит уже другой. Мост одной сети не задерживает остальные. */
@@ -485,5 +492,5 @@ export async function closeLines(sql: Sql): Promise<void> {
     await line.working;
     await line.cleaning;
   }));
-  lines.delete(sql);
+  lines.delete(sql.options);
 }

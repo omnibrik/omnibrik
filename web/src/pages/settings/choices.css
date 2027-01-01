@@ -1,6 +1,8 @@
 .choices { margin: 0; padding: 0; list-style: none; }
 .choices > li { display: grid; justify-items: start; gap: 10px; padding: 18px 18px 20px; scroll-margin-top: 80px; }
 .choices > li + li { border-top: 1px solid var(--line); }
+/* К этому вопросу привела ссылка с другой страницы. */
+.choices > li[data-spot] { box-shadow: inset 3px 0 0 var(--accent); }
 .choices h3 { font-size: 15px; font-weight: 500; line-height: 1.4; text-wrap: pretty; }
 .choices .hint { margin: 0; }
 .choices .radios { width: 100%; }

@@ -39,7 +39,7 @@ export const bridgesFile = (): BridgesFile | null => written<BridgesFile>(BRIDGE
 /** Почему здесь мост не поставить. null: можно. Последнее слово за службой: про образ, папку и процессор знает она. */
 export function bridgesOff(): { id: BridgesOff; text: string } | null {
   const id: BridgesOff | null = config.sandbox ? 'copy' : config.messengers !== 'all' ? 'closed' : managed() ? (bridgesFile()?.off ?? null) : 'plain';
-  return id && { id, text: config.messengers === 'off' && id === 'closed' ? tr('На этом сервере мессенджеры выключены. Так решил тот, кто его настраивал') : BRIDGES_OFF[id] };
+  return id && { id, text: config.messengers === 'off' && id === 'closed' ? tr('На этом сервере мессенджеры выключены. Так решил тот, кто его настраивал.') : BRIDGES_OFF[id] };
 }
 /** Чего не брать и сколько номеров должно вернуться после обновления. Файл заменяется целиком: служба не прочтёт половину. */
 export async function tellBridge(net: BridgeNet, needs: BridgeNeeds): Promise<void> {

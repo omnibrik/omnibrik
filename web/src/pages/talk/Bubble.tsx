@@ -4,6 +4,7 @@ import { DropdownMenu } from 'radix-ui';
 import { useEffect, useRef, useState } from 'react';
 import { mark, tr } from '@crm/shared/i18n';
 import { CLIENT_STATUS, USUAL_REACTIONS, type ClientMessage } from '@crm/shared/talk';
+import { netOf } from '@crm/shared/upgrade/bridges';
 import { api, useSend } from '../../app/api';
 import { useDirectory } from '../../app/session';
 import { Dialog } from '../../ui/kit';
@@ -61,7 +62,7 @@ function Actions({ m, emojis, onEdit }: { m: ClientMessage; emojis: string[]; on
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
-      <Dialog open={asking} onOpenChange={setAsking} title={tr('Удалить сообщение у клиента?')} about={tr('Вернуть его будет нельзя. У вас в переписке оно останется с отметкой, что удалено.')}>
+      <Dialog open={asking} onOpenChange={setAsking} title={tr('Удалить сообщение у клиента?')} about={netOf(m.channel) ? tr('Оно исчезнет и у клиента, и в телефоне компании. Вернуть его будет нельзя. Здесь в переписке останется отметка, что оно удалено.') : tr('Вернуть его будет нельзя. У вас в переписке оно останется с отметкой, что удалено.')}>
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={() => setAsking(false)}>{tr('Отмена')}</button>
           <button type="button" className="btn danger" disabled={drop.isPending} onClick={() => drop.mutate()}>{tr('Удалить у клиента')}</button>
@@ -90,7 +91,7 @@ export function Bubble({ m, way, onReply, onFind }: { m: ClientMessage; /** Ка
       {m.replyTo && <blockquote>{onFind ? <button type="button" title={tr('Перейти к этому сообщению')} onClick={() => onFind(m.replyTo!.id)}>{m.replyTo.text || tr('Сообщение без текста')}</button> : <span>{m.replyTo.text || tr('Сообщение без текста')}</span>}</blockquote>}
       {call && (
         <p className="chat-call" data-missed={call.missed || undefined}>
-          <CallIcon size={16} /> {call.missed ? tr('Пропущенный звонок') : m.incoming ? tr('Входящий звонок') : tr('Исходящий звонок')}{call.seconds > 0 && `, ${seconds(call.seconds)}`}
+          <CallIcon size={16} /> {call.unsure ? tr('Звонок. Чем закончился, неизвестно') : call.missed ? tr('Пропущенный звонок') : m.incoming ? tr('Входящий звонок') : tr('Исходящий звонок')}{call.seconds > 0 && `, ${seconds(call.seconds)}`}
           {call.userIds.length > 0 && <small>{call.userIds.map((id) => d.user(id)?.name).filter(Boolean).join(', ')}</small>}
           {channel?.oneByOne && m.incoming && <small>{tr('Звонили в {name}. Ответить на такой звонок можно только в телефоне', { name: channel.name })}</small>}
         </p>

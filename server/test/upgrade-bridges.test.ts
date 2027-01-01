@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { cpSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { told } from '@crm/shared/i18n';
 import { readyBridge, serveBridge, tendBridges, type BridgeHands } from '../../deploy/lib/bridges.ts';
 import { signText } from '../src/modules/system/release.ts';
 import { bridgeBench, entry, fakeBridge, packList, PRIVATE, type BridgeBench } from './upgrade-bridges-kit.ts';
@@ -22,7 +23,7 @@ async function installed(): Promise<void> {
   t.give(1, [entry('0.2612.0', v1)], { '0.2612.0': v1 });
   const job = await t.ask('install', '0.2612.0');
   assert.equal(job.result, 'ok', `${JSON.stringify(job.error)}\n${t.log()}`);
-  await t.until('номер на связи', () => t.crm.online === 1);
+  await t.until('номер на связи', () => t.crm.written === 1);
 }
 
 test('установка: сверить, положить, запустить, дождаться ответа. Личного в журнале службы нет', async () => {
@@ -81,6 +82,18 @@ test('файла в папке CRM нет: сервер скачивает са�
   t.b.fetch = answer(new Uint8Array(v1));
   assert.equal((await t.ask('install', '0.2612.0')).result, 'ok', t.log());
   assert.deepEqual([...new Set(asked)], ['https://github.com/mautrix/whatsapp/releases/download/v0.2612.0/mautrix-whatsapp-amd64']);
+});
+
+for (const [how, why] of [['crash', /^Мост запускается и сразу закрывается, код \d+\. /], ['mute', /^Мост запустился, но не отвечает\. /]] as const) test(`первая установка не вышла, мост ${{ crash: 'падает', mute: 'молчит' }[how]}: сказано, что делать и какой командой увидеть причину`, async () => {
+  t.b.waits = { start: how === 'crash' ? 20 : 3, update: 3, calm: 0.5 };
+  const bad = fakeBridge('0.2612.0', how);
+  t.give(1, [entry('0.2612.0', bad)], { '0.2612.0': bad });
+  const job = await t.ask('install', '0.2612.0');
+  assert.deepEqual([job.result, job.stage], ['failed', 'wait'], t.log());
+  const text = told(job.error!);
+  assert.match(text, why);
+  assert.match(text, /[^.]\. Подождите минуту и попробуйте ещё раз\. Не помогло: причина видна в журнале, его на сервере показывает команда sudo crm logs main wa$/);
+  nothing();
 });
 
 test('список: чужая подпись, подпись выпуска CRM, старый номер и отозванная версия не проходят', async () => {
@@ -294,7 +307,7 @@ test('оставили только официальные подключени�
     assert.equal((await t.ask('install', '0.2612.0')).result, 'failed', off);
   }
   t.b.off = null;
-  assert.match((await serveBridge(t.h, t.b, { net: 'tg', do: 'install', version: '0.2612.0', by: null })).error!.text, /ещё не знает/);
+  assert.match((await serveBridge(t.h, t.b, { net: 'x', do: 'install', version: '0.2612.0', by: null })).error!.text, /ещё не знает/);
 });
 
 test('соседняя копия CRM на том же сервере: её программу не стирают', async () => {

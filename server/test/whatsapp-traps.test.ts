@@ -26,6 +26,8 @@ before(async () => {
   meta = await fakeMeta();
   w = await world();
   t = w.t;
+  // Официальные способы по умолчанию не показываем: channel-rules.ts, hiddenWay.
+  await ok(t.admin.put('/choices/officialWays', { value: true }));
   meta.phones[SECOND] = { id: SECOND, display_phone_number: '+1 202-555-0200', verified_name: 'Склад', quality_rating: 'GREEN', status: 'CONNECTED', code_verification_status: 'VERIFIED' };
   meta.subscribe('whatsapp');
   id = (await ok(t.admin.post('/channels/accounts', { channel: 'whatsapp', name: 'Отдел продаж', data, secrets }))).id;

@@ -17,7 +17,7 @@ const view = (p: BridgesPage) => ({
   obstacle: p.off?.text ?? null, checked: p.list.checkedAt, check_error: p.list.error,
   bridges: p.bridges.map((b) => ({
     net: b.net, channel: b.channel, program: b.program.name, license: `${b.program.license}, ${b.program.licenseUrl}`, source: b.program.source ?? b.program.home, state: b.state, version: b.version, previous: b.previous, new_version: b.next?.version ?? null, urgent: b.next?.urgent ?? false,
-    why: b.next?.why ?? null, stopped: b.stopped, working: b.job && { do: b.job.do, stage: b.job.stage, text: b.job.text, started: b.job.startedAt }, error: b.error, numbers: b.numbers,
+    why: b.next?.why ?? null, stopped: b.stopped, working: b.job && { do: b.job.do, stage: b.job.stage, text: b.job.text, started: b.job.startedAt }, error: b.error, numbers: b.numbers, needs_keys: b.app === null,
   })),
 });
 const page = z.object({
@@ -27,6 +27,7 @@ const page = z.object({
     state: z.enum(['none', 'busy', 'on', 'off', 'down']).describe('none: не поставлен, busy: служба им занята, on: работает, off: выключен человеком, down: должен работать, а не работает'),
     version: z.string().nullable().describe('Стоит версия'), previous: z.string().nullable().describe('К чему можно вернуться: bridges.back'), new_version: z.string().nullable().describe('Какую проверенную версию можно поставить'), urgent: z.boolean().describe('Её ставят срочно'), why: z.string().nullable().describe('Почему срочно'), stopped: z.string().nullable().describe('Стоящую версию отозвали: почему'),
     working: z.object({ do: z.string().describe('Что делает служба'), stage: z.string().describe('На каком шаге'), text: z.string().describe('То же словами'), started: time.describe('Начало') }).nullable().describe('null: служба свободна'), error: z.string().nullable().describe('Последняя неудача'), numbers: z.number().describe('Сколько номеров через него работает'),
+    needs_keys: z.boolean().describe('true: сначала человек должен вписать ключи приложения на странице «Каналы», без них программу не поставить'),
   })).describe('Мосты'),
 });
 

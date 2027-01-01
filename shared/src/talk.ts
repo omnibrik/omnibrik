@@ -348,6 +348,8 @@ export interface WayView {
   status: ChannelState | null;
   /** Чего не хватает серверу, чтобы этот способ заработал. null: всего хватает. */
   obstacle: string | null;
+  /** Компания решила такие способы не показывать: правило officialWays. Сервер новое подключение этим способом не примет. */
+  hidden?: true;
 }
 export interface ChannelState {
   tone: 'ok' | 'warn' | 'bad' | 'off';
@@ -363,6 +365,8 @@ export interface MessengerView {
 export interface ChannelsPage {
   /** Все мессенджеры и способы, в том числе те, которых ещё нет. */
   messengers: MessengerView[];
+  /** Официальные способы показываем: так ответили на правило officialWays, или других хозяин сервера не оставил. */
+  official?: boolean;
   /** Кто просится подключиться. */
   asks: AccountAsk[];
   channels: (ChannelView & {
@@ -378,6 +382,8 @@ export interface ChannelsPage {
     page: string | null;
   })[];
   accounts: AccountView[];
+  /** Роли и команды, в которых переписку кто-то увидит: у человека есть «Входящие». Администраторы не в счёт, они видят всё. Остальным открыть подключение можно, но толку от этого не будет. */
+  readers?: string[];
   /** Отключённые, последние сверху. */
   gone: GoneAccount[];
 }
@@ -387,6 +393,8 @@ export interface Call {
   /** Сколько говорили. */
   seconds: number;
   missed: boolean;
+  /** Чем закончился, неизвестно: сервис сказал о начале и промолчал о конце. missed здесь значит «лучше перезвонить». */
+  unsure?: boolean;
   /** id файла с записью. */
   recording: string | null;
   /** Кому из сотрудников звонят или кто говорил. */
@@ -588,10 +596,12 @@ export interface FirstWay {
   accountName: string;
   /** Первым сервис примет только одобренный шаблон. */
   template: boolean;
+  /** Почему прямо сейчас первым отсюда не написать и до какого времени. Отвечать тем, кто писал сам, можно. */
+  wait?: string;
 }
 /** GET /api/rows/:id/contact: чем написать клиенту первым прямо из его карточки. Самого адреса здесь нет, он может быть скрыт. */
 export interface RowContact {
-  channels: { id: string; name: string; icon: string; account: string; accountName: string; template: boolean }[];
+  channels: { id: string; name: string; icon: string; account: string; accountName: string; template: boolean; wait?: string }[];
   /** Диалог, который уже есть и открыт сотруднику. */
   dialogId: string | null;
 }

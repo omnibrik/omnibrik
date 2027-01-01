@@ -7,8 +7,9 @@ import { MESSENGERS } from '@crm/shared/messengers';
 import type { AccountAsk, AccountView, ChannelsPage, MessengerView } from '@crm/shared/talk';
 import { config } from '../../config.ts';
 import { need } from '../../core/access.ts';
-import { accountsChanged, findAccount, freeName, loadAccount, lostKeys, pauseAccount, pausedText, resumeAccount, secretsOf, wakeQueue, type Account } from '../../core/accounts.ts';
+import { accountsChanged, findAccount, freeName, inboxReaders, loadAccount, lostKeys, pauseAccount, pausedText, resumeAccount, secretsOf, wakeQueue, type Account } from '../../core/accounts.ts';
 import { allChannels, channelView, ChannelError, getChannel, offLimits, type Channel } from '../../core/channels.ts';
+import { hiddenWay, showsOfficial } from '../../core/channel-rules.ts';
 import { bad, conflict, faultOf, missing } from '../../core/errors.ts';
 import { audit } from '../../core/events.ts';
 import { read } from '../../core/read.ts';
@@ -36,6 +37,12 @@ const needOfficial = (channel: Channel | undefined): void => {
   const shut = offLimits(channel);
   if (shut !== null) throw bad(shut);
 };
+
+/** Новое подключение способом, который компания решила не показывать: через страницу его не начать, а программа и ИИ-агент узнают, что и где поменять. */
+async function needShown(db: Db, channel: string): Promise<void> {
+  const no = await hiddenWay(db, channel);
+  if (no !== null) throw bad(no);
+}
 
 async function checkOwners(db: Db, roleIds: string[], teamIds: string[]): Promise<void> {
   const [{ roles, teams }] = await db<{ roles: number; teams: number }[]>`select (select count(*) from roles where id = any(${roleIds}::uuid[])) as roles, (select count(*) from teams where id = any(${teamIds}::uuid[]) and archived_at is null) as teams`;
@@ -82,7 +89,7 @@ async function messengers(db: Db): Promise<MessengerView[]> {
       const c = w.channel ? getChannel(w.channel) : undefined;
       ways.push({
         id: w.id, name: tr(w.name), official: w.official, channel: c ? c.id : null, page: c?.page ?? null, status: c?.state ? await c.state(db) : null, obstacle: c?.connect?.obstacle?.() ?? null,
-        state: (config.messengers === 'off' && !c?.page) || (config.messengers === 'official' && !w.official) ? 'off' : c ? 'ready' : 'soon', lines: w.lines.map((x) => tr(x)),
+        state: (config.messengers === 'off' && !c?.page) || (config.messengers === 'official' && !w.official) ? 'off' : c ? 'ready' : 'soon', lines: w.lines.map((x) => tr(x)), ...(c && (await hiddenWay(db, c.id)) !== null ? { hidden: true } : {}),
       });
     }
     out.push({ id: m.id, name: tr(m.name), icon: m.icon, ways });
@@ -112,10 +119,11 @@ async function page(db: Db): Promise<ChannelsPage> {
     const options = (await c.connect?.options?.(db)) ?? {};
     const fields = (c.connect?.fields ?? []).map(({ wrong: _wrong, pattern: _pattern, ...f }) => ({ ...f, name: tr(f.name), ...(f.hint ? { hint: tr(f.hint) } : {}), ...(options[f.id] ? { options: options[f.id] } : {}) }));
     channels.push({ ...channelView(c), fields, guide: c.connect?.guide?.() ?? [], connects: !!c.connect, checks: !!c.connect?.check, obstacle: c.connect?.obstacle?.() ?? null, page: c.page ?? null });
-    asks.push(...((await c.connect?.asks?.(db)) ?? []));
+    // Подтвердить такую просьбу всё равно нельзя. Покажут способ, покажутся и просьбы: сами они никуда не деваются.
+    if (c.connect?.asks && (await hiddenWay(db, c.id)) === null) asks.push(...(await c.connect.asks(db)));
   }
   const gone = rows.filter((a) => a.archived_at && getChannel(a.channel)).sort((a, b) => b.archived_at!.getTime() - a.archived_at!.getTime());
-  return { messengers: await messengers(db), channels, accounts, gone: gone.map((a) => ({ id: a.id, channel: a.channel, name: a.name, at: a.archived_at!.toISOString() })), asks };
+  return { messengers: await messengers(db), official: await showsOfficial(db), channels, accounts, readers: await inboxReaders(db), gone: gone.map((a) => ({ id: a.id, channel: a.channel, name: a.name, at: a.archived_at!.toISOString() })), asks };
 }
 const EMPTY: AccountView = { id: null, channel: '', account: '', name: '', data: {}, secrets: [], roleIds: [], teamIds: [], first: false, firstDaily: 20, robots: false, perMinute: 20, reads: 'answer', status: 'ok', error: null, errorAt: null, checkedAt: null, paused: null, waiting: 0, facts: [] };
 
@@ -136,6 +144,7 @@ export default async function accounts(app: FastifyInstance) {
     if (channel && !channel.connect && !channel.oneByOne) throw bad(tr('Канал «{name}» подключают на другой странице', { name: tr(channel.name) }));
     if (channel?.connect && b.account) throw bad('Номер подключения система выдаёт сама');
     needOfficial(channel);
+    await needShown(sql, b.channel);
     const data = fieldsOf(channel, b.data, false);
     const secret = seal(fieldsOf(channel, b.secrets, true));
     return atomic(sql, async (tx) => {
@@ -260,6 +269,7 @@ export default async function accounts(app: FastifyInstance) {
     const q = read(ask, req.params);
     const { accept } = getChannel(q.channel)?.connect ?? {};
     if (!accept) throw missing('Эта просьба о подключении больше не ждёт ответа');
+    await needShown(sql, q.channel);
     return atomic(sql, async (tx) => {
       await tx`select pg_advisory_xact_lock(hashtextextended('channel_accounts', 1010))`;
       const id = await accept(tx, q.id, { userId: u.id });

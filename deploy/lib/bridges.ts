@@ -9,13 +9,13 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mark, phrase, tr, type Phrase } from '@crm/shared/i18n';
 import {
-  BRIDGE_NEVER, BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, BRIDGES_FILE, readBridgeList, readBridgeNeeds,
-  type BridgeArch, type BridgeAsk, type BridgeDoor, type BridgeJob, type BridgeList, type BridgeNeeds, type BridgeNet, type BridgeRelease, type BridgesFile, type BridgeStage,
+  appFile, appLacks, BRIDGE_NEVER, BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, BRIDGES_FILE, needsApp, readBridgeApp, readBridgeList, readBridgeNeeds,
+  type BridgeApp, type BridgeArch, type BridgeAsk, type BridgeDoor, type BridgeJob, type BridgeList, type BridgeNeeds, type BridgeNet, type BridgeRelease, type BridgesFile, type BridgeStage,
 } from '@crm/shared/upgrade/bridges';
 import { compareVersions, VERSION } from '@crm/shared/upgrade/system';
 import { AppError, bad } from '../../server/src/core/errors.ts';
 import { swap } from '../../server/src/core/swap.ts';
-import { BASE_CODES, bridgeConfig, FINAL, READY_NETS, sourceText, type BridgeRun, type Fall } from './bridge-files.ts';
+import { BASE_CODES, bridgeConfig, FINAL, READY_NETS, sourceText, wordsFor, type BridgeRun, type Fall } from './bridge-files.ts';
 import { copyForeign, get, openForeign, put, wordsOf, type Hands } from './hands.ts';
 import { crmHears, knock, READY } from './knock.ts';
 
@@ -52,6 +52,8 @@ export interface BridgeHands {
   forget: (net: BridgeNet) => Promise<void>;
   /** Версии, которыми пользуются другие копии CRM на этом сервере. */
   others: (net: BridgeNet) => Promise<string[]>;
+  /** Команда, которая показывает журнал моста: её назовут человеку, если программа не поднялась. */
+  logs: (net: BridgeNet) => string;
   // Дальше то, что меняют только проверки.
   fetch?: typeof fetch;
   free?: (path: string) => Promise<number>;
@@ -74,8 +76,10 @@ const OFF: Record<NonNullable<BridgesFile['off']>, string> = {
 /** Запрещены на этом сервере, но убрать их служба может. */
 const SHUT: BridgesFile['off'][] = ['closed', 'password'];
 const says = (p: Phrase): AppError => bad(tr(p.text, p.params));
+/** Программа на месте, а не работает. Сама причина видна только в журнале. */
+class NoStart extends AppError {}
 /** Мост закончился сам, и запускать его снова бесполезно. */
-class Fell extends AppError {
+class Fell extends NoStart {
   readonly exit: number;
   constructor(exit: number) {
     super(409, 'fell', tr('Мост запускается и сразу закрывается, код {code}', { code: exit }));
@@ -249,38 +253,49 @@ async function doorFor(h: Hands, b: BridgeHands, net: BridgeNet): Promise<Bridge
   if (JSON.stringify(door) !== JSON.stringify(old)) await put(at, JSON.stringify(door));
   return door;
 }
-const needsOf = async (b: BridgeHands, net: BridgeNet): Promise<BridgeNeeds | null> => {
-  const text = await foreignText(b.at(net).door.needs, 10 * MB);
+/** Файл, который пишет не служба. null: его нет, он слишком большой, записан не целиком или там не то, чего мы ждём. */
+async function foreign<T>(path: string, read: (x: any) => T | null): Promise<T | null> {
+  const text = await foreignText(path, 10 * MB);
   try {
-    return text === null ? null : readBridgeNeeds(JSON.parse(text));
+    return text === null ? null : read(JSON.parse(text));
   } catch {
     return null;
   }
-};
+}
+const needsOf = (b: BridgeHands, net: BridgeNet): Promise<BridgeNeeds | null> => foreign(b.at(net).door.needs, readBridgeNeeds);
+const configAt = (b: BridgeHands, net: BridgeNet): string => resolve(b.at(net).data, 'config.json');
 /** Запреты из прежней настройки моста. Они нужны, когда файл от CRM не читается: свет погас посреди записи. Без них мост взял бы и группы, и «Личное». */
-async function deniedBefore(net: BridgeNet, config: string): Promise<BridgeNeeds | null> {
-  try {
-    const list = (JSON.parse((await foreignText(config, 10 * MB)) ?? 'null') as { bridge: { portal_create_filter: { list: (string | { id: string; receiver: string })[] } } } | null)?.bridge.portal_create_filter.list ?? [];
-    return readBridgeNeeds({ at: '', numbers: 0, online: 0, deny: list.filter((x) => typeof x !== 'string' || !BRIDGE_NEVER[net]?.includes(x)).map((x) => (typeof x === 'string' ? { chat: x, receiver: null } : { chat: x.id, receiver: x.receiver })) });
-  } catch {
-    return null;
-  }
+const deniedBefore = (b: BridgeHands, net: BridgeNet): Promise<BridgeNeeds | null> => foreign(configAt(b, net), (x) => {
+  const list = x.bridge.portal_create_filter.list as (string | { id: string; receiver: string })[];
+  return readBridgeNeeds({ at: '', numbers: 0, online: 0, deny: list.filter((d) => typeof d !== 'string' || !BRIDGE_NEVER[net]?.includes(d)).map((d) => (typeof d === 'string' ? { chat: d, receiver: null } : { chat: d.id, receiver: d.receiver })) });
+});
+/**
+ * Ключи приложения: что вписали в CRM, а если её файл пропал или испорчен, то прежние из настройки моста. null: этой сети они не нужны.
+ * Нет ни тех, ни других: отказ. Запускать мост без них незачем, он сразу закроется.
+ */
+async function appOf(h: Hands, b: BridgeHands, net: BridgeNet): Promise<BridgeApp | null> {
+  if (!needsApp(net)) return null;
+  const own = (x: unknown): BridgeApp | null => { const a = readBridgeApp(x); return a?.net === net ? a : null; };
+  const app = (await foreign(resolve(h.paths.data, 'bridges', appFile(net)), own)) ?? (await foreign(configAt(b, net), (x) => own({ net, id: x.network.api_id, hash: x.network.api_hash })));
+  if (!app) throw says(appLacks(net));
+  return app;
 }
 /** Перед каждым запуском моста: собрать его настройку заново, с нынешними запретами от CRM. Замок службы здесь не берут: его держит та работа, которая этот запуск и начала. */
 export async function readyBridge(h: Hands, b: BridgeHands, net: BridgeNet): Promise<BridgeRun> {
   const now = (await new BridgeState(h, b).load()).nets[net];
   if (b.off) throw bad(tr(OFF[b.off]));
   if (!now) throw bad(tr('Мост не поставлен'));
+  const app = await appOf(h, b, net);
   await b.setup(net);
   const at = b.at(net);
   const door = await doorFor(h, b, net);
   const own = (path: string) => b.give(net, path);
   await mkdir(resolve(at.data, 'tmp'), { recursive: true, mode: 0o700 });
   await own(resolve(at.data, 'tmp'));
-  const config = resolve(at.data, 'config.json');
+  const config = configAt(b, net);
   const program = resolve(at.programs, now.version, BRIDGES[net].program);
   const run: BridgeRun = { version: now.version, program: b.open?.(program) ?? [program], config, data: at.data, bridge: door.bridge, crm: at.seen, pulse: door.pulse, patience: BRIDGE_PATIENCE * 60_000, every: 15_000, ...b.run };
-  await put(config, JSON.stringify(bridgeConfig(door, (await needsOf(b, net)) ?? (await deniedBefore(net, config)), { data: at.data, crm: at.seen }), null, 1), 0o600, own);
+  await put(config, JSON.stringify(bridgeConfig(door, (await needsOf(b, net)) ?? (await deniedBefore(b, net)), { data: at.data, crm: at.seen }, app), null, 1), 0o600, own);
   await put(resolve(at.data, 'run.json'), JSON.stringify(run), 0o600, own);
   return run;
 }
@@ -321,8 +336,8 @@ async function launch(w: Work, seconds: number, online: number | null, stages = 
     const needs = await needsOf(w.b, w.job.net);
     if (needs && Date.parse(needs.at) > ready + (w.b.waits ?? WAITS).calm * 1000 && needs.online >= online) return;
   }
-  if (ready) throw bad(tr('Мост запустился, но номера за {n} {n|минуту|минуты|минут} не вернулись на связь', { n: Math.max(1, Math.round(seconds / 60)) }));
-  throw (await crmHears(w.at.door.crm)) ? bad(tr('Мост запустился, но не отвечает')) : bad(tr('CRM не открыла вход для моста. Посмотрите её журнал'));
+  if (ready) throw bad(tr(wordsFor(w.job.net).quiet, { n: Math.max(1, Math.round(seconds / 60)) }));
+  throw (await crmHears(w.at.door.crm)) ? new NoStart(409, 'mute', tr('Мост запустился, но не отвечает')) : bad(tr('CRM не открыла вход для моста. Посмотрите её журнал'));
 }
 /** Мост держит непереданное в памяти. CRM лежит: остановить его сейчас значит потерять эти сообщения. */
 async function needCrm(w: Work): Promise<void> {
@@ -360,6 +375,12 @@ async function needHere(w: Work, working = false) {
   if (working && !now.on) throw bad(tr('Мост выключен. Сначала включите его'));
   return now;
 }
+/** То же перед запуском. Без ключей приложения работающий мост не останавливают: обратно он бы уже не поднялся. */
+async function needToRun(w: Work, working = false) {
+  const now = await needHere(w, working);
+  await appOf(w.h, w.b, w.job.net);
+  return now;
+}
 /** Ничего не остаётся: ни программы, ни ключей номеров. */
 async function clear(w: Work): Promise<void> {
   const { net } = w.job;
@@ -373,6 +394,8 @@ async function clear(w: Work): Promise<void> {
 async function install(w: Work, o: BridgeWork): Promise<BridgeJob> {
   const now = (await w.state.load()).nets[w.job.net];
   if (now) throw bad(tr('Мост уже стоит, версия {version}', { version: now.version }));
+  // До скачивания: иначе человек ждал бы десятки мегабайт ради отказа.
+  await appOf(w.h, w.b, w.job.net);
   const r = await choose(w, o, null);
   w.job.to = r.version;
   await w.save();
@@ -424,7 +447,7 @@ async function undo(w: Work, reason: unknown): Promise<BridgeJob> {
     await b.keep(job.net, true);
     for (const path of [at.before, `${at.before}.new`, `${at.data}.old`]) await rm(path, { recursive: true, force: true });
     await sweep(w);
-    return await w.finish('undone', old ? phrase('{why}. Работает прежняя версия с данными на миг обновления. Если номер не вернётся на связь, подключите его заново', { why }) : phrase('{why}. Работает прежняя версия', { why }));
+    return await w.finish('undone', old ? phrase(wordsFor(job.net).older, { why }) : phrase('{why}. Работает прежняя версия', { why }));
   } catch (x) {
     w.h.log(x instanceof AppError ? x.message : String((x as Error)?.stack ?? x));
     // Включённым он и остаётся: служба попробует ещё раз при следующем обходе.
@@ -434,7 +457,7 @@ async function undo(w: Work, reason: unknown): Promise<BridgeJob> {
 }
 async function update(w: Work, o: BridgeWork): Promise<BridgeJob> {
   const { b, at, job } = w;
-  const now = await needHere(w, true);
+  const now = await needToRun(w, true);
   const r = await choose(w, o, now.version);
   if (compareVersions(r.version, now.version) <= 0) throw bad(tr('Новее версии {version} ставить нечего', { version: now.version }));
   job.to = r.version;
@@ -464,7 +487,7 @@ async function update(w: Work, o: BridgeWork): Promise<BridgeJob> {
 }
 async function back(w: Work): Promise<BridgeJob> {
   const { b, job } = w;
-  const now = await needHere(w, true);
+  const now = await needToRun(w, true);
   if (!now.previous || !(await isHere(resolve(w.at.programs, now.previous)))) throw bad(tr('Прежней версии моста на сервере нет'));
   job.to = now.previous;
   await needCrm(w);
@@ -485,7 +508,7 @@ async function back(w: Work): Promise<BridgeJob> {
 const WORKS: Record<BridgeJob['do'], (w: Work, o: BridgeWork) => Promise<BridgeJob>> = {
   install, update, back,
   async start(w) {
-    const now = await needHere(w);
+    const now = await needToRun(w);
     // Включён он с этой минуты: не поднялся сразу, поднимется при следующем обходе.
     await w.state.change((s) => void (s.nets[w.job.net] = { ...now, on: true }));
     await w.b.keep(w.job.net, true);
@@ -493,7 +516,7 @@ const WORKS: Record<BridgeJob['do'], (w: Work, o: BridgeWork) => Promise<BridgeJ
     return w.finish('ok');
   },
   async restart(w) {
-    await needHere(w);
+    await needToRun(w);
     await needCrm(w);
     await w.b.stop(w.job.net);
     return WORKS.start(w, {});
@@ -524,7 +547,8 @@ async function work(w: Work, o: BridgeWork): Promise<BridgeJob> {
     // Ожидаемый отказ это одна понятная строка, а место в программе нужно, только когда она сломалась.
     w.h.log(e instanceof AppError ? e.message : String((e as Error)?.stack ?? e));
     if (w.job.to) await rm(fresh(w, w.job.to), { recursive: true, force: true });
-    return w.finish('failed', wordsOf(e));
+    // Отказ видит тот, кто нажал кнопку: одной причины ему мало, нужно знать, что делать дальше.
+    return w.finish('failed', e instanceof NoStart ? phrase('{why}. Подождите минуту и попробуйте ещё раз. Не помогло: причина видна в журнале, его на сервере показывает команда {command}', { why: wordsOf(e), command: w.b.logs(w.job.net) }) : wordsOf(e));
   }
 }
 export async function serveBridge(h: Hands, b: BridgeHands, a: Omit<BridgeAsk, 'id' | 'kind'> & { id?: string } & BridgeWork): Promise<BridgeJob> {

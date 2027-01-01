@@ -27,7 +27,7 @@ const SIGN = mark('Код входа открывает весь номер, п�
 const LEAVE = mark('Выход проверяют в самом телефоне, в списке устройств. Отключить подключение можно настройкой, раздел channels.');
 const PRIVATE = mark('С кем из личных знакомых переписку не брать, решает тот, чей это телефон.');
 coverRoutes(
-  [{ human: SIGN }, 'POST /messengers/:id/login', 'POST /messengers/:id/login/step', 'DELETE /messengers/:id/login'],
+  [{ human: SIGN }, 'POST /messengers/:id/agree', 'POST /messengers/:id/login', 'POST /messengers/:id/login/step', 'DELETE /messengers/:id/login'],
   [{ human: LEAVE }, 'POST /messengers/:id/logout'],
   [{ human: PRIVATE }, 'POST /messengers/:id/personal', 'DELETE /messengers/:id/personal/:skip', 'POST /messengers/personal'],
 );
@@ -51,6 +51,9 @@ export default async function routes(app: FastifyInstance) {
     const no = offLimits(getChannel(net.channel)) ?? bridgesOff()?.text;
     if (no) throw bad(no);
   };
+  const needAgree = (n: Num, version: number): void => {
+    if (version !== AGREEMENTS[n.channel].version) throw bad('Предупреждение изменилось. Прочитайте его заново и согласитесь', { agree: 'Нужно новое согласие' });
+  };
   const counts = async (): Promise<Map<string, number>> => new Map((await sql<{ id: string; n: number }[]>`select account_id as id, count(*)::int as n from messenger_skip where kind = 'personal' and (name <> '' or phone <> '' or nick <> '') group by 1`).map((x) => [x.id, x.n]));
 
   app.get('/messengers', async (req): Promise<MessengersPage> => {
@@ -69,27 +72,40 @@ export default async function routes(app: FastifyInstance) {
     void reply.header('cache-control', 'no-store');
     return shownTo(await numberAt(sql, req.params), u.id);
   });
+  /** Согласие записываем сразу, а не вместе с кодом: между ними ставят программу моста и ищут ключи, и вернуться могут хоть завтра. Само оно ничего не открывает: код всё равно попросит пароль сотрудника. */
+  app.post('/messengers/:id/agree', async (req) => {
+    const u = need(req, 'settings');
+    const b = read(z.object({ agree: z.number().int() }), req.body);
+    const n = await numberAt(sql, req.params);
+    needAgree(n, b.agree);
+    await atomic(sql, async (tx) => {
+      await tx`insert into messenger_accounts (account_id, net, agreed_version, agreed_by, agreed_at) values (${n.id}, ${n.net.id}, ${b.agree}, ${u.id}, now()) on conflict (account_id) do update set agreed_version = excluded.agreed_version, agreed_by = excluded.agreed_by, agreed_at = excluded.agreed_at`;
+      await tell(tx, 'messengers');
+    });
+    return { ok: true };
+  });
   app.post('/messengers/:id/login', fresh, async (req) => {
     const u = need(req, 'settings');
     const b = read(z.object({ agree: z.number().int(), personal: people.default([]) }), req.body);
     const n = await numberAt(sql, req.params);
     const { net } = n;
     needBridge(net);
-    const { version } = AGREEMENTS[n.channel];
-    if (b.agree !== version) throw bad('Предупреждение изменилось. Прочитайте его заново и согласитесь', { agree: 'Нужно новое согласие' });
+    needAgree(n, b.agree);
     const list = await peopleIn(sql, net, b.personal, 'personal');
     const door = await doorOf(net.id);
     if (!door || !(await isReady(door))) throw conflict(net.words.noBridge());
     await atomic(sql, async (tx) => {
       await tx`insert into messenger_accounts (account_id, net) values (${n.id}, ${net.id}) on conflict do nothing`;
-      const [m] = await tx<{ login: Login | null; state: string; own: string }[]>`select login, state, own from messenger_accounts where account_id = ${n.id} for update`;
+      const [m] = await tx<{ login: Login | null; state: string; own: string; since: Date | null }[]>`select login, state, own, since from messenger_accounts where account_id = ${n.id} for update`;
       if (isGoing(m.login) && m.login.by !== u.id) {
         const [who] = await tx<{ name: string }[]>`select name from users where id = ${m.login.by}`;
         throw conflict(net.words.busy(who?.name ?? ''));
       }
       if (m.own && (m.state === 'on' || m.state === 'wait')) throw conflict(net.words.already());
-      const login: Login = { step: 'starting', by: u.id, startedAt: new Date().toISOString() };
-      await tx`update messenger_accounts set login = ${tx.json(login as never)}, agreed_version = ${version}, agreed_by = ${u.id}, agreed_at = now() where account_id = ${n.id}`;
+      // Мост признался, что чаты с кодами входа у него не закрыты: об этом помнит и следующий вход, в какой бы аккаунт ни входили.
+      const [{ open }] = await tx<{ open: string | null }[]>`select max(login ->> 'open') as open from messenger_accounts where net = ${net.id}`;
+      const login: Login = { step: 'starting', by: u.id, startedAt: new Date().toISOString(), ...(open ? { open } : {}), ...(m.own && m.since ? { lost: m.since.toISOString() } : {}) };
+      await tx`update messenger_accounts set login = ${tx.json(login as never)}, agreed_version = ${b.agree}, agreed_by = ${u.id}, agreed_at = now() where account_id = ${n.id}`;
       await addPeople(tx, n, list, u.id);
       await audit(tx, { userId: u.id, action: 'change', entity: 'channel', entityId: n.id, title: n.name, data: { fields: ['auth'] } });
       await numbersChanged(tx);

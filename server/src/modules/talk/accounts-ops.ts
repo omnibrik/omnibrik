@@ -32,6 +32,7 @@ registerOperation({
       ways: z.array(z.object({
         channel: z.string().nullable().describe('id канала. null: такого способа ещё нет'), name: z.string().describe('Способ'), official: z.boolean().describe('Разрешён самим сервисом'), state: z.enum(['ready', 'soon', 'off']).describe('ready: можно подключить, soon: ещё не готов, off: выключен на этом сервере'),
         about: z.array(z.string()).describe('Чем отличается: цена, срок ответа, риск'), status: z.string().nullable().describe('Работает ли, если подключают на отдельной странице'), obstacle: z.string().nullable().describe('Чего не хватает самому серверу: пока это не исправят, подключение не заработает. null: всего хватает'),
+        hidden: z.boolean().describe('true: компания решила этот способ не показывать, и подключить им ничего нельзя. Показать его решает администратор: правило officialWays в разделе choices'),
       })).describe('Способы'),
     })).describe('Мессенджеры и способы их подключить'),
     asks: z.array(z.object({ id: z.string().describe('id просьбы'), channel: z.string().describe('id канала'), name: z.string().describe('Кто просится'), text: z.string().describe('Что проверить') })).describe('Аккаунты, которые подключили у самого сервиса и которые ждут подтверждения: messengers.answer'),
@@ -46,7 +47,7 @@ registerOperation({
   run: async (_q, ctx) => {
     const p = await ctx.call<ChannelsPage>('GET', '/channels');
     return {
-      messengers: p.messengers.map((m) => ({ name: m.name, ways: m.ways.map((w) => ({ channel: w.channel, name: w.name, official: w.official, state: w.state, about: w.lines, status: w.status?.text ?? null, obstacle: w.obstacle })) })), asks: p.asks,
+      messengers: p.messengers.map((m) => ({ name: m.name, ways: m.ways.map((w) => ({ channel: w.channel, name: w.name, official: w.official, state: w.state, about: w.lines, status: w.status?.text ?? null, obstacle: w.obstacle, hidden: !!w.hidden })) })), asks: p.asks,
       channels: p.channels.map((c) => ({ id: c.id, name: c.name, note: c.note ?? null, oneByOne: c.oneByOne, connects: c.connects, fields: c.fields.map((f) => ({ id: f.id, name: f.name, ...(f.hint ? { hint: f.hint } : {}), required: !!f.required, secret: !!f.secret, ...(f.options ? { options: f.options } : {}) })), steps: c.guide.map((s) => ({ title: s.title, text: s.text, ...(s.link ? { url: s.link.url } : {}), ...(s.copy ? { copy: s.copy } : {}) })) })),
       accounts: p.accounts.map(({ id, channel, name, status, error, paused, waiting, secrets, first, robots, facts }) => ({ id, channel, name, status, error, paused, waiting, secrets, first, robots, facts: facts.map((f) => ({ name: f.name, text: f.text })) })),
       gone: p.gone,

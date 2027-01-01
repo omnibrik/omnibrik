@@ -10,7 +10,7 @@ import type { Db, Sql } from '../../db.ts';
 import { bridgesFile, bridgesOff, doorOf, pulseOf, tellBridge } from '../bridges/state.ts';
 import { atomic } from '../engine/run.ts';
 import { manage } from './bridge.ts';
-import { accountOf, grumble, userOf, type Wire } from './kit.ts';
+import { accountOf, grumble, minuteUp, userOf, type Wire } from './kit.ts';
 import { channels, netFor, type Asked, type Net, type Waited } from './nets/index.ts';
 
 /** Вход, который идёт. Строка кода открывает весь номер: она живёт только здесь и только до следующего шага. Паролей и кодов, которые вписал человек, здесь не бывает. */
@@ -32,6 +32,10 @@ export interface Login {
   sentAt?: string;
   why?: Phrase;
   fix?: 'keys';
+  /** Мост признался, что чаты с кодами входа в его настройке не закрыты: мгновение, когда это выяснилось. Пока он тот же, вход не начинаем: второй раз он сказал бы, что всё закрыто. */
+  open?: string;
+  /** С какого времени связи не было: вошли заново, и об этом перерыве человеку нужно сказать. Мост говорит «на связи» раньше, чем вход закончится, поэтому запоминаем в начале. */
+  lost?: string;
 }
 export const isGoing = (l: Login | null | undefined): l is Login => !!l && LOGIN_GOING.includes(l.step);
 export interface Num {
@@ -55,11 +59,15 @@ export interface Num {
   error: string | null;
   since: Date | null;
   login: Login | null;
+  /** До этого времени первыми не пишем: сервис попросил не писать незнакомым. */
+  cold_until: Date | null;
+  /** До этого времени не отправляем ничего: сервис попросил подождать весь аккаунт. */
+  quiet_until: Date | null;
   agreed_version: number | null;
   agreed_by: string | null;
   agreed_at: Date | null;
 }
-const numbers = (db: Db) => db`select a.id, a.channel, a.account, a.name, a.data, a.archived_at, a.status, coalesce(m.own, '') as own, coalesce(m.phone, '') as phone, coalesce(m.nick, '') as nick, coalesce(m.name, '') as title, coalesce(m.state, 'new') as state, m.error, m.since, m.login, m.agreed_version, m.agreed_by, m.agreed_at
+const numbers = (db: Db) => db`select a.id, a.channel, a.account, a.name, a.data, a.archived_at, a.status, coalesce(m.own, '') as own, coalesce(m.phone, '') as phone, coalesce(m.nick, '') as nick, coalesce(m.name, '') as title, coalesce(m.state, 'new') as state, m.error, m.since, m.login, m.cold_until, m.quiet_until, m.agreed_version, m.agreed_by, m.agreed_at
   from channel_accounts a left join messenger_accounts m on m.account_id = a.id where a.channel = any(${channels()})`;
 const withNet = (n: Omit<Num, 'net'>): Num => ({ ...n, net: netFor(n.channel)! });
 /** net: только номера этой сети. */
@@ -77,7 +85,15 @@ export async function holds(db: Db, net: Net, accountId: string): Promise<true |
   const n = await findNumber(db, accountId);
   if (!n || n.state === 'new' || !n.own) return net.words.empty();
   if (!(await bridgeWorks(net))) return tr('Программа моста не работает');
-  return n.state === 'on' ? true : n.state === 'wait' ? net.words.waits() : told(DOWN(n.name));
+  return n.state === 'on' ? (ahead(n.quiet_until) && net.words.quiet?.why(n.quiet_until)) || true : n.state === 'wait' ? net.words.waits() : told(DOWN(n.name));
+}
+/** Срок, о котором просил сервис, ещё идёт. */
+export const ahead = (at: Date | null): at is Date => !!at && at > new Date();
+/** Аккаунт работает, но сервис просил подождать или не писать незнакомым. Короткие паузы не показываем: они пройдут раньше, чем их прочтут. */
+function askedTo(n: Num): string | null {
+  const { quiet, cold } = n.net.words;
+  const list = [ahead(n.quiet_until) && n.quiet_until.getTime() > Date.now() + 60_000 && quiet?.card(n.quiet_until), ahead(n.cold_until) && cold?.card(n.cold_until)];
+  return list.filter(Boolean).join('. ') || null;
 }
 /** Почему номер не работает, хотя сам он в порядке: дело в программе моста или в сервере. */
 function downWhy(net: Net): string {
@@ -105,7 +121,7 @@ export function viewOf(n: Num, works: boolean, personal: number, own?: { qr?: st
   return {
     id: n.id, channel: n.channel, net: n.net.id, phone: n.phone && `+${n.phone}`, ...(n.title ? { name: n.title } : {}), ...(n.nick ? { nick: n.nick } : {}),
     state: down ? (bridgesOff()?.id === 'closed' ? 'shut' : 'down') : n.state, since: n.since?.toISOString() ?? null,
-    why: down ? downWhy(n.net) : n.net.words.why(n.state, n.error), ...(!down && n.state === 'failed' && codeOf(n.net, n.error)?.outdated ? { outdated: true } : {}),
+    why: down ? downWhy(n.net) : (n.net.words.why(n.state, n.error) ?? (n.state === 'on' ? askedTo(n) : null)), ...(ahead(n.cold_until) && n.state !== 'new' ? { cold: minuteUp(n.cold_until).toISOString() } : {}), ...(!down && n.state === 'failed' && codeOf(n.net, n.error)?.outdated ? { outdated: true } : {}),
     login: n.login && loginView(n.login, n.net, own),
     agreed: n.agreed_at && n.agreed_version !== null ? { at: n.agreed_at.toISOString(), by: n.agreed_by ?? '', version: n.agreed_version } : null,
     rules: numberRules(n.data), personal,
@@ -114,6 +130,9 @@ export function viewOf(n: Num, works: boolean, personal: number, own?: { qr?: st
 
 // ——— Что сказал мост ———
 
+/** Сколько держится ограничение, о котором мост не знает. Потом пробуем снова: окажется, что оно в силе, отказ вернёт его. */
+const HELD = 24 * 3_600_000;
+export const isHeld = (n: Pick<Num, 'net' | 'error' | 'since'>): boolean => !!codeOf(n.net, n.error)?.holds && !!n.since && n.since.getTime() > Date.now() - HELD;
 const codeOf = (net: Net, error: string | null) => (error && Object.hasOwn(net.codes, error) ? net.codes[error] : undefined);
 const stateFrom = (net: Net, event: string, error: string): Num['state'] =>
   codeOf(net, error)?.state ?? (event === 'CONNECTED' || event === 'BACKFILLING' ? 'on' : event === 'CONNECTING' || event === 'TRANSIENT_DISCONNECT' ? 'wait' : event === 'BAD_CREDENTIALS' || event === 'LOGGED_OUT' ? 'out' : 'failed');
@@ -155,6 +174,8 @@ export async function takeState(sql: Sql, net: Net, door: BridgeDoor, x: Wire): 
   }
   // Сюда прямо сейчас входят, или номер перешёл в другое подключение: прежний рассказ ничего не меняет.
   if (whole || own !== n.own || x.reason === 'LOGIN_OVERRIDDEN_ANOTHER_USER') return;
+  // О заморозке аккаунта мы знаем из отказа сервиса, а мост считает, что всё в порядке.
+  if (event === 'CONNECTED' && isHeld(n)) return void (await sql`update messenger_accounts set heard_at = ${new Date()} where account_id = ${n.id}`);
   await setState(sql, n.id, stateFrom(net, event, codeIn(x.error)), codeIn(x.error) || null);
 }
 /** Вход этого номера в ответе моста whoami. */

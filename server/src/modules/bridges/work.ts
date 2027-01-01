@@ -1,7 +1,8 @@
 // Просьбы к службе мостов и всё, что CRM замечает сама: служба закончила работу, мост упал, вышла новая проверенная версия. Ставит и запускает служба, здесь только просят и рассказывают.
 import { randomUUID } from 'node:crypto';
+import { freemem } from 'node:os';
 import { lang, phrase, told, tr, type Phrase } from '@crm/shared/i18n';
-import { beats, BRIDGE_LICENSE, BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, type BridgeDo, type BridgeJob, type BridgeNet, type BridgesPage, type BridgeView } from '@crm/shared/upgrade/bridges';
+import { appLacks, beats, BRIDGE_LICENSE, BRIDGE_MEMORY, BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, needsApp, type BridgeDo, type BridgeJob, type BridgeNet, type BridgesPage, type BridgeView } from '@crm/shared/upgrade/bridges';
 import { tellAdmins } from '../../core/accounts.ts';
 import { ifFree } from '../../core/bus.ts';
 import { choiceOf } from '../../core/choices.ts';
@@ -12,6 +13,7 @@ import { atomic } from '../engine/run.ts';
 import { tellWhom } from '../system/people.ts';
 import { systemRules } from '../system/rules.ts';
 import { managed, sendAsk, systemFile } from '../system/service.ts';
+import { appView, hasApp, layApp } from './app.ts';
 import { bridgeList, dropAsk, dropPrograms, failed, here, keep, loadKnown, look, needProgram, type Known, type Wish } from './list.ts';
 import { bridgesFile, bridgesOff, numbersIn, pulseOf } from './state.ts';
 
@@ -22,6 +24,8 @@ export const patience = { down: 5 * MINUTE, service: 2 * 60 * MINUTE };
 const nets = (): BridgeNet[] => [...numbersIn.keys()];
 /** Название мессенджера для людей. */
 const nameOf = (net: BridgeNet): Phrase => phrase(BRIDGES[net].name);
+/** «Из Телеграма», «для Телеграма». */
+const ofName = (net: BridgeNet): Phrase => phrase(BRIDGES[net].of ?? BRIDGES[net].name);
 /** Когда мостов несколько, о каждой работе говорим, чей он. */
 const about = (net: BridgeNet, text: Phrase): Phrase => (nets().length > 1 ? phrase('{name}. {text}', { name: nameOf(net), text }) : text);
 const changed = (db: Db) => emit(db, 'push', { userIds: 'all', topic: 'messengers' });
@@ -33,6 +37,15 @@ const TITLES: Record<BridgeDo, () => Phrase> = {
   install: () => phrase('Поставить программу моста'), update: () => phrase('Обновить программу моста'), back: () => phrase('Вернуть прежнюю версию программы моста'), start: () => phrase('Включить программу моста'),
   restart: () => phrase('Перезапустить программу моста'), stop: () => phrase('Остановить программу моста'), remove: () => phrase('Убрать программу моста'),
 };
+const said = (p: Phrase): string => tr(p.text, p.params);
+async function needNoNumbers(tx: Db, net: BridgeNet): Promise<void> {
+  if ((await numbersIn.get(net)!(tx)).all) throw bad(net === 'wa' ? 'Сначала отключите номера, которые работают через эту программу' : 'Сначала отключите аккаунты, которые работают через эту программу');
+}
+/** Ключи приложения убирают последними: без них мост после первой же остановки не поднимется, а вписать их обратно сможет не всякий. */
+export async function needNoApp(tx: Db, net: BridgeNet): Promise<void> {
+  if (bridgesFile()?.nets[net] || open((await loadKnown(tx)).nets[net]?.wish)) throw bad('Сначала уберите программу моста: без этих ключей она не работает');
+  await needNoNumbers(tx, net);
+}
 /** Записывает просьбу. Службе она уйдёт после транзакции: операция не состоялась, и просьбы нет. */
 export async function askBridge(tx: Db, o: { net: BridgeNet; do: BridgeDo; version?: string; by: Wish['by'] }): Promise<{ id: string; version: string | null }> {
   const off = bridgesOff();
@@ -46,14 +59,15 @@ export async function askBridge(tx: Db, o: { net: BridgeNet; do: BridgeDo; versi
   if (o.do !== 'install' && !stands) throw bad('Мост не поставлен');
   if ((o.do === 'update' || o.do === 'back') && !stands!.on) throw bad('Мост выключен. Сначала включите его');
   if (o.do === 'back' && !stands!.previous) throw bad('Прежней версии моста на сервере нет');
-  if (o.do === 'remove' && (await numbersIn.get(o.net)!(tx)).all) throw bad('Сначала отключите номера, которые работают через эту программу');
+  if (o.do === 'remove') await needNoNumbers(tx, o.net);
+  if (o.do === 'install' && needsApp(o.net) && !(await hasApp(tx, o.net))) throw bad(said(appLacks(o.net)));
   let version: string | null = null;
   if (o.do === 'install' || o.do === 'update') {
     const list = await bridgeList(known);
     const r = o.version ? bridgeIn(list, o.net, o.version) : bridgeFor(list, o.net, here(), stands?.version);
     if (!r && !o.version) throw bad(list ? tr('Проверенной версии, которую можно поставить, сейчас нет') : tr('Списка проверенных версий ещё нет. Нажмите «Проверить» и повторите'));
     const no = bridgeRefusal(r, here());
-    if (no) throw bad(tr(no.text, no.params));
+    if (no) throw bad(said(no));
     version = r!.version;
   }
   const wish: Wish = { id: randomUUID(), do: o.do, version, by: o.by, at: new Date().toISOString(), stage: version ? 'loading' : 'waits' };
@@ -77,6 +91,8 @@ async function fail(sql: Sql, net: BridgeNet, w: Wish, why: Phrase): Promise<voi
 async function send(sql: Sql, net: BridgeNet, w: Wish): Promise<void> {
   try {
     if (w.version) await needProgram(sql, net, w.version);
+    // Файл с ключами должен лежать раньше просьбы: служба берётся за неё сразу.
+    if (needsApp(net)) await layApp(sql, net);
     await setWish(sql, net, w.id, (x) => void Object.assign(x, { stage: 'waits', sent: new Date().toISOString() }));
     await sendAsk({ id: w.id, kind: 'bridge', net, do: w.do, ...(w.version ? { version: w.version } : {}), by: w.by ? w.by.name.replace(/[\u0000-\u001f]/g, ' ').slice(0, 200) || null : null });
   } catch (e) {
@@ -88,7 +104,7 @@ async function send(sql: Sql, net: BridgeNet, w: Wish): Promise<void> {
 // ——— Что ответила служба ———
 
 const DONE: Partial<Record<BridgeDo, (j: BridgeJob) => Phrase>> = {
-  install: () => phrase('Программа моста поставлена. Теперь подключите номер: покажите код с этой страницы телефону'),
+  install: (j) => (j.net === 'wa' ? phrase('Программа моста поставлена. Теперь подключите номер: откройте страницу «Каналы» и покажите код телефону') : phrase('Программа моста поставлена. Теперь подключите аккаунт на странице «Каналы»')),
   update: (j) => phrase('Программа моста обновлена до версии {version}', { version: j.to ?? '' }),
   back: (j) => phrase('Программа моста вернулась к версии {version}', { version: j.to ?? '' }),
 };
@@ -115,7 +131,8 @@ async function hear(sql: Sql): Promise<void> {
       if (j.result !== 'ok') return void (await tellAdmins(tx, text));
       await notify(tx, was.wish?.by ? [was.wish.by.id] : await tellWhom(tx), text, PAGE, 'system');
     });
-    if (j.result === 'ok' && (j.do === 'install' || j.do === 'update')) await dropPrograms(net);
+    // После неудачи скачанное остаётся для повтора. Мост убрали: повторять уже нечего.
+    if (j.result === 'ok' && (j.do === 'install' || j.do === 'update' || j.do === 'remove')) await dropPrograms(net);
   }
 }
 
@@ -145,12 +162,12 @@ async function watch(sql: Sql): Promise<void> {
     } else if (!fell.has(net)) fell.set(net, Date.now());
     else if (!k.down && Date.now() - fell.get(net)! >= patience.down) await atomic(sql, async (tx) => {
       await keep(tx, (x) => void ((x.nets[net] ??= {}).down = true));
-      await tellAdmins(tx, phrase('Программа моста не работает: сообщения из {name} не приходят и не уходят. Откройте «Каналы» и перезапустите её', { name: nameOf(net) }));
+      await tellAdmins(tx, phrase('Программа моста не работает: сообщения из {name} не приходят и не уходят. Откройте «Каналы» и перезапустите её', { name: ofName(net) }));
     });
     const silent = pulse?.signs.silent;
     if (silent && silent !== k.silent) await atomic(sql, async (tx) => {
       await keep(tx, (x) => void ((x.nets[net] ??= {}).silent = silent));
-      await tellAdmins(tx, phrase('CRM не отвечала программе моста дольше {n} минут, и часть сообщений из {name} могла сюда не попасть. Посмотрите последние чаты в телефоне', { n: BRIDGE_PATIENCE, name: nameOf(net) }));
+      await tellAdmins(tx, phrase('CRM не отвечала программе моста дольше {n} минут, и часть сообщений из {name} могла сюда не попасть. Посмотрите последние чаты в телефоне', { n: BRIDGE_PATIENCE, name: ofName(net) }));
     });
   }
   // Службы нет, или она старше этой CRM и такой просьбы не понимает.
@@ -177,7 +194,7 @@ async function news(sql: Sql, mayUpdate: boolean): Promise<void> {
     if (say && known.nets[net]?.told !== say) await atomic(sql, async (tx) => {
       const first = await keep(tx, (k) => { const n = (k.nets[net] ??= {}); return n.told !== say && !!(n.told = say); });
       if (!first) return;
-      const params = { name: nameOf(net), version: next?.version ?? now.version };
+      const params = { name: ofName(net), version: next?.version ?? now.version };
       if (urgent) await tellAdmins(tx, next ? phrase('Срочно обновите программу моста для {name} до версии {version}: с прежней связь может пропасть. Страница «Каналы»', params) : phrase('Версию {version} программы моста для {name} больше не ставят: с ней нашли неполадки. Подробности на странице «Каналы»', params));
       else await notify(tx, await tellWhom(tx), phrase('Проверена новая версия программы моста для {name}: {version}. Обновить её можно на странице «Каналы»', params), PAGE, 'system');
       await changed(tx);
@@ -201,11 +218,18 @@ async function lookAround(sql: Sql): Promise<void> {
 
 let going: Promise<unknown> | null = null;
 let seen = '';
+/** Ключи приложений уже переложены из базы в файлы с этого запуска. */
+let laid = false;
 let next = { watch: 0, look: 0 };
 /** Раз в секунду у дежурного процесса. */
 export async function bridgesTick(sql: Sql): Promise<void> {
   if (!managed()) return;
   const now = Date.now();
+  if (!laid) {
+    laid = true;
+    // Не вышло, например нет места: перед просьбой к службе попробуем ещё раз.
+    for (const net of nets()) if (needsApp(net)) await layApp(sql, net).catch((e) => console.error(tr('Ключи приложения для моста не записались:'), e));
+  }
   const file = bridgesFile();
   const stamp = JSON.stringify([file?.off, file?.job, file?.nets, file?.last]);
   if (stamp !== seen) {
@@ -227,7 +251,7 @@ export async function bridgesTick(sql: Sql): Promise<void> {
 }
 export const bridgesIdle = async (): Promise<void> => void (await going);
 /** Для проверок: сделать сразу то, что обычно ждёт своей минуты. */
-export const hurryBridges = (): void => { next = { watch: 0, look: 0 }; };
+export const hurryBridges = (): void => { next = { watch: 0, look: 0 }; laid = false; };
 
 // ——— Страница ———
 
@@ -259,13 +283,15 @@ async function viewOf(db: Db, net: BridgeNet, known: Known, list: Awaited<Return
   const old = last?.do === 'update' && next && next.version !== last.to;
   const fault = last && last.result !== 'ok' && last.error && !stale && !old ? last : null;
   const shown = r ?? (now ? null : next);
+  const near = !now && Object.keys(file?.nets ?? {}).some((n) => n !== net);
   return {
     net, channel: b.channel, program: { name: b.program, version: now?.version ?? next?.version ?? null, license: BRIDGE_LICENSE.name, licenseUrl: BRIDGE_LICENSE.url, home: b.home, source: shown?.source ?? null },
-    state, version: now?.version ?? null, previous: now?.previous ?? null, memory: works && pulse.memory ? pulse.memory : null, job,
+    state, version: now?.version ?? null, previous: now?.previous ?? null, memory: works && pulse.memory ? pulse.memory : null, ...(near ? { room: { free: Math.floor(freemem() / 1024 ** 2), most: BRIDGE_MEMORY } } : {}), job,
     error: wish?.stage === 'failed' ? told(wish.error ?? '') : fault && told(fault.error!),
     failed: wish?.stage !== 'failed' && fault && (fault.do === 'update' || fault.do === 'back') && fault.to ? { do: fault.do, version: fault.to, at: fault.finishedAt ?? fault.startedAt } : null,
     next: next && { version: next.version, date: next.date, bytes: next.files[here().arch!]!.size, urgent: next.urgent, why: next.why[lang()] ?? null },
     stopped: r?.mark === 'stop' ? (r.why[lang()] ?? tr('С ней нашли неполадки.')) : null, numbers: (await numbersIn.get(net)!(db)).all,
+    ...(needsApp(net) ? { app: await appView(db, net) } : {}),
   };
 }
 export async function bridgesPage(db: Db): Promise<BridgesPage> {

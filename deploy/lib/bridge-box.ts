@@ -4,7 +4,7 @@ import { constants, existsSync } from 'node:fs';
 import { chmod, lchown, lstat, mkdir, open, readdir, rm, rmdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { tr } from '@crm/shared/i18n';
-import { archOf } from '@crm/shared/upgrade/bridges';
+import { archOf, type BridgeNet } from '@crm/shared/upgrade/bridges';
 import { bad } from '../../server/src/core/errors.ts';
 import { allows } from './bridge-files.ts';
 import { readyBridge, type BridgeHands } from './bridges.ts';
@@ -37,7 +37,7 @@ const isOpenBase = (url: string): boolean => {
 };
 
 /** Меняется только в проверках. */
-export type BridgeBoxOptions = Pick<BridgeHands, 'fetch' | 'free' | 'run' | 'open' | 'waits'> & { sockets?: Partial<ReturnType<BridgeHands['at']>['door']> };
+export type BridgeBoxOptions = Pick<BridgeHands, 'fetch' | 'free' | 'run' | 'open' | 'waits'> & { sockets?: Partial<Record<BridgeNet, Partial<ReturnType<BridgeHands['at']>['door']>>> };
 export function boxBridges(b: Box, h: Hands, door: Door, { sockets, ...o }: BridgeBoxOptions = {}): BridgeHands {
   const arch = archOf(process.arch);
   // Образ до мостов об их пользователе не знает, а без образа его и взять неоткуда.
@@ -54,7 +54,7 @@ export function boxBridges(b: Box, h: Hands, door: Door, { sockets, ...o }: Brid
     at(net) {
       const data = resolve(b.home, 'bridge-data', net);
       const crm = resolve(b.data, 'bridge', net);
-      const ways = { bridge: `${RUN}/${net}/bridge.sock`, pulse: `${RUN}/${net}/pulse.json`, crm: resolve(crm, 'crm.sock'), needs: resolve(crm, 'needs.json'), ...sockets };
+      const ways = { bridge: `${RUN}/${net}/bridge.sock`, pulse: `${RUN}/${net}/pulse.json`, crm: resolve(crm, 'crm.sock'), needs: resolve(crm, 'needs.json'), ...sockets?.[net] };
       return { programs: resolve(b.home, 'bridges', net), data, before: `${data}.before`, seen: ways.crm, door: ways };
     },
     async setup(net) {
@@ -90,6 +90,7 @@ export function boxBridges(b: Box, h: Hands, door: Door, { sockets, ...o }: Brid
       if (!sockets) await rm(`${RUN}/${net}`, { recursive: true, force: true });
     },
     others: async () => [],
+    logs: () => 'docker compose logs crm',
   };
   return hands;
 }

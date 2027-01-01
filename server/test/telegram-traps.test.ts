@@ -15,6 +15,8 @@ const OWNER = { id: 7001, is_bot: false, first_name: 'Магазин', username:
 before(async () => {
   tg = await telegram();
   t = await testApp();
+  // Официальные способы по умолчанию не показываем: channel-rules.ts, hiddenWay.
+  await ok(t.admin.put('/choices/officialWays', { value: true }));
   bot = tg.bot(8201, 'desk_bot');
   bot.secretary = true;
   await connect(t, bot, { name: 'Касса', kind: 'client' });

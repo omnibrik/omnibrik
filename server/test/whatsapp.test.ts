@@ -25,6 +25,8 @@ before(async () => {
   meta = await fakeMeta();
   w = await world();
   t = w.t;
+  // Официальные способы по умолчанию не показываем: channel-rules.ts, hiddenWay.
+  await ok(t.admin.put('/choices/officialWays', { value: true }));
   meta.templates = [
     { name: 'order_ready', language: 'ru', status: 'APPROVED', category: 'UTILITY', parameter_format: 'POSITIONAL', components: [{ type: 'HEADER', format: 'TEXT', text: 'Заказ {{1}}', example: { header_text: ['17'] } }, { type: 'BODY', text: 'Здравствуйте, {{1}}! Заказ {{2}} готов, {{1}}.', example: { body_text: [['Анна', '17']] } }, { type: 'FOOTER', text: 'Магазин' }, { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Спасибо' }, { type: 'URL', text: 'Открыть', url: 'https://shop.example.com/o/{{1}}' }] }] },
     { name: 'named_one', language: 'en_US', status: 'APPROVED', category: 'MARKETING', parameter_format: 'NAMED', components: [{ type: 'BODY', text: 'Hi {{first_name}}', example: { body_text_named_params: [{ param_name: 'first_name', example: 'Pablo' }] } }] },

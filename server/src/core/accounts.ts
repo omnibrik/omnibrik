@@ -73,6 +73,19 @@ export async function doorPeople(db: Db, channel: string, account: string): Prom
     select u.id from users u where u.status = 'active' and (u.team_id in (select id from inside) or u.id in (select lead_id from inside) or exists (select 1 from user_roles r where r.user_id = u.id and r.role_id = any(${d.role_ids}::uuid[])))`;
   return new Set(list.map((u) => u.id));
 }
+/**
+ * Роли и команды, в которых переписку кто-то увидит: у самой роли есть «Входящие» либо они есть у человека по другой его роли. Администраторы не в счёт: они видят всё.
+ * Отданное команде видят и те, кто в командах под ней, а руководителю видно и то, что отдали командам под ним: как в opensTo.
+ */
+export async function inboxReaders(db: Db): Promise<string[]> {
+  const list = await db<{ id: string }[]>`with recursive
+    open as (select g.role_id as id from grants g join roles r on r.id = g.role_id where g.object = 'inbox' and g.rights ->> 'scope' <> 'none' and not r.is_admin),
+    people as (select u.id, u.team_id from users u where u.status = 'active' and exists (select 1 from user_roles ur where ur.user_id = u.id and ur.role_id in (select id from open))),
+    above as (select id, parent_id from teams where id in (select team_id from people) union select t.id, t.parent_id from teams t join above a on t.id = a.parent_id),
+    under as (select id from teams where lead_id in (select id from people) and archived_at is null union select t.id from teams t join under u on t.parent_id = u.id where t.archived_at is null)
+    select id from open union select ur.role_id from user_roles ur join people p on p.id = ur.user_id join roles r on r.id = ur.role_id where not r.is_admin union select id from above union select id from under`;
+  return list.map((x) => x.id);
+}
 
 // ——— С какого писать ———
 

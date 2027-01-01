@@ -109,7 +109,7 @@ The command prints a one-time password, removes the second step and closes the e
 
 Two of them work there: the service as `root` and the CRM itself as the `node` user. The CRM only asks for an update or a backup, and the service checks the signature and does the work. So a CRM that has been broken into cannot replace its own program or erase the backups.
 
-Have you connected [WhatsApp from a regular number](admin/whatsapp.md)? Then there is a third one: a third-party bridge program running as the `crmb` user. It cannot see the company’s files, the key or the database password. It is not in the image: it is downloaded from its authors when someone installs it with the button. It shares a network with the CRM and the database, and there is nothing to close it with inside the container. So while the database password is still the one from the example, the bridge program cannot be installed: everyone knows that password.
+Have you connected [WhatsApp from a regular number](admin/whatsapp.md) or [Telegram from a regular account](admin/telegram.md)? Then there is a third one: a third-party bridge program running as the `crmb` user. If you connect both, there are two programs with the same user, and they can read each other’s data. On Ubuntu the users are different. A bridge cannot see the company’s files, the key or the database password. It is not in the image: it is downloaded from its authors when someone installs it with the button. It shares a network with the CRM and the database, and there is nothing to close it with inside the container. So while the database password is still the one from the example, the bridge program cannot be installed: everyone knows that password.
 
 Did the button say that the image was built earlier? Build it again, your data stays in place:
 
@@ -121,7 +121,7 @@ docker compose up -d
 
 ### A bridge without access to GitHub
 
-The server cannot reach GitHub? Download the file `mautrix-whatsapp-amd64` from the [authors’ page](https://github.com/mautrix/whatsapp/releases) on another computer, move it to the server and put it into the data folder. The version in the name is the one the **Channels** page shows:
+The server cannot reach GitHub? Download the file `mautrix-whatsapp-amd64` from the [authors’ page](https://github.com/mautrix/whatsapp/releases) on another computer, move it to the server and put it into the data folder. For Telegram it is `mautrix-telegram-amd64` from [its page](https://github.com/mautrix/telegram/releases), the rest is the same. The version in the name is the one the **Channels** page shows:
 
 ```sh
 docker compose exec -u node crm mkdir -p /data/bridges

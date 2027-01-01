@@ -1,7 +1,7 @@
 // Номер, подключённый через мост: своё состояние, свои правила и выход с просьбой проверить телефон.
 import { TriangleAlert } from 'lucide-react';
 import { dateText, tr } from '@crm/shared/i18n';
-import { NUMBER_FIELDS, NUMBER_STATES, numberFields, type NumberView } from '@crm/shared/messengers';
+import { NUMBER_FIELDS, numberFields, type NumberView } from '@crm/shared/messengers';
 import type { BridgeView } from '@crm/shared/upgrade/bridges';
 import { PROJECT } from '@crm/shared/project';
 import type { AccountView } from '@crm/shared/talk';
@@ -9,11 +9,11 @@ import { api, ApiFail, useSend } from '../../../app/api';
 import { useDirectory } from '../../../app/session';
 import { ConfirmButton, Dialog } from '../../../ui/kit';
 import { Account, PAGE, type Kind, type State } from './Account';
-import { accountName, netWords } from './nets';
+import { accountName, netWords, stateName } from './nets';
 import { Update, useAskBridge, useLook } from './Program';
 
 const COLORS: Record<NumberView['state'], string> = { new: 'slate', on: 'green', wait: 'orange', out: 'red', limited: 'red', failed: 'red', down: 'red', shut: 'slate' };
-export const numberState = (n: NumberView, a: AccountView): State => (a.paused && n.state === 'on' ? { color: 'orange', text: tr('Отправка остановлена') } : { color: COLORS[n.state], text: tr(NUMBER_STATES[n.state]) });
+export const numberState = (n: NumberView, a: AccountView): State => (a.paused && n.state === 'on' ? { color: 'orange', text: tr('Отправка остановлена') } : { color: COLORS[n.state], text: stateName(n) });
 /** Войти заново поможет только там, где связь сама не вернётся. */
 const ENTERS: NumberView['state'][] = ['new', 'out', 'limited', 'failed'];
 
@@ -48,7 +48,7 @@ export function NumberCard({ a, c, n, b, onEdit, onEnter, onPersonal, onLeft }: 
   ];
   const text = n.outdated && b && !b.next ? words.outdated : n.why ?? (n.state === 'on' || n.state === 'new' ? null : a.error);
   return (
-    <Account a={a} c={c} onEdit={onEdit} state={numberState(n, a)} phone={n.nick || n.name ? '' : n.phone} more={more}
+    <Account a={a} c={c} onEdit={onEdit} state={numberState(n, a)} phone={n.nick || n.name ? '' : n.phone} cold={n.cold} more={more}
       why={text ? n.state === 'on' || n.state === 'wait' || n.state === 'shut' ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{text}</span></p> : <p className="form-error" role="alert">{text}</p> : null}
       first={n.outdated ? <Renew b={b} /> : ENTERS.includes(n.state) && <button type="button" className={n.state === 'limited' ? 'btn' : 'btn primary'} onClick={onEnter}>{n.state === 'new' ? tr('Подключить') : tr('Войти заново')}</button>}
       last={<>
@@ -60,13 +60,13 @@ export function NumberCard({ a, c, n, b, onEdit, onEnter, onPersonal, onLeft }: 
 
 /** Ответу «вышли» до конца не верим: мост говорит так, даже если сервис не ответил. Последнее слово за телефоном. */
 export function LeftDialog({ left, onClose }: { left: Left; onClose: () => void }) {
-  const { devices, leftTitle } = netWords(left.channel);
+  const { devices, leave, leftTitle } = netWords(left.channel);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={leftTitle(left.name)}>
       {!left.clean && <p className="mail-warn" role="alert"><TriangleAlert size={16} /><span>{left.text}</span></p>}
       <ol className="channel-steps">
         <li><h3>{devices.title}</h3><p>{devices.text}</p></li>
-        <li><h3>{tr('Найдите «{name}»', { name: PROJECT })}</h3><p>{tr('Если она ещё в списке, нажмите на неё и выберите «Выйти». Нет в списке: всё закончено.')}</p></li>
+        <li><h3>{tr('Найдите «{name}»', { name: PROJECT })}</h3><p>{leave}</p></li>
       </ol>
       <div className="dialog-actions"><button type="button" className="btn primary" onClick={onClose}>{tr('Проверили')}</button></div>
     </Dialog>

@@ -1,23 +1,45 @@
 # WhatsApp, Instagram and Telegram from the company account
 
-A client writes to the company’s regular number or account, and employees reply right in CRM. Everything is connected on one page: **Settings**, **Channels**. For each messenger it shows the ways to connect it and how they differ.
+A client writes to the company’s regular number or account, and employees reply right in the CRM. Everything is connected on one page: **Settings**, **Channels**. For each messenger it shows how to connect it and what you’re risking.
 
-A WhatsApp number can also be connected unofficially, with a code on the screen, like WhatsApp on a computer: [WhatsApp from a regular number](whatsapp.md). It’s free, and the phone keeps working, but the number may be blocked forever. The same kind of connection for Telegram, Instagram and X isn’t ready yet.
+The main way is the same for all of them: a code on the screen, like in WhatsApp or Telegram on a computer. The phone keeps working.
+
+- [WhatsApp from a regular number](whatsapp.md)
+- [Telegram from a regular account](telegram.md)
+
+These are unofficial connections: the messengers themselves don’t answer for them and may block the number or the account. The same kind of connection for Instagram and X isn’t ready yet.
 
 ## What to choose
 
-| | WhatsApp, official | WhatsApp, [regular number](whatsapp.md) | Instagram, official | Telegram, own account |
-|---|---|---|---|---|
-| Who allowed it | Meta | Nobody: the number may be blocked | Meta | Telegram |
-| Price | The first 1,000 replies a month from a number are free; after that, and for templates, Meta charges | Free | Meta names no charge for messages | Free, no Premium needed |
-| How long you can reply | 24 hours after the client’s words, then with a template | No limit | 24 hours | 24 hours, later from the phone |
-| Writing first | With an approved template | If you allow it, up to a daily limit | Not possible | From the phone |
-| Does the phone keep working | No: the number leaves the app | Yes | Yes | Yes |
-| What to prepare | A Meta app, a number, CRM over https | The phone with the number, an Ubuntu server or Docker | A Meta app and its review, CRM over https | Your own bot |
+| | [WhatsApp, regular number](whatsapp.md) | [Telegram, regular account](telegram.md) | [Telegram, bot](channels.md#telegram) |
+|---|---|---|---|
+| Who the client writes to | Your number | Your account | The bot |
+| What you’re risking | The number may be blocked forever | The account may be blocked after complaints or if it looks like a mailing | Nothing |
+| How long you can reply | No limit | No limit | No limit |
+| Writing first | If you allow it, up to a daily limit | If you allow it, up to a daily limit | Not possible: the client opens the bot |
+| Does the phone keep working | Yes | Yes | No phone needed |
+| What to prepare | The phone with the number, an Ubuntu server or Docker | The phone with the account, two Telegram keys, an Ubuntu server or Docker | A token from @BotFather |
 
-CRM charges nothing for this and puts no intermediary in between: the keys are yours and are stored only on your server, encrypted.
+The CRM charges nothing for this and puts no intermediary in between. You can connect everything at once: conversations from different places come to one place, the Inbox.
 
-## Telegram from your own account
+## Official connections
+
+WhatsApp and Instagram can also be connected through Meta, and a regular Telegram account through your own bot, with the permission of Telegram itself.
+
+These ways haven’t been tested on live accounts yet. We made them from the services’ documentation and tested them only on fake servers. That’s why the **Channels** page doesn’t show them until you ask. Press **How to show them** at the bottom of the page and answer “yes”, or find the same question on the **Rules** page. An administrator answers it. The ones already connected are always visible.
+
+| | WhatsApp, through Meta | Instagram, through Meta | Telegram, an account through a bot |
+|---|---|---|---|
+| Who allowed it | Meta | Meta | Telegram |
+| Price | The first 1,000 replies a month from a number are free; after that, and for templates, Meta charges | Meta names no charge for messages | Free, no Premium needed |
+| How long you can reply | 24 hours after the client’s words, then with a template | 24 hours | 24 hours, later from the phone |
+| Writing first | With an approved template | Not possible | From the phone |
+| Does the phone keep working | No: the number leaves the app | Yes | Yes |
+| What to prepare | A Meta app, a number, CRM over https | A Meta app and its review, CRM over https | Your own bot |
+
+The keys are yours and are stored only on your server, encrypted.
+
+### Telegram from your own account, through a bot
 
 1. Press **Connect** and choose the bot. Don’t have one yet? **Add a bot** is right there in the same window: [what you need for it](channels.md#telegram). The bot only passes messages along; clients don’t write to it.
 2. In Telegram, open @BotFather, choose the bot and turn on Secretary Mode in its settings.
@@ -32,7 +54,7 @@ Anyone can connect the bot to their own account. That’s why no message is save
 
 More from Telegram: [a bot for an account](https://core.telegram.org/bots/features#business-bots), [where it is in the settings](https://telegram.org/blog/ai-bot-revolution-11-new-features).
 
-## WhatsApp
+### WhatsApp, through Meta
 
 Press **Connect** next to **Officially, through Meta**. The guide opens right there, with the fields inside its steps. In short:
 
@@ -44,7 +66,7 @@ Press **Connect** next to **Officially, through Meta**. The guide opens right th
 
 Doesn’t CRM open over https? The card of the way and the beginning of the guide say so: Meta doesn’t send messages to such an address, so start with it.
 
-### What to know in advance
+#### What to know in advance
 
 - The number stops working in the phone app. Only Meta partners can keep it both there and in CRM, and CRM isn’t one yet. A number that already works in WhatsApp has to be deleted from the app first. A new one is easier.
 - Messages are paid. Since October 1, 2026 Meta charges for replies too: the first 1,000 a month from each number are free. Meta charges for every delivered template at the country’s rate. Set the payment method in Meta right away: without it, Meta won’t deliver replies beyond the free ones. [Meta prices](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing).
@@ -52,7 +74,7 @@ Doesn’t CRM open over https? The card of the way and the beginning of the guid
 - WhatsApp has no editing or deleting of sent messages for programs. Reactions, read marks and “typing” work.
 - Groups are not taken.
 
-### 24 hours and templates
+#### 24 hours and templates
 
 After the client’s message you can reply with regular text for 24 hours. The time limit is shown above the reply field. When it has passed, or the client has never written, a list of templates with the beginning of their text appears instead of the field. The places of a template are named by the words around them, such as “Your order … is ready”, and next to them is the example you gave Meta.
 
@@ -60,7 +82,7 @@ Templates are created and submitted for approval in [WhatsApp Manager](https://b
 
 In a process, a reserve template is chosen in the **Message to client** step, under **What if regular text isn’t accepted?** Then the request can write to a client first, or a week later.
 
-## Instagram
+### Instagram, through Meta
 
 You need a professional account and your own Meta app. Press **Connect**: the guide shows where to create the app and the token, and what to enter in the dashboard.
 
@@ -71,6 +93,8 @@ You need a professional account and your own Meta app. Press **Connect**: the gu
 - Instagram fetches a file itself through a temporary link. The link lives an hour and opens only that file.
 
 ## If it doesn’t work
+
+Numbers and accounts that signed in with a code have their own hints: [WhatsApp](whatsapp.md#if-it-doesnt-work), [Telegram](telegram.md#if-it-doesnt-work). This part is about the official ones.
 
 The reason is written on the connection’s card, and the administrator gets a notification. Press **Edit**: the window opens at the step where it can be fixed. Employees only see that the connection isn’t working and the administrator already knows. Most often it is:
 
@@ -96,7 +120,7 @@ Connecting the same number or account as a new one? CRM recognizes it and contin
 
 ## Keep only the official ways
 
-The server owner can forbid connections that the messengers themselves don’t allow: `CRM_MESSENGERS=official` in the [server settings](../server.md). Then an unofficial connection can’t be created on the screen, by a configuration file or by an AI agent. The ones that already worked, including module channels that write from an ordinary account, stop receiving and sending messages, and the bridge program stops. The conversations stay.
+The server owner can forbid connections that the messengers themselves don’t allow: `CRM_MESSENGERS=official` in the [server settings](../server.md). Then the **Channels** page shows the official ones without any questions, and an unofficial connection can’t be created on the screen, by a configuration file or by an AI agent. The ones that already worked, including module channels that write from an ordinary account, stop receiving and sending messages, and the bridge program stops. The conversations stay.
 
 `CRM_MESSENGERS=off` closes the official connections too. Mail, Telegram bots, the website chat and the client portal work with any value.
 

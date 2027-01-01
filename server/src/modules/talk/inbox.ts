@@ -394,7 +394,7 @@ export default async function inbox(app: FastifyInstance) {
     const { id } = read(one, req.params);
     const { writes, r, d } = await clientOf(sql, u, id);
     const cover = await addressCover(sql, u);
-    const first = (await firstFor(sql, r.row_id, u, d && { dialogId: d.id, shared: true })).map(({ channel, address, label, account, accountName, template }) => ({ channel, address: label ? cover.name(label) : cover.address(channel, address), account, accountName, template }));
+    const first = (await firstFor(sql, r.row_id, u, d && { dialogId: d.id, shared: true })).map(({ channel, address, label, account, accountName, template, wait }) => ({ channel, address: label ? cover.name(label) : cover.address(channel, address), account, accountName, template, ...(wait ? { wait } : {}) }));
     const how = { robot: !!u.key };
     if (!d) return { available: first.length > 0, dialogId: null, name: '', contacts: [], messages: [], first, replyVia: null, canWrite: writes };
     const { messages } = await messagesOf(sql, u, d.id, { ...(d.seen ? {} : { requestId: id }), locked: !writes && !d.seen });
@@ -440,7 +440,7 @@ export default async function inbox(app: FastifyInstance) {
     const [d] = await sql<{ id: string }[]>`select d.id from dialogs d where d.row_id = ${s.row.id} and ${dialogsSql(sql, u).where} order by d.last_at desc limit 1`;
     const first = await firstFor(sql, s.row.id, u, d ? { dialogId: d.id } : null);
     // Один и тот же аккаунт подходит и по телефону, и по нику: здесь выбирают только канал, поэтому хватает первого.
-    return { channels: listChannels().flatMap((c) => first.filter((x, i) => x.channel === c.id && first.findIndex((y) => y.channel === x.channel && y.account === x.account) === i).map((x) => ({ id: c.id, name: c.name, icon: c.icon, account: x.account, accountName: x.accountName, template: x.template }))), dialogId: d?.id ?? null };
+    return { channels: listChannels().flatMap((c) => first.filter((x, i) => x.channel === c.id && first.findIndex((y) => y.channel === x.channel && y.account === x.account) === i).map((x) => ({ id: c.id, name: c.name, icon: c.icon, account: x.account, accountName: x.accountName, template: x.template, ...(x.wait ? { wait: x.wait } : {}) }))), dialogId: d?.id ?? null };
   });
   app.post('/rows/:id/contact', async (req) => {
     const u = needInbox(req);

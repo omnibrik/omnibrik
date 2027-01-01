@@ -28,8 +28,9 @@ How to work in the system, set it up for your company and extend it. The same pa
 - [Payroll and compensation](admin/payroll.md): payroll runs, advances, deductions, commissions, levels
 - [Documents](admin/documents.md): invoices, certificates and contracts from a template
 - [Email, Telegram and website](admin/channels.md): channels and the client portal
-- [WhatsApp, Instagram and Telegram from the company account](admin/messengers.md): which way to choose and how to connect
+- [WhatsApp, Instagram and Telegram from the company account](admin/messengers.md): which way to choose, including the official ones
 - [WhatsApp from a regular number](admin/whatsapp.md): unofficially, with a code on the screen. Risks, connecting, updates, what to do when it fails
+- [Telegram from a regular account](admin/telegram.md): unofficially, with a code on the screen. Telegram keys, the cloud password, what to do when it fails
 - [Menu, sections and reports](admin/menu.md): a screen of its own for every role, the bar at the bottom of a phone
 - [Protecting data](admin/security.md): sign-in, hidden fields, limits, the log
 - [Chats, announcements and the knowledge base](admin/company.md): what colleagues see and who can read chats
