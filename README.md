@@ -48,7 +48,7 @@ Either way a backup is made and checked every night, and a new version is instal
 
 ## What is inside
 
-- **Tables** with 21 field types, formulas, rollups, boards and calendars, import from Excel and duplicate search.
+- **Tables** with 21 field types, formulas, rollups, boards, a calendar by hours and people, a booking grid, import from Excel and duplicate search.
 - **Processes**: tasks, approvals, conditions, loops over records, waiting, documents, requests to other services, code in a sandbox. Versions, a dry run and monitoring.
 - **Roles and permissions** down to a record and a field, visibility rules inside each process, encrypted secrets, two-step sign-in, an audit log.
 - **Finance**: accounts, currencies, budget, payroll runs, commissions and levels.
@@ -67,7 +67,7 @@ Either way a backup is made and checked every night, and a new version is instal
 
 | For | Begin with |
 |---|---|
-| Everyone | The picture guide, 51 pages: the file `guide-en.pdf` in the release, the words are in [docs/guide/en.md](docs/guide/en.md) |
+| Everyone | The picture guide, 53 pages: the file `guide-en.pdf` in the release, the words are in [docs/guide/en.md](docs/guide/en.md) |
 | An employee | [Signing in and finding your way](docs/en/staff/start.md) |
 | An administrator | [The first day](docs/en/admin/first-day.md) and [Company rules](docs/en/admin/rules.md), then the recipes: [stock](docs/en/recipes/stock.md), [booking](docs/en/recipes/booking.md), [payments](docs/en/recipes/payment.md), [email campaign](docs/en/recipes/mailing.md) |
 | Someone with an AI agent | [AI agents](docs/en/agents.md) |
