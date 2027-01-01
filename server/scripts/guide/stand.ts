@@ -15,7 +15,8 @@ export const program = resolve(process.env.CRM_GUIDE_FROM ?? root);
 export const VERSION_NOW = parseNews(readFileSync(resolve(program, NEWS_FILES.en), 'utf8')).news[0].version;
 export const PASSWORD = 'velosiped-na-dvoih-2027';
 /** Мастерская живёт в этом поясе: на снимках рабочий день, во сколько бы их ни делали. */
-export const ZONE = 'America/New_York';
+/** Мастерская живёт по этим часам. Снимать лучше, когда там день: до открытия на снимках пусто. */
+export const ZONE = process.env.CRM_GUIDE_ZONE ?? 'America/New_York';
 
 type Json = any;
 /** Один человек в своём браузере: кука своя. Ошибка сразу говорит, что ответил сервер. */
