@@ -59,7 +59,7 @@ test('без второго шага не открывается ни один �
     const x = await nobody.send(r.method as 'GET', r.url, r.method === 'GET' ? undefined : {});
     if (x.status === 401 && x.body?.error?.code === 'login') closed.push(r);
     // Без входа открыты только вход, вид системы, ссылки для людей снаружи и доступ по ключу.
-    else assert.match(r.url, /^\/(health$|system\/probe$|login$|signin\/(options|key|second|recover|cancel)|brand|x\/|start\/|hook\/|answer\/|v1\/|oauth\/|calendar\/|connections\/client\.json$|mail\/unsubscribe\/|agree\/|telegram\/hook\/|portal\/|site\/|modules\/(hook|answer)\/|modules\/(ask|page|crm-page\.js)$|x$)/, `${r.method} ${r.url}: ${x.status}`);
+    else assert.match(r.url, /^\/(health$|system\/probe$|login$|signin\/(options|key|second|recover|cancel)|brand|x\/|start\/|hook\/|answer\/|v1\/|oauth\/|calendar\/|connections\/client\.json$|mail\/unsubscribe\/|agree\/|telegram\/hook\/|(whatsapp|instagram)\/hook$|instagram\/file\/|portal\/|site\/|modules\/(hook|answer)\/|modules\/(ask|page|crm-page\.js)$|x$)/, `${r.method} ${r.url}: ${x.status}`);
   }
   assert.ok(closed.length > 180);
   const except = (...names: string[]) => closed.filter((r) => !names.some((n) => `${r.method} ${r.url}`.startsWith(n)));

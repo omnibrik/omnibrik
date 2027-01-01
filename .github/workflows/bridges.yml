@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Какую версию авторов проверить, например 0.2612.0. Пусто: последнюю
+        description: 'Какую версию авторов проверить, например 0.2612.0. Пусто: последнюю'
         type: string
 
 permissions:

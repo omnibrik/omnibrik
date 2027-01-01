@@ -116,7 +116,7 @@ test('чтение: каждая роль на каждом адресе нах�
 const LOOSE = new Set(['sessions', 'login_attempts', 'audit_log', 'events', 'hits', 'notifications', 'activity', 'drafts', 'view_log', 'view_alerts', 'timers', 'locks', 'menu_visits', 'visits', 'learning_reads', 'user_prefs']);
 /** На что роли вправе получить «сделано». Звёздочка: любой роли. «Решить» и «Напомнить» отвечают списком, в котором на чужое отказ. */
 const MAY = [
-  '* DELETE /cabinet/photo', '* DELETE /calendar/link', '* POST /calendar/link', '* POST /notifications/read', '* POST /time/known', '* PUT /me/look', '* POST /shifts/edit', '* POST /tasks/decide', '* POST /watch/remind',
+  '* DELETE /cabinet/photo', '* DELETE /calendar/link', '* POST /calendar/link', '* POST /notifications/read', '* POST /time/known', '* PUT /me/look', '* PUT /inbox/mine', '* POST /shifts/edit', '* POST /tasks/decide', '* POST /watch/remind',
   'junior POST /bases/:id/ids', 'junior POST /bases/:id/query', 'junior POST /rows/:id/comments', 'junior POST /talk/rows/:id', 'junior POST /talk/rows/:id/seen',
   'sales POST /bases/:id/ids', 'sales POST /bases/:id/query', 'sales POST /data/bases/:id/similar', 'sales POST /processes/:id/start',
 ];
@@ -206,7 +206,8 @@ test('изменение: роли с широкими правами делаю
     lead: [], tester: [],
     finance: ['POST /finance/accruals', 'POST /finance/operations/:id/cancel', 'POST /finance/operations/fill'],
     findir: ['POST /data/reports/:id/export', 'POST /data/reports/:id/rows', 'POST /data/reports/:id/run', 'POST /finance/months/:month/close', 'POST /finance/months/:month/open', 'POST /finance/operations/fill', 'POST /talk/requests/:id', 'POST /talk/requests/:id/seen', 'PUT /finance/budget'],
-    hr: ['DELETE /rows/:id', 'POST /processes/:id/start', 'POST /requests/:id/cancel', 'POST /rows/:id/restore', 'POST /talk/requests/:id', 'POST /talk/requests/:id/seen', 'POST /users/:id/block', 'POST /users/:id/card', 'POST /users/:id/dismiss', 'POST /users/:id/return', 'PUT /users/:id/away'],
+    // Пример пришедшего сообщения убирает тот, кому открыта правка самого процесса: у HR это «Приём на работу».
+    hr: ['DELETE /processes/:id/hook/sample', 'DELETE /rows/:id', 'POST /processes/:id/start', 'POST /requests/:id/cancel', 'POST /rows/:id/restore', 'POST /talk/requests/:id', 'POST /talk/requests/:id/seen', 'POST /users/:id/block', 'POST /users/:id/card', 'POST /users/:id/dismiss', 'POST /users/:id/return', 'PUT /users/:id/away'],
   };
   assert.deepEqual([...passed].filter((x) => { const [role, ...rest] = x.split(' '); return ![...usual, ...own[role]].includes(rest.join(' ')); }), [], 'получилось то, чего эта роль делать не должна');
 });
