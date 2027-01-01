@@ -2,6 +2,8 @@
 
 Everything clients write comes to the **Inbox**, and the reply goes back the same way. First open the **Inbox**, **Inbox settings** and choose the client table: the system will recognize people by phone and email.
 
+A phone number or email hidden from a role in the client table is hidden from it in the Inbox too. A role that has no access to this table at all usually sees them, otherwise it is hard to tell who is writing. Don’t need that? Change it on the **Company rules** page.
+
 ## Email
 
 **Settings**, **Email**, **Connect mailbox**. You need an address and a password. Gmail and many other services ask not for the usual password but for an **App password**: you create it in the mailbox’s security settings, the form tells you how. Press **Check**: the system sends a letter to itself and waits for it.

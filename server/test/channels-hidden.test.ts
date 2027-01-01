@@ -148,3 +148,24 @@ test('поле скрыто от одной роли: телефон безым�
     await grant([]);
   }
 });
+
+test('база клиентов закрыта роли целиком: телефон во «Входящих» виден или скрыт по правилу компании', async () => {
+  const phone = '12025550808';
+  const d = await says(t, { channel: 'own', account: own, address: phone, externalId: 'shut-1', name: '', label: `+${phone}` });
+  const none = { view: 'none', create: false, edit: 'none', remove: 'none', import: false, export: false, hidden: [], readonly: [] };
+  const full = { ...none, view: 'all', create: true, edit: 'all' };
+  const grant = (rights: object) => ok(t.admin.put('/grants', { roleId: w.sales, object: 'base', objectId: w.clients, rights }));
+  const rule = (value: boolean) => ok(t.admin.put('/choices/inboxContacts', { value }));
+  const seen = async (who: typeof w.seller) => JSON.stringify([await ok(who.get('/inbox?tab=all')), await open(d.dialogId, who), await ok(who.get(`/inbox/alerts/${d.messageId}`))]).includes('5550808');
+  await grant(none);
+  try {
+    assert.equal(await seen(w.seller), true, 'обычный ответ оставляет всё как было');
+    await rule(false);
+    assert.equal(await seen(w.seller), false);
+    assert.deepEqual((await ok<InboxList>(w.seller.get('/inbox?tab=any&search=5550808'))).items, [], 'и поиском не подобрать');
+    assert.equal(await seen(t.admin), true);
+  } finally {
+    await rule(true);
+    await grant(full);
+  }
+});

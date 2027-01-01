@@ -4,6 +4,7 @@ import { tr } from '@crm/shared/i18n';
 import { baseGrant } from '@crm/shared/rights';
 import { loadUser, type SessionUser } from '../../core/access.ts';
 import { getChannel, loadInbox } from '../../core/channels.ts';
+import { choiceOf } from '../../core/choices.ts';
 import { loadFields } from '../../core/rows.ts';
 import type { Db } from '../../db.ts';
 import { visibleFields } from '../bases/common.ts';
@@ -46,7 +47,9 @@ const DOTS = '•••';
 export async function addressCover(db: Db, u?: SessionUser): Promise<AddressCover> {
   const s = await loadInbox(db);
   const fields = s.baseId ? await loadFields(db, s.baseId) : [];
-  const open = new Set((u && s.baseId ? visibleFields(u, fields, baseGrant(u.access, s.baseId)) : fields).map((f) => f.id));
+  const grant = u && s.baseId ? baseGrant(u.access, s.baseId) : null;
+  const shut = grant?.view === 'none' && !(await choiceOf(db, 'inboxContacts'));
+  const open = new Set((shut ? [] : u && grant ? visibleFields(u, fields, grant) : fields).map((f) => f.id));
   const of = (id: string | null): (FieldDef & { gone?: boolean }) | undefined => { const f = fields.find((x) => x.id === id); return f && (!open.has(f.id) ? { ...f, gone: true } : isCovered(f) ? f : undefined); };
   const [phone, email] = [of(s.phoneField), of(s.emailField)];
   const hide = (f: (FieldDef & { gone?: boolean }) | undefined, type: 'phone' | 'email', text: string) => (f && text ? (f.gone ? DOTS : String(coverValue({ ...f, type, mask: f.type === 'secret' ? 0 : f.mask }, text))) : text);

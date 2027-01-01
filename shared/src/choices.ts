@@ -195,6 +195,11 @@ export const CHOICES = {
     ask: mark('Кто может писать клиенту прямо из заявки?'),
     options: { works: mark('Кто работает с заявкой'), sees: mark('Все, кто видит заявку') },
   },
+  inboxContacts: {
+    group: 'clients', by: 'admin', kind: 'yes', usual: true,
+    ask: mark('Видны ли во «Входящих» телефоны и почта клиентов сотруднику, которому база клиентов закрыта?'),
+    about: mark('Если нет, вместо телефона он увидит точки, а у клиента без имени номер диалога. Отвечать клиенту это не мешает'),
+  },
   replyEnter: {
     group: 'clients', by: 'settings', kind: 'one', usual: 'ctrl',
     ask: mark('Какой клавишей отправляется ответ клиенту?'),
