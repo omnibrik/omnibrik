@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "@types/mailparser": "^3.9.0",
+    "@types/mailparser": "^3.10.0",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "@types/pdfmake": "^0.3.6",
