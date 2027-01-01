@@ -25,6 +25,9 @@ export interface Words {
   newcomer: string;
   /** Файл для загрузки: заголовки и строки, среди них повтор и неверная почта. */
   importRows: string[][];
+  /** Что ищут в каталоге бизнесов и в каталоге процессов. */
+  business: string;
+  vacation: string;
   visits: [name: string, inDays: number, hour: number][];
   /** Выпуск, который будто бы вышел: на странице обновлений видно, как выглядит новая версия. */
   release: { about: string; parts: { kind: 'new' | 'changed' | 'todo' | 'fixed'; items: string[] }[] };
@@ -78,6 +81,7 @@ export const WORDS: Record<Lang, Words> = {
       },
     ],
     newcomer: 'Ника Тарасова',
+    business: 'ремонт', vacation: 'отпуск',
     importRows: [
       ['Имя', 'Телефон', 'Почта', 'Откуда узнал'], ['Денис Волков', '+1 202 555 0181', 'volkov@example.com', 'Листовка'], ['Анна Белова', '+1 202 555 0100', 'client1@example.com', ''], ['Велоклуб «Ветер»', '+1 202 555 0182', 'veter@example.com', 'Сайт'],
       ['Полина Ким', '+1 202 555 0183', 'polina@example', 'Друзья'], ['Егор Панин', '+1 202 555 0184', 'panin@example.com', 'Сайт'], ['Рита Соль', '+1 202 555 0185', 'rita@example.com', 'Листовка'],
@@ -132,6 +136,7 @@ export const WORDS: Record<Lang, Words> = {
       },
     ],
     newcomer: 'Nora Tarrant',
+    business: 'repair', vacation: 'vacation',
     importRows: [
       ['Name', 'Phone', 'Email', 'Heard from'], ['Dennis Wolf', '+1 202 555 0181', 'wolf@example.com', 'Leaflet'], ['Anna Bell', '+1 202 555 0100', 'client1@example.com', ''], ['Wind Cycling Club', '+1 202 555 0182', 'wind@example.com', 'Website'],
       ['Pauline Kim', '+1 202 555 0183', 'pauline@example', 'Friends'], ['Edgar Payne', '+1 202 555 0184', 'payne@example.com', 'Website'], ['Rita Salt', '+1 202 555 0185', 'rita@example.com', 'Leaflet'],

@@ -112,7 +112,7 @@ function CreateDialog({ open, onOpenChange, items }: { open: boolean; onOpenChan
   );
   return (
     <Dialog wide={ready === 'catalog'} open={open} onOpenChange={onOpenChange} title={tr('Новый процесс')}>
-      {!item && <Segmented label={tr('С чего начать')} value={ready} onChange={setReady} options={[{ value: 'catalog', label: tr('Из каталога') }, { value: 'own', label: tr('Собрать самому') }]} />}
+      {!item && <Segmented label={tr('С чего начать')} value={ready} onChange={setReady} options={[{ value: 'catalog', label: tr('Из каталога') }, { value: 'own', label: tr('С нуля') }]} />}
       {ready === 'catalog' && (item ? <FromCatalog key={item.id} item={item} onBack={() => setItem(null)} onDone={() => onOpenChange(false)} /> : <ProcessCatalog place={place} onPlace={setPlace} onOpen={setItem} />)}
       {ready === 'own' && <form onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
         <label className="input-field"><span>{tr('Название')}</span><input className="input" autoFocus required maxLength={120} placeholder={tr('Например, Возврат денег')} value={name} onChange={(e) => setName(e.target.value)} /></label>

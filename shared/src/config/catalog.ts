@@ -15,7 +15,7 @@ export const BUSINESS_GROUPS = live({
   travel: { name: 'Туризм и праздники', about: 'Организую поездки и события', icon: 'globe' },
   solo: { name: 'Работаю один', about: 'Частный специалист и личные дела', icon: 'user' },
   addon: { name: 'Дополнения к любому делу', about: 'Склад, подписки, рассылка, документы', icon: 'package' },
-  blank: { name: 'Соберу сам', about: 'Пустая система, без готовых процессов', icon: 'file-text' },
+  blank: { name: 'Начать с нуля', about: 'Пустая система, без готовых процессов', icon: 'file-text' },
 });
 export type BusinessGroup = keyof typeof BUSINESS_GROUPS;
 

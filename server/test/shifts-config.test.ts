@@ -107,6 +107,7 @@ test('агент переносит, копирует неделю, ставит
 
   const [shift] = (await own(ann, MON)).shifts;
   await ai.ok('write', { operation: 'schedule.change', input: { shift: shift.id, day: addDays(MON, 2), from: '10:00' } });
+  await ai.fails('write', { operation: 'schedule.change', input: { shift: shift.id, kind: '' } }, /Вида смены «» нет/);
   await ai.ok('run', { operation: 'schedule.publish', input: { from: MON, to: SUN } });
   assert.deepEqual((await own(ann, addDays(MON, 2))).shifts.map((s) => [s.from, s.to]), [['10:00', '18:00']]);
 

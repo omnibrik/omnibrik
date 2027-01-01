@@ -147,7 +147,7 @@ registerOperation({
   run: async (q, ctx) => {
     const d = q.role ? await directory(ctx) : null;
     const today = companyToday();
-    const b = q.person || q.kind ? await boardOf(ctx, q.day ?? today, q.day ?? today) : null;
+    const b = q.person || q.kind !== undefined ? await boardOf(ctx, q.day ?? today, q.day ?? today) : null;
     const kind = q.kind === undefined ? null : kindOf(b!, q.kind);
     const patch = {
       ...(kind ? { kindId: kind.id, from: kind.from, to: kind.to, rest: kind.rest } : {}), ...(q.person === undefined ? {} : { userId: q.person === null ? null : personOf(b!.people.filter((p) => p.manage), q.person).id }), ...(q.role === undefined ? {} : { roleId: q.role === null ? null : roleOf(d!, q.role).id }),

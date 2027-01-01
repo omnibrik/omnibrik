@@ -405,8 +405,9 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
     if (block.view !== 'calendar') continue;
     if (block.calendar && !suits(bare(String(block.baseId)), block.field, block.calendar)) delete block.calendar;
     const key = block.processId ? bare(String(block.processId)) : '';
-    const flow = key && ((out.processes as Items | undefined)?.[key] ?? flows[key]);
-    if (flow && (flow.def as ProcessDef).start.kind !== 'button') delete block.processId;
+    // От процесса, который у компании уже есть, в решении остаётся только новое: порядок работы тогда берётся свой.
+    const def = (items((out.processes ?? {}) as Items, key).def ?? flows[key]?.def) as unknown as ProcessDef | undefined;
+    if (def && def.start.kind !== 'button') delete block.processId;
   }
   for (const [key, x] of Object.entries((out.bases ?? {}) as Items)) for (const view of Object.values((x.views ?? {}) as Items)) {
     const config = view.config as Obj | undefined;

@@ -23,7 +23,7 @@ You already have this process, even as a draft? The catalog says so and opens it
 
 ## Build a process
 
-1. **Processes**, **Create process**, **Build it myself**. Write a name and choose a type: a group of similar processes. No such type yet? Choose **New type…** and name it right there. You can **Start from scratch** or **Copy another process**.
+1. **Processes**, **Create process**, **Build your own**. Write a name and choose a type: a group of similar processes. No such type yet? Choose **New type…** and name it right there. You can **Start from scratch** or **Copy another process**.
 2. Click **Start** and answer the questions on the right: when to launch, what to fill in, how to name requests.
 3. Add steps: press “+” on a line or a step in the list on the left. Every step asks who does it, what to do and how much time it takes.
 4. Press **Check**. Each issue leads to the step that needs fixing. A process with errors cannot be published.

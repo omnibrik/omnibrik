@@ -14,7 +14,7 @@ const EMPTY_W = 140;
 const CLOSED_W = 200;
 const TITLE_FONT = "500 15px 'Onest Variable'";
 /** Условие запуска бывает длинным. Столько же строк показывает .node-start-text. */
-const START_LINES = 5;
+const START_LINES = 6;
 
 export type NodeKind = 'start' | 'card' | 'condition' | 'parallel' | 'merge' | 'slot' | 'goto' | 'end';
 

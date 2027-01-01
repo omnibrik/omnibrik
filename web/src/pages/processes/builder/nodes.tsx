@@ -55,7 +55,7 @@ function StartNode({ id, data }: NodeProps<FlowNode>) {
       <span className="node-kicker">
         <Play size={12} fill="currentColor" /> {tr('Старт')}
       </span>
-      <span className="node-start-text">{joinParts(data.info.title)}</span>
+      <span className="node-start-text" title={joinParts(data.info.title)}>{joinParts(data.info.title)}</span>
     </Shell>
   );
 }
