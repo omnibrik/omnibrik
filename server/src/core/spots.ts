@@ -16,8 +16,8 @@ export interface Place {
   id: string;
   spot: Spot;
   name: string;
-  /** Отпуск сотрудника: с какого по какой день включительно. */
-  away: [string, string] | null;
+  /** Отпуска сотрудника: с какого по какой день включительно. */
+  away: [string, string][] | null;
 }
 export interface Busy {
   starts_at: Date;
@@ -45,7 +45,8 @@ export interface FreeAsk {
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const idsOf = (v: unknown): string[] => [...new Set((Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === 'string' && UUID.test(x)))];
 export const idOf = (v: unknown): string | null => (Array.isArray(v) ? (v.length ? String(v[0]) : null) : typeof v === 'string' && v ? v : null);
-export const taken = (f: FieldDef, text: string, hint = tr('Выберите другое время')) => new AppError(400, 'taken', text, { [f.id]: hint });
+/** Форма показывает ошибку у поля, поэтому там стоит весь текст: какое время занято и что делать. */
+export const taken = (f: FieldDef, text: string) => new AppError(400, 'taken', text, { [f.id]: text });
 
 /** Та часть отбора, которую можно проверить сразу. Условие, которое смотрит на другие ответы, проверит сохранение: здесь их ещё нет. */
 export function sureOf(filter: Filter | null | undefined): Filter | null {
@@ -69,7 +70,7 @@ export async function rowPlaces(db: Db, by: FieldDef, where: Filter | undefined)
   });
 }
 /** Занятость мест за промежуток. Своя прежняя запись при переносе не мешает. */
-export async function busyAt(db: Db, spots: Spot[], from: Date, to: Date, ask: Pick<FreeAsk, 'rowId' | 'requestId'>): Promise<Map<string, Busy[]>> {
-  return Map.groupBy(await db<({ spot: string } & Busy)[]>`select spot, starts_at, ends_at from slot_bookings where spot = any(${[...new Set(spots)]}) and starts_at < ${to} and ends_at > ${from}
+export async function busyAt(db: Db, spots: Spot[], from: Date, to: Date, ask: Pick<FreeAsk, 'rowId' | 'requestId'> = {}): Promise<Map<string, (Busy & { row_id: string | null; row_field: string | null })[]>> {
+  return Map.groupBy(await db<({ spot: string; row_id: string | null; row_field: string | null } & Busy)[]>`select spot, starts_at, ends_at, row_id, row_field from slot_bookings where spot = any(${[...new Set(spots)]}) and starts_at < ${to} and ends_at > ${from}
     and not (${ask.rowId ?? null}::uuid is not null and row_id is not distinct from ${ask.rowId ?? null}::uuid) and not (${ask.requestId ?? null}::uuid is not null and request_id is not distinct from ${ask.requestId ?? null}::uuid)`, (b) => b.spot);
 }

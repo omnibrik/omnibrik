@@ -6,6 +6,7 @@ import type { FieldDef, Json, RowData } from '@crm/shared/fields';
 import { daysIntoWeek, weekOrder } from '@crm/shared/habits';
 import { locale, tr } from '@crm/shared/i18n';
 import { slotPick, stayLength, stayText, type FreeTimes } from '@crm/shared/slots';
+import { ourToday } from '@crm/shared/zone';
 import { useGet } from '../app/api';
 import type { InputProps } from './fields';
 import { IconButton, Select } from './kit';
@@ -32,7 +33,7 @@ export function StayInput({ field, until, value, data = {}, onData, invalid, pla
   const last = typeof data[until.id] === 'string' && data[until.id] ? String(data[until.id]) : null;
   const [open, setOpen] = useState(!first || !last);
   const [typed, setTyped] = useState(false);
-  const [month, setMonth] = useState(() => (first ?? new Date().toISOString()).slice(0, 7));
+  const [month, setMonth] = useState(() => (first ?? ourToday()).slice(0, 7));
   /** Начало уже выбрано, ждём конец. limit: до какого дня место свободно. */
   const [start, setStart] = useState<{ day: string; limit: string } | null>(null);
   const query = new URLSearchParams({ field: field.id, from: `${month}-01`, ...(who ? { who: String(who) } : {}) });
@@ -84,7 +85,7 @@ export function StayInput({ field, until, value, data = {}, onData, invalid, pla
       {free.error ? <p className="form-error" role="alert">{free.error.message}</p> : !reply ? <p className="hint" role="status">{tr('Ищем свободные дни…')}</p> : (
         <div className="stay" aria-busy={free.isFetching}>
           <div className="stay-head">
-            <IconButton label={tr('Прошлый месяц')} disabled={month <= new Date().toISOString().slice(0, 7)} onClick={() => setMonth(shift(month, -1))}><ChevronLeft size={18} /></IconButton>
+            <IconButton label={tr('Прошлый месяц')} disabled={month <= ourToday().slice(0, 7)} onClick={() => setMonth(shift(month, -1))}><ChevronLeft size={18} /></IconButton>
             <b aria-live="polite">{say(list[0], { month: 'long', year: 'numeric' })}</b>
             <IconButton label={tr('Следующий месяц')} disabled={!reply.next && ![...starts.keys()].some((d) => d.slice(0, 7) > month) && !(start && start.limit.slice(0, 7) > month)} onClick={() => setMonth(shift(month, 1))}><ChevronRight size={18} /></IconButton>
           </div>

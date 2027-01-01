@@ -13,7 +13,7 @@ import { collection } from '../config/describe.ts';
 import { defWorld } from '../config/parts/processes.ts';
 import { registerConfigPart, type ApplyContext, type ConfigPart, type ReadContext } from '../config/registry.ts';
 import { keepPeople } from '../views/config-part.ts';
-import { filter, keys, loadGrades, loadOptions, processesOf } from './rules.ts';
+import { filter, keys, loadGrades, loadOptions, processesOf, twice } from './rules.ts';
 
 const name = (max: number) => z.string().trim().min(1).max(max).describe('Название');
 const about = z.string().trim().max(2000).default('').describe('Описание');
@@ -106,6 +106,7 @@ class Refs {
     return first ?? c;
   }
   refusals = (def: CommissionDef) => paidRefusals(def, this.options);
+  twice = (def: CommissionDef) => twice(def, this.options);
   filter = (f: Filter, over: { processes: string[]; kinds: string[] }): Filter => ({ ...f, items: f.items.map((x) => (isGroup(x) ? this.filter(x, over) : this.condition(x, over))) });
   ref = (field: string, over: { processes: string[]; kinds: string[] }): string => this.condition({ id: '', field, op: 'filled' }, over).field;
   expr = (text: string, over: { processes: string[]; kinds: string[] }): string => text.replace(/\{([^{}]+)\}/g, (_, r: string) => `{${this.ref(r.trim(), over)}}`);
@@ -146,6 +147,7 @@ async function commissionBody(ctx: ApplyContext<any>, r: Commission, old: Commis
     ...x, filter: keepPeople(refs.filter(r.filter, x), old?.filter, lost), who: r.who, steps: r.steps, how: r.how, of: r.of.map((f) => refs.ref(f, x)), expr: refs.expr(r.formula, x), rate: r.rate, lineId: ctx.id(r.line),
     rates: Object.fromEntries(r.rates.map((y) => [ctx.id(y.grade), y.rate])), currency: r.currency, limit: r.limit, limitCurrency: r.limitCurrency, from: r.from, to: r.to,
   };
+  for (const text of refs.twice(def)) ctx.warn('note', tr('Правило «{name}». {text}', { name: r.name, text }));
   for (const x of refs.refusals(def)) ctx.warn('note', tr('Правило «{name}». {text}. Если так нельзя, добавьте условие по решению на этом шаге', { name: r.name, text: refusalText(x) }));
   return { name: r.name, def };
 }
@@ -156,8 +158,10 @@ registerConfigPart(afterProcesses({
     about: mark('За что, кому и сколько начислять, когда заявка закрыта успешно. Правка включённого правила действует на заявки, начатые после неё. Сами начисления это данные, в документ они не входят.'),
     item: commission, objects: objects('commission_rules'),
     async read(ctx) {
-      const [refs, { grades }] = await Promise.all([Refs.open(ctx), loadGrades(ctx.db)]);
       const rows = await ctx.db<{ id: string; name: string; active: boolean; def: CommissionDef }[]>`select r.id, r.name, r.active, v.def from commission_rules r join commission_rule_versions v on v.rule_id = r.id and v.version = r.version where r.archived_at is null`;
+      // Поля всех процессов собирать дорого, а правил у большинства компаний нет.
+      if (!rows.length) return new Map();
+      const [refs, { grades }] = await Promise.all([Refs.open(ctx), loadGrades(ctx.db)]);
       return new Map(rows.map(({ id, name, active, def: d }): [string, Commission] => [id, {
         name, active, processes: d.processes.flatMap((p) => ctx.ref('processes', p) ?? []), kinds: d.kinds.flatMap((k) => ctx.ref('kinds', k) ?? []), filter: refs.filter(d.filter, d), who: d.who, steps: d.steps, how: d.how,
         of: d.of.map((f) => refs.ref(f, d)), formula: refs.expr(d.expr, d), rate: d.rate, line: ctx.ref('gradeLines', d.lineId), rates: grades.flatMap((g) => { const at = ctx.ref('grades', g.id); return at && g.id in d.rates ? [{ grade: at, rate: d.rates[g.id] }] : []; }),
@@ -228,8 +232,9 @@ registerConfigPart(afterProcesses(
     about: mark('Что нужно сделать, чтобы перейти на следующий уровень. Когда условия выполнены, система запускает процесс, в котором решает человек.'),
     item: promotion, objects: objects('promotion_rules'),
     async read(ctx) {
-      const refs = await Refs.open(ctx);
       const rows = await ctx.db`select id, name, from_id, to_id, active, match, period, items, process_id, wait_days from promotion_rules where archived_at is null`;
+      if (!rows.length) return new Map();
+      const refs = await Refs.open(ctx);
       return new Map(rows.map((r): [string, Promotion] => [r.id, {
         name: r.name, from: ctx.ref('grades', r.from_id) ?? '', to: ctx.ref('grades', r.to_id) ?? '', active: r.active, match: r.match, period: r.period,
         items: (r.items as PromotionItem[]).map((i) => ({ metric: i.metric, value: i.value, as: i.as, processes: i.processes.flatMap((p) => ctx.ref('processes', p) ?? []), kinds: i.kinds.flatMap((k) => ctx.ref('kinds', k) ?? []), of: i.of.map((f) => refs.ref(f, i)) })),

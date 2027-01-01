@@ -4,7 +4,7 @@ import { same } from '@crm/shared/config/doc';
 import { later, mark, tr } from '@crm/shared/i18n';
 import { ASK_CONTACT, emptyPortal, FIRM_TALK, GOODS, LETTERS, newPortalProcess, PORTAL_WAYS, SHOWS, STAFF_MAY, STAFF_NAMES, STATE_IDS, STATE_WORDS, WAY_IDS, type PortalSettings } from '@crm/shared/portal';
 import { bad } from '../../core/errors.ts';
-import { describeProps } from '../config/describe.ts';
+import { describeProps, withFields } from '../config/describe.ts';
 import { registerConfigPart, type ApplyContext, type ReadContext } from '../config/registry.ts';
 import { count, loadPortal, one } from './settings.ts';
 
@@ -100,7 +100,8 @@ registerConfigPart<Doc>({
     };
   },
   diff({ before, after, name }) {
-    const lines = describeProps(shape.shape, before, after, name, ['site', 'processes']);
+    const open = (x: Doc) => withFields(x, ['email', 'phone', 'firm', 'firmLead']);
+    const lines = describeProps(shape.shape, open(before), open(after), name, ['site', 'processes']);
     const list = (d: Doc) => new Map(d.processes.map((p) => [p.process, p]));
     const [a, b] = [list(before), list(after)];
     for (const [k, p] of b) {

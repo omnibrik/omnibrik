@@ -2,6 +2,7 @@
 import { can, leadsFor, ledFor, reachOf } from '@crm/shared/rights';
 import type { BoardPerson, Placed, ShiftBody, ShiftKind, ShiftNeed, ShiftSetup, ShiftSight, ShiftView, Worker } from '@crm/shared/shifts';
 import type { SessionUser } from '../../core/access.ts';
+import { awayOf, moreAway, type AwayRow } from '../../core/away.ts';
 import { byAlphabet } from '../../core/lang.ts';
 import type { Db, Fragment } from '../../db.ts';
 import { endSql, loadRules, startSql } from './duty.ts';
@@ -79,7 +80,7 @@ export async function planned(db: Db, tz: string, from: string, to: string, own:
 
 // ——— Люди и настройка ———
 
-const PERSON = (db: Db) => f(db`u.id, u.name, u.photo_id, u.team_id, u.status = 'active' as active, u.away_from, u.away_until, array(select ur.role_id::text from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = u.id order by r.position) as roles`);
+const PERSON = (db: Db) => f(db`u.id, u.name, u.photo_id, u.team_id, u.status = 'active' as active, u.away_from, u.away_until, ${moreAway(db)}, array(select ur.role_id::text from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = u.id order by r.position) as roles`);
 /** Люди, чей график виден. Уволенный остаётся в списке, пока за ним в этом периоде стоят смены. */
 export async function peopleOf(db: Db, u: SessionUser, range: { from: string; to: string }, teamId: string | null, only: string[] | null = null): Promise<BoardPerson[]> {
   const { see } = await loadRules(db);
@@ -91,7 +92,7 @@ export async function peopleOf(db: Db, u: SessionUser, range: { from: string; to
   return rows.map((r) => {
     const manage = plansFor(u, { id: r.id, teamId: r.team_id });
     return {
-      id: r.id, name: r.name, photo: r.photo_id, teamId: r.team_id, roleIds: r.roles, active: r.active, away: r.away_from ? { from: r.away_from, until: r.away_until } : null, manage,
+      id: r.id, name: r.name, photo: r.photo_id, teamId: r.team_id, roleIds: r.roles, active: r.active, away: awayOf(r as unknown as AwayRow), manage,
       cant: manage || r.id === u.id ? Object.fromEntries((cant.get(r.id) ?? []).map((w) => [w.day, w.note])) : {},
     };
   });
@@ -109,7 +110,7 @@ export async function workersOf(db: Db, people: Pick<BoardPerson, 'id' | 'active
 /** Все работающие люди без оглядки на права: чтобы проверить обмен и свободную смену. */
 export async function allWorkers(db: Db, range: { from: string; to: string }, ids: string[]): Promise<(BoardPerson & { teams: string[] })[]> {
   const rows = await db`select ${PERSON(db)} from users u where u.id = any(${ids}::uuid[])`;
-  const people: BoardPerson[] = rows.map((r) => ({ id: r.id, name: r.name, photo: r.photo_id, teamId: r.team_id, roleIds: r.roles, active: r.active, away: r.away_from ? { from: r.away_from, until: r.away_until } : null, cant: {}, manage: false }));
+  const people: BoardPerson[] = rows.map((r) => ({ id: r.id, name: r.name, photo: r.photo_id, teamId: r.team_id, roleIds: r.roles, active: r.active, away: awayOf(r as unknown as AwayRow), cant: {}, manage: false }));
   for (const w of await db<{ user_id: string; day: string; note: string }[]>`select user_id, day, note from shift_wishes where user_id = any(${ids}::uuid[]) and day between ${range.from}::date and ${range.to}::date`) people.find((p) => p.id === w.user_id)!.cant[w.day] = w.note;
   const workers = await workersOf(db, people);
   return people.map((p) => ({ ...p, teams: workers.get(p.id)!.teams }));

@@ -6,6 +6,7 @@ import { Link, useLocation, useSearch } from 'wouter';
 import { isMasked } from '@crm/shared/fields';
 import { hushed } from '@crm/shared/sight';
 import { LANGS, tr, type Lang } from '@crm/shared/i18n';
+import { ourToday } from '@crm/shared/zone';
 import { PAPER_SAMPLES, paperSample, type SampleId } from '@crm/shared/paper-samples';
 import { BLOCKS, emptyPaper, makeBlock, numberText, PAGE_SIZES, paperIssues, paperReads, type BlockKind, type PaperBlock, type PaperDef, type PaperIssue, type PaperItem, type PaperSource, type WordCheck } from '@crm/shared/papers';
 import { api, useGet, useSend } from '../../app/api';
@@ -85,7 +86,7 @@ function NumberPart({ def, set, last }: { def: PaperDef; set: SetDef; last: stri
   const d = useDirectory();
   const n = def.number;
   const put = (p: Partial<NonNullable<PaperDef['number']>>) => n && set({ number: { ...n, ...p } });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = ourToday();
   return (
     <section className="paper-panel">
       <h2>{tr('Номер')}</h2>

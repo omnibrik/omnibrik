@@ -86,16 +86,16 @@ async function submit(t: Talk, s: FormState): Promise<void> {
     if (hour >= hourly(most) || day >= most || (await count(sql, `f:${t.bot.id}`, 60 * MINUTE)) > config.limits.botForms) throw new AppError(429, 'wait', 'Заявок слишком много. Попробуйте позже или напишите нам сообщением');
     const p = await openLink(sql, token, 'link');
     const files = s.form.filter((f) => f.type === 'file').flatMap((f) => (s.data[f.id] as string[] | undefined) ?? []);
-    await atomic(sql, async (tx) => {
+    const said = await atomic(sql, async (tx) => {
       // Номер формы не даёт одной и той же заявке появиться дважды.
-      const said = inLang(null, () => tr('Заявка из бота: «{name}»', { name: p.name }));
-      const r = await receive(tx, { channel: 'telegram', account: t.bot.id, address, name: nameOfUser(t.from), externalId: `form-${s.id}`, text: said, auto: true });
-      if (r.repeated) return;
+      const text = inLang(null, () => tr('Заявка из бота: «{name}»', { name: p.name }));
+      const r = await receive(tx, { channel: 'telegram', account: t.bot.id, address, name: nameOfUser(t.from), externalId: `form-${s.id}`, text, auto: true });
+      if (r.repeated) return null;
       for (const id of files) await tx`insert into link_files (file_id, token) values (${id}, ${token}) on conflict do nothing`;
-      await startRequest(tx, p, { data: s.data, strict: true, doer: { link: token }, starterId: null, teamId: linkTeam(p), dialogId: r.dialogId, how: tr('Заявка создана через Телеграм-бота') });
+      return (await startRequest(tx, p, { data: s.data, strict: true, doer: { link: token }, starterId: null, teamId: linkTeam(p), dialogId: r.dialogId, how: tr('Заявка создана через Телеграм-бота') })).said;
     });
     await t.settle(s.messageId);
-    await t.say(tr('Заявка отправлена.'), { keyboard: rowsOf(menuOf(t.bot)) });
+    await t.say(said ?? tr('Заявка отправлена.'), { keyboard: rowsOf(menuOf(t.bot)) });
   } catch (e) {
     if (!(e instanceof AppError) || e.status >= 500) throw e;
     if ([403, 404, 409].includes(e.status)) {

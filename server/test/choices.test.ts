@@ -1,6 +1,8 @@
 // Правила компании: ответ меняет поведение, менять его может не каждый, документ настройки и страница говорят об одном и том же.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday, addMonths } from '@crm/shared/zone';
 import { CHOICE_IDS, choiceDef, choicesOf, dangerOf, tellChoice, wrongChoice, type ChoicesReply } from '@crm/shared/choices';
 import type { Plan } from '@crm/shared/config/doc';
 import { createRow } from '../src/core/rows.ts';
@@ -9,8 +11,8 @@ import { ok } from './motivation-kit.ts';
 
 let t: TestApp;
 let [boss, dir, lead, ann]: Client[] = [];
-const month = new Date().toISOString().slice(0, 7);
-const day = (shift: number) => new Date(Date.now() + shift * 86_400_000).toISOString().slice(0, 10);
+const month = ourToday().slice(0, 7);
+const day = (shift: number) => addDays(ourToday(), shift);
 const choose = async (id: string, value: unknown) => ok(await t.admin.put(`/choices/${id}`, { value }));
 
 before(async () => {
@@ -101,6 +103,5 @@ test('кто меняет: не каждый, пороги защиты види
 });
 
 function lastMonth(): string {
-  const d = new Date();
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  return addMonths(ourToday().slice(0, 7), -1);
 }

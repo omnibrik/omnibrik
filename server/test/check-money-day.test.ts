@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { rateAt } from '../src/core/rates.ts';
-import { addAccrual, postOperation } from '../src/core/ledger.ts';
+import { addAccrual, openDay, postOperation } from '../src/core/ledger.ts';
 import { emptyReport } from '@crm/shared/report';
 import { testApp, type Client, type TestApp } from './helpers.ts';
 import { ok } from './motivation-kit.ts';
@@ -61,4 +61,13 @@ test('зарплата: этот месяц и выплата сегодняшн
   ok(await dir.post(`/finance/payrolls/${id}/approve`, { rev: ok(await dir.get(`/finance/payrolls/${month}`)).payroll.rev }));
   const { operationId } = ok(await fin.post(`/finance/payrolls/${id}/pay`, { accountId: account, date: today }));
   assert.equal((await t.sql`select date from operations where id = ${operationId}`)[0].date, today);
+});
+
+test('деньги задним числом: прошлый день остаётся собой, а будущий и день закрытого месяца становятся сегодняшним', async () => {
+  const ago = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+  const old = ago(70);
+  const at = (day: string) => t.sql.begin((tx) => openDay(tx, day));
+  assert.deepEqual([await at(ago(-3)), await at(today), await at(old)], [today, today, old]);
+  await t.sql`insert into closed_months (month) values (${`${old.slice(0, 7)}-01`})`;
+  assert.deepEqual([await at(old), await at(ago(140))], [today, ago(140)]);
 });

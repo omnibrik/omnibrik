@@ -1,13 +1,15 @@
 // Записи и брони в пробной копии: занятое там тоже занято, а вымышленные брони заканчиваются позже, чем начинаются.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { newSlot, newStay } from '@crm/shared/slots';
 import { makeBase, ok } from './bricks-kit.ts';
 import { copyApp, type CopyApp, type Tab } from './sandbox-kit.ts';
 
 let t: CopyApp;
 let a: Tab;
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 before(async () => {
   t = await copyApp();
   a = t.tab(t.admin.cookie);

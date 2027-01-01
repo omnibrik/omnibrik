@@ -70,13 +70,14 @@ function one(db: Db, t: Fragment, fields: FieldDef[], c: Condition, resolve: (re
   }
   const contains = (value: Json) => q(db`${t}.data @> ${db.json({ [f.id]: value } as never)}`);
 
-  if (c.op === 'in') {
-    const list = (Array.isArray(e) ? e : [e]).map(String);
-    return column ? q(db`${v}::text = any(${list})`) : q(db`(${t}.data ->> ${f.id}) = any(${list})`);
-  }
+  // Эти значения хранятся списком: подходит любое общее, как в holds().
   if (kind === 'multi' || kind === 'link' || kind === 'file') {
     const list = Array.isArray(e) ? e : [e];
     return q(db`(${list.map((x, i) => (i ? db`or ${contains([x])}` : contains([x])))})`);
+  }
+  if (c.op === 'in') {
+    const list = (Array.isArray(e) ? e : [e]).map(String);
+    return column ? q(db`${v}::text = any(${list})`) : q(db`(${t}.data ->> ${f.id}) = any(${list})`);
   }
   if (c.op === 'has') return q(db`${v}::text ilike ${like(String(e))}`);
   if (c.op === 'soon') {
@@ -128,12 +129,18 @@ export function orderSql(db: Db, fields: FieldDef[], sort: Sort[], alias = 'r'):
   return db`${all(db, parts)} ${t}.created_at desc, ${t}.id` as unknown as Fragment;
 }
 
+/** Порядок списка для выбора, если условие говорит о дате: «занятие впереди» начинается с ближайшего, «уже прошло» с последнего. null: даты в условии нет. */
+export function nearSql(db: Db, fields: FieldDef[], filter: Filter | null | undefined, alias = 'r'): Fragment | null {
+  const c = filter?.match === 'any' ? undefined : filter?.items.find((x): x is Condition => !isGroup(x) && ['gt', 'gte', 'lt', 'lte', 'soon'].includes(x.op) && ['date', 'datetime'].includes(kindOf(fields.find((f) => f.id === x.field) ?? { type: 'text' })));
+  return c ? db`${valueSql(db, db(alias) as unknown as Fragment, find(fields, c.field))} ${c.op === 'lt' || c.op === 'lte' ? db`desc nulls last` : db`asc nulls last`}, ` as unknown as Fragment : null;
+}
+
 /** Поиск по всем видимым текстовым полям и номеру. whole: поля, которые совпадают только целиком, потому что часть их значения сотруднику не видна. */
 export function searchSql(db: Db, fields: FieldDef[], text: string, alias = 'r', whole: FieldDef[] = []): Fragment {
   const words = text.trim().split(/\s+/).filter(Boolean).slice(0, 5);
   if (!words.length) return db`true` as unknown as Fragment;
   const t = db(alias) as unknown as Fragment;
-  const ids = fields.filter((f) => ['text', 'long', 'phone', 'email', 'url', 'number'].includes(f.type === 'lookup' ? kindOf(f) : f.type)).map((f) => f.id);
+  const ids = fields.filter((f) => ['text', 'long', 'phone', 'email', 'url', 'number'].includes(f.type === 'lookup' || (f.type === 'formula' && kindOf(f) === 'text') ? kindOf(f) : f.type)).map((f) => f.id);
   const word = (w: string) => {
     const options = fields.flatMap((f) => (f.options ?? []).filter((o) => o.label.toLowerCase().includes(w.toLowerCase())).map((o) => db`or ${t}.data @> ${db.json({ [f.id]: kindOf(f) === 'multi' ? [o.id] : o.id } as never)}`));
     return db`(${ids.length ? db`x.t like lower(${like(w)} collate pg_c_utf8)` : db`false`} ${/^\d{1,15}$/.test(w) ? db`or ${t}.no = ${Number(w)}` : db``} ${all(db, options)})`;

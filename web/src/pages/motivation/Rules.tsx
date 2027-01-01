@@ -7,7 +7,7 @@ import type { FieldDef, Filter } from '@crm/shared/fields';
 import { mark, tr } from '@crm/shared/i18n';
 import { formatMoney, mainCurrency } from '@crm/shared/money';
 import { minding } from '@crm/shared/flow';
-import { commissionPhrase, HOW, paidRefusals, RATE_REF, refusalText, WHO, type CheckReply, type How, type LinesReply, type RuleOptions, type RuleRow, type Who } from '@crm/shared/motivation';
+import { commissionPhrase, HOW, paidRefusals, RATE_REF, refusalText, twiceText, WHO, type CheckReply, type How, type LinesReply, type RuleOptions, type RuleRow, type Who } from '@crm/shared/motivation';
 import { api, useGet, useSend } from '../../app/api';
 import { useUnsaved } from '../../app/leave';
 import { FilterEditor } from '../../ui/FilterEditor';
@@ -17,7 +17,7 @@ import { say } from '../../ui/toast';
 import { addMonths, monthName, thisMonth } from '../finance/data';
 import { AmountInput, CurrencyPick, Labeled, MonthNav, Note, Pick, Sum } from '../finance/parts';
 import { ChoiceGroupList, useChoices } from '../settings/Choices';
-import { defOf, draftOf, fieldsOf, isMoney, MOT, namesOf, stepsOf, type RuleDraft } from './data';
+import { defOf, draftOf, fieldsOf, isMoney, MOT, namesOf, processesOf, stepsOf, type RuleDraft } from './data';
 import { Head, OverPick } from './parts';
 
 const RULES = '/motivation/commissions';
@@ -55,6 +55,7 @@ export function RulesPage() {
               <span>
                 <b>{r.archived ? r.name : <Link href={`${RULES}/${r.id}`}>{r.name}</Link>}</b><small>{r.text}</small>
                 {(r.broken ?? r.warn) && !r.archived && <small className="over">{r.broken ?? r.warn}</small>}
+                {r.rateless && !r.archived && <small>{tr('Ставки ещё нет, и никому ничего не начисляется. Платите за это? Откройте правило, впишите ставку и включите.')}</small>}
                 {!r.archived && (r.accrued > 0 || r.problems > 0) && <small>{tr('За этот месяц {sum}', { sum: formatMoney(r.accrued, mainCurrency()) })}{r.problems > 0 && `, ${tr('не посчитано: {n}', { n: r.problems })}`}</small>}
               </span>
               <span className="row-tools">
@@ -152,8 +153,10 @@ function Editor({ row, options, lines }: { row: RuleRow | null; options: RuleOpt
   const picked = d.processes.length + d.kinds.length > 0;
   const [first] = useState(d);
   const saved = useUnsaved(d !== first && JSON.stringify(d) !== JSON.stringify(first));
+  /** Кто из процессов уже начисляет деньги за то же самое. */
+  const paid = [...new Set(processesOf(options, d).flatMap((p) => p.paid ?? []))];
   const save = useSend(async () => {
-    const body = { name: d.name, def };
+    const body = { name: d.name, def, ready: d.active };
     const id = row ? row.id : (await api.post<{ id: string }>('/motivation/rules', body)).id;
     if (row) await api.patch(`/motivation/rules/${id}`, body);
     if (d.active !== (row?.active ?? false)) await api.post(`/motivation/rules/${id}/${d.active ? 'on' : 'off'}`);
@@ -169,6 +172,7 @@ function Editor({ row, options, lines }: { row: RuleRow | null; options: RuleOpt
         <h2>{tr('За что')}</h2>
         <Labeled name={tr('Процессы')} error={e.processes} hint={tr('Комиссия начисляется, когда заявка закрыта успешно')}><OverPick options={options} value={d} onChange={set} label={tr('Процессы')} placeholder={tr('Выберите процессы или виды')} /></Labeled>
         {picked && <Labeled name={tr('Только если')} error={e.filter}><FilterEditor filter={d.filter} fields={fields} onChange={(filter: Filter) => set({ filter })} empty={tr('Условий нет: подходит любая успешно закрытая заявка')} dyn={[]} /></Labeled>}
+        {paid.map((name) => <Note key={name}><span>{twiceText(name)}.</span></Note>)}
         {paidRefusals(d, options).map((r) => (
           <Note key={`${r.process} ${r.step} ${r.kind}`}>
             <span>{refusalText(r)}.</span>
@@ -185,7 +189,7 @@ function Editor({ row, options, lines }: { row: RuleRow | null; options: RuleOpt
         {d.how === 'percent' && <Labeled name={tr('От какой суммы')} error={e.of} hint={d.of.length > 1 ? tr('Берётся первое заполненное поле') : undefined}><Picker multiple label={tr('От какой суммы')} placeholder={picked ? tr('Выберите поле «Деньги»') : tr('Сначала выберите процесс')} value={d.of} options={fields.filter(isMoney).map((f) => ({ value: f.id, label: f.name }))} onChange={(of) => set({ of })} /></Labeled>}
         {d.how === 'formula' && <Formula value={d.expr} onChange={(expr) => set({ expr })} fields={fields} error={e.expr} />}
         <div className="pair-fields">
-          <Labeled name={d.how === 'percent' ? tr('Процент') : d.how === 'fixed' ? tr('Сумма') : tr('Ставка для формулы')} error={e.rate}>{rate(tr('Ставка'), d.rate, (v) => set({ rate: v }), !!e.rate)}</Labeled>
+          <Labeled name={d.how === 'percent' ? tr('Процент') : d.how === 'fixed' ? tr('Сумма') : tr('Ставка для формулы')} error={e.rate} hint={d.active ? undefined : tr('Пока пусто, ничего не начисляется. Выключенное правило можно сохранить и так')}>{rate(tr('Ставка'), d.rate, (v) => set({ rate: v }), !!e.rate)}</Labeled>
           <Labeled name={tr('Валюта комиссии')} error={e.currency} hint={d.currency ? tr('Пересчёт по курсу на момент закрытия') : undefined}>
             <span className="mot-with-clear">{d.currency ? <CurrencyPick label={tr('Валюта комиссии')} value={d.currency} onChange={(currency) => set({ currency })} /> : <button type="button" className="input select" onClick={() => set({ currency: main })}><span>{d.how === 'percent' ? tr('Как у поля') : tr('Основная')}</span><ChevronDown size={16} className="select-arrow" /></button>}
               {d.currency && <button type="button" className="btn" onClick={() => set({ currency: null })}>{d.how === 'percent' ? tr('Как у поля') : tr('Основная')}</button>}</span>

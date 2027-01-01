@@ -15,7 +15,7 @@ export const BUSINESS_GROUPS = live({
   travel: { name: 'Туризм и праздники', about: 'Организую поездки и события', icon: 'globe' },
   solo: { name: 'Работаю один', about: 'Частный специалист и личные дела', icon: 'user' },
   addon: { name: 'Дополнения к любому делу', about: 'Склад, подписки, рассылка, документы', icon: 'package' },
-  blank: { name: 'Соберу сам', about: 'Пустая система, без готовых процессов', icon: 'file-text' },
+  blank: { name: 'Начать с нуля', about: 'Пустая система, без готовых процессов', icon: 'file-text' },
 });
 export type BusinessGroup = keyof typeof BUSINESS_GROUPS;
 
@@ -46,10 +46,14 @@ export type Later = keyof typeof LATER;
 /** Что помнит карточка шаблона, кроме названия и содержимого. */
 export interface TemplateCard {
   group: BusinessGroup;
-  /** Обычные слова, по которым ищут дело, на всех языках. */
+  /** Название и обычные слова, по которым ищут дело, на всех языках. */
   words: string;
   /** Кому ещё подойдёт. */
   fits: string[];
+  /** То же «кому подойдёт» на всех языках: для поиска. */
+  reach: string;
+  /** Узкий или прежний шаблон: в поиске он уступает место обычным делам. */
+  narrow: boolean;
   /** Чего здесь нет: честная строка до установки. */
   lacks: string;
   later: Later[];
@@ -77,6 +81,8 @@ export interface CatalogItem {
   /** Из каких шаблонов он взят. Пусто: из общей библиотеки. */
   from: string[];
   words: string;
+  /** Слова о шаблоне, где он стоит: по ним ищут бизнес, поэтому совпадение с ними слабее. */
+  near?: string;
 }
 /** Создать новое. Пустая строка: оставить место незаполненным. Остальное: ключ своего объекта. */
 export const FRESH = '+';
@@ -117,14 +123,62 @@ export interface CatalogNeed {
   /** Только у баз. fields: чем пользуется процесс; whole: какие поля получит новая база. */
   fields?: CatalogField[];
   whole?: string[];
+  /** Только у своей роли, которой не хватает прав на этот процесс. */
+  opens?: CatalogOpens;
 }
+export const OPENS = ['process', 'bases'] as const;
+export type Opens = (typeof OPENS)[number];
+/** Чего своя роль не увидит, пока ей этого не откроют: иначе сотрудник не поймёт, где его задачи. */
+export interface CatalogOpens {
+  /** Права менять роли у этого человека нет: открыть попросит администратора. */
+  may: boolean;
+  /** Самого процесса она сейчас не увидит. Вместе с ним открываются базы, которые создаёт каталог. */
+  process: boolean;
+  /** Базы, которые нужны процессу, а роли закрыты. */
+  bases: string[];
+  /** Что откроется вместе с созданием. */
+  now: Opens[];
+}
+/** Число или время, которое у каждого своё: порог суммы, срок в днях, час запуска. Обычное значение уже стоит. */
+export interface CatalogAsk {
+  key: string;
+  /** Вопрос: «С какой суммы нужно согласие». */
+  name: string;
+  hint: string;
+  kind: AskKind;
+  /** Сумма в основной валюте, время как 09:00. */
+  value: number | string;
+  min: number;
+  max: number;
+}
+export type AskKind = 'number' | 'money' | 'time';
+/** Кто запускает процесс кнопкой: без этого сотрудники не увидят, где его начать. */
+export interface CatalogStart {
+  /** Права менять роли у этого человека есть. */
+  may: boolean;
+  /** Процесс задуман для каждого сотрудника: отпуск, возмещение, заявка. */
+  every: boolean;
+  /** Роли, которые запустят его и так: у них есть право на такие процессы или свои шаги в этом. */
+  ready: string[];
+  /** Кому его ещё можно открыть. */
+  options: CatalogOption[];
+  /** Ключи выбранных ролей. EVERYONE: все, какие есть. */
+  value: string[];
+}
+export const EVERYONE = '*';
 /** Ответы человека. Чего здесь нет, система подставит сама. */
 export interface CatalogAnswers {
   name?: string;
+  /** Ключ вопроса → число или время. */
+  numbers?: Record<string, number | string>;
   /** Адрес в шаблоне → ключ своего объекта, FRESH или пусто. */
   use?: Record<string, string>;
   /** Ключ поля в шаблоне → ключ своего поля, FRESH или пусто. */
   fields?: Record<string, string>;
+  /** Адрес роли в шаблоне → что открыть своей роли, которая этого ещё не видит. Пустой список: ничего. */
+  open?: Record<string, Opens[]>;
+  /** Кто запускает: ключи ролей или EVERYONE. */
+  start?: string[];
 }
 /** POST /api/catalog/:id/plan */
 export interface CatalogPlan {
@@ -132,10 +186,17 @@ export interface CatalogPlan {
   /** Название, под которым процесс появится. */
   name: string;
   needs: CatalogNeed[];
+  asks: CatalogAsk[];
+  /** null: процесс запускается не кнопкой. */
+  start: CatalogStart | null;
+  /** Такой процесс в системе уже есть: открыть его вернее, чем заводить второй. */
+  twin?: { id: string; name: string; published: boolean };
   /** Чего в черновике не хватит: эти места покажет кнопка «Проверить». */
   blanks: string[];
   /** Что в выбранных базах помешает процессу, хотя проверку он пройдёт: обязательное поле, поле без повторов. */
   notes: string[];
+  /** Что сделать после создания, чтобы процесс заработал: назначить людей, завести услуги, выбрать валюту. */
+  todo: string[];
   plan: Plan;
 }
 
@@ -146,6 +207,7 @@ export interface CatalogMade {
   key: string;
   name: string;
   blanks: string[];
+  todo: string[];
   historyId: number | null;
 }
 
@@ -153,7 +215,7 @@ export interface CatalogMade {
 
 /** Слова без смысла для поиска: «для», «и», «the». */
 // без перевода: здесь слова сразу на двух языках
-const STOP = new Set('и а в во на по с со к у о об от до из за для не или мой моя моё мое мы я нам у меня нас наш что как хочу нужен нужна нужно свой своя the a an and or for of to in on my our we i need with'.split(' '));
+const STOP = new Set('и а в во на по с со к у о об от до из за для не про или мой моя моё мое мы я нам у меня нас наш что как хочу нужен нужна нужно свой своя the a an and or for of to in on my our we i need with'.split(' '));
 const words = (s: string): string[] => s.toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\d]+/gu) ?? [];
 /** Слово без окончания: «ногти», «ногтей» и «ногтями» начинаются одинаково. */
 // без перевода: окончания двух языков
@@ -175,14 +237,19 @@ function typos(a: string, b: string, max: number): number {
   }
   return now[b.length];
 }
-/** Насколько слово запроса похоже на слово карточки: 1 то же самое, 0 чужое. Последнее слово человек мог ещё не дописать. */
+/**
+ * Насколько слово запроса похоже на слово карточки: 1 то же самое, 0 чужое. То же слово с другим окончанием почти так же хорошо.
+ * Начало слова слабее целого: человек мог не дописать, но «сто» это станция, а не стоматология. Чем больше дописано, тем вернее.
+ */
 function alike(asked: string, word: string): number {
   if (asked === word) return 1;
-  if (asked.length >= 2 && word.startsWith(asked)) return 0.9;
   const [a, b] = [stem(asked), stem(word)];
+  if (a === b && a.length >= 3) return 0.95;
+  if (asked.length >= 2 && word.startsWith(asked)) return 0.7 + 0.2 * (asked.length / word.length) - (asked.length < 4 ? 0.2 : 0);
   if (a.length < 3 || b.length < 3) return 0;
-  if (a === b) return 0.85;
-  if (a.length >= 4 && (b.startsWith(a) || (a.startsWith(b) && b.length >= 4))) return 0.7;
+  if (a.length >= 4 && b.startsWith(a)) return 0.7;
+  // Слово карточки короче: «шиномонтажка» почти шиномонтаж, а «планёрка» это не план.
+  if (b.length >= 4 && a.startsWith(b)) return b.length * 3 >= a.length * 2 ? 0.7 : 0.4;
   // Короткие слова без пары букв превращаются друг в друга: «торт» и «тот». Опечатки ищем только в длинных.
   const max = a.length >= 8 ? 2 : a.length >= 5 ? 1 : 0;
   return max && b.length >= 4 && Math.min(typos(a, b, max), typos(a, b.slice(0, a.length), max)) <= max && a[0] === b[0] ? 0.5 : 0;
@@ -194,9 +261,10 @@ export function akin(a: string, b: string): boolean {
 }
 /**
  * Лучшее сверху. weigh: тексты карточки с весом, самое заметное первым. Если все слова сразу нигде не встретились, подходит и часть:
- * «салон красоты в центре» всё равно найдёт салон.
+ * «салон красоты в центре» всё равно найдёт салон. Набрали название целиком: эта карточка первая.
  */
 export function searchIn<T>(list: readonly T[], query: string, weigh: (x: T) => [weight: number, text: string][]): T[] {
+  const whole = words(query).join(' ');
   const said = [...new Set(words(query))];
   const asked = said.filter((w) => !STOP.has(w));
   const need = asked.length ? asked : said;
@@ -204,7 +272,8 @@ export function searchIn<T>(list: readonly T[], query: string, weigh: (x: T) => 
   const found = list.map((x, i) => {
     const texts = weigh(x).map(([weight, text]) => [weight, words(text)] as const);
     const hits = need.map((w) => Math.max(0, ...texts.map(([weight, own]) => weight * Math.max(0, ...own.map((o) => alike(w, o))))));
-    return { x, i, met: hits.filter(Boolean).length, sum: hits.reduce((s, n) => s + n, 0) };
+    const named = texts.some(([, own]) => own.join(' ') === whole);
+    return { x, i, met: hits.filter(Boolean).length, sum: hits.reduce((s, n) => s + n, 0) + (named ? 1 : 0) };
   }).filter((r) => r.met);
   const best = Math.max(0, ...found.map((r) => r.met));
   const full = found.filter((r) => r.met === best);
@@ -213,8 +282,9 @@ export function searchIn<T>(list: readonly T[], query: string, weigh: (x: T) => 
   return full.filter((r) => r.sum * 3 >= top).sort((a, b) => b.sum - a.sum || a.i - b.i).map((r) => r.x);
 }
 /** По каким словам ищут шаблон и процесс: одинаково на экране, у программы и у агента. */
-export const templateTexts = (t: Pick<TemplateInfo, 'name' | 'about' | 'card'>): [number, string][] => [[3, t.name], [2, t.card?.words ?? ''], [2, t.card?.fits.join(' ') ?? ''], [1, t.about], [1, t.card ? BUSINESS_GROUPS[t.card.group].name : '']];
-export const processTexts = (x: CatalogItem): [number, string][] => [[3, x.name], [2, x.words], [1, x.about], [1, x.from.join(' ')], [1, PROCESS_GROUPS[x.group].name]];
+export const templateTexts = ({ name, about, card }: Pick<TemplateInfo, 'name' | 'about' | 'card'>): [number, string][] =>
+  ([[3, name], [3, card?.words ?? ''], [2, card?.reach ?? ''], [1, about], [1, card ? BUSINESS_GROUPS[card.group].name : '']] as [number, string][]).map(([weight, text]) => [card?.narrow ? weight / 2 : weight, text]);
+export const processTexts = (x: CatalogItem): [number, string][] => [[3, x.name], [2, x.words], [1, x.about], [1, `${x.from.join(' ')} ${x.near ?? ''}`], [1, PROCESS_GROUPS[x.group].name]];
 /** Слово карточки, из-за которого она нашлась: «шиномонтаж» у автосервиса. null: искали и так видное. */
 export function foundBy(query: string, shown: string, list: string[]): string | null {
   const need = words(query).filter((w) => !STOP.has(w));

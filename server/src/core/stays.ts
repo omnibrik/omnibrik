@@ -112,11 +112,10 @@ export async function planStay(db: Db, f: FieldDef, near: FieldDef[], o: { befor
   if (length > MOST || from > '9980') return wrong(end.id, tr('Проверьте год: бронь длиннее десяти лет'));
   const free = freeAfter(rules, String(until));
   const today = zoned(new Date(), w.timezone).date;
-  const other = tr('Выберите другие дни');
   if (o.outside) {
-    if (from < nextDate(today, rules.notice) || from > nextDate(today, rules.ahead) || rules.off.some((d) => d >= from && d < free)) throw taken(f, tr('На эти дни забронировать нельзя. Выберите другие из календаря'), other);
-    if (length < rules.min) throw taken(f, tr('Самая короткая бронь: {n}. Выберите больше дней', { n: stayText(rules.turn, rules.min) }), other);
-    if (length > rules.max) throw taken(f, tr('Самая длинная бронь: {n}. Выберите меньше дней', { n: stayText(rules.turn, rules.max) }), other);
+    if (from < nextDate(today, rules.notice) || from > nextDate(today, rules.ahead) || rules.off.some((d) => d >= from && d < free)) throw taken(f, tr('На эти дни забронировать нельзя. Выберите другие из календаря'));
+    if (length < rules.min) throw taken(f, tr('Самая короткая бронь: {n}. Выберите больше дней', { n: stayText(rules.turn, rules.min) }));
+    if (length > rules.max) throw taken(f, tr('Самая длинная бронь: {n}. Выберите меньше дней', { n: stayText(rules.turn, rules.max) }));
   }
   // Прошедшее записывают для истории: занимать его уже незачем.
   if (free <= today) return null;

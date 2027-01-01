@@ -605,6 +605,14 @@ export class Friendly {
 
   // ——— Документ настройки ———
 
+  /** Примеры строк: базу и поля называют словами, как и везде. */
+  private examples(raw: unknown): unknown {
+    if (!isObj(raw)) return raw;
+    return Object.fromEntries(Object.entries(raw).map(([base, rows]) => {
+      const at = this.find('bases', base, `examples.${base}`);
+      return [at.replace(/^bases\./, ''), Array.isArray(rows) ? rows.map((row, i) => (isObj(row) ? Object.fromEntries(Object.entries(row).map(([f, v]) => [this.field(at, f, `examples.${base}[${i}]`), v])) : row)) : rows];
+    }));
+  }
   /** Ключи объектов по названиям, ссылки «раздел.Название» в адреса, описания процессов как в process(). */
   doc(raw: unknown): Obj {
     if (!isObj(raw)) {
@@ -640,7 +648,7 @@ export class Friendly {
       parts[part] = out;
     }
     const remove = Array.isArray(raw.remove) ? raw.remove.map((r) => String(r)) : undefined;
-    return { version: 1, ...(typeof raw.name === 'string' ? { name: raw.name } : {}), parts, ...(remove?.length ? { remove } : {}) };
+    return { version: 1, ...(typeof raw.name === 'string' ? { name: raw.name } : {}), parts, ...(remove?.length ? { remove } : {}), ...(raw.examples === undefined ? {} : { examples: this.examples(raw.examples) }) };
   }
   /** Права пишут по названиям роли и того, на что она их получает. */
   private rights(items: Obj): Obj {

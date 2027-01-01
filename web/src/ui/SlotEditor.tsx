@@ -5,7 +5,7 @@ import { everything, kindOf, type FieldDef, type Filter } from '@crm/shared/fiel
 import { weekOrder } from '@crm/shared/habits';
 import { locale, tr } from '@crm/shared/i18n';
 import { byShift, namesWho, newSlot, sameSlot, serviceProblem, slotProblem, type SlotHours, type SlotRules } from '@crm/shared/slots';
-import { LAST_DAY } from '@crm/shared/zone';
+import { LAST_DAY, ourToday } from '@crm/shared/zone';
 import { useGet } from '../app/api';
 import { useDirectory } from '../app/session';
 import { FilterEditor } from './FilterEditor';
@@ -192,7 +192,7 @@ export function SlotEditor({ field, siblings, sources = [], onChange }: {
                 <IconButton label={tr('Убрать день')} onClick={() => set({ off: slot.off.filter((_, k) => k !== i) })}><X size={15} /></IconButton>
               </div>
             ))}
-            <button type="button" className="add" onClick={() => set({ off: [...slot.off, new Date().toISOString().slice(0, 10)] })}><Plus size={15} /> {tr('День')}</button>
+            <button type="button" className="add" onClick={() => set({ off: [...slot.off, ourToday()] })}><Plus size={15} /> {tr('День')}</button>
           </div>
           <div className="slot-pair">
             <label className="input-field"><span>{tr('Клиент записывается не позже чем за, часов')}</span><NumberField label={tr('За сколько часов')} min={0} max={8760} value={slot.notice} onChange={(notice) => set({ notice })} /></label>

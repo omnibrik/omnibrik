@@ -256,6 +256,8 @@ async function blindOnes(s: Sight, f: FieldDef, sees: Sees): Promise<Condition[]
   }
   return out;
 }
+/** Видит ли человек всё, с чем сравнивает условие. */
+export const seesWhere = async (s: Sight, f: FieldDef, sees: Sees): Promise<boolean> => !(await blindOnes(s, f, sees)).length;
 /** Почему этому человеку выбирать здесь нельзя. null: можно. */
 export async function pickClosed(db: Db, user: SessionUser, f: FieldDef, o: { look: Known; sees: Sees }): Promise<string | null> {
   if (!f.where?.items.length) return null;

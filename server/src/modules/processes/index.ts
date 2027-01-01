@@ -276,12 +276,17 @@ export default async function processes(app: FastifyInstance) {
   app.post('/processes/:id/restore', async (req) => {
     const u = me(req);
     const { id } = read(z.object({ id: uuid }), req.params);
+    // kindId: вернуть сразу в другой вид, например если прежний остался в архиве.
+    const { kindId } = read(z.object({ kindId: uuid.optional() }), req.body ?? {});
     return sql.begin(async (tx) => {
       const p = await editable(tx, u, id, true);
       if (!p.archived_at) return { ok: true };
-      const [kind] = await tx`select archived_at from process_kinds where id = ${p.kind_id}`;
+      const to = kindId ?? p.kind_id;
+      if (to !== p.kind_id && !can(u.access, 'processes') && !processGrant(u.access, id, to).edit) throw forbidden('У вас нет права менять процессы этого вида');
+      const [kind] = await tx`select archived_at from process_kinds where id = ${to}`;
+      if (!kind) throw bad('Такого вида процессов нет');
       if (kind.archived_at) throw conflict('Вид этого процесса в архиве. Сначала верните вид');
-      await tx`update processes set archived_at = null, updated_at = now() where id = ${id}`;
+      await tx`update processes set archived_at = null, kind_id = ${to}, updated_at = now() where id = ${id}`;
       if (p.published) await emit(tx, 'process_published', { processId: id });
       await audit(tx, { userId: u.id, action: 'restore', entity: 'process', entityId: id, title: p.name });
       await updated(tx);

@@ -3,8 +3,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { same } from '@crm/shared/config/doc';
 import { later, mark, tr } from '@crm/shared/i18n';
+import { pays, payTrace, type CommissionDef, type PayWorld } from '@crm/shared/motivation';
 import type { Show as PortalShow } from '@crm/shared/portal';
-import { processGrant } from '@crm/shared/rights';
+import type { ProcessDef } from '@crm/shared/process';
+import { processGrant, type BaseGrant } from '@crm/shared/rights';
 import { dangerOfFields, DELICATE, DELICATE_IDS, LATER, NEW_SHOW, usualNewFields, type Later, type NewFields, type NewShow } from '@crm/shared/sight';
 import type { SightWorld } from '@crm/shared/sight-check';
 import { can } from '@crm/shared/rights';
@@ -59,14 +61,31 @@ async function usesOf(db: Db, processId: string, fieldIds: string[]): Promise<Re
   const has = (text: string, id: string) => new RegExp(`data\\.${id.replace(/[^\w-]/g, '')}(?![\\w-])`).test(text);
   return Object.fromEntries(fieldIds.flatMap((id) => { const found = [...new Set(list.filter((x) => has(x.text, id)).map((x) => say[x.what](x.name)))]; return found.length ? [[id, found]] : []; }));
 }
+/** Включённые правила комиссий и процессы, за которые они платят или которые начисляют сами. */
+async function payWorld(db: Db, processId: string | undefined): Promise<PayWorld | undefined> {
+  const rules = await db<{ name: string; def: CommissionDef }[]>`select r.name, v.def from commission_rules r join commission_rule_versions v on v.rule_id = r.id and v.version = r.version where r.active and r.archived_at is null order by r.position, r.created_at`;
+  if (!rules.length) return undefined;
+  const list = rules.map(({ name, def }) => ({ name, processes: def.processes, kinds: def.kinds }));
+  const all = await db<{ id: string; name: string; kind_id: string; def: ProcessDef | null }[]>`select p.id, p.name, p.kind_id, v.def from processes p left join process_versions v on v.process_id = p.id and v.version = p.published where p.archived_at is null`;
+  const others = all.flatMap((p) => (p.def && p.id !== processId ? [payTrace({ id: p.id, name: p.name, kindId: p.kind_id, def: p.def })] : []));
+  return { kindId: all.find((p) => p.id === processId)?.kind_id ?? null, rules: list, others: others.filter((p) => p.accrues || list.some((r) => pays(r, p))) };
+}
+/** Какие роли читают какую базу и что в ней от них скрыто. */
+async function readers(db: Db): Promise<NonNullable<SightWorld['roles']>> {
+  const list = await db<{ id: string; personal: boolean; bases: Record<string, BaseGrant> }[]>`select r.id, coalesce(bool_or(g.object = 'cap' and g.object_id = 'personal'), false) as personal, coalesce(jsonb_object_agg(g.object_id, g.rights) filter (where g.object = 'base'), '{}') as bases
+    from roles r left join grants g on g.role_id = r.id where not r.is_admin group by r.id`;
+  const bases = await db<{ id: string }[]>`select id from bases where archived_at is null`;
+  return list.map((r) => ({ id: r.id, personal: r.personal, bases: Object.fromEntries(bases.flatMap(({ id }) => { const g = r.bases[id] ?? r.bases['*']; return g && g.view !== 'none' ? [[id, g.hidden]] : []; })) }));
+}
 /** Всё, что проверка видимости знает о системе. */
 export async function sightWorld(db: Db, processId: string | undefined, fieldIds: string[]): Promise<SightWorld> {
   const people = await db<{ id: string; roleIds: string[] }[]>`select u.id, array_agg(x.role_id::text) as "roleIds" from users u join user_roles x on x.user_id = u.id join roles r on r.id = x.role_id where u.status = 'active' and u.kind = 'person' group by u.id having not bool_or(r.is_admin)`;
   const [portal] = await db<{ value: { processes?: { id: string; fields: { id: string; show?: PortalShow }[] }[] } }[]>`select value from settings where key = 'portal'`;
   // Кабинет могли ещё не включить, но что в нём увидит клиент, уже решено.
   const own = portal?.value.processes?.find((p) => p.id === processId);
+  const pay = await payWorld(db, processId);
   return {
-    rules: await loadNewFields(db), people: [...people], uses: processId ? await usesOf(db, processId, fieldIds) : {},
+    ...(pay ? { pay } : {}), rules: await loadNewFields(db), people: [...people], roles: await readers(db), uses: processId ? await usesOf(db, processId, fieldIds) : {},
     client: own ? Object.fromEntries(own.fields.map((f) => [f.id, f.show ?? 'same'])) : null,
   };
 }

@@ -1,6 +1,8 @@
 // Срок «только рабочие часы»: по дням, часам, праздникам и поясу компании. Без отметки срок идёт как раньше.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { ConfigDoc, Plan } from '@crm/shared/config/doc';
 import { emptyDef, type Due, type Step, type TaskStep } from '@crm/shared/process';
 import { checkDef } from '@crm/shared/publish';
@@ -46,9 +48,9 @@ test('без отметки и у дней срок прежний, странн
 });
 
 test('срок задачи и ожидание считаются по часам компании, старый процесс по обычным', async () => {
-  const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-  const next = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
-  const between = [day, new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10), new Date().toISOString().slice(0, 10)];
+  const day = addDays(ourToday(), 1);
+  const next = addDays(ourToday(), 3);
+  const between = [day, addDays(ourToday(), 2), ourToday()];
   await ok(t.admin.put('/settings', { workdays: { days: [1, 2, 3, 4, 5, 6, 7], from: '10:00', to: '12:00', holidays: between, timezone: 'UTC' } }));
   const due = async (step: Step) => {
     const request = await start(t.admin, await publish(t, { steps: [step] }));

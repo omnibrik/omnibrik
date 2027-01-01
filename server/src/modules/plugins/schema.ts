@@ -108,7 +108,7 @@ export const modulesScopes = () => listScopes().filter((s) => !CLOSED_SCOPES.inc
 
 export const PERSONAL = 'personal';
 /** Значки, которые есть в интерфейсе: web/src/ui/icon-set.ts. Вместо незнакомого видно знак вопроса. */
-export const ICON_NAMES = `table-2 database layout-dashboard workflow list-checks clipboard-check badge-check users user id-card handshake briefcase building-2 store shopping-cart package package-open box truck tag gift key wallet banknote coins credit-card receipt landmark arrow-left-right repeat inbox calculator scale chart-column target globe link server code bot zap monitor smartphone gamepad-2 phone mail message-circle send headphones megaphone bell calendar clock file-text folder-open book-open graduation-cap image camera search eye shield lock settings wrench house map-pin car plane rocket star award heart flag`.split(' ');
+export const ICON_NAMES = `table-2 database layout-dashboard workflow list-checks clipboard-check badge-check users user id-card handshake briefcase building-2 store shopping-cart package package-open box truck tag gift key wallet banknote coins credit-card receipt landmark arrow-left-right repeat inbox calculator scale chart-column target globe link server code bot zap monitor smartphone gamepad-2 phone mail message-circle send headphones megaphone bell calendar clock file-text folder-open book-open graduation-cap image camera search eye shield lock settings wrench house map-pin car plane rocket star award heart flag scissors stethoscope percent rotate-ccw circle-x`.split(' ');
 
 /** Файл как объект или текст. Возвращает разобранный модуль либо ошибку, которая говорит автору, что исправить. */
 export function readFile(raw: unknown): PluginFile {

@@ -1,6 +1,8 @@
 // Основную валюту пропустили в мастере, а деньги уже ходят. Первый выбор возможен всегда, и прошлое входит в итоги.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { emptyReport, type ReportResult } from '@crm/shared/report';
 import { addAccrual, postOperation } from '../src/core/ledger.ts';
 import { providers, ratesIdle, type Prices } from '../src/modules/finance/providers.ts';
@@ -14,7 +16,7 @@ let deal = '';
 const asked: string[] = [];
 /** Сколько евро стоит доллар: 0,80 и ещё по сотой за каждый день месяца. */
 const usd = (date: string) => 0.8 + Number(date.slice(8)) / 100;
-const day = (back: number) => new Date(Date.now() - back * 86_400_000).toISOString().slice(0, 10);
+const day = (back: number) => addDays(ourToday(), -back);
 
 before(async () => {
   t = await testApp();

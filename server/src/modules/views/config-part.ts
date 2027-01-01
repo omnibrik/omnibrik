@@ -10,7 +10,7 @@ import { startBaseId } from '@crm/shared/tree';
 import type { SessionUser } from '../../core/access.ts';
 import type { Db } from '../../db.ts';
 import { typed, type Side } from '../config/def-map.ts';
-import { collection } from '../config/describe.ts';
+import { collection, named } from '../config/describe.ts';
 import type { Names } from '../config/names.ts';
 import { registerConfigPart, type ApplyContext, type ReadContext } from '../config/registry.ts';
 import { blockSchema } from './blocks.ts';
@@ -179,16 +179,41 @@ registerConfigPart(
       }
       return out;
     },
-    create: async (ctx, s) => (await ctx.call('POST', '/sections', { name: s.name, icon: s.icon, blocks: await systemBlocks(ctx, s, []) })).id,
+    create: async (ctx, s) => (await ctx.call('POST', '/sections', { name: s.name, icon: s.icon, blocks: early(await systemBlocks(ctx, s, [])) })).id,
     async update(ctx, id, s, key) {
       const [now] = await ctx.tx`select layout from sections where id = ${id}`;
-      await ctx.call('PATCH', `/sections/${id}`, { name: s.name, icon: s.icon, blocks: await systemBlocks(ctx, s, blocksOf(now?.layout), key) });
+      await ctx.call('PATCH', `/sections/${id}`, { name: s.name, icon: s.icon, blocks: early(await systemBlocks(ctx, s, blocksOf(now?.layout), key)) });
+    },
+    // Вид календаря зависит от правил брони, а свободное место от запуска процесса: то и другое появляется после разделов.
+    async finish(ctx) {
+      for (const key of ctx.changed) {
+        const s = ctx.after[key];
+        if (!s?.blocks.some((b) => b.kind === 'base' && (b.calendar || b.processId))) continue;
+        const id = ctx.id(`sections.${key}`);
+        const [now] = await ctx.tx`select layout from sections where id = ${id}`;
+        const was = blocksOf(now?.layout);
+        const full = new Map((await Promise.all(s.blocks.map((b) => mapBlock(b, toSystem(ctx))))).map((b) => [b.id, b]));
+        const blocks = was.map((b) => {
+          const x = full.get(b.id);
+          return b.kind === 'base' && x?.kind === 'base' ? { ...b, ...(x.calendar ? { calendar: x.calendar } : {}), ...(x.processId ? { processId: x.processId } : {}) } : b;
+        });
+        try {
+          await ctx.call('PATCH', `/sections/${id}`, { blocks });
+        } catch (e) {
+          throw named(e, tr('{one} «{name}»', { one: tr('Раздел'), name: s.name }), s.name);
+        }
+      }
     },
     archive: async (ctx, id) => void (await ctx.call('DELETE', `/sections/${id}`)),
     restore: async (ctx, id) => void (await ctx.call('POST', `/sections/${id}/restore`)),
     order: async (ctx, ids) => void (await ctx.call('PUT', '/sections/order', { ids })),
   }),
 );
+const early = (blocks: Block[]): Block[] => blocks.map((b) => {
+  if (b.kind !== 'base' || !(b.calendar || b.processId)) return b;
+  const { calendar: _, processId: __, ...rest } = b;
+  return rest;
+});
 async function systemBlocks(ctx: ApplyContext<Record<string, SectionDoc>>, s: SectionDoc, old: Block[], key?: string): Promise<Block[]> {
   const lost = () => ctx.warn('note', tr('Раздел {text}', { text: personal(s.name) }), ...(key ? [`sections.${key}`] : []));
   const out: Block[] = [];

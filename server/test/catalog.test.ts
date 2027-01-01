@@ -1,53 +1,24 @@
-// Каталог процессов: каждый находится, понятно спрашивает и становится черновиком на пустой системе и на системе с похожими своими базами.
+// Каталог процессов: каждый находится, понятно спрашивает и узнаёт своё. Полные круги по всему каталогу лежат рядом: catalog-empty, catalog-foreign, catalog-blank, а права в catalog-rights.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { akin, FRESH, PROCESS_GROUPS, processTexts, searchIn, type CatalogAnswers, type CatalogItem, type CatalogMade, type CatalogPlan } from '@crm/shared/config/catalog';
-import type { ConfigDoc, HistoryItem, Plan } from '@crm/shared/config/doc';
-import type { ProcessDef } from '@crm/shared/process';
-import { checkDef } from '@crm/shared/publish';
+import { before, test } from 'node:test';
+import { akin, FRESH, PROCESS_GROUPS, processTexts, searchIn, type CatalogItem, type CatalogPlan } from '@crm/shared/config/catalog';
+import type { Plan } from '@crm/shared/config/doc';
 import { allSteps } from '@crm/shared/tree';
 import { loadUser } from '../src/core/access.ts';
+import { inLang } from '../src/core/lang.ts';
+import { readyFor, shelf } from '../src/modules/config/catalog.ts';
 import { RECIPES } from '../src/modules/config/recipes/index.ts';
 import { BUILTIN } from '../src/modules/config/templates/index.ts';
-import { loadWorld } from '../src/modules/processes/world.ts';
-import { testApp, type Client, type TestApp } from './helpers.ts';
+import type { TestApp } from './helpers.ts';
+import { asked, byHand, draft, everything, issues, listOf, make, need, ok, plan, stand } from './catalog-kit.ts';
 
-/** a: пустая система, b: компания, которая всё назвала по-своему. */
-let a: TestApp;
+/** b: компания, которая всё назвала по-своему. */
 let b: TestApp;
 let list: CatalogItem[];
-/** Стенды живут до конца файла: таймеры общие, и закрытая база мешала бы соседней. */
-const stands: TestApp[] = [];
-const stand = async (): Promise<TestApp> => { const t = await testApp({ empty: true }); stands.push(t); return t; };
 before(async () => {
-  a = await stand();
   b = await stand();
-  list = await ok(a.admin.get('/catalog'));
+  list = await listOf(b);
 });
-after(async () => {
-  for (const t of stands) await t.close();
-});
-
-const ok = async <T = any>(r: Promise<{ status: number; body: T }>): Promise<T> => {
-  const { status, body } = await r;
-  assert.ok(status < 300, `${status} ${JSON.stringify(body)}`);
-  return body;
-};
-const plan = (c: Client, id: string, x: CatalogAnswers = {}): Promise<CatalogPlan> => ok(c.post(`/catalog/${id}/plan`, x));
-async function make(c: Client, id: string, x: CatalogAnswers = {}): Promise<CatalogMade & { plan: CatalogPlan }> {
-  const p = await plan(c, id, x);
-  assert.deepEqual(p.plan.problems, [], id);
-  return { ...(await ok(c.post(`/catalog/${id}/create`, { ...x, stamp: p.plan.stamp }))), plan: p };
-}
-const need = (p: CatalogPlan, ref: string) => p.needs.find((n) => n.ref === ref)!;
-const everything = async (t: TestApp): Promise<ConfigDoc> => ok(t.admin.post('/config/export', {}));
-const draft = async (t: TestApp, id: string) => (await t.sql<{ draft: ProcessDef; published: number | null }[]>`select draft, published from processes where id = ${id}`)[0];
-async function issues(t: TestApp, id: string) {
-  const { access } = (await loadUser(t.sql, t.admin.id))!;
-  return checkDef((await draft(t, id)).draft, await loadWorld(t.sql, access, id)).issues;
-}
-/** Чего процесс не может знать заранее: каналы ещё не подключены, вложенный процесс ещё черновик. */
-const later = /подключает администратор|не опубликован/;
 
 test('у каждого процесса есть группа, польза, начало и шаги, и каждый стоит один раз', () => {
   assert.equal(new Set(list.map((x) => x.id)).size, list.length);
@@ -64,100 +35,63 @@ test('у каждого процесса есть группа, польза, н
     if (p.group && !t.hidden) assert.ok(list.some((x) => (x.id === key || x.id.endsWith(`_${key}`)) && x.from.includes(t.name)), `${t.id}.${key}`);
   }
   assert.equal(list.filter((x) => x.name === 'Закупка товара').length, 1);
-  assert.deepEqual(list.find((x) => x.id === 'purchase')!.from, ['Магазин и заказы']);
+  assert.deepEqual(list.find((x) => x.id === 'purchase')!.from, ['Магазин и заказы', 'Оптовая торговля и поставки']);
   assert.ok(!list.some((x) => x.id === 'p2p_deal' || x.id === 'payment'));
+  // Этот процесс личный кабинет заводит себе сам: второй, да ещё черновик, встал бы на его место.
+  assert.ok(!list.some((x) => x.id === 'profile_change'));
 });
 
 test('по-английски в карточках и вопросах нет русских слов', async () => {
   const t = await stand();
-  const english = async (method: 'GET' | 'POST', url: string, payload?: object) => (await t.app.inject({ method, url: `/api${url}`, headers: { cookie: t.admin.cookie, 'x-crm': '1', 'x-lang': 'en' }, ...(payload ? { payload } : {}) })).json();
   const bad: string[] = [];
   // Своё название роли переводит не каталог.
   const look = (where: string, v: unknown) => { for (const m of JSON.stringify(v).matchAll(/[^"]*[а-яё][^"]*/gi)) bad.push(`${where}: ${m[0]}`); };
-  for (const { words: _, ...x } of (await english('GET', '/catalog')) as CatalogItem[]) {
+  for (const { words: _, near: _n, ...x } of (await t.app.inject({ method: 'GET', url: '/api/catalog', headers: { cookie: t.admin.cookie, 'x-crm': '1', 'x-lang': 'en' } })).json() as CatalogItem[]) {
     look(x.id, x);
-    const { needs, blanks } = (await english('POST', `/catalog/${x.id}/plan`, {})) as CatalogPlan;
+    const { needs, blanks } = await inLang('en', () => asked(t, x.id));
     look(x.id, [needs.map(({ options: _, ...n }) => n), blanks]);
   }
   assert.deepEqual([...new Set(bad)], []);
 });
 
+test('число, которое у каждого своё, каталог спрашивает, а порог согласования всегда', async () => {
+  const admin = (await loadUser(b.sql, b.admin.id))!;
+  for (const [id, key, usual] of [
+    ['ex_deal', 'limit', 50], ['visit_remind', 'days', 1], ['stock_check', 'time', '09:00'], ['party_year', 'days', 300], ['party_week', 'days', 7], ['party_final', 'days', 3], ['course_lag', 'days', 2], ['truck_papers', 'days', 14], ['pet_shot', 'days', 14], ['service_end', 'days', 30],
+    ['payroll', 'day', 5], ['payroll', 'time', '10:00'], ['candidate', 'days', 180],
+  ] as const) {
+    const ask = (await readyFor(b.sql, admin, id, {}, true)).asks.find((x) => x.key === key);
+    assert.equal(ask?.value, usual, `${id}.${key}`);
+  }
+  for (const [id, e] of shelf()) {
+    const spots = new Set(Object.values(e.asks).flatMap((x) => x.at));
+    for (const s of allSteps(e.proc.def.steps)) if (s.kind === 'condition') s.branches.forEach((way, i) => {
+      if (!allSteps(way.steps).some((x) => x.kind === 'approval')) return;
+      way.rule?.items.forEach((x, j) => { if ('value' in x && typeof x.value === 'number' && x.value > 0) assert.ok(spots.has(`${s.id}.branches.${i}.rule.items.${j}.value`), `${id}: порог ${x.value} не спрошен`); });
+    });
+  }
+});
+
 test('процессы находятся обычными словами, с окончаниями и опечатками', () => {
   const find = (q: string) => searchIn(list, q, processTexts).map((x) => x.id);
-  for (const [q, id] of [['отпуска', 'day_off'], ['отгул', 'day_off'], ['закупки', 'purchase'], ['соглосование платежа', 'payment_ok'], ['долги', 'payment_late'], ['лиды', 'lead_new'], ['отзыв', 'review_ask'], ['поручения', 'errand'], ['срок договора', 'date_remind'], ['vacation', 'day_off']] as const) {
+  for (const [q, id] of [['отпуска', 'day_off'], ['отгул', 'day_off'], ['закупки', 'purchase'], ['соглосование платежа', 'payment_ok'], ['долги', 'payment_late'], ['лиды', 'lead_new'], ['отзыв', 'review_ask'], ['поручения', 'errand'], ['срок договора', 'date_remind'], ['vacation', 'day_off'],
+    ['командировки', 'trip'], ['собеседование', 'candidate'], ['новый сотрудник', 'new_hire'], ['компенсация', 'expense_back'], ['подотчёт', 'cash_out'], ['аренда', 'regular_payment'], ['счёт от поставщика', 'supplier_bill'], ['подрядчик', 'new_supplier'], ['пересчёт склада', 'stock_count'],
+    ['согласовать договор', 'contract_ok'], ['чек лист', 'day_open'], ['сводка', 'morning'], ['авария', 'incident'], ['принтер сломался', 'broken'], ['выдать ноутбук', 'gear_out'], ['вернуть деньги', 'refund'], ['анкета', 'intake'], ['лист ожидания', 'waitlist'], ['совещание', 'meeting'], ['business trip', 'trip'], ['stocktake', 'stock_count'],
+    ['нанять', 'candidate'], ['найм', 'new_hire'], ['нанять сотрудника', 'new_hire'], ['отписаться', 'mailing_stop'], ['рекламация', 'complaint'], ['рекламация', 'trade_claim'], ['претензия', 'trade_claim'], ['клиент сам записывается', 'visit_link'], ['онлайн-запись', 'visit_link'], ['не забыть про оплату', 'payment_remind'],
+    ['премия', 'payroll'], ['штраф', 'payroll'], ['опоздание', 'payroll'], ['повышение', 'promotion']] as const) {
     assert.ok(find(q).slice(0, 3).includes(id), `${q}: ${find(q).slice(0, 5)}`);
   }
+  // «План лечения» не должен заслонять планёрку, а процесс бизнеса находится и по словам о самом бизнесе.
+  assert.deepEqual([find('планёрка')[0], find('шиномонтаж')[0]], ['meeting', 'car_link']);
   assert.deepEqual([akin('Клиенты', 'Наши клиенты'), akin('Управляющий', 'Управляющий мастерской'), akin('Клиенты', 'Поставщики')], [true, true, false]);
 });
-
-test('на пустой системе каждый процесс становится черновиком, ничего не запускает и отменяется', async () => {
-  const was = await everything(a);
-  for (const x of list) {
-    const made = await make(a.admin, x.id);
-    assert.deepEqual(made.blanks, [], x.id);
-    const row = await draft(a, made.id);
-    assert.equal(row.published, null, x.id);
-    assert.deepEqual((await issues(a, made.id)).filter((i) => !later.test(i.text)), [], x.id);
-  }
-  const [{ n }] = await a.sql`select count(*)::int as n from requests`;
-  assert.equal(n, 0);
-  // Общее не повторяется: вторые «Клиенты» или второй «Менеджер» запутали бы всех.
-  const now = await everything(a);
-  for (const part of ['bases', 'roles', 'kinds', 'categories', 'accounts']) {
-    const names = Object.values(now.parts[part] as Record<string, { name: string; kind?: string }>).map((v) => `${v.name.toLowerCase()} ${part === 'categories' ? v.kind : ''}`);
-    assert.deepEqual(names.filter((v, i) => names.indexOf(v) !== i), [], part);
-  }
-  // Второй раз ничего, кроме самого процесса, не создаётся, а название не совпадает с первым.
-  const again = await make(a.admin, 'review_ask');
-  assert.deepEqual(again.plan.plan.changes.map((c) => c.part), ['processes']);
-  assert.notEqual(again.name, 'Отзыв после работы');
-
-  const [{ id: last, label, source }] = (await ok(a.admin.get('/config/history'))).items as HistoryItem[];
-  assert.deepEqual([label, source], [`Каталог: ${again.name}`, 'template']);
-  const back = await ok<Plan>(a.admin.post('/config/plan', { undo: last }));
-  await ok(a.admin.post('/config/apply', { undo: last, stamp: back.stamp }));
-  assert.ok(!Object.keys((await everything(a)).parts.processes as object).includes(again.key));
-  assert.equal(Object.keys(was.parts.processes as object).length, 0);
-});
-
-test('новая роль получает только этот процесс и его базы', async () => {
-  const t = await stand();
-  const made = await make(t.admin, 'payment_late');
-  const { rights } = (await everything(t)).parts as { rights: Record<string, { caps: string[]; processes: object; bases: Record<string, { view: string; edit: string }>; kinds: object }> };
-  assert.deepEqual([rights.manager.caps, Object.keys(rights.manager.processes), Object.keys(rights.manager.bases), rights.manager.kinds], [[], [made.key], ['payments'], {}]);
-  assert.deepEqual([rights.manager.bases.payments.view, rights.manager.bases.payments.edit], ['all', 'none']);
-  // «Клиент» связывать не с кем: базы клиентов нет, и о ней никто не спрашивал.
-  const { bases } = (await everything(t)).parts as { bases: Record<string, { fields: object }> };
-  assert.ok('pm_sum' in bases.payments.fields && !('pm_client' in bases.payments.fields) && !('clients' in bases));
-});
-
-/** Компания, которая жила без шаблонов: свои названия, случайные ключи, в списке другие варианты. */
-async function byHand(t: TestApp) {
-  const c = t.admin;
-  const field = async (base: string, body: object) => (await ok(c.post(`/bases/${base}/fields`, body))).id as string;
-  const clients = (await ok(c.post('/bases', { name: 'Наши клиенты', icon: 'users' }))).id as string;
-  const fio = (await ok(c.get(`/bases/${clients}/structure`))).base?.titleField;
-  await field(clients, { name: 'Мобильный', type: 'phone' });
-  await field(clients, { name: 'E-mail', type: 'email' });
-  const pays = (await ok(c.post('/bases', { name: 'Оплаты', icon: 'wallet' }))).id as string;
-  const sum = await field(pays, { name: 'Сумма', type: 'money' });
-  await field(pays, { name: 'Оплатить до', type: 'date' });
-  const status = await field(pays, { name: 'Статус', type: 'list', options: [{ label: 'Ждём' }, { label: 'Оплачено' }] });
-  await field(pays, { name: 'Клиент', type: 'link', linkBaseId: clients });
-  const role = (await ok(c.post('/roles', { name: 'Управляющий студией', color: 'gold' }))).id as string;
-  await ok(c.post('/finance/categories', { name: 'Оплата услуг', kind: 'income' }));
-  await ok(c.post('/finance/categories', { name: 'Оплата услуг', kind: 'expense' }));
-  const cash = (await ok(c.post('/finance/accounts', { name: 'Касса студии', kind: 'cash', currency: 'USD' }))).id as string;
-  const { fields } = await ok(c.get(`/bases/${pays}/structure`));
-  return { clients, fio, pays, sum, status, role, cash, options: fields.find((f: any) => f.id === status).options as { id: string; label: string }[], title: fields.find((f: any) => f.type === 'text')?.id as string };
-}
 
 test('у компании со своими базами похожее уже подставлено, а процесс работает на её полях', async () => {
   const own = await byHand(b);
   const p = await plan(b.admin, 'payment_in');
   const base = need(p, 'bases.payments');
   assert.equal(base.options.find((o) => o.value === base.value)!.label, 'Оплаты');
-  assert.deepEqual(base.fields!.map((f) => [f.name, f.options.find((o) => o.value === f.value)?.label ?? f.value]).filter(([, v]) => v !== 'Название'), [['Сумма', 'Сумма'], ['Статус', 'Статус'], ['Когда оплатили', FRESH], ['Доход записан', FRESH]]);
+  assert.deepEqual(base.fields!.map((f) => [f.name, f.options.find((o) => o.value === f.value)?.label ?? f.value]).filter(([, v]) => v !== 'Название'), [['Сумма', 'Сумма'], ['Статус', 'Статус'], ['Когда оплатили', FRESH], ['Записано в доход', FRESH]]);
   // «Оплата услуг» есть и среди расходов: подходит только статья того же вида. Счёт один, выбирать не из чего.
   assert.equal(need(p, 'categories.service').options.length, 1);
   assert.equal(need(p, 'accounts.osnovnoy').options.find((o) => o.value === need(p, 'accounts.osnovnoy').value)!.label, 'Касса студии');
@@ -179,24 +113,8 @@ test('у компании со своими базами похожее уже �
   assert.deepEqual([op.amount, op.name], [900_000, 'Касса студии']);
 });
 
-test('каждый процесс ложится на чужую систему и не заводит вторых клиентов', async () => {
-  for (const x of list) {
-    const p = await plan(b.admin, x.id);
-    const clients = need(p, 'bases.clients');
-    if (clients) assert.equal(clients.options.find((o) => o.value === clients.value)?.label, 'Наши клиенты', x.id);
-    const made = await make(b.admin, x.id);
-    assert.deepEqual((await issues(b, made.id)).filter((i) => !later.test(i.text)), [], x.id);
-  }
-  const names = Object.values((await everything(b)).parts.bases as Record<string, { name: string }>).map((v) => v.name);
-  assert.deepEqual([names.filter((n) => /клиенты/i.test(n)), names.filter((n) => n === 'Оплаты')], [['Наши клиенты'], ['Оплаты']]);
-  // Недостающий вариант дописан к своему списку, а прежние остались.
-  const pays = Object.values((await everything(b)).parts.bases as Record<string, { name: string; fields: Record<string, { name: string; options?: { label: string }[] }> }>).find((v) => v.name === 'Оплаты')!;
-  const labels = Object.values(pays.fields).find((f) => f.name === 'Статус')!.options!.map((o) => o.label);
-  assert.deepEqual(labels.slice(0, 2), ['Ждём', 'Оплачено']);
-  assert.equal(new Set(labels).size, labels.length);
-});
-
 test('можно выбрать другое, создать своё или оставить пустым', async () => {
+  await make(b.admin, 'review_ask');
   const p = await plan(b.admin, 'review_ask', { name: 'Спросить, понравилось ли', use: { 'roles.manager': FRESH, 'roles.owner': '' } });
   assert.equal(p.name, 'Спросить, понравилось ли');
   assert.deepEqual(p.blanks, ['Роль «Управляющий»']);
@@ -208,15 +126,6 @@ test('можно выбрать другое, создать своё или о�
   const { draft: def } = await draft(b, made.id);
   const empty = allSteps(def.steps).find((s) => 'who' in s && s.who === null)!;
   assert.ok((await issues(b, made.id)).some((i) => i.stepId === empty.id));
-
-  // Без базы остаются пустыми все её места, но черновик всё равно открывается.
-  for (const x of list) {
-    const asked = await plan(b.admin, x.id);
-    const none = Object.fromEntries(asked.needs.filter((n) => !n.must).map((n) => [n.ref, '']));
-    const bare = await make(b.admin, x.id, { use: none });
-    assert.deepEqual(bare.plan.plan.changes.map((c) => c.part), ['processes'], x.id);
-    if (bare.blanks.length) assert.ok((await issues(b, bare.id)).length, x.id);
-  }
 });
 
 test('посторонняя база вместо «Клиентов» сама не подставляется ни в один процесс', async () => {
@@ -229,11 +138,11 @@ test('посторонняя база вместо «Клиентов» сама
   await make1('Станки', [['Инвентарный номер', 'text']]);
   const wrong = async () => {
     const out = [];
-    for (const x of list) for (const n of (await plan(t.admin, x.id)).needs) if (n.part === 'bases' && n.value && n.value !== FRESH && !n.ref.endsWith('staff')) out.push(`${x.id}: ${n.name} → ${n.value}`);
+    for (const x of list) for (const n of (await asked(t, x.id)).needs) if (n.part === 'bases' && n.value && n.value !== FRESH && !n.ref.endsWith('staff') && !(n.ref === 'bases.suppliers' && n.value === 'postavschiki')) out.push(`${x.id}: ${n.name} → ${n.value}`);
     return out;
   };
   assert.deepEqual(await wrong(), []);
-  // Имя, телефон и почта есть и у поставщиков: на них показывают, но выбирает человек.
+  // Имя, телефон и почта есть и у поставщиков: на них показывают, но выбирает человек. Закупке та же база подходит сразу.
   const suppliers = await make1('Поставщики', [['Телефон', 'phone'], ['Почта', 'email'], ['Заметка', 'long']]);
   assert.deepEqual(await wrong(), []);
   const p = await plan(t.admin, 'lead_new');
@@ -290,54 +199,6 @@ test('на другом языке похожее узнаётся так же: 
     const short = (p: CatalogPlan) => p.needs.map((n) => [n.ref, n.value, (n.fields ?? []).map((f) => [f.key, f.value, f.added.length])]);
     assert.deepEqual(short(english), short(await plan(t.admin, id)), id);
   }
-});
-
-test('каталогом не создать больше, чем руками', async () => {
-  const t = await stand();
-  const nobody = await t.user({ roles: [] });
-  for (const r of [nobody.get('/catalog'), nobody.post('/catalog/errand/plan', {}), nobody.post('/catalog/errand/create', { stamp: 'x' })]) assert.equal((await r).status, 403);
-
-  const role = (await ok(t.admin.post('/roles', { name: 'Методист' }))).id;
-  await ok(t.admin.put('/grants', { roleId: role, object: 'cap', objectId: 'processes', rights: true }));
-  const hr = await t.user({ roles: [] });
-  await t.sql`insert into user_roles (user_id, role_id) values (${hr.id}, ${role})`;
-  const p = await plan(hr, 'payment_ok');
-  // Ролей, статей и счетов он не создаёт, поэтому и не предлагает: места остаются пустыми.
-  assert.deepEqual(p.needs.filter((n) => n.may).map((n) => n.part), ['kinds']);
-  assert.deepEqual(p.needs.filter((n) => !n.value).map((n) => n.part).sort(), ['accounts', 'categories', 'roles', 'roles']);
-  const was = await everything(t);
-  const forced = await plan(hr, 'payment_ok', { use: { 'roles.owner': FRESH, 'accounts.osnovnoy': FRESH } });
-  assert.ok(forced.plan.problems.length);
-  assert.equal((await hr.post('/catalog/payment_ok/create', { use: { 'roles.owner': FRESH, 'accounts.osnovnoy': FRESH }, stamp: forced.plan.stamp })).status, 422);
-  assert.deepEqual(await everything(t), was);
-
-  const made = await make(hr, 'payment_ok');
-  assert.deepEqual(made.plan.plan.changes.map((c) => c.part).sort(), ['kinds', 'processes']);
-  assert.equal(made.blanks.length, 4);
-
-  // Счёт чужой компании в вариантах не появится: в конструкторе этот человек его тоже не видит.
-  const other = (await ok(t.admin.post('/finance/companies', { name: 'Вторая фирма' }))).id;
-  await ok(t.admin.post('/finance/accounts', { name: 'Тайный счёт', currency: 'USD', companyId: other }));
-  const [{ id: main }] = await t.sql`select id from companies where main`;
-  await ok(t.admin.put('/grants', { roleId: role, object: 'cap', objectId: 'finance_view', rights: true }));
-  await ok(t.admin.put('/grants', { roleId: role, object: 'companies', objectId: '*', rights: { only: [main] } }));
-  assert.ok(!JSON.stringify(await plan(hr, 'payment_ok')).includes('Тайный'));
-  assert.equal((await hr.post('/catalog/payment_ok/plan', { use: { 'accounts.osnovnoy': 'Тайный счёт' } })).status, 400);
-});
-
-test('чего в списке нет, а менять базу нельзя: место названо и его видит проверка', async () => {
-  const t = await stand();
-  const own = await byHand(t);
-  const role = (await ok(t.admin.post('/roles', { name: 'Методист' }))).id;
-  await ok(t.admin.put('/grants', { roleId: role, object: 'cap', objectId: 'processes', rights: true }));
-  const hr = await t.user({ roles: [] });
-  await t.sql`insert into user_roles (user_id, role_id) values (${hr.id}, ${role})`;
-  const made = await make(hr, 'payment_late');
-  assert.ok(made.blanks.includes('Вариант «Просрочено» в поле «Статус»'), made.blanks.join());
-  assert.ok((await issues(t, made.id)).some((i) => /варианта/.test(i.text)));
-  // База осталась такой, какой её сделала компания.
-  const { fields } = await ok(t.admin.get(`/bases/${own.pays}/structure`));
-  assert.equal(fields.find((f: any) => f.id === own.status).options.length, 2);
 });
 
 test('странные ответы и устаревший план ничего не создают', async () => {

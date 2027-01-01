@@ -13,7 +13,11 @@
 .sb-none { padding: 14px 0; }
 .sb .empty { margin: 0 auto; padding: 14px; }
 .sb-base { display: flex; flex-direction: column; height: 440px; margin: 0 -18px -18px; overflow: hidden; border-radius: 0 0 calc(14px * var(--round)) calc(14px * var(--round)); }
+/* Таблица растёт вместе со строками: пустая не отнимает место у той, что ниже. */
+.sb-base[data-view='table'] { height: auto; max-height: 440px; }
 .sb-base[data-view='calendar'] { height: auto; }
+.sb-base .empty { margin-top: 0; padding: 18px 24px; }
+.sb-base .empty h2 { font-size: 15px; }
 .sb-base .cell.no input { display: none; }
 .sb-base .grid-row:hover .row-no, .sb-base .grid-row[data-picked] .row-no { display: none; }
 .sb-base .board { padding-inline: 18px; }

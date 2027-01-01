@@ -28,6 +28,7 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
   const fields = await db`select * from fields where archived_at is null order by position, created_at`;
   const processes = await db<{ id: string; kind_id: string; name: string; created_by: string | null; def: ProcessDef }[]>`
     select p.id, p.kind_id, p.name, p.created_by, v.def from processes p join process_versions v on v.process_id = p.id and v.version = p.published where p.archived_at is null`;
+  const drafts = await db<{ id: string; name: string }[]>`select id, name from processes where archived_at is null and published is null`;
   // Процесс не расширяет права автора: счёт компании, чьи финансы ему закрыты, он в шаг не поставит. Автору без права на операции откажет проверка самого права.
   const may = can(access, 'finance_operate') ? companySql(db, access, ['finance_operate'], db`company_id`) : db`true`;
   const accounts = await db<{ id: string; currency: string }[]>`select id, currency from accounts where archived_at is null and ${may}`;
@@ -87,7 +88,7 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
     aiOn: ai.enabled,
     aiReady: ai.ready,
     mayGive: await loadPermits(db, processId),
-    processId, access, live: own?.def ?? null, sight,
+    roles: true, processId, access, live: own?.def ?? null, sight,
     calculator: (id, version) => calculators.find((c) => c.id === id && (version ? c.version === version : c.current))?.def,
     base: (id) => byBase.get(id),
     baseName: (id) => bases.find((b) => b.id === id)?.name ?? tr('удалённая база'),
@@ -99,6 +100,7 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
     account: (id) => accounts.some((a) => a.id === id),
     accountCurrency: (id) => accounts.find((a) => a.id === id)?.currency,
     process: (id) => !!process(id),
+    draftName: (id) => drafts.find((p) => p.id === id)?.name,
     processName: (id) => process(id)?.name ?? tr('удалённый процесс'),
     form: (id) => process(id)?.def.form,
     outputs: (id) => (process(id) ? requestFields(process(id)!.def) : undefined),

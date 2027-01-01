@@ -1,10 +1,41 @@
 // Готовые шаблоны из поставки. К работающей системе сами не применяются: их ставит человек, увидев сравнение.
+import { accounting } from './accounting.ts';
+import { agency } from './agency.ts';
+import { auto } from './auto.ts';
 import { newsletter, stock, subscriptions } from './bricks.ts';
+import { clientSubs } from './client_subs.ts';
+import { clinic } from './clinic.ts';
 import { company, payouts } from './company.ts';
 import { exchange, workshop } from './craft.ts';
+import { dentistry } from './dentistry.ts';
+import { customMade } from './custom_made.ts';
+import { events } from './events.ts';
+import { fieldService } from './field_service.ts';
+import { fitness } from './fitness.ts';
+import { insurance } from './insurance.ts';
 import type { Builtin } from './kit.ts';
+import { law } from './law.ts';
+import { logistics } from './logistics.ts';
+import { mailing } from './mailing.ts';
+import { onlineSchool } from './online_school.ts';
 import { documents } from './papers.ts';
-import { agency, empty, p2p, shop, solo } from './small.ts';
+import { photo } from './photo.ts';
+import { recruitment } from './recruitment.ts';
+import { rent } from './rent.ts';
+import { repair } from './repair.ts';
+import { rental } from './rental.ts';
+import { salon } from './salon.ts';
+import { serviceCenter } from './service_center.ts';
+import { realty } from './realty.ts';
+import { sales } from './sales.ts';
+import { empty, p2p, solo } from './small.ts';
+import { school } from './school.ts';
+import { shop } from './shop.ts';
+import { soloPractice } from './solo_practice.ts';
+import { stay } from './stay.ts';
+import { travel } from './travel.ts';
+import { vet } from './vet.ts';
+import { wholesale } from './wholesale.ts';
 
 /** В этом порядке они стоят внутри своих групп. «С пустого листа» каталог показывает отдельно и всегда. */
-export const BUILTIN: Builtin[] = [shop, workshop, agency, exchange, solo, stock, documents, subscriptions, newsletter, payouts, company, p2p, empty];
+export const BUILTIN: Builtin[] = [sales, realty, rent, stay, travel, events, shop, wholesale, rental, repair, customMade, fieldService, serviceCenter, workshop, auto, logistics, agency, accounting, law, recruitment, insurance, exchange, salon, fitness, dentistry, clinic, vet, school, onlineSchool, soloPractice, photo, solo, stock, documents, clientSubs, mailing, subscriptions, newsletter, payouts, company, p2p, empty];

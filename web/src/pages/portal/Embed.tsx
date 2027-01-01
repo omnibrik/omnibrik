@@ -147,7 +147,8 @@ function FormPage({ token }: { token: string }) {
   const url = `/site/forms/${encodeURIComponent(token)}`;
   const { data, error, refetch, isFetching } = useGet<SiteForm>(url, { staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false });
   const [trap, setTrap] = useState('');
-  const [sent, setSent] = useState(false);
+  /** Отправлено: что ответил процесс, если автор решил это показать. */
+  const [sent, setSent] = useState<{ said?: string } | null>(null);
   const [n, setN] = useState(0);
   const box = useRef<HTMLElement>(null);
   useMemo(() => data && setCurrencies(data.page.currencies, data.page.currency), [data]);
@@ -157,15 +158,15 @@ function FormPage({ token }: { token: string }) {
     watch.observe(box.current!);
     return () => watch.disconnect();
   }, []);
-  const again = () => { setSent(false); setN(n + 1); void refetch(); };
+  const again = () => { setSent(null); setN(n + 1); void refetch(); };
   return (
     <main className="embed embed-form" ref={box}>
-      {sent ? <Message title={tr('Заявка отправлена')} text={tr('Спасибо! Мы свяжемся с вами.')}><button type="button" className="btn" onClick={again}>{tr('Отправить ещё одну')}</button></Message>
+      {sent ? <Message title={tr('Заявка отправлена')} text={sent.said ?? tr('Спасибо! Мы свяжемся с вами.')}><button type="button" className="btn" onClick={again}>{tr('Отправить ещё одну')}</button></Message>
         : error && !data ? <Message title={tr('Форма не открылась')} text={error.message}><button type="button" className="btn" disabled={isFetching} onClick={() => void refetch()}>{tr('Повторить')}</button></Message>
         : !data ? <Loading /> : (
           <>
             <Trap value={trap} onChange={setTrap} />
-            <OuterForm key={n} page={data.page} url={url} starts post={(body) => checked(data.check, () => api.get<SiteForm>(url), (check) => api.post(url, { ...body, check, trap }))} done={() => setSent(true)} />
+            <OuterForm key={n} page={data.page} url={url} starts post={(body) => checked(data.check, () => api.get<SiteForm>(url), (check) => api.post(url, { ...body, check, trap }))} done={(r) => setSent(r as { said?: string })} />
           </>
         )}
     </main>

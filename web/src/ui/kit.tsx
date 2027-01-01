@@ -175,7 +175,7 @@ export function NumberField({
       aria-label={label}
       value={text}
       onChange={(e) => {
-        const clean = e.target.value.replace(/\D/g, '').slice(0, 6);
+        const clean = e.target.value.replace(/\D/g, '').slice(0, Math.max(6, String(max).length));
         setText(clean);
         const n = Number(clean);
         if (clean && n >= min && n <= max) onChange(n);
@@ -282,7 +282,7 @@ export function Segmented<T extends string>({
       onValueChange={(v) => v && onChange(v as T)}
     >
       {options.map((o) => (
-        <ToggleGroup.Item key={o.value} value={o.value}>
+        <ToggleGroup.Item key={o.value} value={o.value} title={o.hint}>
           {o.label}
         </ToggleGroup.Item>
       ))}

@@ -275,8 +275,8 @@ export default async function publicRoutes(app: FastifyInstance) {
     const link = tokenOf(req);
     const b = read(outerAnswer, req.body);
     const p = await openLink(sql, link, 'link');
-    await atomic(sql, (tx) => startRequest(tx, p, { data: b.data, strict: true, doer: { link }, starterId: null, teamId: linkTeam(p), how: tr('Заявка создана по ссылке') }));
-    return { ok: true };
+    const { said } = await atomic(sql, (tx) => startRequest(tx, p, { data: b.data, strict: true, doer: { link }, starterId: null, teamId: linkTeam(p), how: tr('Заявка создана по ссылке') }));
+    return { ok: true, ...(said ? { said } : {}) };
   });
 
   await app.register(hookDoor);

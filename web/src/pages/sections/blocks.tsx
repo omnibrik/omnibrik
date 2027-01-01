@@ -2,10 +2,11 @@
 import {
   Calculator, CalendarDays, ChartColumn, ChartLine, Clock, FilePlus2, Hash, Inbox, Kanban, ListChecks, ListOrdered, Megaphone, Play, Puzzle, Rows3, SquareStack, Table2, Target, Text, Workflow, type LucideIcon,
 } from 'lucide-react';
-import { useMemo, useState, type ComponentType, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type ComponentType, type FormEvent } from 'react';
 import { Link } from 'wouter';
+import { asksFrom, calendarModes, calendarName, startForm } from '@crm/shared/agenda';
 import type { CalculatorItem } from '@crm/shared/calculator';
-import { cleanFilter, isComputed, type RowData } from '@crm/shared/fields';
+import { cleanFilter, isComputed, kindOf, type RowData } from '@crm/shared/fields';
 import { locale, mark, tr } from '@crm/shared/i18n';
 import type { ReportConfig, ReportItem } from '@crm/shared/report';
 import { by, commonSamples, count, period, report } from '@crm/shared/report-samples';
@@ -22,7 +23,7 @@ import { CreateRowDialog } from '../bases/BasePage';
 import { useNarrow } from '../../ui/media';
 import '../bases/bases.css';
 import { Board } from '../bases/Board';
-import { Calendar } from '../bases/Calendar';
+import { Calendar, planHint } from '../bases/Calendar';
 import { columnsOf, EXTRA_FIELDS, titleField, useBase, type Row, type ViewConfig } from '../bases/data';
 import { RowCard } from '../bases/RowCard';
 import { RowList } from '../bases/RowList';
@@ -76,12 +77,15 @@ const EVERY = 180_000;
 // ——— База ———
 
 const DYN = () => [{ ref: 'me', label: tr('Тот, кто смотрит') }, { ref: 'my.team', label: tr('Его команда') }, { ref: 'today', label: tr('Сегодня') }];
-function BaseView({ block: b }: ViewProps<BaseBlock>) {
+function BaseView({ block: b, section, draft }: ViewProps<BaseBlock>) {
   const base = useBase(b.baseId!);
+  const found = useDirectory().process(b.processId);
+  const process = found?.grant.start ? found : undefined;
   const phone = useNarrow();
   const [config, setConfig] = useState<ViewConfig>({ sort: [], columns: [] });
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState<RowData | null>(null);
+  const [labels, setLabels] = useState<Labels>({});
   const filterText = JSON.stringify(b.filter);
   const info = base.data;
   const look = useMemo(() => { const f = info && cleanFilter(JSON.parse(filterText), [...info.fields, ...EXTRA_FIELDS]); return { filter: f?.items.length ? f : null, sort: config.sort, search: '' }; }, [filterText, info, config.sort]);
@@ -100,11 +104,14 @@ function BaseView({ block: b }: ViewProps<BaseBlock>) {
   return (
     <div className="sb-base" data-view={b.view}>
       {b.view === 'board' && lane ? <Board base={info} look={look} columns={columns} field={lane} onOpen={setOpen} onCreate={setCreating} />
-        : b.view === 'calendar' && date ? <Calendar base={info} look={look} field={date} onOpen={setOpen} onCreate={setCreating} />
-          : phone || b.width !== 'full' ? <RowList base={info} look={look} columns={columns} onOpen={setOpen} />
-            : <Table base={info} look={look} config={config} columns={columns} onConfig={(p) => setConfig((c) => ({ ...c, ...p }))} onOpen={setOpen} selected={NOTHING} onSelect={() => {}} onSelectAll={() => {}} onAdd={add} />}
+        : b.view === 'calendar' && date ? (
+          <Calendar key={`${date.id}-${b.calendar}`} base={info} look={look} field={date} start={b.calendar} keep={draft ? undefined : `${section}-${b.id}`} at={`day.${b.id}`} adds={!!process} columns={b.columns} small={b.width === 'third'} onOpen={setOpen} onCreate={(start, names) => { setLabels(names); setCreating(start); }} />
+        )
+          : phone || b.width !== 'full' ? <RowList base={info} look={look} columns={columns} onOpen={setOpen} kept />
+            : <Table base={info} look={look} config={config} columns={columns} onConfig={(p) => setConfig((c) => ({ ...c, ...p }))} onOpen={setOpen} selected={NOTHING} onSelect={() => {}} onSelectAll={() => {}} onAdd={add} kept />}
       {open && <RowCard key={open} id={open} base={info} onClose={() => setOpen(null)} />}
-      {creating && <CreateRowDialog base={info} start={creating} onClose={() => setCreating(null)} />}
+      {creating && (process && b.view === 'calendar' && date ? <StartDialog processId={process.id} first={{ data: startForm(process.form, info.id, date, creating), labels }} stay open onOpenChange={() => setCreating(null)} />
+        : <CreateRowDialog base={info} start={creating} labels={labels} onClose={() => setCreating(null)} />)}
     </div>
   );
 }
@@ -121,17 +128,46 @@ function BaseSettings({ block: b, onChange }: EditProps<BaseBlock>) {
   const setView = (view: BaseBlock['view']) => onChange({ ...b, view, field: view === 'table' ? null : (of(view).find((f) => f.id === b.field)?.id ?? of(view)[0]?.id ?? null) });
   return (
     <>
-      <Field q={tr('Какая база')}><BasePick value={b.baseId} onChange={(baseId) => onChange({ ...b, baseId, field: d.base(baseId)?.fields.find((f) => (b.view === 'board' ? f.type === 'list' : f.type === 'date' || f.type === 'datetime'))?.id ?? null, columns: [], filter: { match: 'all', items: [] } })} /></Field>
+      <Field q={tr('Какая база')}><BasePick value={b.baseId} onChange={(baseId) => onChange({ ...b, baseId, field: d.base(baseId)?.fields.find((f) => (b.view === 'board' ? f.type === 'list' : f.type === 'date' || f.type === 'datetime'))?.id ?? null, columns: [], filter: { match: 'all', items: [] }, calendar: undefined, processId: undefined })} /></Field>
       {b.baseId && (
         <>
           <Field q={tr('Как показать')}>
             <Segmented label={tr('Вид⟨показа⟩')} value={b.view} onChange={setView} options={[{ value: 'table', label: tr('Таблица') }, { value: 'board', label: tr('Доска') }, { value: 'calendar', label: tr('Календарь') }]} />
-            {b.view !== 'table' && (of(b.view).length ? <Select label={b.view === 'board' ? tr('Колонки доски') : tr('Дата')} value={b.field} options={of(b.view).map((f) => ({ value: f.id, label: f.name }))} onChange={(field) => onChange({ ...b, field })} /> : <p className="form-error">{b.view === 'board' ? tr('Для доски нужно поле «Список»') : tr('Для календаря нужно поле с датой')}</p>)}
+            {b.view !== 'table' && (of(b.view).length ? <Select label={b.view === 'board' ? tr('Колонки доски') : tr('Дата')} value={b.field} options={of(b.view).map((f) => ({ value: f.id, label: f.name }))} onChange={(field) => onChange({ ...b, field, calendar: undefined })} /> : <p className="form-error">{b.view === 'board' ? tr('Для доски нужно поле «Список»') : tr('Для календаря нужно поле с датой')}</p>)}
           </Field>
+          {b.view === 'calendar' && b.field && <CalendarSettings block={b} onChange={onChange} />}
           {b.view !== 'calendar' && <Field q={tr('Какие поля показать')} hint={tr('Если ничего не выбрать, показываются первые поля базы')}><Chips options={fields.map((f) => ({ value: f.id, label: f.name }))} value={b.columns} onChange={(columns) => onChange({ ...b, columns })} /></Field>}
           <Field q={tr('Какие строки показать')}><FilterEditor filter={b.filter} fields={[...fields, ...EXTRA_FIELDS]} dyn={DYN()} empty={tr('Все строки, которые открыты смотрящему')} onChange={(filter) => onChange({ ...b, filter })} /></Field>
         </>
       )}
+    </>
+  );
+}
+/** Каким открыть календарь и что открывает свободное место. */
+function CalendarSettings({ block: b, onChange }: EditProps<BaseBlock>) {
+  const d = useDirectory();
+  const fields = d.base(b.baseId)?.fields ?? [];
+  const date = fields.find((f) => f.id === b.field);
+  const modes = date ? calendarModes(kindOf(date), fields.some((f) => f.id === date.stay?.until)) : [];
+  // Тип поля сменили уже после настройки: прежний вид ему не подходит, и сервер его не сохранил бы.
+  const stale = !!b.calendar && !!date && !modes.includes(b.calendar);
+  useEffect(() => { if (stale) onChange({ ...b, calendar: null }); });
+  if (!date) return null;
+  const list = d.processes.filter((p) => p.published && !p.isBlock && p.startKind === 'button');
+  const fits = (p: (typeof list)[number]) => !!asksFrom(p.form, b.baseId!, date.id);
+  const picked = list.find((p) => p.id === b.processId);
+  return (
+    <>
+      {modes.length > 1 && (
+        <Field q={tr('Каким открывать')} hint={modes.includes('plan') ? planHint() : tr('Каждый может переключить вид сам, и браузер это запомнит')}>
+          <Segmented label={tr('Каким открывать')} value={b.calendar && !stale ? b.calendar : 'month'} onChange={(calendar) => onChange({ ...b, calendar })} options={modes.map((m) => ({ value: m, label: calendarName(m) }))} />
+        </Field>
+      )}
+      <Field q={tr('Что открывает свободное место')} hint={tr('Можно начать процесс: время или дни и к кому запись в его форме уже заполнены. Кому процесс закрыт, получит форму новой строки')}>
+        <Picker label={tr('Процесс')} placeholder={tr('Форма новой строки')} value={b.processId ? [b.processId] : []} onChange={([id]) => onChange({ ...b, processId: id ?? null })}
+          options={list.toSorted((x, y) => Number(fits(y)) - Number(fits(x))).map((p) => ({ value: p.id, label: p.name, ...(fits(p) ? {} : { hint: tr('Без этого поля') }) }))} />
+        {picked && !fits(picked) && <small className="hint">{tr('В форме «{process}» нет поля, которое берёт свободное время или дни из поля «{field}»: заполнять их придётся вручную', { process: picked.name, field: date.name })}</small>}
+      </Field>
     </>
   );
 }

@@ -67,7 +67,7 @@ if (!existsSync(resolve(cluster, 'PG_VERSION'))) {
   rmSync(secret);
   if (!ok) throw new Error(say('Не удалось создать базу', 'Couldn’t create the database'));
 }
-const flags = `-p ${port} -c listen_addresses=127.0.0.1 -c shared_buffers=96MB -c max_connections=120 -c timezone=UTC`;
+const flags = `-p ${port} -c listen_addresses=127.0.0.1 -c shared_buffers=96MB -c max_connections=250 -c timezone=UTC`;
 run('pg_ctl', ['start', '-D', cluster, '-l', resolve(dir, 'pg.log'), '-o', flags, '-w', '-t', '40'], { detached: true });
 if (!(await answers())) {
   console.error(readFileSync(resolve(dir, 'pg.log'), 'utf8').split('\n').slice(-15).join('\n'));

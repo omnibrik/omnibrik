@@ -33,7 +33,8 @@ export function seesValue(db: Db, user: SessionUser, values: Values, form: FormF
   return async (ref) => {
     const [root, a, b] = ref.split('.');
     if (root === 'row') return cell(values.s.rowId, a, b);
-    if (root === 'step') return cell(firstId(values.s.steps[a]?.rowId), b);
+    // Сама строка шага: сравнить с ней может тот, кому она видна.
+    if (root === 'step') return cell(firstId(values.s.steps[a]?.rowId), b === 'rowId' || b === 'rowIds' ? '@no' : b);
     if (root !== 'data') return true;
     const t = values.look(`data.${a}`);
     if (!form.some((f) => f.id === a) && t.field && requestId) {

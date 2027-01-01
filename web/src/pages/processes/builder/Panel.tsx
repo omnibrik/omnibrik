@@ -219,6 +219,7 @@ function EndForm({ step }: { step: EndStep }) {
           options={[{ value: 'ok', label: tr('Успешно'), hint: tr('Выданные строки считаются обработанными') }, { value: 'fail', label: tr('Неудачно') }]}
           onChange={(outcome) => set({ outcome })} />
       </Field>
+      <Toggle on={!!step.show} onChange={(on) => set({ show: on || undefined })}>{tr('Показать этот итог тому, кто подал заявку по ссылке')}</Toggle>
     </>
   );
 }

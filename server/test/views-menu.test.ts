@@ -1,6 +1,8 @@
 // «Мои процессы» в боковом меню: кому что видно, порядок, отметка «новый», настройка и перенос.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { ConfigDoc, Plan } from '@crm/shared/config/doc';
 import { MINE, PAGES, type MenuConfig, type MenuEntry, type MenuItem, type MenuState } from '@crm/shared/menu';
 import { emptyDef, type ProcessDef } from '@crm/shared/process';
@@ -139,7 +141,7 @@ test('обычное меню разложено по группам; пусты
   ok(await t.admin.put('/choices/menuEmpty', { value: true }));
   assert.equal(await has(sales, '/shifts'), true, 'компания решила показывать всё');
   ok(await t.admin.put('/choices/menuEmpty', { value: false }));
-  const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const day = addDays(ourToday(), 1);
   ok(await t.admin.post('/shifts/edit', { add: [{ userId: sales.id, day, from: '09:00', to: '18:00' }] }));
   assert.equal(await has(sales, '/shifts'), true, 'графиком начали пользоваться');
   ok(await t.admin.del('/menu'));

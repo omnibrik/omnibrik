@@ -142,7 +142,8 @@ export const scenes = (t: Say, w: Words): Scene[] => {
         who: 'admin', open: '/welcome', act: async (p) => {
           await p.click('.welcome-body button.primary');
           await p.click('.welcome-steps li:nth-child(3) button');
-          await p.click(`.welcome-body label|${t('Чиним, сдаём напрокат, принимаем по записи')}`);
+          await p.fill('.welcome-body input[type="search"]', w.business);
+          await settle(p);
         },
         marks: [1, 2, 3, 4].map((n) => `.welcome-steps li:nth-child(${n})`),
       }],
@@ -213,7 +214,7 @@ export const scenes = (t: Say, w: Words): Scene[] => {
     {
       id: 'boards', shots: [
         { who: 'vera', open: (x) => `/bases/${x.id('bases', 'Ремонты')}`, size: [1240, 500], act: async (p) => { await p.click(`.view-tab|${t('Доска')}`); await settle(p); }, clip: { of: '.base-page', pad: 0 } },
-        { who: 'vera', open: (x) => `/bases/${x.id('bases', 'Записи на осмотр')}`, size: [1240, 500], act: async (p) => { await p.click(`.view-tab|${t('Календарь')}`); await p.click(`button[aria-label="${t('Следующий месяц')}"], .calendar .icon-btn:nth-of-type(2)`); await settle(p); }, clip: { of: '.base-page', pad: 0 } },
+        { who: 'vera', open: (x) => `/bases/${x.id('bases', 'Записи на осмотр')}`, size: [1240, 500], act: async (p) => { await p.click(`.view-tab|${t('Календарь')}`); await p.click(`[role="radio"]|${t('Неделя')}`); await settle(p); }, clip: { of: '.base-page', pad: 0 } },
       ],
     },
     { id: 'company', shots: [{ who: 'vera', open: '/company/chats', size: [1120, 780], act: async (p) => { await p.click('.co-chat'); await settle(p); }, marks: [{ at: '.subnav a:nth-child(2)', side: 'corner' }, '.inbox > :nth-child(2) .talk, .inbox > :nth-child(2)', { at: '.inbox > :nth-child(2) textarea', side: 'right' }] }] },
@@ -263,6 +264,12 @@ export const scenes = (t: Say, w: Words): Scene[] => {
           await p.settle(800);
         },
         marks: [{ at: '.dialog .hint', side: 'left' }, '.mapping', null],
+      }],
+    },
+    {
+      id: 'catalog', shots: [{
+        who: 'admin', open: '/processes', size: [1120, 1100], act: async (p) => { await p.click(press('Создать процесс')); await p.fill('[role="dialog"] input[type="search"]', w.vacation); await settle(p); await p.click('[role="dialog"] .shelf li:nth-child(1) button'); await p.settle(900); }, clip: { of: '[role="dialog"]', pad: 0 },
+        marks: ['Что будет происходить', 'Что взять из вашей системы', 'Кто запускает'].map((q) => `[role="dialog"] section|${t(q)}`),
       }],
     },
     {

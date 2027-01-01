@@ -16,7 +16,8 @@ import { samePeople } from './def-map.ts';
 import { Names } from './names.ts';
 import { configParts, getPart, type ApplyContext, type ConfigPart, type ReadContext } from './registry.ts';
 import { byDependency } from './describe.ts';
-import { upgradeDoc } from './versions.ts';
+import { addExamples, undoExamples } from './examples.ts';
+import { readExamples, upgradeDoc } from './versions.ts';
 
 export type Docs = Record<string, any>;
 
@@ -28,6 +29,21 @@ export const pathOf = (address: string): [string, string[]] => {
   const [part, ...path] = address.split('.');
   return [part, path];
 };
+
+/** Название по адресу, как его знает сама система: 'roles.lead', 'bases.staff.fields.phone'. */
+export function nameIn(names: Names, ref: string): string {
+  const [part, [key, group, inner]] = pathOf(ref);
+  const own = names.byKey(part, key);
+  const found = group && inner ? names.byKey(`${part}/${own?.id}/${group}`, inner) : own;
+  return tr('«{name}»', { name: found?.name ?? inner ?? ref });
+}
+/** Как назвать место внутри объекта, которое остаётся: «Поле «Проект» базы «Оплаты»», а не его адрес. */
+function titleIn(p: ConfigPart, path: string, name: (ref: string) => string): string {
+  const [part, [key, group]] = pathOf(path);
+  const at = { name: name(path), base: name(`${part}.${key}`) };
+  if (part !== 'bases') return p.title;
+  return group === 'fields' ? tr('Поле {name} базы {base}', at) : tr('Вид {name} базы {base}', at);
+}
 
 // ——— Чтение ———
 
@@ -151,12 +167,18 @@ export interface Result {
   plan: Plan;
   before: Docs;
   after: Docs;
+  /** Строки, которые добавлены и убраны вместе с настройкой: по ним работает откат. */
+  rows: { added: string[]; gone: string[] };
 }
 export interface RunOptions extends PlanOptions {
   /** Откат: что вернуть не вышло, становится предупреждением, а остальное возвращается. */
   soft?: boolean;
   /** Предупреждения, найденные до сравнения. */
   notes?: Warning[];
+  /** Откат: какие примеры строк убрать, а какие вернуть. */
+  rows?: { drop: string[]; back: string[] };
+  /** Нужно только само сравнение: систему после пробной записи второй раз не читаем. before и after тогда пустые. */
+  only?: boolean;
   /** Применяет человек, который давно не подтверждал вход: важные маршруты попросят подтвердить. */
   stale?: boolean;
 }
@@ -167,7 +189,26 @@ const textOf = (e: AppError) => {
 };
 const clash = (e: unknown) => ['40001', '40P01'].includes((e as { code?: string }).code ?? '');
 
+/** Откат рассчитывал, что уйдёт и это, а оно держится за чужое. */
+class Stuck extends Error {}
+type Savepoint = Db & { savepoint: <T>(f: (sp: Db) => Promise<T>) => Promise<T> };
+/**
+ * Откат убирает всё, что принёс документ, разом: поля и базы шаблона ссылаются друг на друга, и по одному их не убрать.
+ * Если что-то уйти не смогло, остальное уже не должно на это рассчитывать: всё повторяется с начала, а это остаётся.
+ */
 async function execute(app: FastifyInstance, tx: Db, userId: string, input: unknown, o: RunOptions, onEnd: After[]): Promise<Result> {
+  const keep = new Map<string, string>();
+  if (!o.soft) return once(app, tx, userId, input, o, onEnd, keep);
+  for (;;) {
+    try {
+      return await (tx as Savepoint).savepoint((sp) => once(app, sp, userId, input, o, onEnd, keep));
+    } catch (e) {
+      if (!(e instanceof Stuck)) throw e;
+    }
+  }
+}
+/** keep: адреса, которые убрать не вышло, и что об этом сказать. Пополняется. */
+async function once(app: FastifyInstance, tx: Db, userId: string, input: unknown, o: RunOptions, onEnd: After[], keep: Map<string, string>): Promise<Result> {
   const doc = upgradeDoc(input);
   const changes: Change[] = [];
   const warnings: Warning[] = [...(o.notes ?? [])];
@@ -206,6 +247,10 @@ async function execute(app: FastifyInstance, tx: Db, userId: string, input: unkn
     after[p.key] = parsed.data;
   }
   for (const address of new Set(doc.remove ?? [])) {
+    if (keep.has(address)) {
+      warnings.push({ kind: 'note', path: address, text: keep.get(address)! });
+      continue;
+    }
     const [key, path] = pathOf(address);
     const p = getPart(key);
     if (!p) warnings.push({ kind: 'note', path: address, text: tr('Удалить «{address}» нельзя: такого раздела в системе нет', { address }) });
@@ -227,14 +272,13 @@ async function execute(app: FastifyInstance, tx: Db, userId: string, input: unkn
     }
   }
 
+  const leaving = new Set(removals.filter(([p]) => p.key === 'bases').map(([, path]) => path.join('.')));
+  const gone = new Set([...leaving].flatMap((x) => { const [base, group, key] = x.split('.'); const id = names.byKey('bases', base)?.id; return !group ? (id ?? []) : group === 'fields' ? (names.byKey(`bases/${id}/fields`, key)?.id ?? []) : []; }));
   const nameOf = (ref: string): string => {
     const [part, path] = pathOf(ref);
-    // Поле базы: bases.staff.fields.phone
-    if (part === 'bases' && path[1] === 'fields' && path[2]) {
-      const [base, , key] = path;
-      const field = after.bases?.[base]?.fields?.[key] ?? before.bases?.[base]?.fields?.[key] ?? names.byKey(`bases/${names.byKey('bases', base)?.id}/fields`, key);
-      return tr('«{name}»', { name: field?.name ?? key });
-    }
+    const field = after.bases?.[path[0]]?.fields?.[path[2]] ?? before.bases?.[path[0]]?.fields?.[path[2]];
+    if (part === 'bases' && path[1] === 'fields' && field) return tr('«{name}»', { name: field.name });
+    if (path.length > 1) return nameIn(names, ref);
     const item = after[part]?.[path[0]] ?? before[part]?.[path[0]];
     return item?.name ? tr('«{name}»', { name: item.name }) : tr('«{name}»', { name: names.byKey(part, path[0])?.name ?? ref });
   };
@@ -273,8 +317,9 @@ async function execute(app: FastifyInstance, tx: Db, userId: string, input: unkn
       if (!known || known.archived) throw bad(getPart(part) ? tr('Нет объекта «{ref}» в разделе «{title}»', { ref, title: getPart(part)!.title }) : tr('Непонятная ссылка «{ref}»', { ref }));
       return known.id;
     }) as ApplyContext['id'],
+    leaving,
     async call(method, url, body) {
-      const r = await runInside({ tx: db, userId, stale: o.stale }, () => app.inject({ method, url: `/api${url}`, headers: { 'x-crm': '1', 'x-lang': lang() }, ...(body === undefined ? {} : { payload: body as object }) }));
+      const r = await runInside({ tx: db, userId, stale: o.stale, leaving: gone }, () => app.inject({ method, url: `/api${url}`, headers: { 'x-crm': '1', 'x-lang': lang() }, ...(body === undefined ? {} : { payload: body as object }) }));
       const reply = r.headers['content-type']?.toString().includes('json') ? r.json() : null;
       if (r.statusCode < 400) return reply;
       const e = reply?.error;
@@ -304,40 +349,63 @@ async function execute(app: FastifyInstance, tx: Db, userId: string, input: unkn
   const step = async (p: ConfigPart, fn: (ctx: ApplyContext) => Promise<void>, path?: string) => {
     if (failed.has(p.key) || p.needs?.some((k) => failed.has(k))) return;
     try {
-      await (tx as Db & { savepoint: (f: (sp: Db) => Promise<void>) => Promise<void> }).savepoint((sp) => fn(context(p, sp)));
+      await (tx as Savepoint).savepoint((sp) => fn(context(p, sp)));
     } catch (e) {
       if (clash(e) || (e as { code?: string }).code === 'prove') throw e;
       const { code = '' } = e as { code?: string };
       const taken = code === 'duplicate' || code === '23505' ? twin(p) : null;
       const known = taken ?? (e instanceof AppError ? textOf(e) : ({ 23505: tr('такое название или значение уже есть'), 23503: tr('это используется в другом месте') } as Record<string, string>)[code]);
       if (!known) throw e;
-      if (path && o.soft) {
-        // Откат не обещает того, чего не сделает.
-        const own = changes.findIndex((c) => c.path === path && c.kind === 'remove');
-        warnings.push({ kind: 'note', path, text: tr('{path}: останется как сейчас. {known}', { path: own < 0 ? path : changes[own].title, known }) });
-        if (own >= 0) changes.splice(own, 1);
-      }
-      if (!path || !o.soft) {
+      // Откат не обещает того, чего не сделает.
+      if (path && o.soft) keep.set(path, tr('{path}: останется как сейчас. {known}', { path: changes.find((c) => c.path === path && c.kind === 'remove')?.title ?? titleIn(p, path, nameOf), known }));
+      else {
         problems.push({ path: path ?? p.key, text: `${p.title}: ${known}` });
         failed.add(p.key);
       }
     }
   };
+  const examples = readExamples(doc.examples);
+  let offered: Plan['examples'];
+  const rows: Result['rows'] = { added: [], gone: [] };
   if (!problems.length) {
     const active = list.filter((p) => touched.has(p.key));
     for (const p of active) await step(p, (ctx) => p.apply(ctx));
     for (const p of active) if (p.finish) await step(p, (ctx) => p.finish!(ctx));
+    if (!problems.length && (examples || o.rows)) {
+      // Базы и права к этому времени уже новые: строки появляются под теми правами, которые человек получит.
+      const [now, me] = [await openNames(tx), (await loadUser(tx, userId))!];
+      const warn: ApplyContext['warn'] = (kind, text, path) => void warnings.push({ kind, text, ...(path ? { path } : {}) });
+      try {
+        if (examples) {
+          const made = await addExamples(tx, me, now, examples, !!o.examples, warn);
+          if (made.list.length) offered = made.list;
+          rows.added.push(...made.ids);
+          changes.push(...made.changes);
+        }
+        if (o.rows) {
+          const undone = await undoExamples(tx, me, now, o.rows, removals.flatMap(([p, path]) => (p.key === 'bases' && path.length === 1 ? path : [])), warn);
+          rows.added.push(...undone.back);
+          rows.gone.push(...undone.gone);
+          changes.push(...undone.changes);
+        }
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        problems.push({ path: 'examples', text: textOf(e) });
+      }
+    }
     // Сначала исчезает то, что ссылается, потом то, на что ссылались.
     const order = new Map(list.map((p, i) => [p.key, { i, keys: p.single ? [] : byDependency(p.key, before[p.key], Object.keys(before[p.key])) }]));
     const rank = ([p, [key]]: [ConfigPart, string[]]) => order.get(p.key)!.i * 1e6 + order.get(p.key)!.keys.indexOf(key);
+    const was = keep.size;
     for (const [p, path] of removals.sort((a, b) => rank(b) - rank(a))) await step(p, (ctx) => p.remove!(ctx, path), [p.key, ...path].join('.'));
+    if (keep.size > was) throw new Stuck();
   }
   if (o.deny?.includes('code') && warnings.some((w) => w.kind === 'code')) problems.push({ text: tr('Добавлять и менять код этому ключу не разрешено') });
   if (o.deny?.includes('loss') && warnings.some((w) => w.kind === 'loss')) problems.push({ text: tr('При этом пропадут значения. Такое изменение делает только человек') });
 
   const cut = (docs: Docs, chosen = touched): Docs => Object.fromEntries([...chosen].map(([key, keys]) => [key, getPart(key)!.single ? docs[key] : Object.fromEntries(Object.entries(docs[key] as Obj).filter(([k]) => keys.includes(k)))]));
   // Для истории важно, что стало на самом деле: вместе с ролью, например, исчезают и её права.
-  const now = problems.length || !changes.length ? before : await readDocs(tx, await openNames(tx));
+  const now = o.only || problems.length || !changes.length ? before : await readDocs(tx, await openNames(tx));
   const real = new Map<string, string[]>();
   for (const p of list) {
     if (p.single) {
@@ -350,7 +418,7 @@ async function execute(app: FastifyInstance, tx: Db, userId: string, input: unkn
     if (differ.length || moved) real.set(p.key, moved ? [...keys] : differ);
   }
   const stamp = hash({ userId, parts: doc.parts, remove: doc.remove ?? [], publish: o.publish ?? false, deny: o.deny ?? [], before: cut(before), changes, warnings });
-  return { plan: { stamp, changes, warnings, problems }, before: cut(before, real), after: cut(now, real) };
+  return { plan: { stamp, changes, warnings, problems, ...(offered ? { examples: offered } : {}) }, before: cut(before, real), after: cut(now, real), rows };
 }
 
 /** Проверяет, что путь применения целиком лежит в одной транзакции, и держит других применяющих в очереди. */
@@ -407,8 +475,8 @@ export async function applyConfig(app: FastifyInstance, user: SessionUser, doc: 
     if (r.plan.stamp !== o.stamp) throw conflict('План устарел: систему успели поменять, или документ другой. Сравните заново');
     if (r.plan.problems.length) throw new AppError(422, 'problems', r.plan.problems[0].text);
     if (!r.plan.changes.length) return r;
-    const [h] = await tx<{ id: number }[]>`insert into config_history (user_id, source, label, changes, before, after, undo_of, format, lang)
-      values (${user.id}, ${o.source}, ${o.label ?? ''}, ${JSON.stringify(r.plan.changes)}::text::json, ${JSON.stringify(r.before)}::text::json, ${JSON.stringify(r.after)}::text::json, ${o.undoOf ?? null}, ${CONFIG_VERSION}, ${lang()}) returning id`;
+    const [h] = await tx<{ id: number }[]>`insert into config_history (user_id, source, label, changes, before, after, undo_of, format, examples, examples_gone, lang)
+      values (${user.id}, ${o.source}, ${o.label ?? ''}, ${JSON.stringify(r.plan.changes)}::text::json, ${JSON.stringify(r.before)}::text::json, ${JSON.stringify(r.after)}::text::json, ${o.undoOf ?? null}, ${CONFIG_VERSION}, ${r.rows.added}, ${r.rows.gone}, ${lang()}) returning id`;
     historyId = h.id;
     const names = await openNames(tx);
     copies = await linkCopies(tx, h.id, Object.keys({ ...r.before.bases, ...r.after.bases }).flatMap((key) => names.byKey('bases', key)?.id ?? []));

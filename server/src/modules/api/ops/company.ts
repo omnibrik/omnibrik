@@ -9,7 +9,8 @@ import { rateAt } from '../../../core/rates.ts';
 import { bad, forbidden } from '../../../core/errors.ts';
 import { registerOperation, registerScope, type OperationContext } from '../../../core/operations.ts';
 import { can } from '@crm/shared/rights';
-import { applyConfig, exportDoc, planConfig } from '../../config/engine.ts';
+import { applyConfig, exportDoc, planConfig, type RunOptions } from '../../config/engine.ts';
+import { loadTemplate } from '../../config/templates.ts';
 import { choose, isUuid, ref, refSchema, whoIs } from '../names.ts';
 import { fromStrangers } from './strangers.ts';
 
@@ -121,26 +122,41 @@ const limitsOf = (ctx: OperationContext) => {
 const doc = z.record(z.string(), z.unknown()).describe('Документ настройки: { version, parts }. Как он устроен, видно в ответе config.get');
 const planOutput = {
   changes: z.array(z.object({ path: z.string().describe('Адрес объекта в документе'), title: z.string().describe('Что изменится') })).describe('Изменения'), warnings: z.array(z.string()).describe('О чём стоит знать'), problems: z.array(z.string()).describe('Почему применить нельзя'),
+  examples: z.array(z.object({ base: z.string().describe('Адрес базы'), name: z.string().describe('Название базы'), rows: z.array(z.string()).describe('Строки') })).describe('Примеры строк, которые есть в документе. Появятся с examples: true'),
 };
-const planOf = (p: Awaited<ReturnType<typeof planConfig>>['plan']) => ({ changes: p.changes.map((c) => ({ path: c.path, title: c.title })), warnings: p.warnings.map((w) => w.text), problems: p.problems.map((x) => x.text) });
+const target = {
+  doc: doc.optional(), template: z.string().max(200).optional().describe('Вместо doc: готовый шаблон, id из templates.list'),
+  examples: z.boolean().default(false).describe('true: добавить и примеры строк: первые услуги, этапы. Только в базах, где строк ещё нет'),
+};
+/** Документ программы или готовый шаблон, подогнанный под эту систему. */
+async function targetOf(ctx: OperationContext, q: { doc?: unknown; template?: string; examples: boolean }): Promise<{ doc: unknown; o: RunOptions }> {
+  if (!q.doc === !q.template) throw bad(tr('Пришлите что-то одно: doc или template'));
+  if (q.examples) ctx.need('bases', '*', 'write');
+  if (!q.template) return { doc: q.doc, o: { ...limitsOf(ctx), examples: q.examples } };
+  const { doc: ready, notes } = await loadTemplate(ctx.sql as never, q.template);
+  return { doc: ready, o: { ...limitsOf(ctx), examples: q.examples, notes } };
+}
+const planOf = (p: Awaited<ReturnType<typeof planConfig>>['plan']) => ({ changes: p.changes.map((c) => ({ path: c.path, title: c.title })), warnings: p.warnings.map((w) => w.text), problems: p.problems.map((x) => x.text), examples: p.examples ?? [] });
 registerOperation({
   id: 'config.get', title: mark('Устройство системы'), about: mark('Единый документ настройки: базы с полями, процессы, роли, меню. Людей, строк и секретов в нём нет.'), scope: 'config', kind: 'read',
   input: z.object({ pick: z.array(z.string().max(200)).max(200).optional().describe('Только эти разделы и объекты вместе с тем, от чего они зависят: ["bases"], ["processes.sale"]') }), example: { pick: ['bases'] }, output: z.object({ doc }),
   run: async (q, ctx) => ({ doc: (await exportDoc(ctx.sql as never, setupUser(ctx), { pick: q.pick })) as unknown as Record<string, unknown> }),
 });
 registerOperation({
-  id: 'config.plan', title: mark('Что изменит документ'), about: mark('Сравнивает документ с системой и ничего не записывает. Возвращает stamp для config.apply.'), scope: 'config', kind: 'read', input: z.object({ doc }), example: { doc: { version: 1, parts: {} } }, own: true,
+  id: 'config.plan', title: mark('Что изменит документ'), about: mark('Сравнивает документ с системой и ничего не записывает. Возвращает stamp для config.apply.'), scope: 'config', kind: 'read', input: z.object(target), example: { doc: { version: 1, parts: {} } }, own: true,
   output: z.object({ stamp: z.string().describe('Отпечаток плана: с ним применяют именно то, что показано'), ...planOutput }),
   run: async (q, ctx) => {
-    const { plan } = await planConfig(ctx.app, setupUser(ctx), q.doc, limitsOf(ctx));
+    const { doc: wanted, o } = await targetOf(ctx, q);
+    const { plan } = await planConfig(ctx.app, setupUser(ctx), wanted, o);
     return { stamp: plan.stamp, ...planOf(plan) };
   },
 });
 registerOperation({
   id: 'config.apply', title: mark('Применить документ'), about: mark('Меняет устройство системы целиком или никак. Изменение видно в истории настройки, вернуть его можно одной кнопкой.'), scope: 'config', kind: 'write', own: true,
-  input: z.object({ doc, stamp: z.string().max(200).describe('Отпечаток из config.plan') }), example: { doc: { version: 1, parts: {} }, stamp: '…' }, output: z.object({ history: z.number().nullable().describe('Номер записи в истории. null: менять было нечего'), ...planOutput }), trace: (out) => ({ history: out.history }),
+  input: z.object({ ...target, stamp: z.string().max(200).describe('Отпечаток из config.plan') }), example: { doc: { version: 1, parts: {} }, stamp: '…' }, output: z.object({ history: z.number().nullable().describe('Номер записи в истории. null: менять было нечего'), ...planOutput }), trace: (out) => ({ history: out.history }),
   run: async (q, ctx) => {
-    const r = await applyConfig(ctx.app, setupUser(ctx), q.doc, { ...limitsOf(ctx), stamp: q.stamp, source: 'agent', label: ctx.caller.via.name });
+    const { doc: wanted, o } = await targetOf(ctx, q);
+    const r = await applyConfig(ctx.app, setupUser(ctx), wanted, { ...o, stamp: q.stamp, source: 'agent', label: ctx.caller.via.name });
     return { history: r.historyId, ...planOf(r.plan) };
   },
 });

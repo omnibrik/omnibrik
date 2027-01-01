@@ -22,5 +22,14 @@ export function upgradeDoc(input: unknown, to = CONFIG_VERSION, steps = UPGRADES
   }
   const { remove } = doc;
   if (remove !== undefined && !(Array.isArray(remove) && remove.every((x) => typeof x === 'string'))) throw bad('Список удаляемого записан неверно: нужны адреса объектов');
+  readExamples(doc.examples);
   return doc as unknown as ConfigDoc;
+}
+
+/** Что прислали под именем examples: { ключ базы: [{ ключ поля: значение }] }. */
+export function readExamples(v: unknown): Record<string, Obj[]> | undefined {
+  if (v === undefined) return undefined;
+  const fine = isObj(v) && Object.values(v).every((rows) => Array.isArray(rows) && rows.length <= 200 && rows.every(isObj));
+  if (!fine) throw bad('Примеры записаны неверно: нужно { база: [{ поле: значение }] }, до 200 строк на базу');
+  return v as Record<string, Obj[]>;
 }

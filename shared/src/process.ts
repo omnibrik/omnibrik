@@ -1,5 +1,6 @@
 // Описание процесса. Его рисует конструктор, хранит сервер и выполняет движок.
 import type { Dyn, FieldDef, Filter, Json, Op } from './fields.ts';
+import { live } from './i18n.ts';
 import type { ShiftEmpty } from './shifts.ts';
 import type { FieldSight, Show } from './sight.ts';
 
@@ -199,6 +200,8 @@ export interface MoneyStep extends Common {
   rateSetId?: string | null;
   /** Для accrual: кому начислить. */
   who: Executor | null;
+  /** Для дохода и расхода: каким днём провести. Нет значения, день впереди или его месяц уже закрыт: сегодня. */
+  day?: Operand | null;
   comment: string;
 }
 export interface CalcStep extends Common {
@@ -471,6 +474,8 @@ export interface EndStep extends Common {
   kind: 'end';
   label: string;
   outcome: 'ok' | 'fail';
+  /** Показать итог тому, кто подал заявку по ссылке, на сайте или боту: «Вы записаны. Ждём вас». Увидит, если заявка закончилась сразу. Нет значения: он видит только «Заявка отправлена». */
+  show?: boolean;
 }
 
 export type Step =
@@ -590,8 +595,8 @@ export interface DateStart {
   baseId: string | null;
   /** Поле типа «Дата» или «Дата и время». */
   field: string;
-  /** За сколько до даты или через сколько после неё. n = 0: в саму дату. Минуты и часы только для поля «Дата и время». */
-  shift: { n: number; unit: 'min' | 'hour' | 'day' | 'week' | 'month'; dir: 'before' | 'after' };
+  /** За сколько до даты или через сколько после неё. n = 0: в саму дату. Минуты и часы только для поля «Дата и время». workday: выходные и праздники компании не считаются. */
+  shift: { n: number; unit: 'min' | 'hour' | 'day' | 'workday' | 'week' | 'month'; dir: 'before' | 'after' };
   /** Во сколько по часам компании. null только для поля «Дата и время»: в то же время, что записано в поле. */
   time: string | null;
   /** Каждый год в этот день, например в день рождения. */
@@ -618,6 +623,11 @@ export interface ProcessDef {
   guide?: Guide;
 }
 
+/** Кто запускает процесс: сотрудник кнопкой, клиент по ссылке или сама система. */
+export const STARTED = live({ hand: 'По кнопке', link: 'По ссылке', self: 'Запускаются сами' } as const);
+export type Started = keyof typeof STARTED;
+export const startedBy = (kind: string): Started => (kind === 'button' ? 'hand' : kind === 'link' ? 'link' : 'self');
+
 export const emptyDef = (): ProcessDef => ({ start: { kind: 'button' }, form: [], title: '', steps: [], teams: null });
 
 /** Описание системного действия для конструктора. */
@@ -632,11 +642,24 @@ export interface ActionInfo {
   outputs: FieldDef[];
   /** Почему действие сейчас не выполнить: например, его модуль выключен. В новый шаг такое не предлагают. */
   off?: string;
+  /** Чего не хватает, чтобы оно сработало, например основной валюты. Процесс опубликовать можно, но заявка не начнётся. */
+  wants?: string;
   /** Личные данные этому действию не передают. */
   noPersonal?: boolean;
 }
 
 /** Находит подстановки {{ref}} в тексте. */
 export const textRefs = (text: string): string[] => [...new Set([...text.matchAll(/\{\{([^{}]+)\}\}/g)].map((m) => m[1].trim()))];
-export const fillText = (text: string, get: (ref: string) => string): string =>
-  text.replace(/\{\{([^{}]+)\}\}/g, (_, ref: string) => get(ref.trim()));
+/** Пустое значение уходит вместе со своим знаком и кавычками: «Примерка: , Анна» читается «Примерка: Анна», а «Здравствуйте, !» как «Здравствуйте!». */
+export const fillText = (text: string, get: (ref: string) => string): string => {
+  const full = text.replace(/\{\{([^{}]+)\}\}/g, (_, ref: string) => get(ref.trim()) || '\0');
+  if (!full.includes('\0')) return full;
+  return full
+    .replace(/«[ \t]*\0[ \t]*»|\([ \t]*\0[ \t]*\)|"[ \t]*\0[ \t]*"/g, '\0')
+    .replace(/(^|\n|[,:;·(«][ \t]*)(?:\0[ \t]*[,;·][ \t]*)+/g, '$1')
+    .replace(/(?:(?:[ \t]*[,;·]|[ \t]+[–—-])[ \t]*\0)+(?=[ \t\n.!?:;,)»]|$)/g, '')
+    .replace(/[ \t]*:[ \t]*\0[ \t]*(?=[.!?]|$)/g, '')
+    .replace(/[ \t]*\0(?=[,.:;!?)»\n]|$)/g, '')
+    .replace(/(^|[ \t\n])\0[ \t]/g, '$1')
+    .replace(/\0/g, '');
+};

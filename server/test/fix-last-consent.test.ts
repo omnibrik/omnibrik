@@ -1,6 +1,7 @@
 // То, что раньше проверяли только чтением: согласие «подходит только „Да“» в боте и в шаге «ИИ», отбор поля «к кому» у времени для записи.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import type { FieldDef } from '@crm/shared/fields';
 import { addDays } from '@crm/shared/report';
 import type { FormField, TaskStep } from '@crm/shared/process';
@@ -89,7 +90,7 @@ test('ИИ ответил «Нет» на согласие: шаг уходит 
 });
 
 test('к кому записаться: клиент видит только подходящих под отбор, а чужой id не проходит', async () => {
-  const day = addDays(new Date().toISOString().slice(0, 10), 3);
+  const day = addDays(ourToday(), 3);
   const box = await makeBase(t, { Кресло: { type: 'text' }, Открыто: { type: 'bool' }, С: { type: 'date' } });
   const [first, later, shut] = [await box.add({ Кресло: 'Первое', Открыто: true, С: '2026-01-01' }), await box.add({ Кресло: 'Второе', Открыто: true, С: '2099-01-01' }), await box.add({ Кресло: 'Закрытое', Открыто: false, С: '2026-01-01' })];
   const lead = await t.id('roles', 'lead');

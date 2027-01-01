@@ -66,6 +66,8 @@ export function zoned(at: Date, tz: string): { date: string; minutes: number } {
   // Год меньше тысячного приходит без нулей впереди, такая дата потом не читается.
   return { date: `${p.year.padStart(4, '0')}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute) + Number(p.second) / 60 };
 }
+/** Сегодня по часам компании. Гринвич здесь не годится: вечером в Америке у него уже завтра. */
+export const ourToday = (): string => zoned(new Date(), ourZone()).date;
 /** Пояс нынешним сдвигом: «<+0530>-05:30». Для базы, которая его названия не знает. Знак у неё обратный, так принято в POSIX. */
 export function shiftName(tz: string, at = new Date()): string {
   const seen = zoned(at, tz);

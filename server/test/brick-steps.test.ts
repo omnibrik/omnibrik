@@ -135,7 +135,7 @@ test('отказ идёт по своей ветке и закрывает за�
   assert.deepEqual((await tasks(r, 'cancelled')).map((x) => x.step_id), ['work']);
   assert.equal((await view(t, r)).status, 'active');
   await complete(ann, (await only(r)).id);
-  assert.deepEqual(await end(r), ['failed', 'Отказ: Решение ok']);
+  assert.deepEqual(await end(r), ['failed', 'Отказано: Не подходит']);
   const been = await visits(r);
   assert.deepEqual([been.sorry, been.after, been.tail], [1, undefined, undefined], 'после ветки «Отказ» дальше не идём');
   const said = await lines(r);
@@ -150,7 +150,7 @@ test('отказ идёт по своей ветке и закрывает за�
 test('пустая ветка «Отказ», возврат из неё и «Продолжить дальше»', async () => {
   const empty = await go({ steps: [vote('ok', { branches: fork() }), note('tail')] });
   await ok(decide(cat, (await only(empty)).id, false));
-  assert.deepEqual(await end(empty), ['failed', 'Отказ: Решение ok']);
+  assert.deepEqual(await end(empty), ['failed', 'Отказано: Не подходит']);
 
   // Ветка возвращает заявку: соседняя ветка в это время продолжает работать.
   const back = await go({ steps: [{ id: 'par', kind: 'parallel', join: 'all', branches: [lane('l', 'Счёт', [task('bill', { who: { kind: 'user', userId: ann.id } }), vote('ok', { branches: fork([], [note('sorry'), { id: 'back', kind: 'goto', target: 'bill' }]) })]), lane('m', 'Работа', [task('work', { who: { kind: 'user', userId: bob.id } })])] }] });
@@ -202,7 +202,7 @@ test('голоса одновременно: решение одно, ветка
       const call = (await only(r)).id;
       const both = await Promise.all([1, 2, 3].map(() => ann.post(`/tasks/${call}/complete`, { data: {} })));
       assert.equal(both.filter((x) => x.status === 200).length, 1);
-      assert.deepEqual(await end(r), ['failed', 'Отказ: Решение board']);
+      assert.deepEqual(await end(r), ['failed', 'Отказано: Не подходит']);
       assert.equal((await lines(r)).filter((x) => /^Заявка закрыта/.test(x)).length, 1);
     }
   }
@@ -224,4 +224,36 @@ test('номер заявки не тратится, пока форма не п
   const [{ no, data }] = await t.sql<{ no: number; data: { no: string } }[]>`select no, data from requests where id = ${early}`;
   assert.equal(data.no, String(no));
   await turn(t);
+});
+
+test('«Вернули на доработку» пишут тому, чью работу вернули, а не тому, кто сам продолжает свою', async () => {
+  const why = { id: 'why', name: 'Что ещё нужно', type: 'long' as const };
+  const loop = (id: string, steps: Step[]): Step => ({ id: `if_${id}`, kind: 'condition', question: 'Готово?', branches: [lane(`more_${id}`, 'Нет', steps, when('data.why', 'filled')), lane(`done_${id}`, 'Да')] });
+  const back = (id: string, target: string): Step => ({ id, kind: 'goto', target } as Step);
+  const write = (u: Client, id: string, text: string | null) => ok(u.post(`/tasks/${id}/complete`, { data: { why: text } }));
+  const note = async (requestId: string) => (await t.sql<{ returned_with: string | null }[]>`select returned_with from tasks where request_id = ${requestId} and status = 'open'`)[0].returned_with;
+  const news = async (u: Client) => (await ok(u.get('/notifications')))[0].text as string;
+  const mine = { kind: 'user', userId: ann.id } as const;
+
+  // Мастер сам пишет, что ещё осталось, и продолжает: его никто не возвращал.
+  const own = await go({ form: [], steps: [task('do', { who: mine, form: [why] }), loop('own', [back('b', 'do')])] });
+  await write(ann, (await only(own)).id, 'Нужна ещё деталь');
+  assert.equal(await note(own), null);
+  assert.match(await news(ann), /^Новая задача: «Задача do»/);
+
+  // Проверяющий вернул чужую работу: исполнитель читает, что исправить. А его ответ проверяющему это уже не возврат.
+  const other = await go({ form: [], steps: [task('do', { who: mine }), task('look', { who: { kind: 'user', userId: bob.id }, form: [why] }), loop('other', [back('b', 'do')])] });
+  await complete(ann, (await only(other)).id);
+  await write(bob, (await only(other)).id, 'Окна остались грязными');
+  assert.equal(await note(other), 'Что ещё нужно: Окна остались грязными');
+  assert.match(await news(ann), /^Вернули на доработку: «Задача do»/);
+
+  // После ожидания прежние слова уже ни при чём.
+  const later = await go({ form: [], steps: [task('do', { who: mine }), task('look', { who: { kind: 'user', userId: bob.id }, form: [why] }), loop('later', [{ id: 'w', kind: 'wait', mode: 'time', due: { n: 1, unit: 'day' }, until: null, filter: everything } as Step, back('b', 'do')])] });
+  await complete(ann, (await only(later)).id);
+  await write(bob, (await only(later)).id, 'Зайти через день');
+  await t.sql`update timers set fire_at = now() - interval '1 minute' where request_id = ${later} and done_at is null`;
+  await turn(t);
+  assert.equal(await note(later), null);
+  assert.match(await news(ann), /^Новая задача: «Задача do»/);
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addMonths, ourToday } from '@crm/shared/zone';
 import { testApp, type Client, type TestApp } from './helpers.ts';
 import { addAccrual } from '../src/core/ledger.ts';
 import { ratesChanged } from '../src/core/rates.ts';
@@ -173,7 +174,7 @@ test('готовый процесс «Выплата зарплат» прохо
     }
     await t.settle();
   };
-  const month = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  const month = addMonths(ourToday().slice(0, 7), -1);
   assert.equal((await sheet(fin, month)).payroll.status, 'review');
   // Проверяют все тимлиды по очереди, каждый свою команду.
   for (let i = 0; i < 2; i++) await finish(ok(await lead.get('/tasks')).length ? lead : lead2);

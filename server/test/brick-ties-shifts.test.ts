@@ -1,6 +1,7 @@
 // Запись по графику смен: мест столько, сколько людей на смене, а отменённая смена не теряет ни записи, ни заявки.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import type { FieldDef } from '@crm/shared/fields';
 import { addDays } from '@crm/shared/report';
 import { newSlot, type SlotRules } from '@crm/shared/slots';
@@ -13,7 +14,7 @@ let t: TestApp;
 let anna: Client;
 let boris: Client;
 let master: string;
-const DAY = addDays(new Date().toISOString().slice(0, 10), 5);
+const DAY = addDays(ourToday(), 5);
 const rules = (o: Partial<SlotRules> = {}): SlotRules => ({ ...newSlot(), holidays: false, notice: 0, ahead: 60, when: 'shift', ...o });
 const at = (hour: number) => `${DAY}T${String(hour).padStart(2, '0')}:00:00.000Z`;
 

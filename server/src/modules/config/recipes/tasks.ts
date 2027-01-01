@@ -2,13 +2,14 @@
 import type { Executor } from '@crm/shared/process';
 import { approval, field, must, notify, starter, task, workdays } from '../../../seed/processes.ts';
 import { def, kinds } from '../templates/common.ts';
-import { book } from './book.ts';
+import { book, type Recipe } from './book.ts';
 
 const doer: Executor = { kind: 'ref', ref: 'data.er_who' };
 
-export const tasks = book('tasks', () => ({
+/** Поручение запускают и другие процессы: проект, встреча. */
+export const taskRecipes = (): Record<string, Recipe> => ({
   errand: {
-    name: 'Поручение сотруднику', about: 'Просьба не забудется: у неё есть исполнитель и срок, а вы принимаете результат или возвращаете на доработку.', icon: 'clipboard-check', kind: 'work', words: 'задача попросить дело поставить задачу контроль',
+    name: 'Поручение сотруднику', about: 'Просьба не забудется: у неё есть исполнитель и срок, а вы принимаете результат или возвращаете на доработку.', icon: 'clipboard-check', kind: 'work', every: true, words: 'задача попросить дело поставить задачу контроль',
     def: def({
       title: 'Поручение: {{data.er_what}}', form: [field('er_who', 'Кому', 'user', must), field('er_what', 'Что сделать', 'text', must), field('er_about', 'Подробности', 'long'), field('er_until', 'Срок', 'date'), field('er_files', 'Файлы', 'file')],
       steps: [
@@ -18,4 +19,5 @@ export const tasks = book('tasks', () => ({
       ],
     }),
   },
-}), {}, () => ({ kinds: kinds('work') }));
+});
+export const tasks = book('tasks', taskRecipes, {}, () => ({ kinds: kinds('work') }));

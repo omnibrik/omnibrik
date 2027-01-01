@@ -9,7 +9,7 @@ import { newPortalProcess } from '@crm/shared/portal';
 import { emptyDef, type ApprovalStep, type Branch, type NotifyStep, type ProcessDef, type Step, type TaskStep } from '@crm/shared/process';
 import { processValues } from '@crm/shared/values';
 import { agent } from './agent-kit.ts';
-import { makeBase, ok, publish, start, testApp, type Client, type TestApp } from './bricks-kit.ts';
+import { makeBase, ok, publish, start, testApp, view, type Client, type TestApp } from './bricks-kit.ts';
 import { loadUser } from '../src/core/access.ts';
 import { exprEnv } from '../src/core/rates.ts';
 import { reasonOf, stateOf, type RequestRow } from '../src/modules/portal/sight.ts';
@@ -143,7 +143,7 @@ test('документ настройки переносит ветку отка
   // Опубликованное до этой версии: ни веток, ни новых значений в описании нет, отказ закрывает заявку как раньше.
   const old = await start(t.admin, await publish(t, { steps: [vote('ok'), note('tail')] }));
   await answer(old, false);
-  assert.deepEqual((await t.sql`select status, result from requests where id = ${old}`)[0], { status: 'failed', result: 'Отказ: Решение ok' });
+  assert.deepEqual((await t.sql`select status, result from requests where id = ${old}`)[0], { status: 'failed', result: 'Отказано' });
 });
 
 test('комиссия и отказ: правило предупреждает, готовое условие платит только за согласованное', async () => {
@@ -198,6 +198,10 @@ test('отказ по ветке видят кабинет, веб-хуки и �
   const [{ def }] = await t.sql<{ def: ProcessDef }[]>`select def from process_versions where process_id = ${p}`;
   const portal = { ...newPortalProcess(p), reason: true };
   assert.deepEqual([row.status, stateOf(row, portal, def, null).tone, await reasonOf(t.sql, row, portal)], ['failed', 'closed', 'Дорого']);
+  // Причину читают сотрудники. Клиенту она видна, только если это разрешил администратор, а в отчёте все отказы стоят одной строкой.
+  assert.deepEqual([row.result, (await view(t, r)).result], ['Отказано', 'Отказано: Дорого']);
+  const quiet = { ...portal, reason: false, stateWords: 'steps' as const };
+  assert.deepEqual([stateOf(row, quiet, def, null).state, await reasonOf(t.sql, row, quiet)], ['Отказано', null]);
 
   const line = (await ok(t.admin.post('/motivation/lines', { name: 'Мастера' }))).id;
   const grade = (await ok(t.admin.post('/motivation/grades', { lineId: line, name: 'Мастер' }))).id;

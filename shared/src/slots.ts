@@ -203,5 +203,7 @@ export function stayProblem(f: FieldDef, siblings: FieldDef[]): string | null {
 }
 /** Выбор человека без входа: «время|к кому». Свои люди пишут, к кому, в соседнее поле. */
 export const slotPick = (raw: unknown): string | null => (typeof raw === 'string' && raw.includes('|') ? raw.slice(raw.indexOf('|') + 1) || null : null);
-/** Время начала по выбранному поясу, ЧЧ:ММ. */
-export const formatInZone = (at: string, timezone: string): string => new Date(at).toLocaleTimeString(locale(), { timeZone: timezone, hour: '2-digit', minute: '2-digit' });
+/** Там, где в сутках двенадцать часов, ноль впереди не пишут: «3:30 PM», но «09:00». */
+export const hourLook = (): 'numeric' | '2-digit' => (new Intl.DateTimeFormat(locale(), { hour: 'numeric' }).resolvedOptions().hour12 ? 'numeric' : '2-digit');
+/** Время начала по выбранному поясу. */
+export const formatInZone = (at: string, timezone: string): string => new Date(at).toLocaleTimeString(locale(), { timeZone: timezone, hour: hourLook(), minute: '2-digit' });

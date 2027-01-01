@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { Plan } from '@crm/shared/config/doc';
 import { finished, ok, start, testApp, turn, until, view, type TestApp } from './bricks-kit.ts';
 import { ChannelError, registerChannel } from '../src/core/channels.ts';
@@ -79,7 +81,7 @@ test('подписка: за 3 дня счёт, ответ кассы, пере�
     await ok(t.admin.post(`/processes/${id}/publish`, { rev }));
     await turn(t);
 
-    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const day = (n: number) => addDays(ourToday(), n);
     const people = [await add(t, 'subscribers', { su_name: 'Анна', su_email: 'anna@mail.test', su_price: '1000', su_until: day(3), su_status: 'active' }), await add(t, 'subscribers', { su_name: 'Борис', su_email: 'boris@mail.test', su_price: '2000', su_until: day(3), su_status: 'active' })];
     await add(t, 'subscribers', { su_name: 'Ушёл', su_email: 'left@mail.test', su_price: '2000', su_until: day(3), su_status: 'off' });
     await t.sql`update date_checks set until = now() - interval '2 days'`;

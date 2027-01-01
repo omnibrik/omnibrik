@@ -1,6 +1,7 @@
 // Правила о деньгах: при обычном ответе всё как раньше, другой ответ действительно действует, поменять его может не каждый.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import type { CommissionDef } from '@crm/shared/motivation';
 import { createRow } from '../src/core/rows.ts';
 import { giveAdvance } from '../src/modules/finance/advances.ts';
@@ -11,7 +12,7 @@ let t: TestApp;
 let [fin, dir, ann, bob]: Client[] = [];
 let [account, staff, deal] = ['', '', ''];
 const choose = async (id: string, value: unknown) => ok(await t.admin.put(`/choices/${id}`, { value }));
-const NOW = new Date().toISOString().slice(0, 7);
+const NOW = ourToday().slice(0, 7);
 const back = (n: number): string => { const d = new Date(`${NOW}-15T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 7); };
 const [LAST, OLD] = [back(1), back(2)];
 const sheet = async (month: string, c = fin) => ok(await c.get(`/finance/payrolls/${month}`)) as any;

@@ -12,7 +12,7 @@ import { setupLog } from '../../core/operations.ts';
 import type { Db } from '../../db.ts';
 import { copiedBases, linkCopies } from '../bases/copies.ts';
 import { samePeople } from './def-map.ts';
-import { allowed, openNames, pathOf, readContext, readDocs, touchedKeys, type Docs } from './engine.ts';
+import { allowed, nameIn, openNames, pathOf, readContext, readDocs, touchedKeys, type Docs } from './engine.ts';
 import type { Names } from './names.ts';
 import { configParts, getPart, type ConfigPart } from './registry.ts';
 import { upgradeDoc } from './versions.ts';
@@ -31,7 +31,7 @@ const partsOf = (req: FastifyRequest): ConfigPart[] => {
 async function snapshot(db: Db, parts: ConfigPart[]): Promise<{ docs: Docs; names: Names; name: (ref: string) => string }> {
   const names = await openNames(db);
   const docs = await readDocs(db, names, (key) => parts.some((p) => p.key === key));
-  return { docs, names, name: (ref) => tr('«{name}»', { name: names.byKey(pathOf(ref)[0], pathOf(ref)[1][0])?.name ?? ref }) };
+  return { docs, names, name: (ref) => nameIn(names, ref) };
 }
 const only = (p: ConfigPart, doc: Obj, keys: string[]) => (p.single ? doc : Object.fromEntries(Object.entries(doc).filter(([k]) => keys.includes(k))));
 const keysOf = (docs: Docs) => Object.entries(docs).flatMap(([part, items]) => (getPart(part)?.single ? [part] : Object.keys(items as Obj).map((k) => `${part}.${k}`))).sort().join();
@@ -167,7 +167,7 @@ export async function listHistory(db: Db, user: SessionUser, o: { before?: numbe
 }
 
 /** Документ, который возвращает только изменённое этой записью. Более поздние правки других свойств остаются. */
-export async function undoDoc(db: Db, user: SessionUser, id: number): Promise<{ doc: ConfigDoc; notes: Warning[]; label: string }> {
+export async function undoDoc(db: Db, user: SessionUser, id: number): Promise<{ doc: ConfigDoc; notes: Warning[]; label: string; rows?: { drop: string[]; back: string[] } }> {
   const [h] = await db`select * from config_history where id = ${id}`;
   if (!h) throw missing('Такой записи в истории нет');
   if (h.undone_by) throw conflict('Это изменение уже вернули');
@@ -208,6 +208,8 @@ export async function undoDoc(db: Db, user: SessionUser, id: number): Promise<{ 
       if (text) notes.push({ kind: 'note', path: `${p.key}.${key}`, text });
     }
   }
-  if (!Object.keys(doc.parts).length && !doc.remove!.length) throw conflict('Возвращать нечего: система уже такая, какой была до этого изменения');
-  return { doc, notes, label: tr('Откат изменения № {id}', { id }) };
+  const rows = { drop: h.examples as string[], back: h.examples_gone as string[] };
+  const [touch] = await db`select 1 from rows r join bases b on b.id = r.base_id and b.archived_at is null where (r.id = any(${rows.drop}::uuid[]) and r.deleted_at is null) or (r.id = any(${rows.back}::uuid[]) and r.deleted_at is not null) limit 1`;
+  if (!Object.keys(doc.parts).length && !doc.remove!.length && !touch) throw conflict('Возвращать нечего: система уже такая, какой была до этого изменения');
+  return { doc, notes, label: tr('Откат изменения № {id}', { id }), ...(rows.drop.length || rows.back.length ? { rows } : {}) };
 }

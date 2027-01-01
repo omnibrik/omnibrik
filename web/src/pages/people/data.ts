@@ -15,6 +15,8 @@ export interface UserRow {
   admin: boolean;
   awayFrom: string | null;
   awayUntil: string | null;
+  /** Отпуска после ближайшего. */
+  awayLater: { from: string; until: string; substituteId: string | null }[];
   substituteId: string | null;
   login: string | null;
   seenAt: string | null;

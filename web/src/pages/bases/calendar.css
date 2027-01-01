@@ -1,0 +1,146 @@
+/* Календарь по часам и шахматка. Месяц и общие части стоят в bases.css. */
+.calendar-who { width: 200px; }
+.calendar-who .input { height: 32px; }
+.calendar-head .segmented button { height: 26px; }
+.calendar-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; flex: none; margin-top: 10px; color: var(--ink-2); font-size: 13px; }
+.calendar-foot > span { display: inline-flex; align-items: center; gap: 6px; }
+/* Сетка прокручивается сама, а шапка с днями и кнопками остаётся на месте. */
+.calendar:is([data-mode='day'], [data-mode='week'], [data-mode='plan']) { display: flex; flex-direction: column; overflow: hidden; }
+.calendar-head { flex: none; }
+.hours, .chess { flex: 0 1 auto; min-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: calc(14px * var(--round)); background: var(--surface); overscroll-behavior: contain; }
+.sb-base .hours, .sb-base .chess { max-height: min(72vh, 760px); }
+.day-open { min-width: 26px; padding: 0 6px; border: 0; border-radius: 99px; background: none; color: inherit; line-height: 22px; text-align: center; }
+.day-open:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.day[data-today] .day-open, .hours-name[data-today] .day-open b { background: var(--ink); color: var(--surface); }
+
+/* По часам */
+.hours-head, .hours-body { display: grid; grid-template-columns: 56px repeat(var(--cols), minmax(var(--least), 1fr)); min-width: calc(56px + var(--cols) * var(--least)); }
+.hours-head { position: sticky; top: 0; z-index: 4; border-bottom: 1px solid var(--line); background: var(--surface); }
+.hours-corner { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.hours { --head: 41px; }
+.hours-name { display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 0; height: calc(var(--head) - 1px); padding: 4px 4px 4px 10px; border-left: 1px solid var(--line); }
+.hours-name > b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.hours-name .day-open { margin-left: -4px; padding: 0 4px; font-size: 13px; white-space: nowrap; }
+.hours-name .day-open b { display: inline-block; min-width: 22px; margin-left: 2px; padding: 0 4px; border-radius: 99px; font-weight: 600; }
+.hours-name .icon-btn { width: 28px; height: 28px; }
+.hours-body { position: relative; }
+.hours-axis { position: sticky; left: 0; z-index: 3; background: var(--surface); color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.hours-axis span { position: absolute; right: 7px; white-space: nowrap; transform: translateY(-50%); }
+.hours-axis span:first-child { transform: translateY(2px); }
+.hours-column { position: relative; min-width: 0; border-left: 1px solid var(--line); background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 72px); }
+.hours-column[data-adds] { cursor: pointer; }
+.hours-closed { position: absolute; inset-inline: 0; background: color-mix(in srgb, var(--ink) 6%, transparent); pointer-events: none; }
+.hour-item, .chess-bar { --tint: color-mix(in srgb, var(--role) 16%, var(--surface)); border: 1px solid color-mix(in srgb, var(--role) 42%, var(--surface)); background: var(--tint); color: var(--ink); }
+.hour-item { --full: 100%; position: absolute; left: calc(var(--full) * var(--lane) / var(--lanes)); z-index: 1; display: flex; align-items: flex-start; width: calc(var(--full) / var(--lanes)); padding: 0; overflow: clip; border-radius: calc(7px * var(--round)); font-size: 12.5px; line-height: 16px; text-align: left; }
+.hour-item[data-more] { --full: calc(100% - var(--more)); }
+/* Начало длинной записи уехало вверх, а чья она, видно всегда. */
+.hour-text { position: sticky; top: calc(var(--head) + 1px); display: flex; flex-direction: column; width: 100%; padding: 1px 6px; }
+.hour-text > * { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hour-text > b { font-weight: 600; }
+.hour-text small { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.hour-text > span { color: var(--ink-2); }
+/* Рядом стоят двое, и в строку помещается одно время: имя уходит под него. */
+.hour-item { container-type: inline-size; }
+@container (max-width: 96px) { .hour-text { padding-inline: 4px; } .hour-text small { display: block; overflow: hidden; text-overflow: ellipsis; } }
+.hours-more { position: absolute; right: 0; z-index: 1; display: flex; justify-content: center; align-items: flex-start; width: var(--more); padding: 0; overflow: clip; border: 1px solid var(--line-2); border-radius: calc(7px * var(--round)); background: var(--surface); color: var(--ink-2); font-size: 12px; font-weight: 600; line-height: 18px; }
+.hours-more span { position: sticky; top: calc(var(--head) + 1px); }
+.hours-more:hover { border-color: var(--accent); color: var(--accent); }
+/* Место занято, а чем, человеку не видно. */
+.hours-busy, .chess-busy { position: absolute; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink) 13%, transparent) 0 1px, transparent 1px 7px), color-mix(in srgb, var(--ink) 8%, var(--surface)); color: var(--ink-2); font-size: 12px; font-style: normal; cursor: default; }
+.hours-busy { inset-inline: 0; overflow: clip; line-height: 16px; }
+.hours-busy span { position: sticky; top: calc(var(--head) + 1px); display: block; width: fit-content; }
+.hours-busy span, .chess-busy span { padding: 1px 6px; border-radius: 0 0 calc(7px * var(--round)) 0; background: color-mix(in srgb, var(--ink) 8%, var(--surface)); }
+.hour-item:hover { z-index: 2; border-color: var(--role); }
+.hour-item[data-before] { border-top-style: dashed; border-top-left-radius: 0; border-top-right-radius: 0; }
+.hour-item[data-after] { border-bottom-style: dashed; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.hour-item[draggable='true'], .chess-bar[draggable='true'] button { cursor: grab; }
+.hour-item[data-dragging], .chess-bar[data-dragging] { opacity: 0.45; }
+.hours-aim { position: absolute; inset-inline: 1px; z-index: 0; padding: 1px 6px; overflow: hidden; border-radius: calc(7px * var(--round)); background: var(--accent-soft); color: var(--accent); font-size: 12px; font-style: normal; font-weight: 600; line-height: 16px; pointer-events: none; }
+.hours-aim[data-drag], .chess-aim[data-drag] { z-index: 3; outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Черта идёт под карточками, иначе она зачёркивала бы имя. Поверх карточки остаётся риска у левого края. */
+.hours-now { position: absolute; inset-inline: 0; height: 0; border-top: 2px solid var(--danger); pointer-events: none; }
+.hours-now[data-on]::before { content: ''; position: absolute; top: -5px; left: -1px; z-index: 2; width: 5px; height: 8px; border-radius: 0 4px 4px 0; background: var(--danger); }
+
+/* Шахматка */
+.chess { --side: 168px; --bar: 30px; }
+.chess-head, .chess-row { display: grid; grid-template-columns: var(--side) minmax(calc(var(--days) * 44px), 1fr); min-width: calc(var(--side) + var(--days) * 44px); }
+.chess-head { grid-template-columns: var(--side) repeat(var(--days), minmax(44px, 1fr)); position: sticky; top: 0; z-index: 4; border-bottom: 1px solid var(--line); background: var(--surface); }
+.chess-row + .chess-row { border-top: 1px solid var(--line); }
+.chess-name { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; padding: 4px 4px 4px 12px; border-right: 1px solid var(--line); background: var(--surface); }
+.chess-name > span { overflow: hidden; font-weight: 500; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; overflow-wrap: anywhere; }
+.chess-head .chess-name { align-items: flex-end; padding-bottom: 8px; color: var(--ink-2); font-size: 13px; }
+.chess-name .icon-btn { width: 28px; height: 28px; }
+.chess-day { position: relative; display: grid; align-content: end; justify-items: center; min-width: 0; padding: 18px 0 5px; border-left: 1px solid var(--line); }
+.chess-day em { position: absolute; top: 2px; left: 5px; color: var(--ink-2); font-size: 12px; font-style: normal; white-space: nowrap; }
+.chess-day small { color: var(--ink-2); font-size: 12px; }
+.chess-day b { min-width: 24px; padding: 0 5px; border-radius: 99px; font-weight: 600; line-height: 22px; text-align: center; }
+.chess-day[data-today] b { background: var(--ink); color: var(--surface); }
+.chess-line { position: relative; min-height: calc(var(--lanes) * (var(--bar) + 4px) + 10px); background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px calc(100% / var(--days))); }
+/* Сегодняшний столбец. Его нет в показанных днях: --now не задан, и слой не рисуется. */
+.chess-line::before { content: ''; position: absolute; inset-block: 0; left: calc(var(--now) * 100% / var(--days)); width: calc(100% / var(--days)); background: color-mix(in srgb, var(--accent) 7%, transparent); pointer-events: none; }
+.chess:not([style*='--now']) .chess-line::before { display: none; }
+.chess-line[data-adds] { cursor: pointer; }
+.chess-bar { position: absolute; top: calc(6px + var(--lane) * (var(--bar) + 4px)); z-index: 1; height: var(--bar); border-radius: calc(8px * var(--round)); }
+.chess-bar button { display: block; width: 100%; height: 100%; padding: 0 9px; overflow: clip; border: 0; border-radius: inherit; background: none; font-size: 13px; font-weight: 500; text-align: left; }
+/* Имя не уезжает вместе с началом длинной полосы. */
+.chess-bar button span { position: sticky; left: calc(var(--side) + 9px); display: inline-block; max-width: 100%; overflow: hidden; vertical-align: middle; text-overflow: ellipsis; white-space: nowrap; }
+/* Короткая бронь: имя пишется от самого края и выходит на свободные дни после неё. Нажимается при этом только сама полоса. */
+.chess-bar[data-short] button { padding: 0 5px; overflow: visible; }
+.chess-bar[data-short] button span { left: calc(var(--side) + 5px); max-width: calc(100% * var(--room) + 10px * (var(--room) - 1)); text-overflow: clip; pointer-events: none; }
+.chess-busy { inset-block: 3px; z-index: 0; overflow: clip; border-radius: calc(7px * var(--round)); }
+.chess-busy span { position: sticky; left: var(--side); display: inline-block; }
+.chess-bar:hover { z-index: 2; border-color: var(--role); }
+.chess-bar[data-before] { border-left-style: dashed; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.chess-bar[data-after] { border-right-style: dashed; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.chess-edge { position: absolute; inset-block: 0; right: 0; width: 9px; border-radius: 0 calc(8px * var(--round)) calc(8px * var(--round)) 0; cursor: ew-resize; }
+.chess-bar:hover .chess-edge { background: color-mix(in srgb, var(--role) 45%, transparent); }
+.chess-aim { position: absolute; inset-block: 3px; z-index: 0; border-radius: calc(7px * var(--round)); background: var(--accent-soft); pointer-events: none; }
+
+/* День списком */
+.day-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-bottom: 12px; }
+.day-strip button { display: grid; justify-items: center; align-content: center; min-height: 52px; padding: 4px 0; border: 1px solid transparent; border-radius: calc(11px * var(--round)); background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.day-strip small { color: var(--ink-2); font-size: 12px; }
+.day-strip b { font-size: 16px; font-weight: 600; }
+.day-strip [data-today] { border-color: var(--line-2); }
+.day-strip [aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.day-strip [aria-pressed='true'] small { color: inherit; }
+.day-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-block: 8px 12px; }
+.day-line, .day-gap { width: 100%; min-height: 52px; padding: 8px 12px; border: 1px solid var(--line); border-radius: calc(11px * var(--round)); background: var(--surface); text-align: left; }
+.day-line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.day-line time { display: grid; font-weight: 600; font-variant-numeric: tabular-nums; }
+.day-line small { overflow: hidden; color: var(--ink-2); font-weight: 400; text-overflow: ellipsis; }
+.day-line > span:not(.pill) { display: grid; min-width: 0; }
+.day-line b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
+.day-line .pill { max-width: 110px; }
+.day-line[data-now] { border-color: var(--danger); }
+.day-line[data-done] { background: none; color: var(--ink-2); }
+.day-now { display: flex; align-items: center; gap: 10px; color: var(--danger); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.day-now::after { content: ''; flex: 1; border-top: 2px solid currentColor; }
+.day-busy { padding: 8px 12px; color: var(--ink-2); }
+.day-gap { display: flex; align-items: center; gap: 8px; min-height: 44px; border-style: dashed; border-color: var(--line-2); background: none; color: var(--ink-2); }
+.day-gap[aria-expanded='true'] svg { rotate: 180deg; }
+.day-gap:hover { border-color: var(--accent); color: var(--accent); }
+.day-add { width: 100%; }
+.day-list + .hint, .day-add + .hint { margin-top: 8px; }
+
+@media (hover: none) { .chess-name .icon-btn, .hours-name .icon-btn { width: 36px; height: 36px; } }
+@media (max-width: 700px) {
+  .calendar-head h2 { flex: 1; min-width: 0; }
+  .calendar-head .grow { display: none; }
+  .calendar-head .segmented, .calendar-who { width: 100%; }
+  .calendar-head .segmented button { flex: 1; height: 38px; }
+  .calendar-head .icon-btn { width: 44px; height: 44px; }
+  .calendar-who .input { height: 44px; }
+  /* День открывают нажатием на всю его шапку, а полоса недели тянется до краёв: пальцу нужно место. */
+  .day-head .day-open { display: flex; flex: 1; align-items: center; gap: 4px; min-height: 44px; margin-left: -6px; padding: 0 10px; border-radius: calc(9px * var(--round)); font-weight: 600; }
+  .day-head .day-open::after { content: '›' / ''; margin-left: auto; font-size: 20px; line-height: 1; }
+  .day[data-today] .day-head .day-open { background: var(--accent-soft); color: var(--accent); }
+  .day-strip { gap: 0; margin-inline: -12px; }
+  /* Страница прокручивается целиком: список дня не прячется в окошке. */
+  .calendar[data-mode='day'] { display: block; overflow: auto; }
+  .chess { --side: 92px; --bar: 44px; }
+  .chess-name { padding: 4px 6px 4px 8px; font-size: 13px; }
+  .chess-name > span { -webkit-line-clamp: 3; }
+  /* Пальцем нажимают на саму клетку, а плюс остаётся тому, кто читает экран программой: места рядом с названием для него нет. */
+  .chess-name .icon-btn { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

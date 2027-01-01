@@ -1,6 +1,7 @@
 // Приёмка, пункт 10. HR увольняет сотрудника: вход закрыт, задачи и строки вернулись команде. Личные данные не видит никто, кроме HR и администратора.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { everything } from '@crm/shared/fields';
 import { add, base, device, enter, everyPage, hire, lead, mine, ok, publish, request, shut, start, starter, task, testApp, work, type Client, type Person, type TestApp } from './accept-kit.ts';
 
@@ -101,7 +102,7 @@ test('готовый процесс «Увольнение» делает то �
   const { id: mateCard } = await ok(hr.post(`/users/${mate.id}/card`));
   const { row } = await ok(hr.get(`/rows/${mateCard}`));
   await ok(hr.patch(`/rows/${mateCard}`, { version: row.version, data: { st_rate: '2000', st_hired: '2020-01-01' } }));
-  const id = await start(hr, await t.id('processes', 'dismissal'), { ds_person: [mateCard], ds_reason: 'По желанию', ds_last: new Date().toISOString().slice(0, 10) });
+  const id = await start(hr, await t.id('processes', 'dismissal'), { ds_person: [mateCard], ds_reason: 'По желанию', ds_last: ourToday() });
   await t.settle();
   assert.equal((await mate.get('/me')).status, 401, 'вход закрылся первым же шагом');
   const doer = (await mine(boss, id)).length ? boss : stranger;

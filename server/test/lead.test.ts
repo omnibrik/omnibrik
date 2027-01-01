@@ -1,6 +1,8 @@
 // Что открыто руководителю о людях его команд. Решают отметки в роли, а не код.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { Plan } from '@crm/shared/config/doc';
 import { toMinor } from '@crm/shared/money';
 import { emptyCommission, type Growth, type PeopleReply } from '@crm/shared/motivation';
@@ -14,9 +16,9 @@ import { close, DEAL, ok, publish } from './motivation-kit.ts';
 let t: TestApp;
 let [lead, ann]: Client[] = [];
 let [role, sheetId] = ['', ''];
-const month = new Date().toISOString().slice(0, 7);
+const month = ourToday().slice(0, 7);
 const kzt = (n: number) => toMinor(n, 'KZT');
-const day = (shift: number) => new Date(Date.now() + shift * 86_400_000).toISOString().slice(0, 10);
+const day = (shift: number) => addDays(ourToday(), shift);
 const plain = (s: string | null) => s?.replace(/\s/g, ' ');
 
 const allow = async (rights: LeadGrant | null) => ok(await t.admin.put('/grants', { roleId: role, object: 'lead', objectId: '*', rights }));

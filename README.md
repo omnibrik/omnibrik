@@ -20,6 +20,8 @@
 
 ## What makes it what it is
 
+**Start from something ready.** The catalog has whole businesses: a salon, a clinic, a school, a shop, a sales team, a car service, renovation, rentals, an agency and more. They come with roles, tables, processes and reports. Single processes have a catalog of their own: time-off request, payment approval, payment reminder. You can change all of it. [The full list](docs/en/ready.md).
+
 **Everything is built from parts.** Hence the name: *omni* means everything, *brik* is a brick. There are no roles, tables or processes hard-coded for a particular business. A repair shop, an online store and a sales team assemble their own from the same parts: field types, process steps, permissions, report blocks. A change can be tried in a sandbox and undone.
 
 **AI agents are first-class.** Claude, ChatGPT and other programs connect over the open MCP protocol. You say “make a return process, a manager decides the disputed ones”, and the agent builds a draft in the same builder you use. You choose what it may see and what it must ask about, and every change it makes can be undone. No agent is required, and AI is off until you turn it on.
@@ -46,7 +48,7 @@ Either way a backup is made and checked every night, and a new version is instal
 
 ## What is inside
 
-- **Tables** with 21 field types, formulas, rollups, boards and calendars, import from Excel and duplicate search.
+- **Tables** with 21 field types, formulas, rollups, boards, a calendar by hours and people, a booking grid, import from Excel and duplicate search.
 - **Processes**: tasks, approvals, conditions, loops over records, waiting, documents, requests to other services, code in a sandbox. Versions, a dry run and monitoring.
 - **Roles and permissions** down to a record and a field, visibility rules inside each process, encrypted secrets, two-step sign-in, an audit log.
 - **Finance**: accounts, currencies, budget, payroll runs, commissions and levels.
@@ -65,7 +67,7 @@ Either way a backup is made and checked every night, and a new version is instal
 
 | For | Begin with |
 |---|---|
-| Everyone | The picture guide, 51 pages: the file `guide-en.pdf` in the release, the words are in [docs/guide/en.md](docs/guide/en.md) |
+| Everyone | The picture guide, 53 pages: the file `guide-en.pdf` in the release, the words are in [docs/guide/en.md](docs/guide/en.md) |
 | An employee | [Signing in and finding your way](docs/en/staff/start.md) |
 | An administrator | [The first day](docs/en/admin/first-day.md) and [Company rules](docs/en/admin/rules.md), then the recipes: [stock](docs/en/recipes/stock.md), [booking](docs/en/recipes/booking.md), [payments](docs/en/recipes/payment.md), [email campaign](docs/en/recipes/mailing.md) |
 | Someone with an AI agent | [AI agents](docs/en/agents.md) |

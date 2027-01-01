@@ -1,5 +1,6 @@
 // Документ настройки: вся настройка системы без данных людей. Объекты связаны адресами вида «роли.ключ»: roles.lead, bases.orders.fields.amount.
 import { mark } from '../i18n.ts';
+import type { Started } from '../process.ts';
 import type { TemplateCard } from './catalog.ts';
 
 export const CONFIG_VERSION = 1;
@@ -17,6 +18,8 @@ export interface ConfigDoc {
   parts: Record<string, unknown>;
   /** Что удалить: адреса объектов. Отсутствие объекта в parts ничего не удаляет. */
   remove?: string[];
+  /** Примеры строк: { ключ базы: [{ ключ поля: значение }] }. Появляются, только если человек оставил галочку, и только в базе, где строк ещё нет. */
+  examples?: Record<string, Record<string, unknown>[]>;
 }
 
 export type Obj = Record<string, unknown>;
@@ -49,6 +52,13 @@ export interface Warning {
   text: string;
   path?: string;
 }
+/** Примеры одной базы: их названия человек видит до установки. */
+export interface ExampleList {
+  /** Адрес базы. */
+  base: string;
+  name: string;
+  rows: string[];
+}
 export interface Problem {
   text: string;
   path?: string;
@@ -60,11 +70,15 @@ export interface Plan {
   warnings: Warning[];
   /** Пока они есть, применить нельзя. */
   problems: Problem[];
+  /** Какие примеры строк можно добавить вместе с документом. Нет: примеров нет, или строки в этих базах уже есть. */
+  examples?: ExampleList[];
 }
 
 export interface PlanOptions {
   /** true: опубликовать все процессы, которые в документе отмечены работающими; список адресов: только эти. Без него процессы остаются черновиками. */
   publish?: boolean | string[];
+  /** Добавить примеры строк из документа. Без него план только перечисляет их. */
+  examples?: boolean;
   /** Чего делать нельзя, даже если право есть: так ключ ИИ-агента ограничен сильнее своего владельца. */
   deny?: ('rights' | 'code' | 'loss' | 'remove')[];
 }
@@ -103,8 +117,8 @@ export interface TemplateInfo {
   builtin: boolean;
   icon: string;
   createdAt: string | null;
-  /** Что внутри: раздел, названия объектов и их описания в том же порядке. */
-  contents: { part: string; title: string; names: string[]; abouts?: string[] }[];
+  /** Что внутри: раздел, названия объектов и их описания в том же порядке. starts: кто запускает каждый процесс. */
+  contents: { part: string; title: string; names: string[]; abouts?: string[]; starts?: Started[] }[];
   /** Внутри есть ещё разделы или объекты, которые этому человеку не открыты. */
   partial: boolean;
   /** Группа, слова поиска и честная строка. null: шаблон сохранили в этой системе. */

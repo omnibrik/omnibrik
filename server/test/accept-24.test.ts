@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { backup, restore } from '../../deploy/lib/flow.ts';
 import { migrate } from '../src/db.ts';
 import { seed } from '../src/seed/index.ts';
@@ -56,7 +57,7 @@ test('копия поднимается на пустом сервере: вхо
     const row = (await boss.ok('POST', `/bases/${base}/rows`, { data: { [title]: 'Склад', [secret]: SECRET, [scan]: [file] } })).row.id;
     const { accounts, categories } = await boss.ok('GET', '/directory');
     const account = accounts[0].id;
-    await boss.ok('POST', '/finance/operations', { kind: 'income', date: new Date().toISOString().slice(0, 10), accountId: account, categoryId: categories.find((c: any) => c.kind === 'income').id, amount: '1234.56', comment: 'Оплата' });
+    await boss.ok('POST', '/finance/operations', { kind: 'income', date: ourToday(), accountId: account, categoryId: categories.find((c: any) => c.kind === 'income').id, amount: '1234.56', comment: 'Оплата' });
     const balance = (await boss.ok('GET', '/finance/accounts')).find((a: any) => a.id === account).balance;
     assert.ok(balance);
 

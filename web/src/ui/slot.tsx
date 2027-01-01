@@ -4,8 +4,9 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Json } from '@crm/shared/fields';
 import { locale, tr } from '@crm/shared/i18n';
-import { formatInZone, slotPick, type FreeTimes } from '@crm/shared/slots';
-import { ownZone } from '@crm/shared/zone';
+import { addDays } from '@crm/shared/report';
+import { formatInZone, hourLook, slotPick, type FreeTimes } from '@crm/shared/slots';
+import { ourToday, ourZone, ownZone, zoned } from '@crm/shared/zone';
 import { useGet } from '../app/api';
 import type { InputProps } from './fields';
 import { Select } from './kit';
@@ -15,7 +16,10 @@ export const SlotsFrom = createContext('/slots?');
 
 const ANY = 'any';
 const dayText = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(locale(), { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
-const full = (iso: string, timeZone?: string) => new Date(iso).toLocaleString(locale(), { timeZone, weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+const full = (iso: string, timeZone?: string) => new Date(iso).toLocaleString(locale(), { timeZone, weekday: 'short', day: 'numeric', month: 'long', hour: hourLook(), minute: '2-digit' });
+
+/** Дальше этого дня сервер за один раз не смотрит. */
+const PAGE = 31;
 
 /** Время записи по часам компании: приходить нужно по ним. Живущему в другом поясе рядом показано его время. */
 export function SlotTime({ at, zone }: { at: string; zone: string }) {
@@ -36,8 +40,10 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
   const [picked, setPicked] = useState<string | null>(slotPick(value));
   const who = beside ? (Array.isArray(near) ? near[0] : near) : picked;
   const service = [field.slot?.service ? (data[field.slot.service] ?? []) : []].flat().join();
-  const [pages, setPages] = useState<string[]>([]);
   const at = typeof value === 'string' && value ? value.split('|')[0] : null;
+  /** День, который уже стоит в поле. */
+  const ownDay = (zone: string) => (at && !Number.isNaN(Date.parse(at)) ? zoned(new Date(at), zone).date : null);
+  const [pages, setPages] = useState<string[]>(() => { const own = ownDay(ourZone()); return own && own >= addDays(ourToday(), PAGE) ? [own] : []; });
   const [open, setOpen] = useState(!at);
   const [day, setDay] = useState<string | null>(null);
   const [typed, setTyped] = useState(false);
@@ -73,10 +79,14 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
   }
   const reply = free.data;
   const days = reply?.days ?? [];
-  const shown = days.find((d) => d.date === day) ?? days[0];
-  const zone = reply?.timezone;
+  // Список времени ещё не открывали: выбранное раньше всё равно показано по часам компании.
+  const zone = reply?.timezone ?? ourZone();
+  // Список открывается на дне, который уже выбран. Занят он целиком: об этом говорят, а не показывают молча другой. В прошлом свободного не бывает, о нём и говорить нечего.
+  const own = day ? null : ownDay(zone);
+  const none = own && own >= zoned(new Date(), zone).date && !days.some((d) => d.date === own) ? own : null;
+  const shown = none ? undefined : (days.find((d) => d.date === (day ?? own)) ?? days[0]);
   const mine = ownZone();
-  const other = !!zone && !!at && full(at, zone) !== full(at, mine);
+  const other = !!at && full(at, zone) !== full(at, mine);
   const choose = (time: string) => {
     onChange((!beside && picked ? `${time}|${picked}` : time) as Json);
     setOpen(false);
@@ -85,7 +95,7 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
     return (
       <div className="slot">
         <div className="slot-picked">
-          <b>{full(at, zone ?? mine)}</b>
+          <b>{full(at, zone)}</b>
           <button type="button" className="btn small" onClick={() => setOpen(true)}>{tr('Другое время')}</button>
         </div>
         {other && <small className="hint">{tr('По вашим часам: {time}', { time: full(at, mine) })}</small>}
@@ -105,8 +115,9 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
           <div className="slot-days" role="group" aria-label={tr('День')}>
             {days.map((d) => <button key={d.date} type="button" className="chip" aria-pressed={d === shown} onClick={() => setDay(d.date)}>{dayText(d.date)}</button>)}
           </div>
-          <div className="slot-times" role="group" aria-label={tr('Время, {day}', { day: dayText(shown!.date) })}>
-            {shown!.times.map((time) => <button key={time} type="button" className="chip" aria-pressed={time === at} onClick={() => choose(time)}>{formatInZone(time, reply.timezone)}</button>)}
+          {none && <p className="hint">{tr('{day}: свободного времени нет. Выберите другой день', { day: dayText(none) })}</p>}
+          <div className="slot-times" role="group" aria-label={shown && tr('Время, {day}', { day: dayText(shown.date) })}>
+            {shown?.times.map((time) => <button key={time} type="button" className="chip" aria-pressed={time === at} onClick={() => choose(time)}>{formatInZone(time, reply.timezone)}</button>)}
           </div>
         </>
       )}
@@ -116,7 +127,7 @@ function Free({ field, value, onChange, data = {}, invalid, plain, from }: SlotP
         {reply?.next && <button type="button" className="btn small" onClick={() => { setPages([...pages, reply.next!]); setDay(null); }}>{tr('Позже')} <ChevronRight size={14} /></button>}
         {inside && <button type="button" className="link" onClick={() => setTyped(true)}>{tr('Ввести другое')}</button>}
       </div>
-      {zone && zone !== mine && <small className="hint">{tr('Время показано по часам компании: {zone}', { zone })}</small>}
+      {zone !== mine && <small className="hint">{tr('Время показано по часам компании: {zone}', { zone })}</small>}
     </div>
   );
 }

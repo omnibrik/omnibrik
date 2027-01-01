@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { DropdownMenu, Popover } from 'radix-ui';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
+import { calendarModes, calendarName } from '@crm/shared/agenda';
 import { inTotals } from '@crm/shared/choose';
 import { cleanFilter, everything, kindOf, type FieldDef, type Filter, type Json, type RowData } from '@crm/shared/fields';
 import { tr } from '@crm/shared/i18n';
@@ -19,7 +20,7 @@ import { say } from '../../ui/toast';
 import { useDirectory } from '../../app/session';
 import { Board } from './Board';
 import { BulkStart, startable } from './BulkStart';
-import { Calendar } from './Calendar';
+import { Calendar, planHint } from './Calendar';
 import { canSort, columnsOf, downloadFile, EXTRA_FIELDS, patchOf, showFirstError, timeZone, titleField, useBase, type BaseInfo, type Look, type Row, type Sort, type View, type ViewConfig, type ViewType } from './data';
 import { useChoices } from '../settings/Choices';
 import { ModuleButtons } from '../settings/plugins/Spots';
@@ -83,10 +84,13 @@ function ViewDialog({ base, view, config, onClose, onSaved }: { base: BaseInfo; 
   const [name, setName] = useState(view?.name ?? '');
   const [type, setType] = useState<ViewType>(view?.type ?? 'table');
   const [shared, setShared] = useState(view?.shared ?? false);
+  const [calendar, setCalendar] = useState(config.calendar ?? 'month');
   const lists = base.fields.filter((f) => f.type === 'list');
   const dates = base.fields.filter(isDate);
+  const date = dates.find((f) => f.id === config.dateField) ?? dates[0];
+  const modes = date ? calendarModes(kindOf(date), base.fields.some((f) => f.id === date.stay?.until)) : [];
   const save = useSend(() => {
-    const body = { name, type, shared, config: { ...config, boardField: config.boardField ?? lists[0]?.id ?? null, dateField: config.dateField ?? dates[0]?.id ?? null } };
+    const body = { name, type, shared, config: { ...config, boardField: config.boardField ?? lists[0]?.id ?? null, dateField: config.dateField ?? dates[0]?.id ?? null, ...(type === 'calendar' && (view || calendar !== 'month') ? { calendar } : {}) } };
     return view ? api.patch<View>(`/views/${view.id}`, body) : api.post<View>(`/bases/${base.id}/views`, body);
   }, { refresh: [`/bases/${base.id}/views`], onDone: onSaved });
   const missing = type === 'board' && !lists.length ? tr('Для доски нужно поле типа «Список»: его варианты станут колонками.') : type === 'calendar' && !dates.length ? tr('Для календаря нужно поле с датой.') : null;
@@ -102,6 +106,13 @@ function ViewDialog({ base, view, config, onClose, onSaved }: { base: BaseInfo; 
           <Segmented label={tr('Как показывать')} value={type} onChange={setType} options={[{ value: 'table', label: tr('Таблица') }, { value: 'board', label: tr('Доска') }, { value: 'calendar', label: tr('Календарь') }]} />
           {missing && <small className="form-error">{missing}</small>}
         </div>
+        {type === 'calendar' && modes.length > 1 && (
+          <div className="input-field">
+            <span>{tr('Каким открывать')}</span>
+            <Segmented label={tr('Каким открывать')} value={modes.includes(calendar) ? calendar : 'month'} onChange={setCalendar} options={modes.map((m) => ({ value: m, label: calendarName(m) }))} />
+            <small className="hint">{modes.includes('plan') ? planHint() : tr('Каждый может переключить вид сам, и браузер это запомнит')}</small>
+          </div>
+        )}
         {base.sharesViews && <Toggle on={shared} onChange={setShared}>{tr('Показывать всем, кому открыта база')}</Toggle>}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>{tr('Отмена')}</button>
@@ -126,10 +137,12 @@ function SimilarHint({ base, values }: { base: BaseInfo; values: RowData }) {
 }
 
 /** Форма новой строки: для телефона и для баз, где одного названия мало. */
-export function CreateRowDialog({ base, start, onClose, onCreated }: { base: BaseInfo; start: RowData; onClose: () => void; onCreated?: (row: Row) => void }) {
+export function CreateRowDialog({ base, start, labels, onClose, onCreated }: { base: BaseInfo; start: RowData; /** Названия строк, которые уже стоят в start. */ labels?: Labels; onClose: () => void; onCreated?: (row: Row) => void }) {
   const fields = base.fields.filter((f) => base.writable.includes(f.id));
   const [first] = useState(useInitial(fields));
-  const [values, setValues] = useState<RowData>({ ...first, ...start });
+  const [values, setValues] = useState<RowData>({ ...first, ...Object.fromEntries(Object.entries(start).filter(([id]) => base.writable.includes(id))) });
+  // В календаре нажали на столбец человека, а выбирать, к кому запись, роли нельзя: молча потерять этот выбор нельзя.
+  const lost = base.fields.filter((f) => f.id in start && !base.writable.includes(f.id));
   const create = useSend(() => api.post<{ row: Row; labels: Labels }>(`/bases/${base.id}/rows`, { data: toSend(values, first) }), {
     refresh: [`/bases/${base.id}`],
     done: tr('Строка добавлена'),
@@ -139,7 +152,8 @@ export function CreateRowDialog({ base, start, onClose, onCreated }: { base: Bas
     <Dialog open side onOpenChange={onClose} title={tr('Новая строка')}>
       <form className="card-form" onSubmit={(e) => { e.preventDefault(); if (!create.isPending) create.mutate(undefined, { onError: showFirstError }); }}>
         <ModuleButtons of={base.id} subject={{ kind: 'form', id: null, baseId: base.id }} values={values} onSet={(set) => setValues((old) => ({ ...old, ...set }))} />
-        {fields.length ? <PickFrom value={{ url: `/bases/${base.id}/pick` }}><FieldsForm addRows fields={fields} values={values} onChange={setValues} errors={create.error?.fields} /></PickFrom> : <p className="hint">{tr('В этой базе нет полей, которые вы можете заполнить.')}</p>}
+        {lost.map((f) => <p key={f.id} className="hint" role="note">{tr('Поле «{name}» вам менять нельзя: кто или что будет в нём, выберет система', { name: f.name })}</p>)}
+        {fields.length ? <PickFrom value={{ url: `/bases/${base.id}/pick` }}><FieldsForm addRows fields={fields} values={values} labels={labels} onChange={setValues} errors={create.error?.fields} /></PickFrom> : <p className="hint">{tr('В этой базе нет полей, которые вы можете заполнить.')}</p>}
         <SimilarHint base={base} values={values} />
         <footer className="card-foot">
           <button type="button" className="btn" onClick={onClose}>{tr('Отмена')}</button>
@@ -255,6 +269,7 @@ function Opened({ base, views }: { base: BaseInfo; views: View[] }) {
   /** Список на телефоне: нажатия отмечают строки. */
   const [picking, setPicking] = useState(false);
   const [creating, setCreating] = useState<RowData | null>(null);
+  const [labels, setLabels] = useState<Labels>({});
   const [dialog, setDialog] = useState<'view' | 'edit-view' | 'import' | 'trash' | 'phone' | null>(null);
   const rowId = query.get('row');
 
@@ -282,7 +297,7 @@ function Opened({ base, views }: { base: BaseInfo; views: View[] }) {
   const columns = useMemo(() => columnsOf(base, config.columns), [base, config.columns]);
 
   const saved = (c: ViewConfig): ViewConfig => ({ ...c, filter: cleanFilter(c.filter ?? everything, filterFields) });
-  const norm = (c: ViewConfig) => JSON.stringify([c.filter?.items.length ? c.filter : null, c.sort, c.group ?? null, c.columns, c.boardField ?? null, c.dateField ?? null]);
+  const norm = (c: ViewConfig) => JSON.stringify([c.filter?.items.length ? c.filter : null, c.sort, c.group ?? null, c.columns, c.boardField ?? null, c.dateField ?? null, c.calendar ?? null]);
   const dirty = view.id !== 'all' && !!drafts[view.id] && norm(saved(config)) !== norm(view.config);
   const mayChange = view.id !== 'all' && (!view.shared || base.sharesViews);
   const viewsUrl = `/bases/${base.id}/views`;
@@ -442,7 +457,7 @@ function Opened({ base, views }: { base: BaseInfo; views: View[] }) {
           {view.type === 'board' && lists.length ? (
             <Board base={base} look={look} columns={columns} field={lists.find((f) => f.id === config.boardField) ?? lists[0]} onOpen={open} onCreate={setCreating} />
           ) : view.type === 'calendar' && dates.length ? (
-            <Calendar base={base} look={look} field={dates.find((f) => f.id === config.dateField) ?? dates[0]} onOpen={open} onCreate={setCreating} />
+            <Calendar key={`${view.id}-${config.dateField}-${config.calendar}`} base={base} look={look} field={dates.find((f) => f.id === config.dateField) ?? dates[0]} start={config.calendar} keep={view.id} onOpen={open} onCreate={(start, names) => { setLabels(names); setCreating(start); }} />
           ) : narrow ? (
             <RowList base={base} look={look} columns={columns} onOpen={open} picked={picking ? selected : null} onPick={setSelected} />
           ) : (
@@ -453,7 +468,7 @@ function Opened({ base, views }: { base: BaseInfo; views: View[] }) {
       )}
 
       {rowId && <RowCard key={rowId} id={rowId} base={base} onClose={() => to({ row: null })} />}
-      {creating && <CreateRowDialog base={base} start={creating} onClose={() => setCreating(null)} />}
+      {creating && <CreateRowDialog base={base} start={creating} labels={labels} onClose={() => setCreating(null)} />}
       {dialog === 'view' && <ViewDialog base={base} view={null} config={saved(config)} onClose={() => setDialog(null)} onSaved={(v) => { setDialog(null); forget(view.id); to({ view: v.id }); }} />}
       {dialog === 'edit-view' && <ViewDialog base={base} view={view} config={view.config} onClose={() => setDialog(null)} onSaved={() => setDialog(null)} />}
       {dialog === 'import' && <ImportDialog base={base} onClose={() => setDialog(null)} />}

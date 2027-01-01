@@ -6,19 +6,24 @@ A **Process** is the order of work drawn as a diagram. Each run of it is a **Req
 
 ## Take a ready one
 
-The quickest way: **Processes**, **Create process**, **From the catalog**. It holds common processes: payment approval, time off request, errand, purchase, overdue payment, review after the job, and everything from the business templates.
+The quickest way: **Processes**, **Create process**, **From the catalog**. It holds common processes: payment approval, time off request, business trip, hiring, supplier invoice, contract, daily checklist, refund, client question, and everything from the business templates.
 
 1. Find a process with a word, such as “vacation”, or open a group. The card says what starts it and what happens step by step.
 2. Check what to use from your system: which table is your clients, which role approves, where the money is recorded. Similar things are already filled in. When it is not certain, the catalog names a similar table and you decide. Nothing fits? Choose “Create” or **Leave empty**. You also see what in your table will get in the way: a required field the process does not fill in, or a field without duplicates.
-3. Press **Create draft**. Only what you chose appears, all at once. You can undo it in the [history](changes.md).
+3. Enter your own numbers if the catalog asks for them: from what amount approval is needed, how many days ahead to remind, what time to send the summary. The usual answer is already there.
+4. If the process starts with a button, tick under **Who starts it** the roles that need it. Time off, business trips and expense claims are offered to everyone right away.
+5. Press **Create draft**. Only what you chose appears, all at once. You can undo it in the [history](changes.md).
+6. The catalog lists what is left to do: assign people to the new roles, add the services the client chooses from, publish the process this one starts.
 
 The draft does nothing. Adjust it, then press **Check**: the button leads to the places left empty. Then **Publish**.
 
-The catalog creates no more roles, tables and categories than you are allowed to create by hand.
+The catalog creates no more roles, tables and categories than you are allowed to create by hand. A new role gets permissions for this process and its tables right away. If you take a role that already works and would not see this process, there is a checkbox under it: “Open this process to the role”. Tables closed to it are opened by a second checkbox, which is off until you tick it. You may not change role permissions? The catalog says who can.
+
+You already have this process, even as a draft? The catalog says so and opens it, so you don’t end up with two.
 
 ## Build a process
 
-1. **Processes**, **Create process**, **Build it myself**. Write a name and choose a type: a group of similar processes. No such type yet? Choose **New type…** and name it right there. You can **Start from scratch** or **Copy another process**.
+1. **Processes**, **Create process**, **Build your own**. Write a name and choose a type: a group of similar processes. No such type yet? Choose **New type…** and name it right there. You can **Start from scratch** or **Copy another process**.
 2. Click **Start** and answer the questions on the right: when to launch, what to fill in, how to name requests.
 3. Add steps: press “+” on a line or a step in the list on the left. Every step asks who does it, what to do and how much time it takes.
 4. Press **Check**. Each issue leads to the step that needs fixing. A process with errors cannot be published.
@@ -61,6 +66,10 @@ A form doesn’t have to offer everything. [Table fields](tables.md#what-can-be-
 - For an agreement, turn on **Only “Yes” is accepted: for example, agreement to terms**.
 
 Did two people choose the last available bicycle at the same moment? Make **Table record** the first step and let it change the status to “Rented out”. The system holds the chosen record until this step ends: the first person gets the bicycle, and the second sees “This record has just been taken” and chooses another one. No request is created for them.
+
+## What starts on its own
+
+In the list of processes, those started with a button or a link are at the top. The others wait for their day or for a new record in a table, there is nothing to press: they are gathered below, in the line **Start on their own**. A template card sorts its processes the same way before you install it.
 
 ## Versions
 

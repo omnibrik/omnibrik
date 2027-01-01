@@ -1,6 +1,8 @@
 // Бронь по дням: одно место не займут дважды, день выезда свободен для нового заезда, а своя отмена его освобождает.
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import type { FormField } from '@crm/shared/process';
 import { newPortalProcess } from '@crm/shared/portal';
 import { newStay, type StayRules } from '@crm/shared/slots';
@@ -15,7 +17,7 @@ let flats: Awaited<ReturnType<typeof makeBase>>;
 let stays: string;
 const F: Record<string, string> = {};
 const P: Record<string, string> = {};
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 
 before(async () => {
   t = await testApp();
@@ -216,9 +218,10 @@ test('В календаре телефона бронь стоит на всех
 });
 
 test('Сменили часовой пояс: дни брони прежние', async () => {
-  const before = await t.sql<{ d: string; f: string }[]>`select from_day::text as d, free_day::text as f from slot_bookings where from_day is not null and ends_at > now() order by spot, from_day`;
+  // Только брони, которым до конца больше суток: сегодняшняя в Окленде к вечеру уже закончилась.
+  const before = await t.sql<{ d: string; f: string }[]>`select from_day::text as d, free_day::text as f from slot_bookings where from_day is not null and free_day > ${day(2)} order by spot, from_day`;
   await t.sql.begin(async (tx) => moveStays(tx, { ...(await loadWorkdays(tx)), timezone: 'Pacific/Auckland' }));
-  const now = await t.sql<{ d: string; f: string; h: string }[]>`select from_day::text as d, free_day::text as f, to_char(starts_at at time zone 'Pacific/Auckland', 'HH24:MI') as h from slot_bookings where from_day is not null and ends_at > now() order by spot, from_day`;
+  const now = await t.sql<{ d: string; f: string; h: string }[]>`select from_day::text as d, free_day::text as f, to_char(starts_at at time zone 'Pacific/Auckland', 'HH24:MI') as h from slot_bookings where from_day is not null and free_day > ${day(2)} order by spot, from_day`;
   assert.deepEqual(now.map(({ d, f }) => ({ d, f })), before.map((x) => ({ ...x })));
   assert.deepEqual([...new Set(now.map((x) => x.h))], ['00:00']);
   await t.sql.begin(async (tx) => moveStays(tx, await loadWorkdays(tx)));

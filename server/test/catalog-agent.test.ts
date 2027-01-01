@@ -36,11 +36,11 @@ test('агент находит процесс, видит вопросы и с�
 test('агент находит готовый набор словами человека и знает, чего в нём нет', async () => {
   const a = await agent(t, t.admin, { extras: ['roles'] });
   const { items } = await a.ok('template_catalog', { search: 'чиню телефоны' });
-  assert.equal(items[0].id, 'workshop');
+  assert.equal(items[0].id, 'service_center');
   assert.ok(items[0].lacks.length > 20 && items[0].fits.length && items[0].later.length && items[0].group === 'Ремонт, стройка и выезд');
   assert.ok((await a.ok('get_guide', {})).includes('template_catalog'));
-  const inside = await a.ok('template_catalog', { template: 'Мастерская и прокат' });
-  assert.ok(inside.contents.some((c: string) => c.startsWith('Процессы: Ремонт')) && !items[0].contents);
+  const inside = await a.ok('template_catalog', { template: 'Сервисный центр: ремонт телефонов и техники' });
+  assert.ok(inside.contents.some((c: string) => c.startsWith('Процессы: Принять в ремонт')) && !items[0].contents);
   await a.fails('template_catalog', { template: 'такого нет' }, /template_catalog/);
   const key = await makeKey(t, t.admin, everythingAllowed);
   const all = (await key.ok('templates.list', {})).items as { id: string; group: string | null }[];

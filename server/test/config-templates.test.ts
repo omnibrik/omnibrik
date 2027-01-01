@@ -1,12 +1,10 @@
 // Готовые шаблоны: каждый ставится на пустую систему, его процессы публикуются, а заявки идут.
+// Здесь спрятанные шаблоны и те, у кого есть своя проверка. Остальные на пустую систему ставят config-pairs-1 и дальше до 4: новая система на каждый шаблон ещё раз стоила бы пяти минут.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConfigDoc, Plan } from '@crm/shared/config/doc';
-import type { ProcessDef } from '@crm/shared/process';
-import { checkDef } from '@crm/shared/publish';
-import { loadUser } from '../src/core/access.ts';
 import { BUILTIN } from '../src/modules/config/templates/index.ts';
-import { loadWorld } from '../src/modules/processes/world.ts';
+import { works } from './config-kit.ts';
 import { testApp, type TestApp } from './helpers.ts';
 
 async function install(t: TestApp, templateId: string): Promise<Plan> {
@@ -17,23 +15,18 @@ async function install(t: TestApp, templateId: string): Promise<Plan> {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return p;
 }
+/** Свои проверки ниже. */
+const OWN = ['testing-sales', 'solo', 'agency', 'shop'];
 const all = async (t: TestApp): Promise<ConfigDoc> => (await t.admin.post('/config/export', {})).body;
 
-for (const { id, name } of BUILTIN) {
+for (const { id, name } of BUILTIN.filter((b) => b.hidden || OWN.includes(b.id))) {
   test(`шаблон «${name}» ставится на пустую систему и работает`, async () => {
     const t = await testApp({ empty: true });
     try {
       // Точность основной валюты не должна менять суммы шаблона.
       if (id === 'testing-sales') assert.equal((await t.admin.put('/finance/main', { currency: 'USDT' })).status, 200);
       const p = await install(t, id);
-      assert.deepEqual(p.warnings.filter((w) => w.kind === 'note' || w.kind === 'loss' || w.kind === 'code'), []);
-      const [{ id: adminId }] = await t.sql`select id from users where login = 'admin'`;
-      const { access } = (await loadUser(t.sql, adminId))!;
-      const list = await t.sql<{ id: string; name: string; draft: ProcessDef; published: number | null }[]>`select id, name, draft, published from processes`;
-      for (const x of list) {
-        assert.ok(x.published, `«${x.name}» не опубликован`);
-        assert.deepEqual(checkDef(x.draft, await loadWorld(t.sql, access, x.id)).issues, [], x.name);
-      }
+      await works(t, p);
       const again = (await t.admin.post<Plan>('/config/plan', { templateId: id, publish: true })).body;
       assert.deepEqual([again.changes, again.problems], [[], []]);
 

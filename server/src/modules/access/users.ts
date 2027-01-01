@@ -1,23 +1,25 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { same } from '@crm/shared/config/doc';
-import { phrase, tr } from '@crm/shared/i18n';
-import { baseGrant, can, inScope, isAdmin, leadsFor, ledFor } from '@crm/shared/rights';
+import { tr } from '@crm/shared/i18n';
+import { baseGrant, can, inScope, isAdmin, ledFor } from '@crm/shared/rights';
 import { byAlphabet } from '../../core/lang.ts';
 import { read } from '../../core/read.ts';
-import { me, need, needBase } from '../../core/access.ts';
+import { me, need, needBase, type SessionUser } from '../../core/access.ts';
 import { choiceOf } from '../../core/choices.ts';
-import { bad, conflict, forbidden, missing } from '../../core/errors.ts';
-import { audit, notify } from '../../core/events.ts';
+import { bad, conflict, missing } from '../../core/errors.ts';
+import { audit } from '../../core/events.ts';
 import { createRow, loadBase } from '../../core/rows.ts';
 import { openSecret } from '../../core/security.ts';
-import type { Db } from '../../db.ts';
+import type { Db, Sql } from '../../db.ts';
 import { blockMode, needBlock } from '../cabinet/rules.ts';
 import { needFresh } from '../auth/session.ts';
 import { atomic } from '../engine/run.ts';
-import { dateText, loadWorkdays, zoned } from '../engine/time.ts';
+import { loadWorkdays, zoned } from '../engine/time.ts';
+import { aheadOf } from './ahead.ts';
+import { awayToday, changeAway } from './away.ts';
 import { Limits } from './limits.ts';
-import { cardData, cardOf, changeUser, createUser, isPeer, lockUser, LOGIN, needTarget, resetPassword, setStatus, type Status } from './staff.ts';
+import { cardData, cardOf, changeUser, createUser, isPeer, lockUser, LOGIN, resetPassword, setStatus, type Status } from './staff.ts';
 import { appoint, lockTeam } from './teams.ts';
 
 const uuid = z.guid('Не найдено');
@@ -27,6 +29,9 @@ const login = z.string().trim().toLowerCase().regex(LOGIN, 'Латинские �
 const roleIds = z.array(uuid).min(1, 'Выберите хотя бы одну роль').max(30);
 const teamId = z.guid('Выберите команду').nullable();
 const day = z.iso.date('Укажите дату');
+/** Отпуска после ближайшего. Прошедшие тоже здесь, их убирает тот, кто показывает. */
+interface Later { from: string; until: string; substituteId: string | null }
+const laterAway = (sql: Sql) => sql`coalesce((select jsonb_agg(jsonb_build_object('from', a.from_day, 'until', a.until_day, 'substituteId', a.substitute_id) order by a.from_day) from away_more a where a.user_id = u.id), '[]') as away_later`;
 
 export default async function users(app: FastifyInstance) {
   const { sql } = app;
@@ -34,6 +39,7 @@ export default async function users(app: FastifyInstance) {
   app.get('/users', async (req) => {
     const u = need(req, 'users', 'teams', 'roles');
     const manages = can(u.access, 'users');
+    const today = await awayToday(sql);
     const [staff] = await sql<{ id: string }[]>`select id from bases where key = 'staff'`;
     const cards = staff && baseGrant(u.access, staff.id).view !== 'none'
       ? await sql<{ id: string; owner_id: string | null; team_id: string | null; user_id: string }[]>`select id, owner_id, team_id, data ->> 'st_user' as user_id from rows where base_id = ${staff.id} and deleted_at is null and data ? 'st_user' order by created_at`
@@ -42,7 +48,7 @@ export default async function users(app: FastifyInstance) {
     const cardOfUser = new Map(cards.filter((c) => inScope(u.access, scope, c.owner_id, c.team_id)).map((c) => [c.user_id, c.id]));
     const list = await sql`select u.id, u.login, u.name, u.kind, u.status, u.team_id, u.must_change_password, u.away_from, u.away_until, u.substitute_id, u.created_at,
         (select max(at) from login_attempts a where a.login = u.login and a.ok) as seen_at,
-        coalesce(array_agg(r.id order by r.position) filter (where r.id is not null), '{}') as roles, coalesce(bool_or(r.is_admin), false) as admin
+        coalesce(array_agg(r.id order by r.position) filter (where r.id is not null), '{}') as roles, coalesce(bool_or(r.is_admin), false) as admin, ${laterAway(sql)}
       from users u left join user_roles ur on ur.user_id = u.id left join roles r on r.id = ur.role_id group by u.id order by u.name ${byAlphabet(sql)}`;
     const limits = await Limits.load(sql, u);
     const fits = (roles: string[]) => roles.every((r) => limits.fits(r));
@@ -57,7 +63,7 @@ export default async function users(app: FastifyInstance) {
       users: list.map((x) => {
         const mine = manages && (!x.admin || isAdmin(u.access)) && (x.id === u.id || !peers.has([...x.roles].sort().join()));
         return {
-          id: x.id, name: x.name, agent: x.kind === 'agent', status: x.status, teamId: x.team_id, roleIds: x.roles, admin: x.admin, awayFrom: x.away_from, awayUntil: x.away_until, substituteId: x.substitute_id,
+          id: x.id, name: x.name, agent: x.kind === 'agent', status: x.status, teamId: x.team_id, roleIds: x.roles, admin: x.admin, awayFrom: x.away_from, awayUntil: x.away_until, substituteId: x.substitute_id, awayLater: x.away_later.filter((a: Later) => a.until >= today),
           login: manages ? x.login : null, seenAt: manages ? x.seen_at : null, newcomer: x.must_change_password, createdAt: x.created_at, cardId: cardOfUser.get(x.id) ?? null,
           mayChange: mine, mayReset: mine && x.kind === 'person' && x.id !== u.id && fits(x.roles), mayGrant: mine && (isAdmin(u.access) || (x.id !== u.id && fits(x.roles))),
         };
@@ -65,9 +71,19 @@ export default async function users(app: FastifyInstance) {
     };
   });
 
+  /** Карточка сотрудника. null: базы «Сотрудники» нет или добавлять в неё этому человеку нельзя. */
+  const newCard = async (tx: Db, u: SessionUser, id: string): Promise<{ id: string; baseId: string } | null> => {
+    const [staff] = await tx<{ id: string }[]>`select id from bases where key = 'staff' and archived_at is null`;
+    if (!staff || !baseGrant(u.access, staff.id).create) return null;
+    const user = await lockUser(tx, id);
+    const old = await cardOf(tx, id);
+    if (old) return { id: old.id, baseId: old.baseId };
+    const row = await createRow(tx, staff.id, { st_name: user.name, st_user: id, ...(await cardData(tx, staff.id, { status: user.status === 'dismissed' ? 'dismissed' : 'works', teamId: user.teamId })) }, { userId: u.id }, { teamId: user.teamId });
+    return { id: row.id, baseId: staff.id };
+  };
   app.post('/users', { config: { fresh: true } }, async (req) => {
     const u = need(req, 'users');
-    const b = read(z.object({ name, login: z.union([z.literal('').transform(() => null), login]).nullish(), roleIds, teamId: teamId.default(null), /** Сразу назначить руководителем этой команды. */ lead: z.boolean().default(false) }), req.body);
+    const b = read(z.object({ name, login: z.union([z.literal('').transform(() => null), login]).nullish(), roleIds, teamId: teamId.default(null), /** Сразу назначить руководителем этой команды. */ lead: z.boolean().default(false), /** Сразу завести карточку в базе «Сотрудники»: по ней работают кадры и запись к мастеру. */ card: z.boolean().default(false) }), req.body);
     const leads = b.lead ? b.teamId : null;
     if (leads) need(req, 'teams');
     return atomic(sql, async (tx) => {
@@ -77,6 +93,7 @@ export default async function users(app: FastifyInstance) {
         await appoint(tx, u, t, made.id);
         await audit(tx, { userId: u.id, action: 'change', entity: 'team', entityId: t.id, title: t.name, data: { before: { leadId: t.lead_id }, after: { leadId: made.id } } });
       }
+      if (b.card) await newCard(tx, u, made.id);
       return made;
     });
   });
@@ -120,7 +137,7 @@ export default async function users(app: FastifyInstance) {
       (select count(*) from dialogs where assignee_id = ${id} and status = 'open') as dialogs,
       (select count(*) from shifts where user_id = ${id} and day >= ${zoned(new Date(), (await loadWorkdays(sql)).timezone).date}::date) as shifts,
       array(select p.name from processes p where p.archived_at is null and ${id} = any(coalesce(p.owner_ids, array[p.created_by])) and not exists (select 1 from users x where x.id = any(coalesce(p.owner_ids, array[p.created_by])) and x.id <> ${id} and x.status = 'active') order by p.name) as owns`;
-    return { tasks: w.tasks, rows: w.rows, leads: w.leads, dialogs: w.dialogs, shifts: w.shifts, owns: w.owns };
+    return { tasks: w.tasks, rows: w.rows, leads: w.leads, dialogs: w.dialogs, shifts: w.shifts, owns: w.owns, ahead: (await aheadOf(sql, id)).map(({ baseId, name, n }) => ({ baseId, name, n })) };
   });
   /** Карточка в базе «Сотрудники» для того, у кого её ещё нет. */
   app.post('/users/:id/card', async (req) => {
@@ -129,11 +146,7 @@ export default async function users(app: FastifyInstance) {
     return atomic(sql, async (tx) => {
       const base = await loadBase(tx, 'staff');
       needBase(u, base.id, 'create');
-      const user = await lockUser(tx, id);
-      const old = await cardOf(tx, id);
-      if (old) return { id: old.id, baseId: old.baseId };
-      const row = await createRow(tx, base.id, { st_name: user.name, st_user: id, ...(await cardData(tx, base.id, { status: user.status === 'dismissed' ? 'dismissed' : 'works', teamId: user.teamId })) }, { userId: u.id }, { teamId: user.teamId });
-      return { id: row.id, baseId: base.id };
+      return (await newCard(tx, u, id))!;
     });
   });
 
@@ -165,44 +178,22 @@ export default async function users(app: FastifyInstance) {
   /** Свой отпуск и отпуска команд, где сотрудник руководитель. */
   app.get('/away', async (req) => {
     const u = me(req);
-    const list = await sql`select u.id, u.name, u.away_from, u.away_until, u.substitute_id, u.team_id, exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = u.id and r.is_admin) as admin
+    const list = await sql`select u.id, u.name, u.away_from, u.away_until, u.substitute_id, u.team_id, exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = u.id and r.is_admin) as admin, ${laterAway(sql)}
       from users u where u.status = 'active' and (u.id = ${u.id} or u.team_id = any(${ledFor(u.access, 'away')}::uuid[])) order by u.name ${byAlphabet(sql)}`;
-    const show = (x: (typeof list)[number]) => ({ id: x.id, name: x.name, awayFrom: x.away_from, awayUntil: x.away_until, substituteId: x.substitute_id });
+    const today = await awayToday(sql);
+    const show = (x: (typeof list)[number]) => ({ id: x.id, name: x.name, awayFrom: x.away_from, awayUntil: x.away_until, substituteId: x.substitute_id, awayLater: x.away_later.filter((a: Later) => a.until >= today) });
     const seen = (await blockMode(sql, u, 'away')) !== 'hidden';
     return { mine: seen ? show(list.find((x) => x.id === u.id)!) : null, team: list.filter((x) => x.id !== u.id && (!x.admin || isAdmin(u.access))).map(show) };
   });
-  /** from: null отменяет отпуск. */
+  /** how: replace меняет ближайший отпуск (from: null отменяет его), add добавляет ещё одни дни, cancel убирает эти дни. */
   app.put('/users/:id/away', async (req) => {
     const u = me(req);
     const { id } = read(one, req.params);
-    const b = read(z.object({ from: day.nullable(), until: day.nullable(), substituteId: z.guid('Выберите сотрудника').nullable() }), req.body);
-    const { from, until } = b;
-    if (from && !until) throw bad('Укажите последний день отпуска', { until: 'Укажите дату' });
-    if (from && until! < from) throw bad('Отпуск заканчивается раньше, чем начинается', { until: 'Раньше первого дня' });
-    if (from && until! < zoned(new Date(), (await loadWorkdays(sql)).timezone).date) throw bad('Этот отпуск уже прошёл', { until: 'Дата в прошлом' });
-    if (b.substituteId === id) throw bad('Заместителем должен быть другой человек', { substituteId: 'Выберите другого' });
+    const b = read(z.object({ how: z.enum(['replace', 'add', 'cancel']).default('replace'), from: day.nullable(), until: day.nullable(), substituteId: z.guid('Выберите сотрудника').nullable().default(null) }), req.body);
+    if (b.from && !b.until) throw bad('Укажите последний день отпуска', { until: 'Укажите дату' });
+    if (b.how !== 'replace' && !b.from) throw bad('Укажите первый день отпуска', { from: 'Укажите дату' });
     if (id === u.id && !can(u.access, 'users')) await needBlock(sql, u, 'away');
-    await atomic(sql, async (tx) => {
-      const x = await lockUser(tx, id);
-      if (id !== u.id) {
-        if (!leadsFor(u.access, x.teamId, 'away') && !can(u.access, 'users')) throw forbidden('Отпуск указывает сам сотрудник, руководитель его команды или отдел кадров');
-        needTarget(u, x);
-      }
-      const [second] = b.substituteId ? await tx`select name from users where id = ${b.substituteId} and status = 'active'` : [];
-      if (b.substituteId && !second) throw bad('Этот сотрудник не работает', { substituteId: 'Выберите другого' });
-      const [was] = await tx<{ from: string | null; until: string | null; second: string | null }[]>`select away_from as from, away_until as until, substitute_id as second from users where id = ${id}`;
-      await tx`update users set away_from = ${from}, away_until = ${from && until}, substitute_id = ${b.substituteId}, updated_at = now() where id = ${id}`;
-      const dates = from && tr('с {date} по {date2}', { date: dateText(from), date2: dateText(until!) });
-      const moved = was.from !== from || (!!from && was.until !== until);
-      const other = was.second !== b.substituteId;
-      if (id !== u.id && moved) await notify(tx, [id], from ? phrase('Вам указан отпуск {dates}', { dates: dates ?? '' }) : phrase('Ваш отпуск отменён'), '/me/away');
-      else if (id !== u.id && from && other) await notify(tx, [id], second ? phrase('На время отпуска вас заменяет {name}', { name: second.name }) : phrase('На время вашего отпуска заместителя больше нет'), '/me/away');
-      // Прежний заместитель иначе и дальше ждал бы чужих задач.
-      const past = !!was.until && was.until < zoned(new Date(), (await loadWorkdays(tx)).timezone).date;
-      if (was.from && !past && was.second && was.second !== u.id && (!from || other)) await notify(tx, [was.second], from ? phrase('{name} на время отпуска выбирает другого заместителя. Новые задачи к вам не перейдут, а начатые остаются у вас', { name: x.name }) : phrase('Отпуск отменён: {name}. Новые задачи к вам не перейдут, а начатые остаются у вас', { name: x.name }));
-      if (from && (moved || other) && b.substituteId && b.substituteId !== u.id) await notify(tx, [b.substituteId], phrase('{name} в отпуске {dates}. На это время новые задачи и задачи без ответа перейдут к вам', { name: x.name, dates: dates ?? '' }));
-      await audit(tx, { userId: u.id, action: 'away', entity: 'user', entityId: id, title: x.name, data: { from, until: from && until, substituteId: b.substituteId } });
-    });
+    await atomic(sql, (tx) => changeAway(tx, u, id, { how: b.how, from: b.from, until: b.until, second: b.how === 'cancel' ? undefined : b.substituteId }));
     return { ok: true };
   });
 }

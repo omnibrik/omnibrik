@@ -1,6 +1,7 @@
 // Операции, которых раньше не хватало агенту: люди, деньги, зарплата, выданные строки, журнал, обслуживание.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import type { Filter } from '@crm/shared/fields';
 import { ASK_KINDS, fullAccess } from '@crm/shared/operations';
 import { receive, registerChannel } from '../src/core/channels.ts';
@@ -103,7 +104,7 @@ test('деньги: остатки, операция, отмена, бюджет
 });
 
 test('зарплата: начисление, ведомость, проверка; утвердить собранное собой нельзя', async () => {
-  const month = new Date().toISOString().slice(0, 7);
+  const month = ourToday().slice(0, 7);
   const bonus = await run('payroll.accrue', { person: 'Анна Первая', kind: 'bonus', amount: 5000, comment: 'За скорость' });
   const extra = await run('payroll.accrue', { person: 'Анна Первая', kind: 'bonus', amount: 700, comment: 'Лишнее' });
   await run('payroll.drop', { accrual: extra.id });

@@ -3,6 +3,7 @@ import { phrase, recall, told, tr } from '@crm/shared/i18n';
 
 import { emit, notify } from '../../core/events.ts';
 import type { Db, Sql } from '../../db.ts';
+import { awayTick } from '../access/away.ts';
 import { consentLate } from '../papers/step.ts';
 import { noReply, sentLate } from '../talk/step.ts';
 import { noAnswer } from './answer.ts';
@@ -11,7 +12,7 @@ import { dateTick } from './dates.ts';
 import { closeIssued } from './issue.ts';
 import { atomic, isBroken, Run } from './run.ts';
 import { planMissing, runSchedule } from './start.ts';
-import { rescueTask } from './tasks.ts';
+import { linkKeeper, rescueTask } from './tasks.ts';
 import { loadWorkdays, zoned } from './time.ts';
 
 const BATCH = 200;
@@ -60,7 +61,7 @@ async function remindLate(tx: Db, id: string): Promise<void> {
   const boss = people.chief(run.teamId);
   if (t.shift) await people.loadShift(tx);
   const pool = !t.assignee_id && t.role_id ? people.holders(t.role_id, t.team_id).filter((p) => !p.away && (!t.shift || people.onShift(p.id))).map((p) => p.id) : [];
-  const doers: string[] = t.external ? [run.starterId ?? boss!] : t.assignee_id ? [t.assignee_id] : pool;
+  const doers: string[] = t.external ? [(await linkKeeper(run))!] : t.assignee_id ? [t.assignee_id] : pool;
   await run.log('late', tr('«{title}»: срок прошёл', { title: t.title }), { stepId: t.step_id });
   await run.tell(doers, tr('Срок прошёл: «{title}». {request}', { title: t.title, request: run.called }), t.external ? run.link : `/tasks/${t.id}`, 'late');
   if (t.late_mode !== 'remind' && boss && !doers.includes(boss)) {
@@ -113,8 +114,9 @@ export async function engineTick(sql: Sql): Promise<void> {
       or (t.assignee_id is null and not exists (select 1 from user_roles ur join users x on x.id = ur.user_id where ur.role_id = t.role_id and x.status = 'active' and (t.team_id is null or x.team_id in (select id from inside where top = t.team_id))
         and not coalesce(x.away_from <= ${today} and coalesce(x.away_until, 'infinity') >= ${today}, false))))
     order by t.created_at limit ${BATCH}`;
-  for (const t of lost) tried.set(t.id, Date.now());
-  await each(tr('Замена исполнителя'), [...lost], (t) => atomic(sql, (tx) => rescueTask(tx, t.id)));
+  // Отложить можно только то, что передать правда некому. Оборвалась связь или нового исполнителя тут же уволили: ждать минуту незачем, иначе задача висит на том, кого нет.
+  const later = (t: { id: string }) => void tried.set(t.id, Date.now());
+  await each(tr('Замена исполнителя'), [...lost], async (t) => { if (!(await atomic(sql, (tx) => rescueTask(tx, t.id)))) later(t); }, async (t) => later(t));
 
   // Строки выбывшего сотрудника возвращаются, если в заявке нет задачи, вместе с которой они перейдут к новому.
   const orphans = await sql<{ id: number }[]>`select i.id from issued_rows i join users u on u.id = i.user_id where i.status = 'active' and u.status <> 'active'
@@ -123,6 +125,7 @@ export async function engineTick(sql: Sql): Promise<void> {
 
   if ((planned.get(sql) ?? 0) < Date.now() - 30_000) {
     planned.set(sql, Date.now());
+    await awayTick(sql);
     await planMissing(sql);
     // Дат больше, чем поместилось в одну порцию: продолжаем в следующую секунду, не дожидаясь полуминуты.
     if (await dateTick(sql)) planned.set(sql, 0);

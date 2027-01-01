@@ -27,6 +27,8 @@ export interface ValueWorld {
   stepName?: (step: Step) => string;
   /** Реквизиты нашей компании: our.name и our.<id поля>. */
   our?: FieldDef[];
+  /** Роли сотрудников из полей: их знает сам процесс, а документы и правила комиссий нет. */
+  roles?: boolean;
 }
 
 export const REQUEST_VALUES: FieldDef[] = live([
@@ -60,6 +62,8 @@ export const doneValues = (s: Step): FieldDef[] => (!doneBy(s) ? [] : s.kind ===
 /** Ссылка на исполнителя шага и обратно: по ней работает «Тот, кто выполнил шаг…». */
 export const doerRef = (stepId: string): Ref => `step.${stepId}.${DONE_BY.id}`;
 export const doerStep = (ref: Ref | null | undefined): string | null => /^step\.([^.]+)\.@by$/.exec(ref ?? '')?.[1] ?? null;
+/** Роли сотрудника, который стоит в поле: row.master.@role. Ролей бывает несколько, поэтому сравнивают словом «содержит». У уволенного пусто. */
+export const ROLE_OF: FieldDef = live({ id: '@role', name: 'роль', type: 'text', pick: 'role' });
 /** «Подтверждение» с веткой «Отказ». */
 export const DECISION: FieldDef = live({
   id: 'decision', name: 'решение', type: 'list',
@@ -77,6 +81,8 @@ export const SENT: FieldDef = live({ id: 'sent', name: 'сообщение от�
 export const PAPER_NUMBER: FieldDef = live({ id: 'number', name: 'номер документа', type: 'text' });
 /** Нет, если клиент отказался или не ответил в срок. */
 export const PAPER_AGREED: FieldDef = live({ id: 'agreed', name: 'клиент согласен', type: 'bool' });
+/** Отличает отказ от молчания: срок вышел или просьбу закрыли, и ответа не было. */
+export const PAPER_ANSWERED: FieldDef = live({ id: 'answered', name: 'клиент ответил', type: 'bool' });
 /** Итоги шага «Для каждой строки». Собачка отличает их от полей текущей строки. */
 export const LOOP_VALUES: FieldDef[] = live([
   { id: '@total', name: 'сколько строк подошло', type: 'number' },
@@ -141,6 +147,7 @@ export function processValues(def: ProcessDef, world: ValueWorld): ValueInfo[] {
   const deep = (group: ValueGroup, ref: Ref, f: FieldDef, name: string, stepId: string | null) => {
     add(group, ref, f, name, stepId);
     if (f.type === 'link' && f.linkBaseId) for (const x of world.base(f.linkBaseId) ?? []) add(group, `${ref}.${x.id}`, x, `${clean(name)}: ${x.name}`, stepId);
+    if (f.type === 'user' && world.roles) add(group, `${ref}.${ROLE_OF.id}`, ROLE_OF, `${clean(name)}: ${ROLE_OF.name}`, stepId);
   };
 
   for (const f of def.form) deep('data', `data.${f.id}`, f, f.name, null);
@@ -183,7 +190,7 @@ export function processValues(def: ProcessDef, world: ValueWorld): ValueInfo[] {
     if (s.kind === 'mail' && (s.bulk || s.branches || loops.has(s.id))) result(MAILED);
     if (s.kind === 'wait' && s.mode === 'change' && s.within) result(CAME);
     if (s.kind === 'paper') result(PAPER_NUMBER);
-    if (s.kind === 'paper' && s.consent) result(PAPER_AGREED);
+    if (s.kind === 'paper' && s.consent) { result(PAPER_AGREED); result(PAPER_ANSWERED); }
     if (s.kind === 'tool' && s.onError === 'continue') result(CALLED);
     if (s.kind === 'ai' && s.check === 'unsure') result(BY_PERSON);
     if (s.kind === 'each' && s.baseId) {

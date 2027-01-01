@@ -1,6 +1,6 @@
 import { cleanFilter, kindOf, parseNumber, type FieldDef } from '@crm/shared/fields';
 import { locale, tr } from '@crm/shared/i18n';
-import { emptyCommission, type CommissionDef, type MotivationNames, type RuleOptions } from '@crm/shared/motivation';
+import { emptyCommission, rateless, type CommissionDef, type MotivationNames, type RuleOptions } from '@crm/shared/motivation';
 import { can, ledFor, type Access } from '@crm/shared/rights';
 import { useMe } from '../../app/session';
 
@@ -61,7 +61,7 @@ export function namesOf(o: RuleOptions, grades: { id: string; name: string }[]):
 export type RuleDraft = Omit<CommissionDef, 'rate' | 'rates' | 'limit'> & { name: string; active: boolean; rate: string; rates: Record<string, string>; limit: string };
 export const draftOf = (r?: { name: string; active: boolean; def: CommissionDef }): RuleDraft => {
   const def = r?.def ?? emptyCommission();
-  return { ...def, name: r?.name ?? '', active: r?.active ?? false, rate: r ? typed(def.rate) : '', rates: Object.fromEntries(Object.entries(def.rates).map(([k, v]) => [k, typed(v)])), limit: typed(def.limit) };
+  return { ...def, name: r?.name ?? '', active: r?.active ?? false, rate: r && !rateless(def) ? typed(def.rate) : '', rates: Object.fromEntries(Object.entries(def.rates).map(([k, v]) => [k, typed(v)])), limit: typed(def.limit) };
 };
 export function defOf(d: RuleDraft, o: RuleOptions): CommissionDef {
   const { name: _, active: __, ...def } = d;

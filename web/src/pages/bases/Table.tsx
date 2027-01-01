@@ -178,7 +178,7 @@ const hide = (_base: BaseInfo, config: ViewConfig, id: string): ColumnConfig[] =
 
 type Item = { kind: 'row'; index: number } | { kind: 'group'; group: Group; n: number } | { kind: 'add' };
 
-export function Table({ base, look, config, columns, onConfig, onOpen, selected, onSelect, onSelectAll, onAdd }: {
+export function Table({ base, look, config, columns, onConfig, onOpen, selected, onSelect, onSelectAll, onAdd, kept }: {
   base: BaseInfo;
   look: Look;
   config: ViewConfig;
@@ -190,6 +190,8 @@ export function Table({ base, look, config, columns, onConfig, onOpen, selected,
   onSelectAll: () => void;
   /** Создаёт строку с таким названием. false: нужна форма, она уже открыта. */
   onAdd: (title: string) => Promise<boolean>;
+  /** Отбор задал раздел, а не человек: пустой список здесь обычное дело, советовать «измените фильтр» некому. */
+  kept?: boolean;
 }) {
   const me = useMe();
   const scroller = useRef<HTMLDivElement>(null);
@@ -368,7 +370,7 @@ export function Table({ base, look, config, columns, onConfig, onOpen, selected,
       <LimitBar text={limit} />
       {total === 0 && !loading && (
         <div className="grid-empty">
-          <Empty title={look.search || look.filter ? tr('Ничего не нашлось') : tr('Строк пока нет')} text={look.search || look.filter ? tr('Измените поиск или фильтр.') : canAdd ? tr('Впишите первую строку ниже или загрузите таблицу из Excel.') : tr('Здесь появятся строки, которые вам доступны.')} />
+          <Empty title={kept && look.filter ? tr('Пока пусто') : look.search || look.filter ? tr('Ничего не нашлось') : tr('Строк пока нет')} text={kept && look.filter ? tr('Появятся, когда в базе будут подходящие строки') : look.search || look.filter ? tr('Измените поиск или фильтр.') : canAdd ? tr('Впишите первую строку ниже или загрузите таблицу из Excel.') : tr('Здесь появятся строки, которые вам доступны.')} />
         </div>
       )}
       <div style={{ height: virtual.getTotalSize(), width, position: 'relative' }}>

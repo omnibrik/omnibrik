@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { catalogName, currencyCatalog, searchCurrencies } from '@crm/shared/currencies';
 import { currencyList, digitsOf, unpackCurrencies } from '@crm/shared/money';
 import { testApp, type Client, type TestApp } from './helpers.ts';
@@ -16,7 +17,7 @@ const ok = <T>(r: { status: number; body: T }): T => {
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body;
 };
-const DAY = new Date().toISOString().slice(0, 10);
+const DAY = ourToday();
 /** Сколько тенге стоит единица: у остальных валют цена придумана, но постоянна. */
 const PRICE: Record<string, number> = { USD: 456.13, EUR: 487.28, JPY: 2.9156, KWD: 1486.2, BTC: 22_610_616, USDT: 455.9 };
 const price = (c: string) => (c === 'KZT' ? 1 : (PRICE[c] ?? 1 + (c.charCodeAt(0) * 7 + c.charCodeAt(1)) / 10));

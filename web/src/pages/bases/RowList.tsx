@@ -9,10 +9,12 @@ import { Empty, Loading } from '../../ui/kit';
 import { LimitBar } from './Limit';
 import { leadOf, PAGE, titleField, titleOf, useRows, valueOf, type BaseInfo, type Column, type Look } from './data';
 
-export function RowList({ base, look, columns, onOpen, picked = null, onPick }: {
+export function RowList({ base, look, columns, onOpen, picked = null, onPick, kept }: {
   base: BaseInfo; look: Look; columns: Column[]; onOpen: (id: string) => void;
   /** Выбирают несколько строк: нажатие отмечает строку, а не открывает её. */
   picked?: Set<string> | null; onPick?: (picked: Set<string>) => void;
+  /** Отбор задал раздел, а не человек. */
+  kept?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [pages, setPages] = useState([0]);
@@ -36,7 +38,7 @@ export function RowList({ base, look, columns, onOpen, picked = null, onPick }: 
   if (error) return <Empty title={tr('Строки не загрузились')} text={error.message} />;
   if (total === null && limit) return <Empty title={tr('Предел просмотров')} text={limit} />;
   if (total === null) return <Loading />;
-  if (!total) return <Empty title={look.search || look.filter ? tr('Ничего не нашлось') : tr('Строк пока нет')} text={look.search || look.filter ? tr('Измените поиск или фильтр.') : tr('Здесь появятся строки этой базы.')} />;
+  if (!total) return <Empty title={kept && look.filter ? tr('Пока пусто') : look.search || look.filter ? tr('Ничего не нашлось') : tr('Строк пока нет')} text={kept && look.filter ? tr('Появятся, когда в базе будут подходящие строки') : look.search || look.filter ? tr('Измените поиск или фильтр.') : tr('Здесь появятся строки этой базы.')} />;
   return (
     <div className="row-list" ref={scroller}>
       <LimitBar text={limit} />

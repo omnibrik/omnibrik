@@ -47,7 +47,7 @@ Only the administrator sees this, and only once. You can skip any step and come 
 
 1. Give the system a name and a logo, choose a theme and a colour.
 2. Choose the currency and the time zone. The main currency can’t be changed once there is money in the system.
-3. Say what you do: roles, tables and processes come ready-made. Leave “Turn on processes right away” ticked, or employees won’t see them.
+3. Find your business with an everyday word: roles, tables and processes come ready-made. Leave “Turn on processes right away” ticked, or employees won’t see them.
 4. Create accounts for the first people and copy the passwords at once: they are not shown again.
 
 ### Home: where the day starts {#home}
@@ -163,7 +163,7 @@ Where: **Tables**, the table you need, the tabs above it
 The same records can be shown in different ways. The plus next to the tabs adds a **New view**.
 
 - Board: drag a card, and the status changes
-- Calendar: bookings by day. Click a day to add a new one
+- Calendar: a month, a week or a day by hours. Press a free spot to book, or drag a booking to another time
 
 ### Announcements and chats {#company}
 
@@ -342,9 +342,21 @@ Where: **Tables**, the table you need, “…”, **Import from Excel or CSV**
 
 > Nothing changes in the table until you press “Import”.
 
+### A ready-made process from the catalog {#catalog}
+
+Where: **Processes**, **Create process**, **From the catalog**
+
+Write what you need in an everyday word, for example “vacation”, and choose a process from the list. Its card opens.
+
+1. What it will do, step by step.
+2. Which of your tables and roles it will use. Similar ones are already filled in, and it creates whatever is missing.
+3. Who can start it.
+
+> You get a draft. It does nothing until you publish it.
+
 ### Build a process {#build}
 
-Where: **Processes**, **Create process**
+Where: **Processes**, **Create process**, **Build your own**
 
 1. Press the plus where you need a step. Or drag a step from the left.
 2. **People**: a task, an approval, a calculator.

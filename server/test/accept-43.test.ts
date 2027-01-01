@@ -2,6 +2,7 @@
 // Каждое правило и каждая отметка по отдельности: choices.test.ts и lead.test.ts.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { fullAccess } from '@crm/shared/operations';
 import { createRow } from '../src/core/rows.ts';
 import { agent, all, type AgentClient } from './agent-kit.ts';
@@ -14,7 +15,7 @@ let [lead, ann]: Client[] = [];
 /** Ключ и агент самого руководителя: они не шире его. */
 let key: Key;
 let helper: AgentClient;
-const month = new Date().toISOString().slice(0, 7);
+const month = ourToday().slice(0, 7);
 
 before(async () => {
   t = await testApp();

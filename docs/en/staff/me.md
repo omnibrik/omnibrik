@@ -18,7 +18,7 @@ No such item, or some themes are missing? The company decided so.
 
 ## Time off and a substitute
 
-On the **Time off and substitute** tab set the days and the person who covers for you. While you are away, they get your new tasks and conversations with clients. Without a substitute the tasks go to your manager, and the conversations become shared. Changed your mind or chose someone else? The system tells the substitute itself.
+On the **Time off and substitute** tab set the days and the person who covers for you. While you are away, they get your new tasks and conversations with clients. Without a substitute the tasks go to your manager, and the conversations become shared. Changed your mind or chose someone else? The system tells the substitute itself. You can have several: **Add another time off** adds the next one and keeps the nearest.
 
 ## Working time
 

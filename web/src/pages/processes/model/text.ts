@@ -382,7 +382,7 @@ function scheduleText(s: ScheduleStart): string {
 }
 function dateStartText(s: DateStart, name: string, base: string): string {
   const { n, unit, dir } = s.shift;
-  const span = { min: tr('{n} {n|минуту|минуты|минут}', { n }), hour: tr('{n} {n|час|часа|часов}', { n }), day: tr('{n} {n|день|дня|дней}', { n }), week: tr('{n} {n|неделю|недели|недель}', { n }), month: tr('{n} {n|месяц|месяца|месяцев}', { n }) }[unit];
+  const span = { min: tr('{n} {n|минуту|минуты|минут}', { n }), hour: tr('{n} {n|час|часа|часов}', { n }), day: tr('{n} {n|день|дня|дней}', { n }), workday: tr('{n} {n|рабочий день|рабочих дня|рабочих дней}', { n }), week: tr('{n} {n|неделю|недели|недель}', { n }), month: tr('{n} {n|месяц|месяца|месяцев}', { n }) }[unit];
   const when = !n ? tr('В день «{name}» строки базы «{base}»', { name, base }) : dir === 'before' ? tr('За {span} до «{name}» строки базы «{base}»', { span, name, base }) : tr('Через {span} после «{name}» строки базы «{base}»', { span, name, base });
   const at = s.time ? tr('{when} в {time}', { when, time: s.time }) : when;
   const often = s.yearly ? tr('{when}, каждый год', { when: at }) : at;

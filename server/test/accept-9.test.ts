@@ -1,15 +1,15 @@
 // Приёмка, пункт 9. Зарплатная ведомость проходит тимлида, HR и финансиста. Без решения финдиректора выплату отметить нельзя.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday, addMonths } from '@crm/shared/zone';
 import { decide, hire, lead, mine, ok, only, request, shut, start, testApp, work, type Client, type Person, type TestApp } from './accept-kit.ts';
 
 let t: TestApp;
 let [boss, hr, finance, findir, anna, boris]: Person[] = [];
 let account = '';
 let id = '';
-const today = new Date();
 /** Процесс собирает прошлый месяц, какой бы сегодня ни был. */
-const month = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+const month = addMonths(ourToday().slice(0, 7), -1);
 const usd = (n: number) => n * 100;
 const sheet = async (who: Client = finance) => ok(who.get(`/finance/payrolls/${month}`));
 const status = async () => (await sheet()).payroll.status;
@@ -85,7 +85,7 @@ test('финдиректор утвердил, финансист выплати
   assert.equal((await finance.post(`/finance/payrolls/${(await sheet()).payroll.id}/pay`, { accountId: account })).status, 409, 'второй раз не выплатить');
   assert.deepEqual(await salary(), [TOTAL]);
 
-  const now = new Date().toISOString().slice(0, 7);
+  const now = ourToday().slice(0, 7);
   const report = await ok(findir.get(`/finance/cashflow?from=${now}&to=${now}`));
   assert.deepEqual(report.rows.map((r: any) => [r.name, r.total]), [['Зарплата', TOTAL]]);
   const slip = (await ok(anna.get('/finance/mine'))).slips[0];

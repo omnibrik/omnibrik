@@ -1,10 +1,11 @@
 // Каталог бизнесов: группы, поиск и карточка до установки. Один и тот же на экране «Шаблоны» и в мастере первого запуска.
 import { ArrowLeft } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { BUSINESS_GROUPS, foundBy, LATER, templateTexts, type BusinessGroup } from '@crm/shared/config/catalog';
 import type { TemplateInfo } from '@crm/shared/config/doc';
 import { tr } from '@crm/shared/i18n';
+import { STARTED, type Started } from '@crm/shared/process';
 import { Icon } from '../../../ui/kit';
 import { Shelf, ShelfRow, type ShelfPlace } from '../../../ui/Shelf';
 
@@ -27,6 +28,11 @@ export function BusinessCatalog({ list, place, onPlace, onOpen }: { list: Templa
   );
 }
 
+const STARTERS: Started[] = ['hand', 'link', 'self'];
+type Content = TemplateInfo['contents'][number];
+const Names = ({ of: c, which }: { of: Content; which?: (i: number) => boolean }) => (
+  <ul className="sc-list">{c.names.map((name, i) => (!which || which(i)) && <li key={name}><b>{name}</b>{c.abouts?.[i] && <small>{c.abouts[i]}</small>}</li>)}</ul>
+);
 /** Что появится в системе. */
 function Inside({ template: t }: { template: TemplateInfo }) {
   const main = MAIN.flatMap((key) => t.contents.filter((c) => c.part === key && c.names.length));
@@ -37,7 +43,13 @@ function Inside({ template: t }: { template: TemplateInfo }) {
         {main.map((c) => (
           <section key={c.part}>
             <h3>{c.title}</h3>
-            <ul className="sc-list">{c.names.map((name, i) => <li key={name}><b>{name}</b>{c.abouts?.[i] && <small>{c.abouts[i]}</small>}</li>)}</ul>
+            {c.starts ? STARTERS.filter((s) => c.starts!.includes(s)).map((s) => (
+              <Fragment key={s}>
+                <h4>{STARTED[s]}</h4>
+                {s === 'self' && <p className="hint">{tr('Нажимать ничего не нужно: придёт день или появится строка, и задача сама окажется у того, кто её делает.')}</p>}
+                <Names of={c} which={(i) => c.starts![i] === s} />
+              </Fragment>
+            )) : <Names of={c} />}
           </section>
         ))}
       </div>

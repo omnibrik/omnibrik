@@ -1,15 +1,15 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Заказы с позициями и документы к ним: счёт, акт, договор с согласием по ссылке, этикетка.
 import type { FieldDef } from '@crm/shared/fields';
-import { PAPER_SAMPLES, paperSample, type SampleId } from '@crm/shared/paper-samples';
-import type { PaperDef, PaperWorld } from '@crm/shared/papers';
+import { PAPER_SAMPLES, type SampleId } from '@crm/shared/paper-samples';
 import { emptyDef, type PaperStep } from '@crm/shared/process';
 import type { Block } from '@crm/shared/section';
 import { count, only, report } from '@crm/shared/report-samples';
-import { branch, choice, field, must, notify, record, ref, starter, val } from '../../../seed/processes.ts';
+import { all, branch, choice, condition, field, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
 import { client, CLIENTS, clients as commonClients, INBOX } from './common.ts';
 import { base, CORE, keep, lead, look, process, run, views, work, type Builtin } from './kit.ts';
+import { samplePapers } from './paperwork.ts';
 
 const clients = commonClients(client.tax, client.address);
 const orders: FieldDef[] = [
@@ -25,24 +25,15 @@ const bases: Record<string, { name: string; icon: string; about: string; fields:
   doc_items: { name: 'Позиции заказов', icon: 'list-checks', about: 'Из них собирается таблица документа', fields: items },
 };
 const ORDERS = 'bases.doc_orders';
-/** Реквизиты наших компаний, которые есть в новой системе. */
-const our = [field('full_name', 'Полное название', 'text'), field('tax_id', 'Налоговый номер', 'text'), field('address', 'Адрес', 'long'), field('bank', 'Банковские реквизиты', 'long'), field('phone', 'Телефон', 'phone'), field('email', 'Почта', 'email')];
-/** Те же готовые шаблоны, что предлагает раздел «Шаблоны документов», только собранные под эти базы. */
-const world: PaperWorld = {
-  base: (id) => bases[id.slice(6)]?.fields, baseName: (id) => bases[id.slice(6)]?.name, titleField: (id) => bases[id.slice(6)]?.fields[0].id, bases: () => Object.entries(bases).map(([key, b]) => ({ id: `bases.${key}`, name: b.name })), process: () => undefined, our,
-};
-const paper = (id: SampleId) => {
-  const { word: _, ...def }: PaperDef = paperSample(id, { kind: 'base', baseId: ORDERS }, world);
-  const { name, about, icon } = PAPER_SAMPLES.find((s) => s.id === id)!;
-  return { name, about, icon, ...def, word: null };
-};
+/** Те же готовые шаблоны, что предлагает раздел «Шаблоны документов». Внутрь других шаблонов бизнеса их берут той же функцией. */
+const paper = (id: SampleId) => { const { name, about } = PAPER_SAMPLES.find((x) => x.id === id)!; return { [`doc_${id}`]: { sample: id, name, about } }; };
 
 const rows = (id: string, title: string, baseId: string): Block => ({ id, kind: 'base', width: 'full', title, baseId, view: 'table', field: null, columns: [], filter: only() });
 export const documents: Builtin = {
   id: 'documents', icon: 'file-text', name: 'Заказы и документы',
   about: 'Счёт, акт, договор и этикетка с QR из карточки заказа, в PDF и Word. Договор можно отправить клиенту по личной ссылке: он вводит код из письма и отвечает, согласен ли. Для кодов подключите почту или SMS.',
   group: 'addon', words: 'счёт акт договор накладная этикетка печать подпись pdf word', fits: ['К любому делу, где нужны счета и договоры', 'Консультации и услуги компаниям', 'Бухгалтер на аутсорсе'],
-  lacks: 'Это обычные образцы документов. Обязательные формы и налоги своей страны вы вписываете сами, а важный договор сначала покажите юристу.', later: ['mail', 'sms'], was: ['bases.doc_clients'],
+  lacks: 'Это обычные образцы документов. Обязательные формы и налоги своей страны вы вписываете сами, а важный договор сначала покажите юристу. В магазине, опте и праздниках счёт и договор уже есть внутри, второй раз их ставить не нужно.', later: ['mail', 'sms'], was: ['bases.doc_clients'],
   parts() {
     const v = views({
       reports: [],
@@ -58,7 +49,10 @@ export const documents: Builtin = {
       id: 'dk_paper', kind: 'paper', paperId: 'papers.doc_contract', row: 'data.dk_order', format: 'pdf', field: field('dk_file', 'Договор', 'file'), rowField: 'do_files', consent: { to: ref('data.dk_email'), due: { n: 5, unit: 'day' } },
       branches: [
         branch('dk_yes', 'Согласен', null, record('dk_agreed', 'update', ORDERS, 'ref:data.dk_order', { do_status: val('agreed') }), notify('dk_good', starter, 'Клиент согласился с договором № {{step.dk_paper.number}}')),
-        branch('dk_no', 'Не согласился', null, record('dk_refused', 'update', ORDERS, 'ref:data.dk_order', { do_status: val('refused') }), notify('dk_bad', starter, 'Клиент не согласился с договором № {{step.dk_paper.number}}')),
+        // Не открыл письмо за пять дней: это ещё не отказ, и заказ остаётся в силе.
+        branch('dk_no', 'Не согласился', null, condition('dk_said', 'Клиент ответил?',
+          branch('dk_said_no', 'Нет', all(when('step.dk_paper.answered', 'eq', false)), task('dk_call', starter, 'звонит клиенту: ответа на договор № {{step.dk_paper.number}} нет. {{data.dk_order}}', workdays(1), [field('dk_talk', 'Что ответил клиент', 'text', { hint: 'Нужна новая ссылка? Запустите «Договор с клиентом» ещё раз' })], { late: 'lead' })),
+          branch('dk_said_yes', 'Да', null, record('dk_refused', 'update', ORDERS, 'ref:data.dk_order', { do_status: val('refused') }), notify('dk_bad', starter, 'Клиент не согласился с договором № {{step.dk_paper.number}}')))),
       ],
     };
     const own = Object.fromEntries(Object.entries(bases).map(([key, b]) => [key, base(b.name, b.icon, b.about, b.fields)]));
@@ -67,7 +61,7 @@ export const documents: Builtin = {
       roles: { doc_manager: { name: 'Менеджер по документам', color: 'blue', about: 'Ведёт заказы и делает документы', hireable: true }, doc_lead: { name: 'Ответственный за документы', color: 'gold', about: 'Видит все заказы и документы', hireable: true } },
       bases: { ...CORE.bases, ...own },
       inbox: INBOX,
-      papers: { doc_invoice: paper('invoice'), doc_act: paper('act'), doc_contract: paper('contract'), doc_label: paper('label') },
+      papers: samplePapers({ source: ORDERS, bases }, { ...paper('invoice'), ...paper('act'), ...paper('contract'), ...paper('label') }),
       kinds: { doc_sales: { name: 'Договоры с клиентами', icon: 'handshake', color: 'blue', about: 'Договоры и заказы' } },
       processes: {
         doc_contract: process({

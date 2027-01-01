@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { after, before, beforeEach, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { emptyDef } from '@crm/shared/process';
 import { NOWHERE } from './every-kit.ts';
 import type { Client } from './helpers.ts';
@@ -32,7 +34,7 @@ const shut = async (r: Promise<{ status: number; body: any }>) => {
   const x = await r;
   assert.ok([401, 403, 404].includes(x.status), `${x.status} ${JSON.stringify(x.body).slice(0, 200)}`);
 };
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = (n: number) => addDays(ourToday(), n);
 const daily = (o: Partial<SlotRules> = {}): SlotRules => ({ ...newSlot(), hours: [{ days: [1, 2, 3, 4, 5, 6, 7], from: '09:00', to: '12:00' }], holidays: false, notice: 0, ...o });
 const guest = () => new Browser(t, { ip: nextIp() });
 

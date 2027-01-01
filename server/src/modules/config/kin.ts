@@ -78,6 +78,29 @@ export const isStranger = (key: string, own: Base): boolean => Object.keys(own.f
 export const isOtherRole = (key: string, name: string): boolean => known().traces.some((t) => [...t.roles].some(([k, names]) => k !== key && names.includes(low(name))));
 
 /**
+ * Как ещё называют ту же роль. Сама такая не подставляется: «Директор» бывает и наёмным, а вместе с местом он получил бы чужие права. О ней спрашивают.
+ */
+// без перевода: здесь слова сразу на двух языках
+const AKA = new Map(`
+  owner: директор, руководитель, владелец, собственник, хозяин, начальник, заведующий, управляющая, owner, director, head, boss, chief
+  desk: ресепшн, ресепшион, рецепция, регистратура, регистратор, администратор, reception, receptionist, front desk
+  packer: кладовщик, комплектовщик, сборщик заказов, заведующий складом, warehouse, storekeeper, packer
+  manager: продавец, менеджер по продажам, отдел продаж, продажи, sales, salesperson, sales manager
+  accountant: бухгалтерия, финансист, кассир, bookkeeper, finance, cashier
+  master: специалист, исполнитель, specialist, technician
+  coach: инструктор, преподаватель, instructor
+  teacher: учитель, педагог, репетитор, тренер, tutor
+  doctor: доктор, специалист, physician
+  maker: исполнитель, сотрудник, specialist
+  helper: ассистент, секретарь, assistant, secretary
+  receiver: приёмка, мастер-приёмщик, администратор, service advisor
+  keeper: кладовщик, склад, warehouse
+  cleaner: уборка, клининг, housekeeping
+  dispatcher: логист, оператор, operator
+`.trim().split('\n').map((x): [string, string[]] => { const [key, list] = x.trim().split(': '); return [key, low(list).split(', ')]; }));
+export const isAka = (key: string, name: string): boolean => !!AKA.get(key)?.includes(low(name));
+
+/**
  * Роль own действительно та, которую шаблоны зовут key: так же названа или уже работает в базах и процессах такого шаблона.
  * Одного ключа мало: «Owner» и «Head» компания могла завести сама и для другого, а вместе с ключом роль получила бы финансы.
  */

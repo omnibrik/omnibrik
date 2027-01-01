@@ -68,7 +68,7 @@ export function startText(s: Start, name: Name): string {
 
 const dateStartText = (s: DateStart): string => {
   const { n, unit, dir } = s.shift;
-  const span = { min: tr('{n} {n|минуту|минуты|минут}', { n }), hour: tr('{n} {n|час|часа|часов}', { n }), day: tr('{n} {n|день|дня|дней}', { n }), week: tr('{n} {n|неделю|недели|недель}', { n }), month: tr('{n} {n|месяц|месяца|месяцев}', { n }) }[unit];
+  const span = { min: tr('{n} {n|минуту|минуты|минут}', { n }), hour: tr('{n} {n|час|часа|часов}', { n }), day: tr('{n} {n|день|дня|дней}', { n }), workday: tr('{n} {n|рабочий день|рабочих дня|рабочих дней}', { n }), week: tr('{n} {n|неделю|недели|недель}', { n }), month: tr('{n} {n|месяц|месяца|месяцев}', { n }) }[unit];
   if (!n) return s.yearly ? tr('каждый год в день из строки базы') : tr('в день из строки базы');
   if (dir === 'before') return s.yearly ? tr('каждый год за {span} до даты в строке базы', { span }) : tr('за {span} до даты в строке базы', { span });
   return s.yearly ? tr('каждый год через {span} после даты в строке базы', { span }) : tr('через {span} после даты в строке базы', { span });

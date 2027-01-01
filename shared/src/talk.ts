@@ -620,8 +620,19 @@ export interface AssignRule {
 export const emptyInbox = (): InboxSettings => ({ baseId: null, phoneField: null, emailField: null, nickField: null, assign: { mode: 'manual', roleId: null, rules: [] } });
 
 
+const flat = (s: string): string => s.toLowerCase().replaceAll('ё', 'е').replace(/\s+/g, ' ').trim();
+/**
+ * Есть ли в сообщении одно из слов. Слово ищут с начала, а не внутри другого, и дефис считают его частью: «стоп» не находит ни «стопку», ни «стоп-сигнал».
+ * У слова длиннее четырёх букв может быть другое окончание: «доставка» находит «доставку», если вписать «доставк».
+ */
 export const hasWord = (text: string, words: string[]): boolean => {
-  const low = text.toLowerCase();
-  const list = words.map((w) => w.trim().toLowerCase()).filter(Boolean);
-  return !list.length || list.some((w) => low.includes(w));
+  const list = words.map(flat).filter(Boolean);
+  const low = flat(text);
+  return !list.length || list.some((w) => {
+    const short = w.length <= 4;
+    for (let at = low.indexOf(w); at >= 0; at = low.indexOf(w, at + 1)) {
+      if (!/[\p{L}\p{N}]/u.test(low[at - 1] ?? '') && !(short && (low[at - 1] === '-' || /^[\p{L}\p{N}-]/u.test(low.slice(at + w.length))))) return true;
+    }
+    return false;
+  });
 };

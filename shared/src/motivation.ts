@@ -3,6 +3,8 @@ import { isDyn, isEmpty, isGroup, kindOf, needsValue, OPS, type Condition, type 
 import { minds, type Refusal } from './flow.ts';
 import { locale, mark, quoted, tr } from './i18n.ts';
 import { currencyLabel, formatMoney, withCurrency } from './money.ts';
+import type { ProcessDef } from './process.ts';
+import { allSteps, startBaseId } from './tree.ts';
 
 // ——— Правило комиссии ———
 
@@ -46,6 +48,8 @@ export const RATE_REF = 'rate';
 export const emptyCommission = (): CommissionDef => ({
   processes: [], kinds: [], filter: { match: 'all', items: [] }, who: 'doers', steps: [], how: 'percent', of: [], expr: '', rate: 0, lineId: null, rates: {}, currency: null, limit: null, limitCurrency: null, from: null, to: null,
 });
+/** Ставку ещё не вписали. Такое правило можно только подготовить: платить ему нечем. */
+export const rateless = (def: Pick<CommissionDef, 'how' | 'rate' | 'rates'>): boolean => def.how !== 'formula' && [def.rate, ...Object.values(def.rates)].every((r) => r === 0);
 export const rateOf = (def: Pick<CommissionDef, 'rate' | 'rates'>, gradeId: string | null | undefined): number => (gradeId ? def.rates[gradeId] : undefined) ?? def.rate;
 
 /** Названия того, на что правило ссылается. */
@@ -90,7 +94,8 @@ export function commissionPhrase(def: CommissionDef, n: MotivationNames, main: s
   const list = names([...def.processes.map(n.process), ...def.kinds.map(n.kind)]) || '…';
   const what = def.filter.items.length ? tr('{what}, если {when},', { what: list, when: filterPhrase(def.filter, n, main) }) : list;
   const currency = def.currency ?? main;
-  const rate = def.how === 'percent' ? tr('{rate} от поля {field}', { rate: rateText('percent', def.rate, null), field: names(def.of.map(n.field)) || '…' }) : def.how === 'fixed' ? rateText('fixed', def.rate, currency) : tr('сумму по формуле');
+  const empty = rateless(def);
+  const rate = def.how === 'percent' ? tr('{rate} от поля {field}', { rate: empty ? '… %' : rateText('percent', def.rate, null), field: names(def.of.map(n.field)) || '…' }) : def.how === 'fixed' ? (empty ? '…' : rateText('fixed', def.rate, currency)) : tr('сумму по формуле');
   const start = {
     doers: tr('За закрытую заявку {what} исполнители получают поровну {rate}', { what, rate }),
     starter: tr('За закрытую заявку {what} тот, кто её запустил, получает {rate}', { what, rate }),
@@ -113,6 +118,48 @@ export function refusalText({ kind, step, process }: Pick<RuleRefusal, 'kind' | 
   if (kind === 'consent') return tr('Клиент не согласился с документом на шаге «{step}», а заявка процесса «{process}» всё равно может закрыться успешно. Правило заплатит и за неё', { step, process });
   if (kind === 'answer') return tr('На шаге «{step}» ответили «Нет», а заявка процесса «{process}» всё равно может закрыться успешно. Правило заплатит и за неё', { step, process });
   return tr('На шаге «{step}» отказали, а заявка процесса «{process}» всё равно может закрыться успешно. Правило заплатит и за неё', { step, process });
+}
+
+/** Процесс сам начисляет деньги людям шагом «Начислить сотруднику». */
+export const accrues = (def: Pick<ProcessDef, 'steps'>): boolean => allSteps(def.steps).some((s) => s.kind === 'money' && s.op === 'accrual');
+/** Что о процессе нужно знать, чтобы заметить двойное начисление. */
+export interface PayTrace {
+  id: string;
+  name: string;
+  kindId: string | null;
+  /** Базы, чьи строки процесс начинают или меняются в нём. */
+  rows: string[];
+  /** База, по строкам которой процесс начинается сам. */
+  from: string | null;
+  accrues: boolean;
+}
+export const payTrace = ({ id, name, kindId, def }: { id: string; name: string; kindId: string | null; def: ProcessDef }): PayTrace => ({
+  id, name, kindId, accrues: accrues(def), from: def.start.kind === 'row' || def.start.kind === 'date' ? def.start.baseId : null,
+  rows: [...new Set([startBaseId(def), ...allSteps(def.steps).map((s) => (s.kind === 'record' && s.op !== 'find' ? s.baseId : null))].filter((x) => x !== null))],
+});
+/**
+ * Кто уже начисляет за то же, за что заплатит правило: сам этот процесс или другой, который начинается с тех же строк.
+ * «Визит закончен» отмечает запись, а «Процент с визита» по этой отметке начисляет: правило на первый процесс заплатило бы второй раз.
+ */
+export const alreadyPaid = (p: PayTrace, all: PayTrace[]): PayTrace[] => all.filter((x) => x.accrues && (x.id === p.id || (x.from !== null && p.rows.includes(x.from))));
+/** Правило и процесс, которые платят за одно и то же. */
+export const twiceText = (process: string): string => tr('Процесс «{process}» уже сам начисляет деньги за это же. Вместе с правилом человек получит их дважды: оставьте что-то одно', { process });
+
+/** Включённые правила комиссий и остальные процессы, с которыми они пересекаются. */
+export interface PayWorld {
+  /** Вид процесса, который проверяют. */
+  kindId: string | null;
+  rules: (Pick<CommissionDef, 'processes' | 'kinds'> & { name: string })[];
+  others: PayTrace[];
+}
+export const pays = (rule: Pick<CommissionDef, 'processes' | 'kinds'>, p: Pick<PayTrace, 'id' | 'kindId'>): boolean => rule.processes.includes(p.id) || (p.kindId !== null && rule.kinds.includes(p.kindId));
+/** Правила, вместе с которыми за работу в этом процессе заплатят дважды. */
+export function paidTwice(def: ProcessDef, self: { id: string; name: string }, w: PayWorld): string[] {
+  const own = payTrace({ ...self, kindId: w.kindId, def });
+  const all = [...w.others.filter((x) => x.id !== own.id), own];
+  return [...new Set(w.rules.flatMap((r) => all.filter((p) => pays(r, p)).flatMap((p) => alreadyPaid(p, all).filter((x) => p === own || x === own).map((x) =>
+    (x === own ? tr('Правило комиссий «{rule}» уже платит за это же. Вместе с начислением из этого процесса человек получит деньги дважды: оставьте что-то одно', { rule: r.name })
+      : tr('Правило комиссий «{rule}» платит за этот процесс, а за это же сам начисляет процесс «{process}». Человек получит деньги дважды: оставьте что-то одно', { rule: r.name, process: x.name }))))))];
 }
 
 // ——— Условия повышения ———
@@ -377,8 +424,10 @@ export interface RuleRow {
   text: string;
   /** Чего в правиле больше нет: процесс убрали, поле удалили. */
   broken: string | null;
-  /** Правило работает, но заплатит и там, где клиенту или сотруднику отказали. */
+  /** Правило работает, но заплатит дважды за одно и то же или там, где клиенту или сотруднику отказали. */
   warn: string | null;
+  /** Ставку ещё не вписали: включить такое правило нельзя. */
+  rateless: boolean;
   /** За текущий месяц: сколько начислено в основной валюте и сколько заявок не посчитано. */
   accrued: number;
   problems: number;
@@ -417,7 +466,7 @@ export interface RuleOptions {
   /** Можно завести готовый процесс «Повышение»: в системе его нет, а права на процессы есть. */
   canAddProcess: boolean;
   kinds: { id: string; name: string }[];
-  processes: { id: string; name: string; kindId: string; fields: FieldDef[]; steps: { id: string; name: string }[]; /** Подошёл бы для повышения, но ещё не опубликован. */ promotesLater?: true; /** Подходит для повышения: опубликован, в форме есть сотрудник и уровень, а среди шагов «Назначить уровень». */ promotes: boolean; key: string | null; refusals?: RuleRefusal[] }[];
+  processes: { id: string; name: string; kindId: string; fields: FieldDef[]; steps: { id: string; name: string }[]; /** Подошёл бы для повышения, но ещё не опубликован. */ promotesLater?: true; /** Подходит для повышения: опубликован, в форме есть сотрудник и уровень, а среди шагов «Назначить уровень». */ promotes: boolean; key: string | null; refusals?: RuleRefusal[]; /** Процессы, которые уже начисляют деньги за то же самое. */ paid?: string[] }[];
 }
 /** POST /api/motivation/check */
 export interface CheckReply {

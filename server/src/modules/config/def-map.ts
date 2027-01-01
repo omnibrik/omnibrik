@@ -11,6 +11,7 @@ import { type Executor, type FormField, type Guide, type HookStart, type Operand
 import { sameSlot, type SlotRules, type StayRules } from '@crm/shared/slots';
 import type { FieldSight, Viewer } from '@crm/shared/sight';
 import { allSteps, filterBaseId, requestFields, startBaseId, withBranches } from '@crm/shared/tree';
+import { ROLE_OF } from '@crm/shared/values';
 
 /** В какую сторону переводим. */
 export type Side = 'doc' | 'system';
@@ -75,12 +76,12 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
     if (rest.length) return { ref };
     if (head === 'data') {
       const f = forms.get(a);
-      return b && f?.linkBaseId ? { ref: `data.${a}.${w.field(f.linkBaseId, b)}`, field: inBase(f.linkBaseId, b) } : { ref, field: b ? undefined : f };
+      return b && f?.linkBaseId ? { ref: `data.${a}.${w.field(f.linkBaseId, b)}`, field: inBase(f.linkBaseId, b) } : { ref, field: b === ROLE_OF.id ? ROLE_OF : b ? undefined : f };
     }
     if (head === 'row' && startBase && a) {
       const f = inBase(startBase, a);
       const own = `row.${w.field(startBase, a)}`;
-      return b && f?.linkBaseId ? { ref: `${own}.${w.field(f.linkBaseId, b)}`, field: inBase(f.linkBaseId, b) } : { ref: b ? `${own}.${b}` : own, field: b ? undefined : f };
+      return b && f?.linkBaseId ? { ref: `${own}.${w.field(f.linkBaseId, b)}`, field: inBase(f.linkBaseId, b) } : { ref: b ? `${own}.${b}` : own, field: b === ROLE_OF.id ? ROLE_OF : b ? undefined : f };
     }
     if (head === 'step' && b) {
       const s = steps.get(a);
@@ -209,7 +210,7 @@ export function mapDef(def: ProcessDef, w: DefWorld): ProcessDef {
       case 'money':
         return {
           ...s, categoryId: object('categories', s.categoryId), accountId: object('accounts', s.accountId), ...(s.rateSetId === undefined ? {} : { rateSetId: object('rateSets', s.rateSetId) }), who: who(s.who), comment: text(s.comment),
-          amount: operand(s.amount, amount(fixed(s.currency) ?? (s.accountId && s.op !== 'accrual' && !s.currency ? w.accountCurrency(s.accountId) : undefined))), ...(s.currency === undefined ? {} : { currency: operand(s.currency) }),
+          amount: operand(s.amount, amount(fixed(s.currency) ?? (s.accountId && s.op !== 'accrual' && !s.currency ? w.accountCurrency(s.accountId) : undefined))), ...(s.currency === undefined ? {} : { currency: operand(s.currency) }), ...(s.day === undefined ? {} : { day: operand(s.day) }),
         };
       case 'calc':
         return { ...s, field: field(s.field), expr: expr(s.expr) };

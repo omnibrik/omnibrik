@@ -8,7 +8,7 @@ import { fillText, textRefs, type Operand, type ProcessDef, type Ref } from '@cr
 import { commonField, commonShow, ruled, seenField, seeOf, showFor, type Viewer } from '@crm/shared/sight';
 import { allSteps, loopOf } from '@crm/shared/tree';
 import { MAIL_VALUES } from '@crm/shared/mail';
-import { ANSWERED, ANSWER_URL, BY_PERSON, CALLED, CAME, CLIENT_VALUES, DECISION, DONE_AT, DONE_BY, doneValues, isLoopResult, LOOP_CURRENCY, LOOP_VALUES, loopSum, MAILED, PAPER_AGREED, PAPER_NUMBER, REPLIED, REQUEST_VALUES, SENT, SUBPROCESS_STATUS } from '@crm/shared/values';
+import { ANSWERED, ANSWER_URL, BY_PERSON, CALLED, CAME, CLIENT_VALUES, DECISION, DONE_AT, DONE_BY, doneValues, isLoopResult, LOOP_CURRENCY, LOOP_VALUES, loopSum, MAILED, PAPER_AGREED, PAPER_ANSWERED, PAPER_NUMBER, REPLIED, REQUEST_VALUES, ROLE_OF, SENT, SUBPROCESS_STATUS } from '@crm/shared/values';
 import { getAction } from '../../core/actions.ts';
 import { rowTyped, rowValue } from '../../core/base-fields.ts';
 import { companyOfRequest, ourCompany, type OurCompany } from '../../core/companies.ts';
@@ -60,6 +60,8 @@ export class Values {
   s: Subject;
   private rows = new Map<string, RowRecord>();
   private bases = new Map<string, FieldDef[]>();
+  /** Роли сотрудников, о которых спросил шаг. У уволенного ролей нет: по этому видно, что он больше не работает. */
+  private roles = new Map<string, string[]>();
   private outputs = new Map<string, FieldDef[]>();
   private urls: Map<string, string> | undefined;
   private fields: Map<string, FieldDef>;
@@ -124,10 +126,13 @@ export class Values {
     const links = refs.filter((r) => r.b && r.root !== 'step').map((r) => this.look(`${r.root}.${r.a}`)).filter((t) => t.field?.type === 'link');
     for (const t of links) if (t.field!.linkBaseId) await this.baseFields(t.field!.linkBaseId);
     await this.load(links.map((t) => listed(t.value)[0]));
+    const folk = [...new Set(refs.filter((r) => r.b === ROLE_OF.id && r.root !== 'step').map((r) => this.look(`${r.root}.${r.a}`)).filter((t) => t.field?.type === 'user').map((t) => String(listed(t.value)[0] ?? '')))].filter(Boolean);
+    this.roles = new Map(folk.length ? (await this.s.db<{ id: string; list: string[] }[]>`select ur.user_id::text as id, array_agg(ur.role_id::text order by ur.role_id) as list from user_roles ur join users u on u.id = ur.user_id and u.status <> 'dismissed' where ur.user_id = any(${folk}::uuid[]) group by ur.user_id`).map((x) => [x.id, x.list]) : []);
   }
 
   private deep(t: Typed, sub: string | undefined): Typed {
     if (!sub) return t;
+    if (sub === ROLE_OF.id && t.field?.type === 'user') return { field: ROLE_OF, value: this.roles.get(String(listed(t.value)[0] ?? '')) ?? null };
     if (t.field?.type !== 'link') return { value: undefined };
     const field = (this.bases.get(t.field.linkBaseId ?? '') ?? []).find((f) => f.id === sub) ?? SYSTEM_FIELDS.find((f) => f.id === sub);
     const row = this.rows.get(String(listed(t.value)[0]));
@@ -168,7 +173,7 @@ export class Values {
       if (step?.kind === 'message' && b === 'replied') return { field: REPLIED, value: result.replied ?? false };
       if (step?.kind === 'mail') return { field: MAILED, value: result.sent ?? false };
       if (step?.kind === 'wait') return { field: CAME, value: result.came ?? false };
-      if (step?.kind === 'paper') return b === 'number' ? { field: PAPER_NUMBER, value: result.number } : { field: PAPER_AGREED, value: result.agreed ?? false };
+      if (step?.kind === 'paper') return b === 'number' ? { field: PAPER_NUMBER, value: result.number } : b === PAPER_ANSWERED.id ? { field: PAPER_ANSWERED, value: result.answered ?? false } : { field: PAPER_AGREED, value: result.agreed ?? false };
       if (step?.kind === 'subprocess' && b === 'status') return { field: SUBPROCESS_STATUS, value: result.status };
       const field = step?.kind === 'action' ? getAction(step.action)?.outputs.find((f) => f.id === b) : this.outputs.get(a)?.find((f) => f.id === b);
       return { field, value: result[b], data: result };

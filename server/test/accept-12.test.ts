@@ -2,6 +2,7 @@
 // Сделка в USDT с оплатой в другой валюте: курс зафиксирован, новый курс её не меняет, операция попала на счёт в его валюте, общий итог верный. Любая пара из каталога пересчитывается.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { currencyCatalog } from '@crm/shared/currencies';
 import { rateAtNow } from '../src/core/rates.ts';
 import { loadFrankfurter, providers, ratesIdle } from '../src/modules/finance/providers.ts';
@@ -11,14 +12,14 @@ let t: TestApp;
 let [seller, findir, finance]: Person[] = [];
 let sets: Record<string, string> = {};
 let deal = '';
-const month = new Date().toISOString().slice(0, 7);
+const month = ourToday().slice(0, 7);
 /** Сколько долларов стоит единица. У остальных валют каталога цена придумана, но постоянна. */
 const PRICE: Record<string, number> = { USD: 1, USDT: 1.25, EUR: 1.6, GBP: 2 };
 const price = (c: string) => PRICE[c] ?? 1 + (c.charCodeAt(0) * 7 + c.charCodeAt(1) * 3 + c.charCodeAt(2)) / 100;
 const source = async (path: string) => {
   const q = new URLSearchParams(path.split('?')[1]);
   const quotes = q.get('quotes')?.split(',') ?? currencyCatalog().map((c) => c.code).filter((c) => c !== q.get('base'));
-  return { status: 200, text: JSON.stringify(quotes.map((quote) => ({ date: new Date().toISOString().slice(0, 10), base: q.get('base'), quote, rate: Number((price(q.get('base')!) / price(quote)).toPrecision(12)) }))) };
+  return { status: 200, text: JSON.stringify(quotes.map((quote) => ({ date: ourToday(), base: q.get('base'), quote, rate: Number((price(q.get('base')!) / price(quote)).toPrecision(12)) }))) };
 };
 before(async () => {
   t = await testApp();

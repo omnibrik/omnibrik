@@ -1,13 +1,14 @@
 // Приёмка, пункт 4. Платёж на 150 000 проходит автора, финдиректора и финансиста. После оплаты операция появляется в финансовом отчёте.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { decide, hire, lead, mine, ok, only, request, shut, start, testApp, work, type Person, type TestApp } from './accept-kit.ts';
 
 let t: TestApp;
 let [author, findir, finance, junior]: Person[] = [];
 let payment = '';
 let account = '';
-const month = new Date().toISOString().slice(0, 7);
+const month = ourToday().slice(0, 7);
 before(async () => {
   t = await testApp();
   [author, findir, finance, junior] = [await hire(t, 'Автор Платежа', ['lead'], 'Команда 1'), await hire(t, 'Финдиректор', ['findir']), await hire(t, 'Финансист', ['finance']), await hire(t, 'Джун', ['junior'], 'Команда 1')];

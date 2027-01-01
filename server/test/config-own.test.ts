@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { after, test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import type { CatalogMade, CatalogPlan } from '@crm/shared/config/catalog';
 import type { ConfigDoc, Plan } from '@crm/shared/config/doc';
 import { testApp, type Client, type TestApp } from './helpers.ts';
@@ -13,7 +13,8 @@ const old = JSON.parse(readFileSync(resolve(import.meta.dirname, 'templates-1.3.
 
 const stands: TestApp[] = [];
 const stand = async (): Promise<TestApp> => { const t = await testApp({ empty: true }); stands.push(t); return t; };
-after(async () => { for (const t of stands) await t.close(); });
+// Каждая система держит свои соединения с базой: оставить их открытыми до конца файла значит однажды занять все.
+afterEach(async () => { for (const t of stands.splice(0)) await t.close(); });
 
 const ok = async <T = any>(r: Promise<{ status: number; body: T }>): Promise<T> => {
   const { status, body } = await r;
@@ -99,7 +100,7 @@ test('сначала процесс из каталога на своей баз
   const { field, stages } = Object.values<any>(reports).find((r) => r.name === 'Воронка заказов').config.funnel;
   const status = own.fields[field] as unknown as { name: string; options: { id: string; label: string }[] };
   assert.deepEqual([status.name, stages.map((id: string) => status.options.find((o) => o.id === id)?.label)], ['Статус', ['Новый', 'Собирается', 'Отправлен', 'Получен']]);
-  assert.equal(status.options.length, 5);
+  assert.equal(status.options.length, 7);
   assert.deepEqual((await plan(t, { templateId: 'shop' })).changes, []);
 });
 const fieldByName = async (t: TestApp, base: string, name: string): Promise<string> => (await ok(t.admin.get(`/bases/${base}/structure`))).fields.find((f: any) => f.name === name).id;
@@ -115,9 +116,12 @@ test('кого человек назвал в каталоге, того бер�
   assert.deepEqual([called(roles).filter((n) => ['Менеджер', 'Склад'].includes(n)), called(bases).filter((n) => /^Заказы/.test(n))], [[], ['Заказы']]);
   // Черновик, который не меняли, вместе с шаблоном начинает работать. Другой остаётся черновиком, и об этом сказано заранее.
   assert.deepEqual([processes.order.published, processes.purchase.published], [true, false]);
-  assert.deepEqual(p.warnings.filter((w) => w.kind === 'note').map((w) => /^Процесс «(.+?)» у вас уже есть, но это черновик/.exec(w.text)?.[1]), ['Закупка товара']);
+  assert.deepEqual(p.warnings.filter((w) => w.kind === 'note' && w.path?.startsWith('processes.')).map((w) => /^Процесс «(.+?)» у вас уже есть, но это черновик/.exec(w.text)?.[1]), ['Закупка товара']);
   const key = (name: string) => Object.entries(roles).find(([, r]) => r.name === name)![0];
   assert.ok(rights[key('Продажник')].bases.zakazy.create);
+  // «Входящие» это тоже общее право: роль его не получает, и об этом сказано до установки.
+  assert.equal(rights[key('Продажник')].inbox ?? 'none', 'none');
+  assert.ok(p.warnings.some((w) => w.kind === 'note' && w.text.startsWith('Роль «Продажник» получит задачи из шаблона, но переписка с клиентами ей не откроется')), JSON.stringify(p.warnings));
   // Финансы шаблона получает новая роль: согласовать закупку это ещё не видеть все деньги.
   assert.deepEqual(rights[key('Главный кассир')]?.caps ?? [], []);
   assert.ok(rights[key('Управляющий')].caps.includes('finance_view'));

@@ -73,7 +73,7 @@ export function useLookups(processId?: string, def?: ProcessDef, fresh = false):
   return useMemo(() => {
     const item = (id: string) => items.find((p) => p.id === id);
     const world: PublishWorld = {
-      processId, access: me.access,
+      processId, access: me.access, roles: true,
       base: (id) => d.base(id)?.fields,
       // Всё видит только администратор. Остальным база или процесс могут быть просто не открыты.
       baseName: (id) => d.base(id)?.name ?? (isAdmin(me.access) ? tr('удалённая база') : tr('недоступная вам база')),
@@ -86,6 +86,7 @@ export function useLookups(processId?: string, def?: ProcessDef, fresh = false):
       // Право на действие проверит сервер при публикации.
       actionCap: () => undefined,
       process: (id) => !!d.process(id)?.published,
+      draftName: (id) => (d.process(id) && !d.process(id)!.published ? d.process(id)!.name : undefined),
       processName: (id) => d.process(id)?.name ?? (isAdmin(me.access) ? tr('удалённый процесс') : tr('недоступный вам процесс')),
       form: (id) => (d.process(id)?.published ? d.process(id)!.form : undefined),
       mayStart: (id) => {

@@ -110,7 +110,7 @@ test('заявка ждёт ответа: согласие, отказ, срок
     const { made } = await ok<PapersOf>(t.admin.get(`/papers/for?requestId=${id}`));
     return { id, d: made[0], link: linkOf(made[0]) };
   };
-  const result = async (id: string) => (await t.sql`select status, result, steps -> 'doc' ->> 'agreed' as agreed from requests where id = ${id}`)[0];
+  const result = async (id: string) => (await t.sql`select status, result, steps -> 'doc' ->> 'agreed' as agreed, steps -> 'doc' ->> 'answered' as answered from requests where id = ${id}`)[0];
   const c = client();
 
   const yes = await run('yes@example.com');
@@ -120,22 +120,23 @@ test('заявка ждёт ответа: согласие, отказ, срок
   assert.equal((await t.admin.post('/documents', { paperId, before: yes.d.id })).status, 409, 'пока клиент решает, документ не меняют');
   await ok(c.post(`/agree/${yes.link}/code`));
   await ok(c.post(`/agree/${yes.link}`, { agree: true, code: await codeFor('yes@example.com') }));
-  assert.deepEqual({ ...(await result(yes.id)) }, { status: 'done', result: 'Согласен', agreed: 'true' });
+  assert.deepEqual({ ...(await result(yes.id)) }, { status: 'done', result: 'Согласен', agreed: 'true', answered: 'true' });
 
   const no = await run('no@example.com');
   await ok(c.post(`/agree/${no.link}`, { agree: false, note: 'Не та сумма' }));
-  assert.deepEqual({ ...(await result(no.id)) }, { status: 'done', result: 'Не согласился', agreed: 'false' });
+  assert.deepEqual({ ...(await result(no.id)) }, { status: 'done', result: 'Не согласился', agreed: 'false', answered: 'true' });
   assert.equal((await ok<PaperMade>(t.admin.get(`/documents/${no.d.id}`))).consents[0].note, 'Не та сумма');
 
   const late = await run('late@example.com');
   await t.sql`update timers set fire_at = now() where request_id = ${late.id} and kind = 'consent'`;
   await turn(t);
-  assert.equal((await result(late.id)).result, 'Не согласился');
+  // Молчание это не отказ: ветка та же, но заявка их различает.
+  assert.deepEqual({ ...(await result(late.id)) }, { status: 'done', result: 'Не согласился', agreed: 'false', answered: 'false' });
   assert.equal((await c.post(`/agree/${late.link}`, { agree: false })).status, 409);
 
   const closed = await run('closed@example.com');
   await ok(t.admin.post(`/consents/${closed.d.consents[0].id}/close`));
-  assert.equal((await result(closed.id)).result, 'Не согласился');
+  assert.deepEqual([(await result(closed.id)).result, (await result(closed.id)).answered], ['Не согласился', 'false']);
 
   // Заявку отменили: ссылка больше не работает, хотя срок ещё не вышел.
   const gone = await run('gone@example.com');

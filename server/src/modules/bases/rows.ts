@@ -19,6 +19,7 @@ import { atomic, savepoint } from '../engine/run.ts';
 import { loadRules } from '../health/rules.ts';
 import { needFresh } from '../auth/session.ts';
 import { logView, needSeen, needViews, revealValue, takeViews } from '../guard/views.ts';
+import { lengthsFor } from './agenda.ts';
 import { eraseRows } from './trash.ts';
 import { attachFiles, auditPersonal, checkRefs, countUnique, filterSchema, labelsFor, needWritable, openBase, openRow, pick, present, rowGroups, rowsOrder, rowsWhere, sortSchema, titleField, titleOf, type Sight } from './common.ts';
 
@@ -87,7 +88,7 @@ export default async function rows(app: FastifyInstance) {
 
   app.post('/bases/:id/query', async (req) => {
     const u = me(req);
-    const q = read(lookSchema.extend({ group: z.string().max(60).nullish(), limit: z.number().int().min(0).max(500).default(100), offset: z.number().int().min(0).default(0) }), req.body);
+    const q = read(lookSchema.extend({ group: z.string().max(60).nullish(), limit: z.number().int().min(0).max(500).default(100), offset: z.number().int().min(0).default(0), /** Поле записи на время: вместе со строками придёт, сколько минут длится каждая. */ lengths: z.string().max(60).optional() }), req.body);
     const s = await openBase(sql, u, read(id, req.params).id, 'view');
     const where = rowsWhere(sql, u, s, q);
     const { sql: order } = await rowsOrder(sql, s.fields, q.sort, q.group ?? undefined, s.open);
@@ -105,7 +106,7 @@ export default async function rows(app: FastifyInstance) {
     const found = new Map((seen.ids.size ? await sql`select * from rows where id = any(${[...seen.ids]}::uuid[])` : []).map((r) => [r.id as string, toRow(r)]));
     const list = ids.flatMap((r) => (found.has(r.id) ? [present(found.get(r.id)!, s.fields)] : []));
     if (list.length) await auditPersonal(sql, u, s, 'base', s.base.id, s.base.name);
-    return { rows: list, total, groups, labels: await labelsFor(sql, u, s.fields, list.map((r) => r.data)), ...(seen.limit ? { limit: seen.limit } : {}) };
+    return { rows: list, total, groups, labels: await labelsFor(sql, u, s.fields, list.map((r) => r.data)), ...(q.lengths ? { lengths: await lengthsFor(sql, s, q.lengths, [...found.values()]) } : {}), ...(seen.limit ? { limit: seen.limit } : {}) };
   });
 
   /** Суммы по числовым полям. Деньги складываются отдельно по каждой валюте. */

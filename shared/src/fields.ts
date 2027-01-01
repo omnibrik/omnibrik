@@ -491,6 +491,12 @@ export function opsFor(field: FieldDef | undefined): Op[] {
   return OPS_FOR[type as FieldType] ?? ['eq', 'ne', 'has', 'empty', 'filled'];
 }
 
+/** Сравнение, которое для такого поля никогда не сработает: связь больше другой не бывает. «Равно» и «не равно» у связи понятны, хотя выбирают в редакторе «содержит». */
+export function hopeless(field: FieldDef, op: Op): boolean {
+  const type = kindOf(field);
+  if (type === 'file') return needsValue(op);
+  return ['gt', 'gte', 'lt', 'lte'].includes(op) && ['link', 'multi', 'list', 'user', 'team', 'bool', 'currency'].includes(type);
+}
 export const needsValue = (op: Op) => op !== 'empty' && op !== 'filled';
 export const conditionReady = (c: Condition) =>
   !!c.field && (!needsValue(c.op) || (isDyn(c.value) ? !!c.value.ref : !isEmpty(c.value as Json)));
@@ -529,8 +535,9 @@ export function holds(op: Op, value: Json | undefined, expected: Json | undefine
       const day = String(v).length > 10 ? zoned(at, zone ?? ourZone()).date : String(v);
       return day >= from && day <= to;
     }
+    // Связь, файл и «Несколько из списка» хранятся списком. «Равно» для них значит то же, что «содержит», и здесь, и в поиске по базе.
     case 'eq':
-      return Array.isArray(v) ? v.some((x) => same(x, e)) : same(v, e);
+      return [v].flat().some((x) => [e].flat().some((y) => same(x, y)));
     case 'in':
       return (Array.isArray(e) ? e : [e]).some((x) => holds('eq', v, x));
     case 'has':

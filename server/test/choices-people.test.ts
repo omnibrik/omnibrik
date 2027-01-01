@@ -1,6 +1,7 @@
 // Правила о людях: вход и коды, равные права, руководители команд, предел просмотров, рабочее время.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addMonths, ourToday } from '@crm/shared/zone';
 import { issueCode, takeCode } from '../src/core/codes.ts';
 import { closeForgotten } from '../src/modules/cabinet/time.ts';
 import { makeBase, ok, testApp, type Client, type TestApp } from './bricks-kit.ts';
@@ -115,7 +116,7 @@ test('дневной предел просмотров поднимает рук
 
 test('рабочее время: за сколько месяцев исправляют и кто стирает отметки', async () => {
   await ok(t.admin.put('/settings/time', { activity: true, shifts: false, off: [], maxShift: 14 }));
-  const day = (monthsAgo: number) => { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - monthsAgo, 15)).toISOString().slice(0, 10); };
+  const day = (monthsAgo: number) => `${addMonths(ourToday().slice(0, 7), -monthsAgo)}-15`;
   const fix = (n: number) => ann.post('/time/fixes', { day: day(n), minutes: 60, reason: 'Забыла отметить' });
   assert.deepEqual([(await fix(1)).status, (await fix(2)).status], [200, 400]);
   await choose('timeBack', 3);

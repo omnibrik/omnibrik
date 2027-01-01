@@ -13,6 +13,8 @@ export interface AwayInfo {
   awayFrom: string | null;
   awayUntil: string | null;
   substituteId: string | null;
+  /** Отпуска после ближайшего. */
+  awayLater: { from: string; until: string; substituteId: string | null }[];
 }
 export function awayText(u: Pick<AwayInfo, 'awayFrom' | 'awayUntil'>): string | null {
   if (!u.awayFrom || !u.awayUntil) return null;
@@ -27,11 +29,14 @@ export function AwayForm({ user, onDone, quiet }: { user: AwayInfo; onDone?: () 
   const [from, setFrom] = useState((!past && user.awayFrom) || '');
   const [until, setUntil] = useState((!past && user.awayUntil) || '');
   const [second, setSecond] = useState(user.substituteId);
-  const save = useSend((body: { from: string | null; until: string | null; substituteId: string | null }) => api.put(`/users/${user.id}/away`, body), { refresh: PEOPLE, done: tr('Сохранено'), onDone });
+  /** Ближайший отпуск уже указан, а человек вписывает следующий. */
+  const [adding, setAdding] = useState(false);
+  const save = useSend((body: { how?: 'add' | 'cancel'; from: string | null; until: string | null; substituteId: string | null }) => api.put(`/users/${user.id}/away`, body), { refresh: PEOPLE, done: tr('Сохранено'), onDone });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save.mutate({ from: from || null, until: until || null, substituteId: second });
+    save.mutate({ ...(adding ? { how: 'add' as const } : {}), from: from || null, until: until || null, substituteId: second });
   };
+  const next = () => { setAdding(true); setFrom(''); setUntil(''); };
   const error = (k: string) => save.error?.fields[k] && <small className="form-error" role="alert">{save.error.fields[k]}</small>;
   return (
     <form className="form" onSubmit={submit}>
@@ -46,9 +51,23 @@ export function AwayForm({ user, onDone, quiet }: { user: AwayInfo; onDone?: () 
         {error('substituteId') || <small className="hint">{tr('Пока человек в отпуске, его задачи получает заместитель. Без него они переходят руководителю команды.')}</small>}
       </div>
       <div className="row">
-        <button className={quiet ? 'btn' : 'btn primary'} disabled={save.isPending || (!!until && !from)}>{quiet ? tr('Сохранить отпуск') : tr('Сохранить')}</button>
-        {!past && user.awayFrom && <button type="button" className="btn" disabled={save.isPending} onClick={() => { setFrom(''); setUntil(''); save.mutate({ from: null, until: null, substituteId: second }); }}>{tr('Отменить отпуск')}</button>}
+        <button className={quiet ? 'btn' : 'btn primary'} disabled={save.isPending || (!!until && !from) || (adding && !from)}>{quiet ? tr('Сохранить отпуск') : tr('Сохранить')}</button>
+        {!past && user.awayFrom && !adding && <button type="button" className="btn" disabled={save.isPending} onClick={() => { setFrom(''); setUntil(''); save.mutate({ from: null, until: null, substituteId: second }); }}>{tr('Отменить отпуск')}</button>}
+        {!past && (adding ? <button type="button" className="link" onClick={() => { setAdding(false); setFrom(user.awayFrom ?? ''); setUntil(user.awayUntil ?? ''); }}>{tr('Назад к ближайшему')}</button> : <button type="button" className="link" onClick={next}>{tr('Указать ещё один отпуск')}</button>)}
       </div>
+      {user.awayLater.length > 0 && (
+        <div className="input-field">
+          <span>{tr('Следующие отпуска')}</span>
+          <ul className="away-later">
+            {user.awayLater.map((x) => (
+              <li key={x.from}>
+                <span>{tr('с {date} по {date2}', { date: dayText(x.from), date2: dayText(x.until) })}{x.substituteId && <small className="hint"> {tr('Замещает {name}', { name: d.user(x.substituteId)?.name ?? '…' })}</small>}</span>
+                <button type="button" className="link" disabled={save.isPending} onClick={() => save.mutate({ how: 'cancel', from: x.from, until: x.until, substituteId: null })}>{tr('Отменить')}</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </form>
   );
 }
@@ -78,7 +97,7 @@ export function TeamAway() {
       <div className="panel">
         {data.team.map((x) => (
           <button key={x.id} type="button" className="plain-row" onClick={() => setEditing(x.id)}>
-            <span><b>{x.name}</b><small>{awayText(x) ?? tr('Отпуск не указан')}</small></span>
+            <span><b>{x.name}</b><small>{awayText(x) ?? tr('Отпуск не указан')}{x.awayLater.length > 0 && `. ${tr('Следующих: {n}', { n: x.awayLater.length })}`}</small></span>
             <span className="hint">{x.substituteId && tr('Замещает {name}', { name: d.user(x.substituteId)?.name ?? '…' })}</span>
           </button>
         ))}

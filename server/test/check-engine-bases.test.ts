@@ -1,6 +1,8 @@
 // Базы: одинаковые ли условия в таблице и в процессе, смена и удаление полей, корзина, одновременная правка, импорт.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { addDays } from '@crm/shared/report';
+import { ourToday } from '@crm/shared/zone';
 import { cleanFilter, everything, opsFor, needsValue, SYSTEM_FIELDS, type Condition, type FieldDef, type Filter, type Json } from '@crm/shared/fields';
 import { testFilter } from '@crm/shared/cast';
 import { whereSql } from '../src/core/filter-sql.ts';
@@ -225,7 +227,7 @@ test('порог в условии сравнивает деньги, а не ч
 test('«Сегодня» в фильтре базы это день компании, а не Гринвича', async () => {
   const zones = ['Pacific/Kiritimati', 'Pacific/Pago_Pago'];
   const b = await makeBase(t, { Дата: { type: 'date' } });
-  const days = [-1, 0, 1].map((n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10));
+  const days = [-1, 0, 1].map((n) => addDays(ourToday(), n));
   for (const d of days) await b.add({ Дата: d });
   const { workdays } = await ok(t.admin.get('/settings'));
   try {

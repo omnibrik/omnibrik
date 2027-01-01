@@ -20,10 +20,12 @@ export function show(value: unknown, name: (ref: string) => string): string {
   if (Array.isArray(value)) return value.length ? value.map((v) => show(v, name)).join(', ') : tr('пусто');
   if (isObj(value)) return tr('настроено');
   const text = String(value);
-  if (/^[a-zA-Z]+\.[a-z][a-z0-9_]*$/.test(text)) return name(text);
+  if (/^[a-zA-Z]+\.[a-z][a-z0-9_]*(\.fields\.[a-z][a-z0-9_]*)?$/.test(text)) return name(text);
   return text.length > 80 ? tr('«{text}…»', { text: text.slice(0, 80) }) : typeof value === 'string' ? tr('«{text}»', { text }) : text;
 }
 
+/** Ключи полей базы base становятся адресами: в сравнении вместо «cl_phone» видно название поля. */
+export const withFields = <T extends { base: string | null }>(o: T, keys: (keyof T)[]): T => ({ ...o, ...Object.fromEntries(keys.map((k) => [k, o.base && o[k] ? `${o.base}.fields.${String(o[k])}` : o[k]])) });
 /** Построчно, что поменялось в свойствах объекта. Подписи берутся из описаний схемы. */
 export function describeProps(shape: Record<string, z.ZodType>, before: Obj, after: Obj, name: (ref: string) => string, skip: string[] = []): string[] {
   return Object.keys(shape).filter((k) => !skip.includes(k) && !same(before[k], after[k])).map((k) => {
@@ -100,6 +102,8 @@ export interface Collection<T extends Obj & { name: string }> {
   restore?: (ctx: ApplyContext<Record<string, T>>, id: string) => Promise<void>;
   /** Порядок объектов. Без функции он в документе не меняется. */
   order?: (ctx: ApplyContext<Record<string, T>>, ids: string[]) => Promise<void>;
+  /** То, чему нужны уже готовые остальные части: правила брони у баз и опубликованные процессы. */
+  finish?: ConfigPart<Record<string, T>>['finish'];
   irreversible?: ConfigPart['irreversible'];
   visible?: ConfigPart['visible'];
   /** Таблица с колонкой key. */
@@ -109,11 +113,15 @@ export interface Collection<T extends Obj & { name: string }> {
   added?: (item: T, name: (ref: string) => string) => string[];
 }
 
+/** В разделе может быть сотня отчётов: без названия неясно, какой из них исправлять. Совпавшее название объясняет сам движок. */
+export const named = (e: unknown, what: string, name: string): unknown =>
+  e instanceof AppError && e.code !== 'duplicate' && !e.message.includes(name) ? new AppError(e.status, e.code, tr('{what}. {why}', { what, why: tr(e.message) }), e.fields) : e;
+
 /** Раздел из простых объектов. Этого хватает для большинства модулей, см. parts/teams.ts. */
 export function collection<T extends Obj & { name: string }>(o: Collection<T>): ConfigPart<Record<string, T>> {
   const title = (item: T) => tr('{one} «{name}»', { one: tr(o.one), name: item.name });
   return {
-    key: o.key, title: o.title, about: o.about, needs: o.needs, cap: o.cap, tables: o.tables, watch: o.watch, whole: o.whole, rights: o.rights, outside: o.outside, irreversible: o.irreversible, ...(o.visible ? { visible: o.visible } : {}),
+    key: o.key, title: o.title, about: o.about, needs: o.needs, cap: o.cap, tables: o.tables, watch: o.watch, whole: o.whole, rights: o.rights, outside: o.outside, irreversible: o.irreversible, ...(o.visible ? { visible: o.visible } : {}), ...(o.finish ? { finish: o.finish } : {}),
     schema: items(o.item) as unknown as z.ZodType<Record<string, T>>,
     removable: o.archive ? ['*'] : [],
     objects: o.objects,
@@ -149,9 +157,7 @@ export function collection<T extends Obj & { name: string }>(o: Collection<T>): 
         try {
           await put(key, item);
         } catch (e) {
-          // В разделе может быть сотня отчётов: без названия неясно, какой из них исправлять. Совпавшее название объясняет сам движок.
-          if (!(e instanceof AppError) || e.code === 'duplicate' || e.message.includes(item.name)) throw e;
-          throw new AppError(e.status, e.code, tr('{what}. {why}', { what: title(item), why: tr(e.message) }), e.fields);
+          throw named(e, title(item), item.name);
         }
       }
       // Новые объекты маршруты добавляют в конец.

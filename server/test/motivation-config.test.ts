@@ -5,6 +5,7 @@ import { testApp, type TestApp } from './helpers.ts';
 import { all, makeKey } from './api-kit.ts';
 import { close, DEAL, ok, publish } from './motivation-kit.ts';
 import { getPart } from '../src/modules/config/registry.ts';
+import { loadWorkdays, zoned } from '../src/modules/engine/time.ts';
 
 let [a, b]: TestApp[] = [];
 const PARTS = ['gradeLines', 'grades', 'commissionRules', 'promotionRules'];
@@ -29,7 +30,8 @@ test('ключ API проверяет правило без имён и сумм
   ok(await c.post('/motivation/rules', { name: 'Черновик', def: { ...emptyCommission(), processes: [deal], of: ['data.sum'], rate: 10 } }));
   const key = await makeKey(a, c, { scopes: all('read', 'motivation') });
   assert.deepEqual((await key.ok('motivation.rules')).items.map((r: any) => [r.name, r.active, r.broken]), [['Черновик', false, null]]);
-  const month = new Date().toISOString().slice(0, 7);
+  // Месяц по часам компании: в последний вечер месяца по Гринвичу у неё уже следующий.
+  const month = zoned(new Date(), (await loadWorkdays(a.sql)).timezone).date.slice(0, 7);
   const r = await key.ok('motivation.check', { rule: 'черновик', month });
   assert.deepEqual([r.matched, r.people, r.totals], [1, 1, [{ currency: 'KZT', amount: 500 }]]);
   assert.ok(!JSON.stringify(r).includes('Администратор'));

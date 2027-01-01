@@ -75,7 +75,7 @@ export function DateStartForm({ start, onChange }: { start: DateStart; onChange:
   const { n, unit, dir } = start.shift;
   const units = [
     ...(exact ? [{ value: 'min' as const, label: tr('{n|минута|минуты|минут}', { n }) }, { value: 'hour' as const, label: tr('{n|час|часа|часов}', { n }) }] : []),
-    { value: 'day' as const, label: tr('{n|день|дня|дней}', { n }) }, { value: 'week' as const, label: tr('{n|неделя|недели|недель}', { n }) }, { value: 'month' as const, label: tr('{n|месяц|месяца|месяцев}', { n }) },
+    { value: 'day' as const, label: tr('{n|день|дня|дней}', { n }) }, { value: 'workday' as const, label: tr('{n|рабочий день|рабочих дня|рабочих дней}', { n }) }, { value: 'week' as const, label: tr('{n|неделя|недели|недель}', { n }) }, { value: 'month' as const, label: tr('{n|месяц|месяца|месяцев}', { n }) },
   ];
   const setField = (id: string) => {
     const day = typeOf(dates.find((f) => f.id === id)!) === 'date';

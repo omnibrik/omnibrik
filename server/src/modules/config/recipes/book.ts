@@ -2,7 +2,7 @@
 import type { FieldDef } from '@crm/shared/fields';
 import type { ProcessGroup } from '@crm/shared/config/catalog';
 import type { ProcessDef } from '@crm/shared/process';
-import { process } from '../templates/kit.ts';
+import { process, type Ask } from '../templates/kit.ts';
 
 export interface Recipe {
   name: string;
@@ -13,6 +13,14 @@ export interface Recipe {
   kind: string;
   /** Обычные слова, по которым его ищут, если их нет в названии. */
   words?: string;
+  /** Пороги, сроки и часы, которые у каждого свои: каталог спросит их при создании. */
+  asks?: Record<string, Ask>;
+  /** Какие базы роль правит руками, а не только через задачу: { packer: ['stock_counts'] }. Новой роли каталог даст это право сам. */
+  hands?: Record<string, string[]>;
+  /** Кнопку нажимает любой сотрудник. */
+  every?: boolean;
+  /** Что завести, чтобы процесс заработал, если по его шагам этого не видно. */
+  first?: string;
   def: ProcessDef;
 }
 export interface Book {
@@ -31,3 +39,10 @@ export const book = (group: ProcessGroup, recipes: () => Record<string, Recipe>,
 /** Тот же процесс внутри шаблона бизнеса: { ...recipe(money, 'payment_in') }. Там он сразу готов к работе. */
 export const recipe = (from: Book, ...keys: string[]): Record<string, unknown> =>
   Object.fromEntries(keys.map((k) => [k, { ...(from.parts().processes as Record<string, object>)[k], published: true }]));
+/**
+ * Процессы книги под своё дело: другая роль, свои поля в форме, лишние шаги. Настройки принимает функция книги, а собирает их эта:
+ * processes: { ...tuned(visitRecipes({ desk: 'helper' }), bases, 'visit_remind', 'visit_missed') }.
+ * В каталог такой вариант не попадает: общий там уже стоит.
+ */
+export const tuned = (recipes: Record<string, Recipe>, bases: Record<string, FieldDef[]>, ...keys: string[]): Record<string, unknown> =>
+  Object.fromEntries(keys.map((k) => { const { words: _, asks: _a, hands: _h, every: _e, first: _f, ...r } = recipes[k]; return [k, process({ ...r, group: null }, bases)]; }));

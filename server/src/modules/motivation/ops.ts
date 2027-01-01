@@ -11,7 +11,7 @@ registerScope({ id: 'motivation', name: mark('Мотивация'), about: mark(
 const sums = z.array(z.object({ currency: z.string().describe('Валюта'), amount: z.number().describe('Сумма в основных единицах') }));
 registerOperation({
   id: 'motivation.rules', title: mark('Правила комиссий'), about: mark('За что, кому и сколько начисляется, словами. Собрать и поменять правила можно документом настройки, раздел commissionRules.'), scope: 'motivation', kind: 'read', input: z.object({}), example: {},
-  output: z.object({ items: z.array(z.object({ id: z.string().describe('id'), name: z.string().describe('Название'), active: z.boolean().describe('Включено'), text: z.string().describe('Правило словами'), broken: z.string().nullable().describe('Что в нём сломалось. null: всё в порядке'), warn: z.string().nullable().describe('Где правило заплатит и после отказа. null: таких мест нет') })).describe('Правила') }),
+  output: z.object({ items: z.array(z.object({ id: z.string().describe('id'), name: z.string().describe('Название'), active: z.boolean().describe('Включено'), text: z.string().describe('Правило словами'), broken: z.string().nullable().describe('Что в нём сломалось. null: всё в порядке'), warn: z.string().nullable().describe('Где правило заплатит дважды за одно и то же или после отказа. null: таких мест нет') })).describe('Правила') }),
   run: async (_q, ctx) => ({ items: (await ctx.call<RuleRow[]>('GET', '/motivation/rules')).filter((r) => !r.archived).map(({ id, name, active, text, broken, warn }) => ({ id, name, active, text, broken, warn })) }),
 });
 registerOperation({

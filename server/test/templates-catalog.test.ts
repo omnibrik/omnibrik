@@ -5,8 +5,10 @@ import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { BUSINESS_GROUPS, foundBy, LATER, searchIn, templateTexts } from '@crm/shared/config/catalog';
 import type { TemplateInfo } from '@crm/shared/config/doc';
+import type { Started } from '@crm/shared/process';
 import { root } from '../src/config.ts';
 import { BUILTIN } from '../src/modules/config/templates/index.ts';
+import { QUERIES } from './catalog-words.ts';
 import { testApp, type TestApp } from './helpers.ts';
 
 let t: TestApp;
@@ -38,9 +40,21 @@ test('у каждого шаблона есть группа, слова для 
 
 test('дело находится своими словами: с окончаниями, опечатками и на другом языке', () => {
   for (const [q, id] of [
-    ['ремонт телефонов', 'workshop'], ['велосипеды', 'workshop'], ['магазин', 'shop'], ['букеты цветов', 'shop'], ['интернет магазин', 'shop'], ['рекламное агентство', 'agency'], ['дизайнер', 'agency'],
-    ['обмен криптой', 'exchange'], ['остатки на складе', 'stock'], ['догавор', 'documents'], ['абонементы', 'subscriptions'], ['самозанятый', 'solo'], ['зарплаты', 'payouts'], ['bicycle repair', 'workshop'], ['shop', 'shop'],
+    ['ремонт телефонов', 'service_center'], ['велосипеды', 'rental'], ['магазин', 'shop'], ['букеты цветов', 'shop'], ['интернет магазин', 'shop'], ['рекламное агентство', 'agency'], ['дизайнер', 'agency'],
+    ['обмен криптой', 'exchange'], ['остатки на складе', 'stock'], ['догавор', 'documents'], ['абонементы', 'client_subs'], ['самозанятый', 'solo'], ['зарплаты', 'payouts'], ['bicycle repair', 'service_center'], ['ногти', 'salon'], ['барбершоп', 'salon'], ['массаж', 'salon'], ['зубной', 'dentistry'], ['брекеты', 'dentistry'], ['клиника', 'clinic'], ['анализы', 'clinic'], ['nails', 'salon'], ['dentist', 'dentistry'], ['shop', 'shop'],
+    ['ремонт квартиры', 'repair'], ['строительная бригада', 'repair'], ['кухни на заказ', 'custom_made'], ['натяжные потолки', 'custom_made'], ['сантехник', 'field_service'], ['клининг', 'field_service'], ['перевозка грузов', 'logistics'], ['moving company', 'logistics'],
+    ['автосервис', 'auto'], ['шиномонтаж', 'auto'], ['автомойка', 'auto'], ['сто', 'auto'], ['ремонт холодильников', 'service_center'], ['ремонт обуви', 'service_center'], ['прокат авто', 'rental'], ['самокаты', 'rental'], ['гостиница', 'stay'], ['квартира посуточно', 'stay'], ['баня', 'stay'],
+    ['auto repair', 'auto'], ['car wash', 'auto'], ['phone repair', 'service_center'], ['bike rental', 'rental'], ['hotel', 'stay'], ['vacation rental', 'stay'],
+    ['продажи', 'sales'], ['воронка', 'sales'], ['лизинг', 'sales'], ['коммерческое предложение', 'sales'], ['риелтор', 'realty'], ['квартиры', 'realty'], ['застройщик', 'realty'], ['турагентство', 'travel'], ['путевки', 'travel'], ['визы', 'travel'], ['страховой агент', 'insurance'], ['автострахование', 'insurance'], ['продление лицензий', 'insurance'],
+    ['бухгалтер', 'accounting'], ['айти поддержка', 'accounting'], ['охрана', 'accounting'], ['юрист', 'law'], ['адвокат', 'law'], ['наследство', 'law'], ['кадровое агентство', 'recruitment'], ['вакансии', 'recruitment'], ['няня', 'recruitment'], ['сдача в аренду', 'rent'], ['арендаторы', 'rent'], ['гаражи', 'rent'],
+    ['опт', 'wholesale'], ['поставки продуктов', 'wholesale'], ['отсрочка платежа', 'wholesale'], ['свадьбы', 'events'], ['кейтеринг', 'events'], ['аниматоры', 'events'], ['фотограф', 'photo'], ['видеосъёмка', 'photo'], ['абонентская плата', 'client_subs'], ['рассылка', 'mailing'], ['акции и скидки', 'mailing'], ['маркетплейс', 'shop'], ['списание', 'stock'],
+    ['distributor', 'wholesale'], ['wedding planner', 'events'], ['catering', 'events'], ['photographer', 'photo'], ['newsletter', 'mailing'], ['online store', 'shop'],
+    ['bookkeeping', 'accounting'], ['law firm', 'law'], ['recruiter', 'recruitment'], ['landlord', 'rent'],
+    ['sales pipeline', 'sales'], ['b2b', 'sales'], ['realtor', 'realty'], ['real estate', 'realty'], ['travel agency', 'travel'], ['tour operator', 'travel'], ['insurance broker', 'insurance'],
   ] as const) assert.ok(find(q).slice(0, 3).includes(id), `${q}: ${find(q).slice(0, 4).join(', ')}`);
+  // Обычные слова на двух языках: нужное дело стоит первым, а не просто где-то в списке.
+  const late = QUERIES.flatMap(([q, want]) => { const first = [want].flat(); const got = find(q); return first.every((id) => got.slice(0, first.length).includes(id)) ? [] : [`${q}: ждём ${first}, есть ${got.slice(0, 5)}`]; });
+  assert.deepEqual(late, []);
   assert.deepEqual(find('абракадабра зюзя'), []);
   assert.equal(find('').length, list.length);
   // Нашлось по слову из карточки: человек видит, почему.
@@ -49,9 +63,20 @@ test('дело находится своими словами: с окончан
   assert.equal(foundBy('магазин', shop.name, shop.card!.fits), null);
 });
 
+test('до установки видно, что запускают кнопкой, а что запускается само', () => {
+  for (const { id, contents } of list) {
+    const flows = contents.find((c) => c.part === 'processes');
+    if (flows) assert.equal(flows.starts?.length, flows.names.length, id);
+    assert.ok(contents.every((c) => c.part === 'processes' || !c.starts), id);
+  }
+  const { names, starts } = list.find((x) => x.id === 'salon')!.contents.find((c) => c.part === 'processes')!;
+  const by = (s: Started) => names.filter((_, i) => starts![i] === s);
+  assert.deepEqual([by('hand'), by('link'), by('self').length], [['Записать клиента'], ['Запись по ссылке'], names.length - 2]);
+});
+
 test('по-английски в карточках нет русских слов', async () => {
   const r = await t.app.inject({ url: '/api/config/templates', headers: { cookie: t.admin.cookie, 'x-crm': '1', 'x-lang': 'en' } });
-  const bad = (r.json() as TemplateInfo[]).flatMap(({ card, ...x }) => [...JSON.stringify({ ...x, card: { ...card, words: '' } }).matchAll(/[^"]*[а-яё][^"]*/gi)].map((m) => `${x.id}: ${m[0]}`));
+  const bad = (r.json() as TemplateInfo[]).flatMap(({ card, ...x }) => [...JSON.stringify({ ...x, card: { ...card, words: '', reach: '' } }).matchAll(/[^"]*[а-яё][^"]*/gi)].map((m) => `${x.id}: ${m[0]}`));
   assert.deepEqual(bad, []);
 });
 

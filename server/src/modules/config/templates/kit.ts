@@ -1,12 +1,13 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда документ собран.
 // Общее для готовых шаблонов. Шаги процессов пишутся той же короткой записью, что и в начальном наполнении.
-import type { BusinessGroup, Later, ProcessGroup } from '@crm/shared/config/catalog';
+import type { AskKind, BusinessGroup, Later, ProcessGroup } from '@crm/shared/config/catalog';
 import { CONFIG_VERSION, type ConfigDoc, type Obj } from '@crm/shared/config/doc';
-import type { FieldDef } from '@crm/shared/fields';
+import type { FieldDef, Json } from '@crm/shared/fields';
 import type { Executor, ProcessDef } from '@crm/shared/process';
 import { FULL_BASE, FULL_PROCESS, NO_BASE, NO_PROCESS, type BaseGrant, type ProcessGrant } from '@crm/shared/rights';
 import { SEED_BASES } from '../../../seed/index.ts';
 import type { SampleReport, SampleSection } from '../../views/samples.ts';
+import type { VisitPart } from '../recipes/visits.ts';
 import { mapDef } from '../def-map.ts';
 import { slug } from '../names.ts';
 import { trDeep } from '@crm/shared/translate';
@@ -23,6 +24,8 @@ export interface Builtin {
   words: string;
   /** Кому ещё подойдёт: по строке на дело, так, как люди называют его сами. */
   fits?: string[];
+  /** Узкое дело с общими словами в названии: в поиске стоит ниже обычных. Спрятанные шаблоны стоят ниже и без этого. */
+  narrow?: boolean;
   /** Чего здесь нет. Честная строка: человек читает её до установки. */
   lacks: string;
   /** Что подключить потом. */
@@ -31,22 +34,55 @@ export interface Builtin {
   hidden?: string;
   /** Адреса, под которыми свои базы и роли называл этот шаблон раньше: ['bases.ws_clients']. По ним повторная установка узнаёт их первыми. */
   was?: string[];
+  /** Примеры строк: { ключ базы: [{ ключ поля: значение }] }. Человек видит их до установки и может отказаться. Без цен и без людей. */
+  examples?: Record<string, Record<string, Json>[]>;
+  /** Своя доля в общих процессах записи: если рядом уже стоит салон или клиника, процесс соберётся на двоих. */
+  visits?: VisitPart;
   parts: () => Record<string, unknown>;
 }
+/** Число или время, которое у каждого своё: каталог спросит его, когда создаёт процесс. Обычный ответ это то, что уже стоит в шагах. */
+export interface Ask {
+  /** Вопрос: «С какой суммы нужно согласие». В описании процесса само число не называют: его могли поменять. */
+  name: string;
+  hint?: string;
+  /** Где оно стоит: 'start.shift.n', '<шаг>.due.n', '<поле формы>.default.value'. Первое слово это start, шаг или поле. Для порога и доли есть over и share. */
+  at: string | string[];
+  /** Нет значения: целое число. */
+  kind?: AskKind;
+  min?: number;
+  max?: number;
+}
+/** Порог: число из первого условия первой ветки. */
+export const over = (step: string): string => `${step}.branches.0.rule.items.0.value`;
+/** Доля заявок, которая идёт в первую ветку, в процентах. */
+export const share = (step: string): string => `${step}.branches.0.share.value`;
 /** Свойства процесса для каталога. В документ настройки они не входят. */
 export interface Shelf {
   /** Группа в каталоге процессов. null: в каталог не попадает, потому что без своего шаблона не нужен или там уже есть такой же. */
   group?: ProcessGroup | null;
   /** Одна фраза, чем он полезен. Без неё в каталоге стоит описание процесса. */
   gain?: string;
+  /** Что спросить при создании, по ключам. */
+  asks?: Record<string, Ask>;
+  /** Какие базы роль правит руками: { packer: ['stock_counts'] }. */
+  hands?: Record<string, string[]>;
+  /** Слова, которыми о нём спросят: в названии и описании их нет. */
+  words?: string;
+  /** Кнопку нажимает любой сотрудник: каталог сразу предложит открыть процесс всем ролям. */
+  every?: boolean;
+  /** Что завести, чтобы процесс заработал, если по его шагам этого не видно: «Заведите уровни в разделе «Мотивация»». */
+  first?: string;
+  /** Кто нажимает кнопку вместо человека: «Запускается само, когда…». Тогда каталог не спрашивает, кому её открыть. */
+  self?: string;
 }
 type Parts = Record<string, unknown>;
 /** Документ без пометок для каталога. */
 export const plain = (parts: Parts): Parts => ({
-  ...parts, ...(parts.processes ? { processes: Object.fromEntries(Object.entries(parts.processes as Record<string, Obj>).map(([k, { group: _g, gain: _u, ...p }]) => [k, p])) } : {}),
+  ...parts, ...(parts.processes ? { processes: Object.fromEntries(Object.entries(parts.processes as Record<string, Obj>).map(([k, { group: _g, gain: _u, asks: _a, hands: _h, every: _e, first: _f, self: _s, words: _w, ...p }]) => [k, p])) } : {}),
 });
 /** Шаблон на языке того, кто его смотрит или ставит. */
-export const toDoc = (b: Pick<Builtin, 'name' | 'about' | 'parts'>): ConfigDoc & { name: string; about: string } => trDeep({ version: CONFIG_VERSION, name: b.name, about: b.about, parts: plain(b.parts()) });
+export const toDoc = (b: Pick<Builtin, 'name' | 'about' | 'parts' | 'examples'>): ConfigDoc & { name: string; about: string } =>
+  trDeep({ version: CONFIG_VERSION, name: b.name, about: b.about, parts: plain(b.parts()), ...(b.examples ? { examples: b.examples } : {}) });
 
 const tidy = (o: Obj): Obj => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 /** Поля в записи баз → поля документа. */

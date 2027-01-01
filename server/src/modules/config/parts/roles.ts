@@ -97,8 +97,9 @@ const RANK = Object.keys(SCOPES);
 const wider = (a: Scope, b: Scope) => RANK.indexOf(b) > RANK.indexOf(a);
 
 /** Построчно: что роль сможет и чего лишится. more: только расширения. */
-function rightsLines(a: Rights, b: Rights, name: (ref: string) => string, field: (base: string, key: string) => string, more = false): string[] {
+function rightsLines(a: Rights, b: Rights, name: (ref: string) => string, more = false, gone: ReadonlySet<string> = new Set()): string[] {
   const out: string[] = [];
+  const field = (b: string, key: string) => name(`bases.${b}.fields.${key}`);
   const less = (text: string) => void (more || out.push(text));
   for (const c of b.caps) if (!a.caps.includes(c)) out.push(tr('Получит право «{CAPS}»', { CAPS: CAPS[c] }));
   for (const c of a.caps) if (!b.caps.includes(c)) less(tr('Лишится права «{CAPS}»', { CAPS: CAPS[c] }));
@@ -129,6 +130,8 @@ function rightsLines(a: Rights, b: Rights, name: (ref: string) => string, field:
         else less(line);
       };
       if (group === 'bases') {
+        // База уходит вместе с правами на неё.
+        if (gone.has(key)) continue;
         const [x, y] = [base.parse(a.bases[key] ?? {}), base.parse(b.bases[key] ?? {})];
         const where = all ? tr('всех баз, для которых нет своих прав') : tr('базы {what}', { what });
         const to = all ? tr('во все базы, для которых нет своих прав') : tr('в базу {what}', { what });
@@ -146,8 +149,8 @@ function rightsLines(a: Rights, b: Rights, name: (ref: string) => string, field:
           if (looser) out.push(line);
           else less(line);
         }
-        // Скрыли поле у того, кто базу и так не видел: сказать не о чем.
-        if (x.view !== 'none' || y.view !== 'none') {
+        // Кто саму базу не увидит, тот не увидит и поля: сказать о них нечего.
+        if (y.view !== 'none') {
           for (const f of x.hidden) if (!y.hidden.includes(f)) out.push(tr('Увидит поле {key} базы {what}', { key: field(key, f), what }));
           for (const f of y.hidden) if (!x.hidden.includes(f)) less(tr('Не увидит поле {key} базы {what}', { key: field(key, f), what }));
           for (const f of x.readonly) if (!y.readonly.includes(f)) out.push(tr('Сможет менять поле {key} базы {what}', { key: field(key, f), what }));
@@ -170,12 +173,6 @@ function rightsLines(a: Rights, b: Rights, name: (ref: string) => string, field:
   return out;
 }
 const NONE = rights.parse({});
-
-/** Поля называем по той базе, какая есть сейчас: названия новых полей видны в разделе баз. */
-const fieldName = (ctx: ApplyContext | null) => (b: string, key: string) => {
-  const id = ctx?.names.byKey('bases', b)?.id;
-  return tr('«{id}»', { id: (id && ctx?.names.byKey(`bases/${id}/fields`, key)?.name) || key });
-};
 
 registerConfigPart<Record<string, Rights>>({
   tables: ['grants'], key: 'rights', title: mark('Права ролей'), cap: 'roles', rights: true, needs: ['roles', 'bases', 'kinds', 'processes', 'sections', 'reports', 'calculators', 'companies'], watch: ['/grants', '/roles'],
@@ -210,13 +207,11 @@ registerConfigPart<Record<string, Rights>>({
     return out;
   },
   diff({ before, after, name }) {
-    const field = (_: string, key: string) => tr('«{key}»', { key });
-    return diffItems<Rights & Obj>('rights', before, after, (_, key) => tr('Права роли {value}', { value: name(`roles.${key}`) }), (r) => rightsLines(NONE, r, name, field), (a, b) => rightsLines(a, b, name, field))
+    return diffItems<Rights & Obj>('rights', before, after, (_, key) => tr('Права роли {value}', { value: name(`roles.${key}`) }), (r) => rightsLines(NONE, r, name), (a, b) => rightsLines(a, b, name))
       // Роль без единого права описывать нечем.
       .filter((c: Change) => c.kind !== 'add' || c.lines.length);
   },
   async apply(ctx) {
-    const field = fieldName(ctx);
     for (const key of ctx.changed) {
       const next = ctx.after[key];
       const old = ctx.before[key] ?? NONE;
@@ -238,7 +233,7 @@ registerConfigPart<Record<string, Rights>>({
         }
       }
       // У роли, которую создаёт этот же документ, людей ещё нет: ничьих прав она не расширяет.
-      if (ctx.before[key]) for (const line of rightsLines(old, next, ctx.name, field, true)) ctx.warn('rights', tr('Роль {name}: {line}{line2}', { name: ctx.name(`roles.${key}`), line: line[0].toLowerCase(), line2: line.slice(1) }), `rights.${key}`);
+      if (ctx.before[key]) for (const line of rightsLines(old, next, ctx.name, true, ctx.leaving)) ctx.warn('rights', tr('Роль {name}: {line}{line2}', { name: ctx.name(`roles.${key}`), line: line[0].toLowerCase(), line2: line.slice(1) }), `rights.${key}`);
     }
   },
   async remove(ctx, [key, group, object]) {

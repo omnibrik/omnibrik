@@ -6,6 +6,7 @@ import { audit } from '../../core/events.ts';
 import { ratesChanged } from '../../core/rates.ts';
 import type { FieldDef } from '@crm/shared/fields';
 import { live, tr } from '@crm/shared/i18n';
+import { mainCurrency } from '@crm/shared/money';
 import type { Db } from '../../db.ts';
 import { dayNow } from '../../core/day.ts';
 import { lastDecision } from '../engine/decided.ts';
@@ -41,9 +42,11 @@ async function holdAll(tx: Db, value: unknown): Promise<Payroll[]> {
   return list;
 }
 
+/** Без основной валюты суммы складывать не в чем. Говорим об этом до заявки, а не после всех согласований. */
+const noMain = (): string | undefined => (mainCurrency() ? undefined : tr('Сначала выберите основную валюту: «Финансы», «Настройки»'));
 export function registerFinanceActions(): void {
   registerAction({
-    id: 'payroll.create', name: tr('Собрать зарплатную ведомость'), cap: 'payroll_prepare',
+    id: 'payroll.create', lack: noMain, name: tr('Собрать зарплатную ведомость'), cap: 'payroll_prepare',
     about: tr('Собирает ставки и начисления за месяц и отправляет ведомость на проверку. Без даты берётся прошлый месяц, а для аванса текущий. Если ведомость уже собрана, но не утверждена, пересобирает её. Когда своих компаний несколько, собирает ведомость каждой, где есть кому платить: дальше они идут вместе, а платит каждая со своего счёта'),
     inputs: [
       { id: 'month', name: tr('Месяц'), type: 'date', hint: tr('Любой день нужного месяца. Пусто: прошлый месяц, для аванса текущий') },
@@ -69,7 +72,7 @@ export function registerFinanceActions(): void {
     },
   });
   registerAction({
-    id: 'payroll.approve', name: tr('Утвердить ведомость'), cap: 'payroll_approve',
+    id: 'payroll.approve', lack: noMain, name: tr('Утвердить ведомость'), cap: 'payroll_approve',
     about: tr('Фиксирует суммы и курсы ведомости. Утвердившим считается тот, кто принял решение на предыдущем подтверждении: ему нужно право утверждать зарплаты, и собирать эту ведомость он не должен'),
     inputs: [PAYROLL], outputs: [],
     run: async (tx, inputs, ctx) => {
@@ -79,7 +82,7 @@ export function registerFinanceActions(): void {
     },
   });
   registerAction({
-    id: 'payroll.pay', name: tr('Записать выплату зарплаты'), cap: 'finance_operate', about: tr('Проводит расход на всю сумму утверждённой ведомости. Второй раз ту же ведомость не выплатить. Если ведомостей несколько, каждая компания платит со своего счёта: выбранного или указанного у неё для зарплаты'),
+    id: 'payroll.pay', lack: noMain, name: tr('Записать выплату зарплаты'), cap: 'finance_operate', about: tr('Проводит расход на всю сумму утверждённой ведомости. Второй раз ту же ведомость не выплатить. Если ведомостей несколько, каждая компания платит со своего счёта: выбранного или указанного у неё для зарплаты'),
     inputs: [PAYROLL, { id: 'accountId', name: tr('Счёт'), type: 'text', required: true, pick: 'account' }],
     outputs: [{ id: 'operationId', name: tr('Операция'), type: 'text' }],
     run: async (tx, inputs, ctx) => {
@@ -93,7 +96,7 @@ export function registerFinanceActions(): void {
     },
   });
   registerAction({
-    id: 'payroll.advance', name: tr('Выплатить аванс сотруднику'), cap: 'payroll_approve',
+    id: 'payroll.advance', lack: noMain, name: tr('Выплатить аванс сотруднику'), cap: 'payroll_approve',
     about: tr('Проводит расход и запоминает аванс: ближайшие ведомости вычтут его из зарплаты, а чего не хватит, перенесут на следующий месяц. По одной заявке аванс выплачивается один раз. Перед этим действием поставьте подтверждение'),
     inputs: [
       { id: 'userId', name: tr('Сотрудник'), type: 'user', required: true }, { id: 'currency', name: tr('Валюта аванса'), type: 'currency', hint: tr('В ней запомнится долг. Пусто: основная валюта') }, { id: 'amount', name: tr('Сумма'), type: 'money', required: true, currencyField: 'currency' },
@@ -106,7 +109,7 @@ export function registerFinanceActions(): void {
     },
   });
   registerAction({
-    id: 'payroll.final', name: tr('Посчитать расчёт при увольнении'), cap: 'payroll_prepare',
+    id: 'payroll.final', lack: noMain, name: tr('Посчитать расчёт при увольнении'), cap: 'payroll_prepare',
     about: tr('Считает, сколько должны человеку: ставка и часы за неоплаченные дни по последний и все неоплаченные начисления, минус удержания и невозвращённый аванс. Ничего не записывает и не платит. «Платить отдельно» берётся из настроек финансов: нет значит, что последний месяц заплатит зарплатная ведомость'),
     inputs: LEAVER,
     outputs: [
@@ -119,7 +122,7 @@ export function registerFinanceActions(): void {
     },
   });
   registerAction({
-    id: 'payroll.settle', name: tr('Выплатить расчёт'), cap: 'payroll_approve',
+    id: 'payroll.settle', lack: noMain, name: tr('Выплатить расчёт'), cap: 'payroll_approve',
     about: tr('Проводит расход и закрывает дни по последний и неоплаченные начисления: зарплатная ведомость их больше не посчитает. Второй раз за те же дни не заплатит. Перед этим действием поставьте подтверждение'),
     inputs: [
       ...LEAVER, { id: 'amount', name: tr('Сумма'), type: 'money', required: true }, { id: 'accountId', name: tr('Счёт'), type: 'text', required: true, pick: 'account' },
@@ -134,7 +137,7 @@ export function registerFinanceActions(): void {
     }),
   });
   registerAction({
-    id: 'rate.set', name: tr('Записать курс'), cap: 'finance_settings', about: tr('Записывает новый курс валюты в выбранный набор. Резкий скачок останавливает заявку: его проверяет человек'),
+    id: 'rate.set', lack: noMain, name: tr('Записать курс'), cap: 'finance_settings', about: tr('Записывает новый курс валюты в выбранный набор. Резкий скачок останавливает заявку: его проверяет человек'),
     inputs: [{ id: 'setId', name: tr('Набор курсов'), type: 'text', required: true, pick: 'rateSet' }, { id: 'currency', name: tr('Валюта'), type: 'currency', required: true }, { id: 'rate', name: tr('Курс'), type: 'number', required: true, hint: tr('Сколько основной валюты стоит единица') }],
     outputs: [],
     run: async (tx, inputs, ctx) => {

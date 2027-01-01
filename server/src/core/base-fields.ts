@@ -2,6 +2,7 @@
 import type { Found } from '@crm/shared/cast';
 import { SYSTEM_FIELDS, type FieldDef, type Json, type RowData } from '@crm/shared/fields';
 import type { Db } from '../db.ts';
+import { leaving } from './inside.ts';
 
 export interface RowRecord {
   id: string;
@@ -24,6 +25,8 @@ export const toRow = (r: any): RowRecord => ({
 export const toField = (r: any): FieldDef => ({
   id: r.id, name: r.name, type: r.type, ...r.config, required: r.required, unique: r.is_unique, personal: r.personal,
 });
+/** Поле f базы b, которое живёт и после этого документа. То, что уходит вместе с удаляемым, ему не помеха. */
+export const stays = (db: Db) => db`f.archived_at is null and b.archived_at is null and f.id <> all(${leaving()}) and b.id::text <> all(${leaving()})`;
 export async function loadFields(db: Db, baseId: string): Promise<FieldDef[]> {
   const list = await db`select * from fields where base_id = ${baseId} and archived_at is null order by position, created_at`;
   return list.map(toField);

@@ -10,7 +10,8 @@ import { newSlot, type SlotRules } from '@crm/shared/slots';
 import { all, approval, branch, choice, CLEAR, condition, end, field, hours, issue, minutes, money, must, notify, record, ref, starter, task, val, when, workdays } from '../../../seed/processes.ts';
 import { own as show } from '../../views/samples.ts';
 import { client, clientBase, CLIENTS, clients, INBOX, nameOnly, ROLES } from './common.ts';
-import { base, CORE, keep, lead, look, own, process, role, run, views, work, type Builtin } from './kit.ts';
+import { base, CORE, keep, lead, look, own, over, process, role, run, views, work, type Builtin } from './kit.ts';
+import { weekly } from '../recipes/steps.ts';
 
 const def = (d: Partial<ProcessDef>): ProcessDef => ({ ...emptyDef(), ...d });
 const buttons = (title: string, ...processIds: string[]): Block => ({ id: 'go', kind: 'start', width: 'half', title, processIds });
@@ -60,7 +61,8 @@ export const workshop: Builtin = {
   group: 'craft', words: 'ремонт сервис починка аренда прокат велосипед велик самокат мото техника инструмент телефон ноутбук бытовая техника',
   fits: ['Прокат и ремонт велосипедов', 'Аренда инструмента и техники', 'Ремонт телефонов и техники', 'Прокат лыж и снаряжения'],
   lacks: 'Склада запчастей здесь нет, для него есть шаблон «Склад». Залог только записывают, банк его не держит. Названия «Велосипеды» и «Ремонты» поменяйте на свои.', later: ['mail', 'telegram', 'sms'],
-  was: ['bases.ws_clients', 'roles.ws_master'],
+  // Вместо него два шаблона: «Сервисный центр» и «Прокат». Этот видят только те, кто его уже ставил.
+  hidden: 'bases.ws_bikes', was: ['bases.ws_clients', 'roles.ws_master'],
   parts() {
     const master = role('master');
     const desk = role('ws_desk');
@@ -81,7 +83,7 @@ export const workshop: Builtin = {
           show('free', 'third', 'Свободно для проката', report('base', BIKES, { view: 'number', period: period('all'), filter: only(is('wb_status', 'eq', 'free')), measures: [count('n', 'Велосипедов')] })),
           show('ready', 'third', 'Готово к выдаче', report('base', REPAIRS, { view: 'number', period: period('all'), filter: only(is('wr_status', 'eq', 'ready')), measures: [count('n', 'Ремонтов')] })),
           show('paid', 'third', 'Ремонты за месяц', report('base', REPAIRS, { view: 'number', compare: 'prev', filter: only(is('wr_status', 'eq', 'out')), measures: [calc('sum', 'Сумма', 'sum', 'wr_price')] })),
-          rows('repairs', 'Ремонты', REPAIRS, 'board', 'wr_status', ['wr_name', 'wr_client', 'wr_master', 'wr_price']), rows('bikes', 'Велосипеды', BIKES, 'table', null), rows('visits', 'Записи на осмотр', 'bases.ws_visits', 'calendar', 'wv_time'),
+          rows('repairs', 'Ремонты', REPAIRS, 'board', 'wr_status', ['wr_name', 'wr_client', 'wr_master', 'wr_price']), rows('bikes', 'Велосипеды', BIKES, 'table', null), weekly(rows('visits', 'Записи на осмотр', 'bases.ws_visits', 'calendar', 'wv_time')),
         ],
       }, {
         name: 'Обзор', icon: 'layout-dashboard', roles: ['ws_manager'],
@@ -118,7 +120,7 @@ export const workshop: Builtin = {
       gradeLines: { ws_masters: { name: 'Мастера', about: 'Чем выше уровень, тем больше процент с ремонта', role: 'roles.master' } },
       grades: { ws_master_1: { name: 'Мастер', line: 'gradeLines.ws_masters' }, ws_master_2: { name: 'Старший мастер', line: 'gradeLines.ws_masters', color: 'gold' } },
       commissionRules: {
-        ws_percent: { name: 'Процент мастеру', active: true, processes: ['processes.ws_repair'], who: 'step', steps: ['rp_fix'], how: 'percent', of: ['data.rp_price'], rate: 30, line: 'gradeLines.ws_masters', rates: [{ grade: 'grades.ws_master_1', rate: 30 }, { grade: 'grades.ws_master_2', rate: 40 }] },
+        ws_percent: { name: 'Процент мастеру', active: false, processes: ['processes.ws_repair'], who: 'step', steps: ['rp_fix'], how: 'percent', of: ['data.rp_price'], line: 'gradeLines.ws_masters' },
       },
       processes: {
         ws_repair: process({
@@ -208,7 +210,7 @@ const exchangeBases: Record<string, FieldDef[]> = {
 
 export const exchange: Builtin = {
   id: 'exchange', icon: 'coins', name: 'Обмен валют',
-  about: 'Продажа USDT за деньги: курс, согласие и оплата покупателя по ссылке, проверка поступления, споры. Счета для оплаты сначала проверяет отдельный человек, занятый счёт второй сделке не достаётся. Крупную сделку согласует старший, менеджер получает процент по уровню.',
+  about: 'Продажа USDT за деньги: курс, согласие и оплата покупателя по ссылке, проверка поступления, споры. Счета для оплаты сначала проверяет отдельный человек, занятый счёт второй сделке не достаётся. Крупную сделку согласует старший. Процент менеджеру по его уровню посчитается сам, если вы его назначите.',
   group: 'service', words: 'обменник криптовалюта usdt биткоин валюта курс p2p',
   fits: ['Обмен криптовалюты', 'Обмен наличной валюты'], lacks: 'Для обмена валют во многих странах нужно разрешение: узнайте про своё до начала работы. Курс вписывают руками, проверку покупателей по закону вашей страны добавляете сами.', later: ['mail', 'telegram', 'sms'],
   parts() {
@@ -226,7 +228,7 @@ export const exchange: Builtin = {
       ],
       sections: [{
         name: 'Обмен', icon: 'coins', roles: ['ex_manager', 'ex_senior', 'ex_head'],
-        blocks: [buttons('Новая сделка', 'processes.ex_deal'), tasks, rows('deals', 'Сделки', DEALS, 'board', 'ed_status', ['ed_buyer', 'ed_sum', 'ed_manager']), rows('meets', 'Встречи', 'bases.ex_meets', 'calendar', 'em_time')],
+        blocks: [buttons('Новая сделка', 'processes.ex_deal'), tasks, rows('deals', 'Сделки', DEALS, 'board', 'ed_status', ['ed_buyer', 'ed_sum', 'ed_manager']), weekly(rows('meets', 'Встречи', 'bases.ex_meets', 'calendar', 'em_time'))],
       }],
     });
     return {
@@ -243,14 +245,15 @@ export const exchange: Builtin = {
         ex_deals: { ...base('Сделки', 'arrow-left-right', 'Все обмены', exchangeBases.ex_deals), views: board('ed_status') }, ex_meets: base('Встречи', 'calendar', 'Новые покупатели записываются сами по ссылке', exchangeBases.ex_meets),
       },
       kinds: { ex_deals: { name: 'Сделки', icon: 'arrow-left-right', color: 'teal', about: 'Обмен и запись на встречу' }, ex_accounts: { name: 'Счета для оплаты', icon: 'credit-card', color: 'violet', about: 'Проверка до работы и каждый месяц' } },
-      gradeLines: { ex_managers: { name: 'Менеджеры обмена', about: 'Чем выше уровень, тем больше процент со сделки', role: 'roles.ex_manager' } },
+      gradeLines: { ex_managers: { name: 'Менеджеры обмена', about: 'Чем выше уровень, тем больше может быть процент со сделки. Впишите его в «Правилах комиссий» и включите правило: пока ничего не начисляется', role: 'roles.ex_manager' } },
       grades: { ex_grade_1: { name: 'Младший менеджер', line: 'gradeLines.ex_managers' }, ex_grade_2: { name: 'Менеджер', line: 'gradeLines.ex_managers', color: 'blue' }, ex_grade_3: { name: 'Старший менеджер', line: 'gradeLines.ex_managers', color: 'gold' } },
       commissionRules: {
-        ex_percent: { name: 'Процент за сделку', active: true, processes: ['processes.ex_deal'], who: 'starter', how: 'percent', of: ['data.dl_sum'], rate: 0.5, line: 'gradeLines.ex_managers', rates: [{ grade: 'grades.ex_grade_2', rate: 0.7 }, { grade: 'grades.ex_grade_3', rate: 1 }] },
+        ex_percent: { name: 'Процент за сделку', active: false, processes: ['processes.ex_deal'], who: 'starter', how: 'percent', of: ['data.dl_sum'], line: 'gradeLines.ex_managers' },
       },
       processes: {
         ex_deal: process({
           group: 'sales', name: 'Сделка', about: 'Курс, согласие покупателя, оплата на свободный счёт, проверка поступления и доход.', icon: 'arrow-left-right', kind: 'ex_deals',
+          asks: { limit: { name: 'С какой суммы нужно согласие', hint: 'Ноль: согласовать каждую сделку', kind: 'money', at: over('dl_big') } },
           def: def({
             title: '{{data.dl_buyer.eb_name}}: {{data.dl_amount}}',
             form: [
@@ -259,7 +262,7 @@ export const exchange: Builtin = {
             ],
             steps: [
               { id: 'dl_count', kind: 'calc', field: field('dl_sum', 'К оплате', 'money'), expr: '{data.dl_amount} * {data.dl_rate}' },
-              condition('dl_big', 'Сделка крупная?', branch('dl_big_yes', 'Да', all(when('data.dl_sum', 'gt', 5000)), approval('dl_senior', senior, 'согласует крупную сделку на {{data.dl_sum}}', minutes(30))), branch('dl_big_no', 'Нет', null)),
+              condition('dl_big', 'Сделка крупная?', branch('dl_big_yes', 'Да', all(when('data.dl_sum', 'gte', 5000)), approval('dl_senior', senior, 'согласует крупную сделку на {{data.dl_sum}}', minutes(30))), branch('dl_big_no', 'Нет', null)),
               record('dl_card', 'create', DEALS, 'source', { ed_name: { expr: 'текст("Сделка № "; {req.no})' }, ed_buyer: ref('data.dl_buyer'), ed_amount: ref('data.dl_amount'), ed_rate: ref('data.dl_rate'), ed_sum: ref('data.dl_sum'), ed_manager: ref('req.starter'), ed_status: val('ask') }),
               decide(approval('dl_agree', outside('Покупатель'), 'Обмен: {{data.dl_amount}} за {{data.dl_sum}}. Согласны?', hours(2)), [], [deal('dl_refused', 'cancel'), notify('dl_tell', starter, 'Покупатель {{data.dl_buyer.eb_name}} отказался от обмена')]),
               issue('dl_account', ACCOUNTS, starter, all(when('ea_status', 'eq', 'active')), { perTake: 1, repeat: 'free', scope: [], order: 'old', returnHours: null, short: 'wait' }), account('dl_busy', 'busy'), deal('dl_wait', 'pay', { ed_account: ref('step.dl_account.rowId') }),

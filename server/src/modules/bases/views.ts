@@ -1,6 +1,7 @@
 // Сохранённые виды базы: свои и общие.
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { CALENDARS } from '@crm/shared/agenda';
 import { baseGrant, can } from '@crm/shared/rights';
 import { read } from '../../core/read.ts';
 import { me, type SessionUser } from '../../core/access.ts';
@@ -21,6 +22,8 @@ const config = z.object({
   boardField: z.string().max(60).nullish(),
   /** Поле-дата для календаря. */
   dateField: z.string().max(60).nullish(),
+  /** Каким открыть календарь. */
+  calendar: z.enum(CALENDARS).nullish(),
 });
 const body = z.object({ name: z.string().trim().min(1, 'Напишите название').max(60), type: z.enum(['table', 'board', 'calendar']), config, shared: z.boolean().default(false) });
 const present = (v: any) => ({ id: v.id, name: v.name, type: v.type, config: { sort: [], columns: [], ...v.config }, shared: v.owner_id === null });

@@ -113,7 +113,7 @@ test('согласование платежа: отказ, доработка, �
 let service = '';
 test('тестирование сервиса: ошибки, повторная проверка, запуск', async () => {
   for (let i = 0; i < 8; i++) await add('accounts', { acc_name: `Аккаунт ${i}`, acc_status: 'active', acc_country: 'gb' });
-  const id = await start(who.tester, 'service_testing', { sv_name: 'Новый сервис', sv_url: 'example.com', sv_country: 'gb', sv_reward: '15,50' });
+  const id = await start(who.tester, 'service_testing', { sv_title: 'Новый сервис', sv_url: 'example.com', sv_country: 'gb', sv_reward: '15,50' });
   await walk(id, { sv_check: [{ data: { sv_result: 'errors', sv_errors: 'Не входит' } }, { data: { sv_login: true, sv_result: 'works' } }] });
   check('service_testing', await trace(id));
   [{ id: service }] = await t.sql<{ id: string }[]>`select id from rows where data ->> 'srv_name' = 'Новый сервис'`;

@@ -39,6 +39,14 @@ export async function needOpenMonth(db: Db, date: string): Promise<void> {
   if (closed) throw conflict(tr('Месяц {month}.{month2} закрыт, операции за него не меняются', { month: month.slice(5, 7), month2: month.slice(0, 4) }));
 }
 
+/** День, которым можно провести деньги задним числом. Он ещё впереди или его месяц закрыт: сегодня. */
+export async function openDay(db: Db, date: string): Promise<string> {
+  const today = await dayNow(db);
+  if (date >= today || monthOf(date) === monthOf(today)) return date < today ? date : today;
+  await db`select pg_advisory_xact_lock_shared(hashtextextended(${`month:${monthOf(date)}`}, 0))`;
+  return (await db`select 1 from closed_months where month = ${monthOf(date)}`).length ? today : date;
+}
+
 /** Дальше этого предела число уже не точное: копейки пропали бы молча. */
 function whole(amount: number): number {
   if (!Number.isSafeInteger(amount)) throw bad('Слишком большая сумма');

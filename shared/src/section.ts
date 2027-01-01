@@ -1,4 +1,5 @@
 // Страница раздела: сетка блоков. Новый вид блока описывают в двух местах: server/src/modules/views/blocks.ts и web/src/pages/sections/blocks.tsx.
+import type { CalendarMode } from './agenda.ts';
 import type { Filter } from './fields.ts';
 import { mark } from './i18n.ts';
 import type { Period, ReportConfig, ReportView } from './report.ts';
@@ -21,6 +22,10 @@ export interface BaseBlock extends Common {
   field: string | null;
   /** Какие поля показать. Пусто: первые поля базы. */
   columns: string[];
+  /** Каким открыть календарь. Нет значения: месяц. */
+  calendar?: CalendarMode | null;
+  /** Что открывает свободное место календаря. Пусто: форма новой строки. */
+  processId?: string | null;
 }
 /** Число, график, цель, сравнение людей, воронка: всё это отчёт. Готовый из раздела «Отчёты» или свой, описанный прямо в блоке. */
 export interface ReportBlock extends Common {

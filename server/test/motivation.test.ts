@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { ourToday } from '@crm/shared/zone';
 import { toMinor } from '@crm/shared/money';
 import { earn, emptyCommission, type CheckReply, type CommissionDef, type CommissionsReply, type Growth, type PeopleReply, type RuleRow } from '@crm/shared/motivation';
 import { emptyReport, type ReportResult } from '@crm/shared/report';
@@ -15,7 +16,7 @@ let [boss, fin, dir, lead, ann, bob]: Client[] = [];
 let deal = '';
 let rateSet = '';
 const id = {} as Record<'line' | 'junior' | 'senior', string>;
-const month = new Date().toISOString().slice(0, 7);
+const month = ourToday().slice(0, 7);
 const usdt = (n: number) => toMinor(n, 'USDT');
 const kzt = (n: number) => toMinor(n, 'KZT');
 /** В суммах стоят неразрывные пробелы. */
