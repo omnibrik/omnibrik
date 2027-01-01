@@ -10,7 +10,7 @@ import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
 import { anew, arrange, bill, cash, count, dropPay, offer, onlyFor, orderByHand, orderByLink, owes, REFUSED, selfRow, settle, settleForm, someone, toPay, type NewOrder, type Visit } from '../recipes/orders.ts';
-import { board, unless } from '../recipes/steps.ts';
+import { board, unless, weekly } from '../recipes/steps.ts';
 import { reply } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, ROLES, roles, seen } from './common.ts';
 import { owe } from './front.ts';
@@ -216,10 +216,10 @@ export const customMade: Builtin = {
         {
           name: 'Заказы на изготовление', icon: 'package', roles: ['manager'],
           blocks: [
-            tasks, start('made_new', 'made_warranty'), rows('board', 'Заказы', 'board', 'mko_status', ['mko_name', 'mko_client', 'mko_sum', 'mko_until']), rows('measures', 'Замеры', 'calendar', 'mko_measure', ['mko_name', 'mko_place', 'mko_who']), rows('fits', 'Монтажи', 'calendar', 'mko_fit', ['mko_name', 'mko_place', 'mko_who']), rows('repairs', 'Выезды по гарантии', 'calendar', 'mko_gat', ['mko_name', 'mko_place', 'mko_gwho']), owe,
+            tasks, start('made_new', 'made_warranty'), rows('board', 'Заказы', 'board', 'mko_status', ['mko_name', 'mko_client', 'mko_sum', 'mko_until']), weekly(rows('measures', 'Замеры', 'calendar', 'mko_measure', ['mko_name', 'mko_place', 'mko_who'])), weekly(rows('fits', 'Монтажи', 'calendar', 'mko_fit', ['mko_name', 'mko_place', 'mko_who'])), rows('repairs', 'Выезды по гарантии', 'calendar', 'mko_gat', ['mko_name', 'mko_place', 'mko_gwho']), owe,
           ],
         },
-        { name: 'Мои замеры и монтажи', icon: 'map-pin', roles: ['master'], blocks: [tasks, rows('fits', 'Монтажи', 'calendar', 'mko_fit', ['mko_name', 'mko_place', 'mko_phone']), rows('measures', 'Замеры', 'calendar', 'mko_measure', ['mko_name', 'mko_place', 'mko_phone'])] },
+        { name: 'Мои замеры и монтажи', icon: 'map-pin', roles: ['master'], blocks: [tasks, weekly(rows('fits', 'Монтажи', 'calendar', 'mko_fit', ['mko_name', 'mko_place', 'mko_phone'])), weekly(rows('measures', 'Замеры', 'calendar', 'mko_measure', ['mko_name', 'mko_place', 'mko_phone']))] },
         { name: 'Цех сейчас', icon: 'wrench', roles: ['shopfloor'], blocks: [tasks, rows('work', 'Что изготовить', 'table', null, ['mko_name', 'mko_size', 'mko_until'], only(is('mko_status', 'eq', 'make'))), rows('dates', 'Сроки', 'calendar', 'mko_until', ['mko_name', 'mko_status'], only(is('mko_status', 'in', ['make', 'ready', 'fit'])))] },
         {
           name: 'Изделия в цифрах', icon: 'layout-dashboard', roles: ['owner'],

@@ -188,11 +188,11 @@ export const photo: Builtin = {
         {
           name: 'Мои съёмки', icon: 'camera', roles: ['photographer'],
           blocks: [
-            tasks, { id: 'start', kind: 'start', width: 'half', title: 'Начать', processIds: ['processes.shoot_new'] }, rows('days', 'Съёмки по дням', SHOOTS, 'calendar', 'sht_at', ['sht_name', 'sht_where', 'sht_status'], only(is('sht_status', 'ne', 'cancel'))),
+            tasks, { id: 'start', kind: 'start', width: 'half', title: 'Начать', processIds: ['processes.shoot_new'] }, { ...rows('days', 'Съёмки по дням', SHOOTS, 'calendar', 'sht_at', ['sht_name', 'sht_where', 'sht_status'], only(is('sht_status', 'ne', 'cancel'))), calendar: 'week', processId: 'processes.shoot_new' } as Block,
             rows('board', 'На каком этапе', SHOOTS, 'board', 'sht_status', ['sht_name', 'sht_at', 'sht_due', 'sht_left']), editing,
             show('month', 'half', 'Съёмок в этом месяце', report('base', SHOOTS, { view: 'number', compare: 'prev', period: period('month', 'sht_at'), filter: only(is('sht_status', 'ne', 'cancel')), measures: [amount('n', 'Съёмок')] })),
             show('wait', 'half', 'Ждём от клиентов', report('base', PAYMENTS, { view: 'number', period: period('all'), filter: only(is('pm_status', 'in', ['wait', 'late'])), measures: [calc('sum', 'Ждём', 'sum', 'pm_sum')] })), owe,
-            text('begin', '# С чего начать\n- **Вы сами.** На странице «Сотрудники» дайте себе роль «Фотограф»: задачи о съёмках приходят ей.\n- **Услуги.** Впишите, что вы снимаете: сколько длится, сколько готовых фото и через сколько дней отдаёте. Отметка «Показывать клиентам» открывает услугу в форме заявки.\n- **Часы съёмок.** По умолчанию каждый день с 8 до 21. Поменять их можно в настройках поля «Когда» базы «Съёмки».\n- **Ссылка.** Адрес формы для клиентов лежит в процессе «Заявка на съёмку».\n- **Деньги.** Пришла оплата? Поставьте «Оплачено» в списке «Кто ещё не заплатил», и съёмка пойдёт дальше сама.\n- **Помощник с обработкой.** Дайте человеку роль «Ретушёр» и выберите его в карточке съёмки: денег и телефонов он не увидит.\n\nВсё готово? Удалите этот блок.'),
+            text('begin', '# С чего начать\n- **Вы сами.** На странице «Сотрудники» дайте себе роль «Фотограф»: задачи о съёмках приходят ей.\n- **Услуги.** Впишите, что вы снимаете: сколько длится, сколько готовых фото и через сколько дней отдаёте. Отметка «Показывать клиентам» открывает услугу в форме заявки.\n- **Часы съёмок.** По умолчанию каждый день с 8 до 21. Поменять их можно в настройках поля «Когда» базы «Съёмки».\n- **Ссылка.** Адрес формы для клиентов лежит в процессе «Заявка на съёмку».\n- **Деньги.** Пришла оплата? Поставьте «Оплачено» в списке «Кто ещё не заплатил», и съёмка пойдёт дальше сама.\n- **Помощник с обработкой.** Дайте человеку роль «Ретушёр» и выберите его в карточке съёмки: денег и телефонов он не увидит.\n\nВсё готово? Администратор может убрать этот блок.'),
           ],
         },
         { name: 'Снимки в обработке', icon: 'image', roles: ['retoucher'], blocks: [tasks, editing] },
@@ -202,7 +202,7 @@ export const photo: Builtin = {
       ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service', 'refunds') }, inbox: INBOX, processes: flows(), kinds: kinds('sales', 'visits', 'payments', 'clients'),
       roles: { photographer: { name: 'Фотограф', color: 'violet', about: 'Снимает, ведёт клиентов и видит деньги' }, retoucher: { name: 'Ретушёр', color: 'teal', about: 'Обрабатывает снимки к сроку', hireable: true } },
       bases: {
-        ...CORE.bases, clients: clientBase(people), price_list: serviceBase(kindsOf), shoots: { ...base('Съёмки', 'camera', 'Кого, когда и где снимаем и на каком это этапе', shoots), views: { ...calendar('sht_at'), ...board('sht_status') } }, payments: paymentBase(bases.payments),
+        ...CORE.bases, clients: clientBase(people), price_list: serviceBase(kindsOf), shoots: { ...base('Съёмки', 'camera', 'Кого, когда и где снимаем и на каком это этапе', shoots), views: { ...calendar('sht_at', 'week'), ...board('sht_status') } }, payments: paymentBase(bases.payments),
       },
       rights: {
         photographer: {

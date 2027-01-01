@@ -99,7 +99,7 @@ export const visit = {
 export const visitTime = (rules: Partial<SlotRules> = {}): FieldDef => field('vi_at', 'Время', 'datetime', { slot: { ...newSlot(), step: 30, service: 'vi_service', serviceMinutes: 'sv_minutes', ...rules } });
 export const visits = (time: FieldDef = visitTime(), ...more: FieldDef[]): FieldDef[] => mix([visit.name, visit.client, visit.service, ...(time.slot?.by === visit.master.id ? [visit.master] : []), time, visit.status], more, [visit.note, visit.was, visit.closed]);
 export const visitBase = (list: FieldDef[] = visits(), about = 'Кто, когда и на что записан') => ({
-  ...base('Записи', 'calendar', about, list), views: { kalendar: { name: 'Календарь', type: 'calendar', config: { sort: [], columns: [], dateField: 'vi_at' } }, po_statusam: { name: 'По статусам', type: 'board', config: { sort: [], columns: [], boardField: 'vi_status' } } },
+  ...base('Записи', 'calendar', about, list), views: { kalendar: { name: 'Календарь', type: 'calendar', config: { sort: [], columns: [], dateField: 'vi_at', calendar: 'day' } }, po_statusam: { name: 'По статусам', type: 'board', config: { sort: [], columns: [], boardField: 'vi_status' } } },
 });
 
 // ——— Товары ———

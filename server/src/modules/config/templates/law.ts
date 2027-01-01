@@ -11,7 +11,7 @@ import { tuned } from '../recipes/book.ts';
 import { callOff, moneyRecipes } from '../recipes/money.ts';
 import { count, onlyFor, pause, REFUSED, untilDay } from '../recipes/orders.ts';
 import { aboutUs, aboutUsSet, byRole, calling, callMe, newOne, whoIs } from '../recipes/pipeline.ts';
-import { board, calendar, notToday, tell, unless, withClient } from '../recipes/steps.ts';
+import { board, calendar, notToday, tell, unless, withClient, weekly } from '../recipes/steps.ts';
 import { firstPay, howToPay, price, right, say, split, terms } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, ROLES, roles, seen } from './common.ts';
 import { base, CORE, keep, lead, look, own, process, role, run, views, work, type Builtin } from './kit.ts';
@@ -280,7 +280,7 @@ export const law: Builtin = {
         {
           name: 'Обращения и документы', icon: 'inbox', roles: ['helper'],
           blocks: [
-            tasks, start, rows('meets', 'Консультации', CASES, 'calendar', 'cas_meet', ['cas_name', 'cas_who'], only(is('cas_stage', 'eq', 'meet'))), rows('docs', 'Ждём документы', CASES, 'table', null, ['cas_name', 'cas_client', 'cas_need', 'cas_who'], only(is('cas_stage', 'eq', 'docs'))),
+            tasks, start, { ...weekly(rows('meets', 'Консультации', CASES, 'calendar', 'cas_meet', ['cas_name', 'cas_who'], only(is('cas_stage', 'eq', 'meet')))), processId: 'processes.case_new' } as Block, rows('docs', 'Ждём документы', CASES, 'table', null, ['cas_name', 'cas_client', 'cas_need', 'cas_who'], only(is('cas_stage', 'eq', 'docs'))),
             rows('owe', 'Кого спросить об оплате', PAYMENTS, 'table', null, ['pm_client', 'pm_what', 'pm_sum', 'pm_until', 'pm_status'], only(is('pm_status', 'in', ['wait', 'late']))),
           ],
         },
@@ -298,7 +298,7 @@ export const law: Builtin = {
       ...CORE, reports: v.reports, sections: v.sections, categories: { ...CORE.categories, ...categories('service', 'refunds') }, kinds: kinds('sales', 'jobs', 'clients', 'paperwork', 'payments'),
       roles: { lawyer: { name: 'Юрист', color: 'blue', about: 'Консультирует, ведёт свои дела и отвечает за сроки', hireable: true }, helper: { ...ROLES.helper, about: 'Принимает обращения, записывает к юристу, собирает документы и напоминает об оплате' }, ...roles('owner') },
       bases: {
-        ...CORE.bases, clients: clientBase(people, 'Кому вы помогаете'), law_cases: { ...base('Дела клиентов', 'briefcase', 'Каждое дело: этап, юрист, ближайший срок и оплата', cases), views: { ...board('cas_stage'), ...calendar('cas_meet') } },
+        ...CORE.bases, clients: clientBase(people, 'Кому вы помогаете'), law_cases: { ...base('Дела клиентов', 'briefcase', 'Каждое дело: этап, юрист, ближайший срок и оплата', cases), views: { ...board('cas_stage'), ...calendar('cas_meet', 'week') } },
         case_dates: { ...base('Сроки по делам', 'clock', 'Что и до какого дня сделать, чтобы ничего не пропустить', dates), views: calendar('dln_day') }, payments: paymentBase(bases.payments),
       },
       inbox: INBOX, processes: flows(),

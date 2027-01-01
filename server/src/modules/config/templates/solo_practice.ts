@@ -67,7 +67,7 @@ const flows = () => ({
   ...tuned(clientRecipes({ asks: 'practitioner', after: 21, next: false, booked: true, quiet: true, text: 'Здравствуйте! Мы давно не встречались. Если хотите продолжить, ответьте на это сообщение, и мы подберём время.' }), bases, 'client_back'),
 });
 
-const today = (width: Block['width']): Block => ({ id: 'today', kind: 'base', width, title: 'Встречи', baseId: VISITS, view: 'calendar', field: 'vi_at', columns: ['vi_name', 'vi_service', 'vi_status'], filter: only(is('vi_status', 'ne', 'cancel')) });
+const today = (width: Block['width']): Block => ({ id: 'today', kind: 'base', width, title: 'Встречи', baseId: VISITS, view: 'calendar', calendar: 'day', processId: 'processes.visit_desk', field: 'vi_at', columns: ['vi_name', 'vi_service', 'vi_status'], filter: only(is('vi_status', 'ne', 'cancel')) });
 const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: '' };
 const start: Block = { id: 'start', kind: 'start', width: 'half', title: 'Записать', processIds: ['processes.visit_desk'] };
 
@@ -89,7 +89,7 @@ export const soloPractice: Builtin = {
         {
           name: 'Моя практика', icon: 'calendar', roles: ['practitioner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Услуги.** В базе «Услуги» впишите, на что к вам записываются, сколько это длится и стоит. Уберите отметку «Показывать клиентам», если по ссылке записываться нельзя.\n- **Часы.** Записаться можно по будням с 10:00 до 20:00 и в субботу до 16:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для клиентов.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку в профиль соцсети или отправьте её клиенту.\n- **Платят вперёд?** Ниже есть форма «Принять оплату»: впишите, за сколько встреч, и система сама посчитает, сколько осталось.\n- **Помощника нет?** Ничего делать не нужно: все задачи придут вам.\n\nВсё готово? Удалите этот блок.', 'half'), tasks, start, today('full'),
+            text('begin', '# С чего начать\n- **Услуги.** В базе «Услуги» впишите, на что к вам записываются, сколько это длится и стоит. Уберите отметку «Показывать клиентам», если по ссылке записываться нельзя.\n- **Часы.** Записаться можно по будням с 10:00 до 20:00 и в субботу до 16:00. Поменять: база «Записи», поле «Время».\n- **Ссылка для клиентов.** Откройте процесс «Запись по ссылке», шаг «Старт», и поставьте ссылку в профиль соцсети или отправьте её клиенту.\n- **Платят вперёд?** Ниже есть форма «Принять оплату»: впишите, за сколько встреч, и система сама посчитает, сколько осталось.\n- **Помощника нет?** Ничего делать не нужно: все задачи придут вам.\n\nВсё готово? Администратор может убрать этот блок.', 'half'), tasks, start, today('full'),
             { id: 'pay', kind: 'form', width: 'half', title: 'Принять оплату', baseId: PAYMENTS, fields: ['pm_client', 'pm_what', 'pm_sum', 'pv_count', 'pm_status', 'pm_until'] }, show('debts', 'half', 'Кто должен', REPORTS.debts.config),
             show('income', 'half', 'Пришло за месяц', report('base', PAYMENTS, { view: 'number', compare: 'prev', period: period('month', 'pm_paid'), filter: only(is('pm_status', 'eq', 'paid')), measures: [{ id: 'sum', name: 'Пришло', fn: 'sum', field: 'pm_sum' }] })),
             show('held', 'half', 'Проведено за месяц', report('base', VISITS, { view: 'number', compare: 'prev', period: period('month', 'vi_at'), filter: only(is('vi_status', 'eq', 'came')), measures: [count('n', 'Встреч')] })),

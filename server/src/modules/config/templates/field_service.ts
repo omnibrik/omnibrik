@@ -179,7 +179,7 @@ const flows = () => ({
   ...tuned(moneyRecipes({ asks: 'dispatcher' }), bases, 'payment_in', 'payment_late', 'payment_fix'),
 });
 
-const trips = (id: string, title: string, columns: string[]): Block => ({ id, kind: 'base', width: 'full', title, baseId: JOBS, view: 'calendar', field: 'job_at', columns, filter: only(is('job_status', 'ne', 'cancel')) });
+const trips = (id: string, title: string, columns: string[], calendar: 'day' | 'week' = 'day'): Block => ({ id, kind: 'base', width: 'full', title, baseId: JOBS, view: 'calendar', calendar, processId: 'processes.crew_new', field: 'job_at', columns, filter: only(is('job_status', 'ne', 'cancel')) });
 const list = (id: string, title: string, baseId: string, columns: string[], filter = only()): Block => ({ id, kind: 'base', width: 'full', title, baseId, view: 'table', field: null, columns, filter });
 
 export const fieldService: Builtin = {
@@ -206,7 +206,7 @@ export const fieldService: Builtin = {
           name: 'Диспетчерская', icon: 'calendar', roles: ['dispatcher'],
           blocks: [tasks, start('Начать', 'crew_new'), trips('day', 'Кто куда едет', ['job_name', 'job_place', 'job_who', 'job_status']), list('again', 'Нужен ещё выезд', JOBS, ['job_name', 'job_place', 'job_phone', 'job_did', 'job_was'], only(is('job_status', 'eq', 'more'))), list('purse', 'Деньги ещё у мастеров', JOBS, ['job_name', 'job_who', 'job_sum', 'job_at', 'job_cash'], only(is('job_cash', 'eq', 'his'))), owe],
         },
-        { name: 'Мои выезды', icon: 'map-pin', roles: ['master'], blocks: [trips('day', 'Куда ехать', ['job_name', 'job_place', 'job_phone', 'job_status']), tasks] },
+        { name: 'Мои выезды', icon: 'map-pin', roles: ['master'], blocks: [trips('day', 'Куда ехать', ['job_name', 'job_place', 'job_phone', 'job_status'], 'week'), tasks] },
         {
           name: 'Выезды в цифрах', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
@@ -225,7 +225,7 @@ export const fieldService: Builtin = {
       roles: { dispatcher: { name: 'Диспетчер', color: 'orange', about: 'Принимает вызовы, назначает мастеров и следит за оплатой', hireable: true }, master: { ...ROLES.master, about: 'Ездит к клиентам, отчитывается с фото' }, ...roles('owner') },
       bases: {
         ...CORE.bases, clients: clientBase(bases.clients, 'К кому ездим и как связаться'), price_list: serviceBase(bases.price_list), payments: paymentBase(bases.payments),
-        field_jobs: { ...base('Выезды', 'map-pin', 'Куда, когда и кто едет, что сделано', jobs), views: { ...calendar('job_at'), ...board('job_status') } }, regular_jobs: { ...base('Постоянные выезды', 'repeat', 'К кому ездим по графику и когда следующий раз', regular), views: calendar('reg_next') },
+        field_jobs: { ...base('Выезды', 'map-pin', 'Куда, когда и кто едет, что сделано', jobs), views: { ...calendar('job_at', 'day'), ...board('job_status') } }, regular_jobs: { ...base('Постоянные выезды', 'repeat', 'К кому ездим по графику и когда следующий раз', regular), views: calendar('reg_next') },
       },
       rights: {
         dispatcher: { ...v.rights('dispatcher'), inbox: 'all', kinds: { visits: run('all'), jobs: run('all'), clients: run('own'), payments: run('own') }, bases: { clients: work, price_list: look, field_jobs: { ...work, reveal: 'all' }, regular_jobs: { ...work, reveal: 'all' }, payments: { ...work, readonly: ['pm_booked'] } } },

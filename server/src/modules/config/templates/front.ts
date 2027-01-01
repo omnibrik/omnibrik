@@ -12,7 +12,7 @@ export const tasks: Block = { id: 'tasks', kind: 'tasks', width: 'half', title: 
 export const start = (title: string, ...keys: string[]): Block => ({ id: 'start', kind: 'start', width: 'half', title, processIds: keys.map((k) => `processes.${k}`) });
 /** Календарь записей. Отменённых в нём нет: их время свободно. */
 export const day = (title: string, ...more: string[]): Block => ({
-  id: 'day', kind: 'base', width: 'full', title, baseId: VISITS, view: 'calendar', field: 'vi_at', columns: ['vi_name', 'vi_service', 'vi_master', 'vi_status', ...more], filter: only(is('vi_status', 'ne', 'cancel')),
+  id: 'day', kind: 'base', width: 'full', title, baseId: VISITS, view: 'calendar', calendar: 'day', processId: 'processes.visit_desk', field: 'vi_at', columns: ['vi_name', 'vi_service', 'vi_master', 'vi_status', ...more], filter: only(is('vi_status', 'ne', 'cancel')),
 });
 export const owe: Block = {
   id: 'owe', kind: 'base', width: 'full', title: 'Кто ещё не заплатил', baseId: PAYMENTS, view: 'table', field: null, columns: ['pm_client', 'pm_what', 'pm_sum', 'pm_until', 'pm_status'], filter: only(is('pm_status', 'in', ['wait', 'late'])),

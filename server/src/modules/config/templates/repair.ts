@@ -10,7 +10,7 @@ import { own as show, text } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
 import { anew, arrange, bill, dropPay, offer, onlyFor, orderByHand, orderByLink, REFUSED, selfRow, someone, spendFix, spendOn, type NewOrder } from '../recipes/orders.ts';
-import { board, calendar, hiddenFrom, howMany, tell, unless } from '../recipes/steps.ts';
+import { board, calendar, hiddenFrom, howMany, tell, unless, weekly } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
 import { owe } from './front.ts';
 import { base, CORE, keep, lead, look, process, run, views, work, type Builtin } from './kit.ts';
@@ -260,7 +260,7 @@ export const repair: Builtin = {
         {
           name: 'Объекты и заявки', icon: 'house', roles: ['manager'],
           blocks: [
-            tasks, start('repair_new', 'repair_extra'), rows('board', 'Объекты', OBJECTS, 'board', 'rob_status', ['rob_name', 'rob_client', 'rob_sum', 'rob_until']), rows('measures', 'Замеры', OBJECTS, 'calendar', 'rob_measure', ['rob_name', 'rob_foreman', 'rob_phone']),
+            tasks, start('repair_new', 'repair_extra'), rows('board', 'Объекты', OBJECTS, 'board', 'rob_status', ['rob_name', 'rob_client', 'rob_sum', 'rob_until']), weekly(rows('measures', 'Замеры', OBJECTS, 'calendar', 'rob_measure', ['rob_name', 'rob_foreman', 'rob_phone'])),
             rows('stages', 'Этапы на приёмке и с близким сроком', STAGES, 'table', null, ['rst_name', 'rst_object', 'rst_until', 'rst_status', 'rst_sum'], { match: 'all', items: [is('rst_status', 'in', ['plan', 'work', 'wait', 'ready']), is('rst_until', 'lte', { ref: 'today' })] }), owe,
           ],
         },

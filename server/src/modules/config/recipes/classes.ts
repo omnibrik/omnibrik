@@ -49,7 +49,7 @@ export const lessons = (...more: FieldDef[]): FieldDef[] => [
   field('lsn_told', 'Какое время знают люди', 'datetime', { hint: 'Ставит процесс. Поменяли начало, и он сообщит о новом времени всем, кто записан' }),
   ...more,
 ];
-export const lessonBase = (list: FieldDef[] = lessons(), about = 'Расписание: что, когда, кто ведёт и сколько мест свободно') => ({ ...base('Занятия', 'calendar', about, list), views: { ...calendar('lsn_at'), ...board('lsn_status') } });
+export const lessonBase = (list: FieldDef[] = lessons(), about = 'Расписание: что, когда, кто ведёт и сколько мест свободно') => ({ ...base('Занятия', 'calendar', about, list), views: { ...calendar('lsn_at', 'week'), ...board('lsn_status') } });
 
 export const TRIAL = choice('trial', 'Пробное', 'violet');
 export const ONCE = choice('once', 'Разовое', 'blue');

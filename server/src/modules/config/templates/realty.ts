@@ -9,7 +9,7 @@ import { own as show } from '../../views/samples.ts';
 import { tuned } from '../recipes/book.ts';
 import { mineOr, moneyRecipes } from '../recipes/money.ts';
 import { aboutUs, aboutUsSet, byRole, calling, callMe, findClient } from '../recipes/pipeline.ts';
-import { howMany, notToday, onDate, onlyMail, tell } from '../recipes/steps.ts';
+import { howMany, notToday, onDate, onlyMail, tell, weekly } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, roles, seen } from './common.ts';
 import { base, CORE, keep, lead, look, own, process, role, run, views, type Builtin } from './kit.ts';
 
@@ -291,7 +291,7 @@ export const realty: Builtin = {
           name: 'Мои показы и клиенты', icon: 'calendar', roles: ['realtor'],
           blocks: [
             tasks, { id: 'start', kind: 'start', width: 'half', title: 'Начать', processIds: ['processes.home_client', 'processes.home_show', 'processes.home_deal'] },
-            rows('days', 'Показы', SHOWINGS, 'calendar', 'sh_at', ['sh_name', 'sh_status'], is('sh_status', 'ne', 'cancel')),
+            weekly(rows('days', 'Показы', SHOWINGS, 'calendar', 'sh_at', ['sh_name', 'sh_status'], is('sh_status', 'ne', 'cancel'))),
             rows('board', 'Кто что ищет', CLIENTS, 'board', 'rb_stage', ['cl_name', 'rb_budget', 'rb_rooms', 'rb_step', 'rb_day'], is('rb_stage', 'in', ['new', 'look', 'show', 'deal'])),
             rows('homes', 'Сейчас показываем', HOMES, 'table', null, ['ho_name', 'ho_deal', 'ho_price', 'ho_rooms', 'ho_area', 'ho_who'], is('ho_status', 'eq', 'open')),
           ],
@@ -317,7 +317,7 @@ export const realty: Builtin = {
       bases: {
         ...CORE.bases, clients: clientBase(people, 'Покупатели и собственники: кто что ищет или продаёт'),
         homes: { ...base('Объекты недвижимости', 'house', 'Что продаём и сдаём, по какой цене и до какого числа договор', homes), views: { po_statusam: { name: 'По статусам', type: 'board', config: { sort: [], columns: [], boardField: 'ho_status' } }, dogovory: { name: 'Договоры', type: 'calendar', config: { sort: [], columns: [], dateField: 'ho_until' } } } },
-        showings: { ...base('Показы', 'calendar', 'Кому, что и когда показываем и что сказал клиент', showings), views: { kalendar: { name: 'Календарь', type: 'calendar', config: { sort: [], columns: [], dateField: 'sh_at' } } } },
+        showings: { ...base('Показы', 'calendar', 'Кому, что и когда показываем и что сказал клиент', showings), views: { kalendar: { name: 'Календарь', type: 'calendar', config: { sort: [], columns: [], dateField: 'sh_at', calendar: 'week' } } } },
         payments: paymentBase(bases.payments),
       },
       inbox: INBOX, processes: flows(),

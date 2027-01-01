@@ -1,7 +1,9 @@
 // Перевод: trDeep. Строки этого файла переводятся целиком, когда каталог собран.
 // Куски процессов, которые повторяются почти в каждом деле: найти клиента, написать ему, позвать снова.
+import type { CalendarMode } from '@crm/shared/agenda';
 import type { Condition, Filter } from '@crm/shared/fields';
 import type { DateStart, Due, Executor, FormField, Operand, ProcessDef, Ref, Step } from '@crm/shared/process';
+import type { Block } from '@crm/shared/section';
 import type { FieldSight } from '@crm/shared/sight';
 import { all, any, back, branch, choice, CLEAR, condition, end, field, must, record, ref, task, when, workdays } from '../../../seed/processes.ts';
 import { CLIENTS, def } from '../templates/common.ts';
@@ -101,7 +103,10 @@ export const LIMIT = (id: string): Ask => ({ name: 'С какой суммы н�
 
 /** Виды новой базы: доска по статусам и календарь. { ...base(…), views: { ...board('zz_status'), ...calendar('zz_until') } }. */
 export const board = (field: string) => ({ po_statusam: { name: 'По статусам', type: 'board', config: { sort: [], columns: [], boardField: field } } });
-export const calendar = (field: string) => ({ kalendar: { name: 'Календарь', type: 'calendar', config: { sort: [], columns: [], dateField: field } } });
+/** mode: каким открывается. day: часы и люди, week: неделя, plan: места напротив дней. Нет значения: месяц. */
+export const calendar = (field: string, mode?: CalendarMode) => ({ kalendar: { name: 'Календарь', type: 'calendar', config: { sort: [], columns: [], dateField: field, ...(mode ? { calendar: mode } : {}) } } });
+/** Календарь в разделе открывается неделей. */
+export const weekly = (b: Block): Block => ({ ...b, calendar: 'week' }) as Block;
 /** Сколько строк базы подходит. Число лежит в data.<id>. */
 export const howMany = (id: string, name: string, baseId: string, filter: Filter): Step => ({ id: `${id}_step`, kind: 'total', baseId, filter, op: 'count', of: null, field: field(id, name, 'number') });
 /** Посчитать по формуле. Результат лежит в data.<id>. */

@@ -173,7 +173,7 @@ export const stay: Builtin = {
           name: 'Заезды и выезды', icon: 'house', roles: ['desk', 'owner'],
           blocks: [
             tasks, start('Начать', 'stay_desk'), list('due', 'Заезжают сегодня', STAYS, COLUMNS, only(is('sty_status', 'eq', 'due'))), list('leave', 'Выезжают сегодня', STAYS, COLUMNS, { match: 'all', items: [when('sty_status', 'eq', 'in'), when('sty_until', 'lte', { ref: 'today' })] }),
-            { id: 'days', kind: 'base', width: 'full', title: 'Брони по дням', baseId: STAYS, view: 'calendar', field: 'sty_from', columns: ['sty_name', 'sty_until', 'sty_status'], filter: only(is('sty_status', 'in', live)) },
+            { id: 'days', kind: 'base', width: 'full', title: 'Брони по дням', baseId: STAYS, view: 'calendar', calendar: 'plan', processId: 'processes.stay_desk', field: 'sty_from', columns: ['sty_name', 'sty_until', 'sty_status'], filter: only(is('sty_status', 'in', live)) },
             list('rooms', 'Жильё⟨посуточно⟩', ROOMS, ['rmm_name', 'rmm_guests', 'rmm_price', 'rmm_on', 'rmm_clean', 'rmm_broken']), owe,
           ],
         },
@@ -181,7 +181,7 @@ export const stay: Builtin = {
         {
           name: 'Жильё в цифрах', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Жильё.** Впишите в базу «Жильё» каждую квартиру, номер или домик: цену за сутки и как попасть. Пока их нет, бронировать нечего.\n- **Брони, которые уже есть.** Внесите их кнопкой «Новая бронь жилья»: тогда занятые дни никому не достанутся.\n- **Люди.** На странице «Сотрудники» дайте роли «Ресепшен» и «Уборка». Делаете всё сами? Возьмите обе себе.\n- **Ссылка для гостей.** Откройте процесс «Забронировать жильё по ссылке», шаг «Старт», и поставьте ссылку в соцсети и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
+            text('begin', '# С чего начать\n- **Жильё.** Впишите в базу «Жильё» каждую квартиру, номер или домик: цену за сутки и как попасть. Пока их нет, бронировать нечего.\n- **Брони, которые уже есть.** Внесите их кнопкой «Новая бронь жилья»: тогда занятые дни никому не достанутся.\n- **Люди.** На странице «Сотрудники» дайте роли «Ресепшен» и «Уборка». Делаете всё сами? Возьмите обе себе.\n- **Ссылка для гостей.** Откройте процесс «Забронировать жильё по ссылке», шаг «Старт», и поставьте ссылку в соцсети и на карты.\n\nВсё готово? Администратор может убрать этот блок.', 'half'), tasks,
             income, month('nights', 'Занято суток за месяц', calc('n', 'Суток', 'sum', 'sty_nights')), month('mean', 'Средняя бронь', calc('n', 'В среднем', 'avg', 'sty_sum')),
             show('busy', 'half', 'Загрузка за месяц', report('base', STAYS, { view: 'table', period: period('month', 'sty_from'), filter: only(is('sty_status', 'in', ['in', 'out'])), groups: [by('sty_place')], limit: 20, measures: [calc('nights', 'Суток', 'sum', 'sty_nights')] })), show('debts', 'half', 'Кто должен', REPORTS.debts.config),
           ],
@@ -193,7 +193,7 @@ export const stay: Builtin = {
       roles: { desk: { ...ROLES.desk, about: 'Бронирует, встречает и провожает гостей, берёт оплату' }, cleaner: { name: 'Уборка', color: 'teal', about: 'Убирает после гостей и сообщает о поломках. Имён и денег не видит', hireable: true }, ...roles('owner') },
       bases: {
         ...CORE.bases, clients: clientBase(bases.clients, 'Кто у вас останавливался и как с ним связаться'), rooms: { ...base('Жильё⟨посуточно⟩', 'house', 'Квартиры, номера и домики: цена, убрано ли и можно ли сдавать', rooms), views: board('rmm_clean') },
-        stays: { ...base('Брони', 'calendar', 'Кто, где и на какие дни остановится', stays), views: { ...calendar('sty_from'), ...board('sty_status') } }, payments: paymentBase(bases.payments),
+        stays: { ...base('Брони', 'calendar', 'Кто, где и на какие дни остановится', stays), views: { ...calendar('sty_from', 'plan'), ...board('sty_status') } }, payments: paymentBase(bases.payments),
       },
       rights: {
         desk: { ...v.rights('desk'), inbox: 'all', bases: { clients: work, rooms: work, stays: work, payments: { ...work, readonly: ['pm_booked'] } }, kinds: { visits: run('all'), jobs: run('all'), payments: { ...run('all'), start: false } } },

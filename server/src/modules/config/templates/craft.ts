@@ -11,6 +11,7 @@ import { all, approval, branch, choice, CLEAR, condition, end, field, hours, iss
 import { own as show } from '../../views/samples.ts';
 import { client, clientBase, CLIENTS, clients, INBOX, nameOnly, ROLES } from './common.ts';
 import { base, CORE, keep, lead, look, own, over, process, role, run, views, work, type Builtin } from './kit.ts';
+import { weekly } from '../recipes/steps.ts';
 
 const def = (d: Partial<ProcessDef>): ProcessDef => ({ ...emptyDef(), ...d });
 const buttons = (title: string, ...processIds: string[]): Block => ({ id: 'go', kind: 'start', width: 'half', title, processIds });
@@ -82,7 +83,7 @@ export const workshop: Builtin = {
           show('free', 'third', 'Свободно для проката', report('base', BIKES, { view: 'number', period: period('all'), filter: only(is('wb_status', 'eq', 'free')), measures: [count('n', 'Велосипедов')] })),
           show('ready', 'third', 'Готово к выдаче', report('base', REPAIRS, { view: 'number', period: period('all'), filter: only(is('wr_status', 'eq', 'ready')), measures: [count('n', 'Ремонтов')] })),
           show('paid', 'third', 'Ремонты за месяц', report('base', REPAIRS, { view: 'number', compare: 'prev', filter: only(is('wr_status', 'eq', 'out')), measures: [calc('sum', 'Сумма', 'sum', 'wr_price')] })),
-          rows('repairs', 'Ремонты', REPAIRS, 'board', 'wr_status', ['wr_name', 'wr_client', 'wr_master', 'wr_price']), rows('bikes', 'Велосипеды', BIKES, 'table', null), rows('visits', 'Записи на осмотр', 'bases.ws_visits', 'calendar', 'wv_time'),
+          rows('repairs', 'Ремонты', REPAIRS, 'board', 'wr_status', ['wr_name', 'wr_client', 'wr_master', 'wr_price']), rows('bikes', 'Велосипеды', BIKES, 'table', null), weekly(rows('visits', 'Записи на осмотр', 'bases.ws_visits', 'calendar', 'wv_time')),
         ],
       }, {
         name: 'Обзор', icon: 'layout-dashboard', roles: ['ws_manager'],
@@ -227,7 +228,7 @@ export const exchange: Builtin = {
       ],
       sections: [{
         name: 'Обмен', icon: 'coins', roles: ['ex_manager', 'ex_senior', 'ex_head'],
-        blocks: [buttons('Новая сделка', 'processes.ex_deal'), tasks, rows('deals', 'Сделки', DEALS, 'board', 'ed_status', ['ed_buyer', 'ed_sum', 'ed_manager']), rows('meets', 'Встречи', 'bases.ex_meets', 'calendar', 'em_time')],
+        blocks: [buttons('Новая сделка', 'processes.ex_deal'), tasks, rows('deals', 'Сделки', DEALS, 'board', 'ed_status', ['ed_buyer', 'ed_sum', 'ed_manager']), weekly(rows('meets', 'Встречи', 'bases.ex_meets', 'calendar', 'em_time'))],
       }],
     });
     return {

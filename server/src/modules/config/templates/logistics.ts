@@ -10,7 +10,7 @@ import { tuned } from '../recipes/book.ts';
 import { clientRecipes } from '../recipes/clients.ts';
 import { moneyRecipes } from '../recipes/money.ts';
 import { count, dropPay, onlyFor, orderByHand, orderByLink, owedFields, owes, pause, REFUSED, selfRow, settle, settleForm, showFor, someone, spendFix, spendOn, untilDay, type NewOrder } from '../recipes/orders.ts';
-import { board, calendar, howMany, onDate, tell, unless } from '../recipes/steps.ts';
+import { board, calendar, howMany, onDate, tell, unless, weekly } from '../recipes/steps.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, paymentBase, PAYMENTS, payments, REPORTS, roles, seen } from './common.ts';
 import { BOSS, except, income, owe, start, tasks } from './front.ts';
 import { ACCOUNT, base, CORE, keep, lead, look, process, role, run, views, work, type Builtin } from './kit.ts';
@@ -246,7 +246,7 @@ export const logistics: Builtin = {
       sections: [
         {
           name: 'Рейсы и заявки', icon: 'truck', roles: ['logist'],
-          blocks: [tasks, start('Начать', 'freight_new', 'freight_cost', 'freight_cost_fix'), trips('board', 'Где какой рейс', 'board', 'frt_status', ['frt_name', 'frt_client', 'frt_load', 'frt_truck'], is('frt_status', 'in', [...going, 'there'])), trips('loads', 'Погрузки', 'calendar', 'frt_load', ['frt_name', 'frt_truck', 'frt_driver', 'frt_status'], is('frt_status', 'ne', 'lost')), show('debts', 'half', 'Кто должен', REPORTS.debts.config)],
+          blocks: [tasks, start('Начать', 'freight_new', 'freight_cost', 'freight_cost_fix'), trips('board', 'Где какой рейс', 'board', 'frt_status', ['frt_name', 'frt_client', 'frt_load', 'frt_truck'], is('frt_status', 'in', [...going, 'there'])), weekly(trips('loads', 'Погрузки', 'calendar', 'frt_load', ['frt_name', 'frt_truck', 'frt_driver', 'frt_status'], is('frt_status', 'ne', 'lost'))), show('debts', 'half', 'Кто должен', REPORTS.debts.config)],
         },
         { name: 'Мои рейсы', icon: 'map-pin', roles: ['driver'], blocks: [tasks, start('Потратили в рейсе', 'freight_cost', 'freight_cost_fix'), trips('mine', 'Куда ехать', 'table', null, ['frt_name', 'frt_load', 'frt_from', 'frt_unload', 'frt_to', 'frt_people', 'frt_status'], is('frt_status', 'in', ['plan', 'road']))] },
         { name: 'Счета за рейсы', icon: 'receipt', roles: ['accountant'], blocks: [tasks, owe, trips('papers', 'Ждём документы', 'table', null, ['frt_name', 'frt_client', 'frt_unload', 'frt_truck', 'frt_price', 'frt_carrier', 'frt_manager'], is('frt_status', 'eq', 'there'))] },
@@ -267,7 +267,7 @@ export const logistics: Builtin = {
         logist: { name: 'Логист', color: 'orange', about: 'Принимает заявки, ищет машины, ведёт рейсы и собирает документы', hireable: true }, driver: { name: 'Водитель', color: 'blue', about: 'Отмечает погрузку и выгрузку, прикладывает фото и чеки', hireable: true }, ...roles('accountant', 'owner'),
       },
       bases: {
-        ...CORE.bases, clients: clientBase(bases.clients, 'Для кого возим и на каких условиях платят'), payments: paymentBase(bases.payments), freights: { ...base('Рейсы', 'truck', 'Каждая перевозка от заявки до оплаты', freights), views: { ...board('frt_status'), ...calendar('frt_load') } },
+        ...CORE.bases, clients: clientBase(bases.clients, 'Для кого возим и на каких условиях платят'), payments: paymentBase(bases.payments), freights: { ...base('Рейсы', 'truck', 'Каждая перевозка от заявки до оплаты', freights), views: { ...board('frt_status'), ...calendar('frt_load', 'week') } },
         trucks: { ...base('Машины и перевозчики', 'truck', 'Чем возим: водители, телефоны и срок документов', trucks), views: calendar('trk_until') },
       },
       rights: {

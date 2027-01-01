@@ -74,7 +74,7 @@ type FieldDoc = z.infer<typeof field>;
 const view = z.object({
   name: z.string().trim().min(1).max(60).describe('Название'),
   type: z.enum(['table', 'board', 'calendar']).default('table').describe('Вид. table: таблица, board: доска, calendar: календарь'),
-  config: z.looseObject({}).default({}).describe('Фильтр, порядок, группировка, колонки, поле доски или календаря. Поля пишутся ключами'),
+  config: z.looseObject({}).default({}).describe('Фильтр, порядок, группировка, колонки, поле доски или календаря. Поля пишутся ключами. Каким открывать календарь, пишется в calendar: month, week, day или plan'),
 });
 const base = z.object({
   name: z.string().trim().min(1).max(80).describe('Название'),

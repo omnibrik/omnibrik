@@ -212,7 +212,7 @@ export const rental: Builtin = {
           name: 'Выдача и возврат вещей', icon: 'key', roles: ['manager', 'owner'],
           blocks: [
             tasks, start('Начать', 'rent_desk'), list('give', 'Выдать сегодня', RENTALS, COLUMNS, only(is('rnl_status', 'eq', 'give'))), list('return', 'Вернут сегодня и кто опаздывает', RENTALS, COLUMNS, { match: 'all', items: [when('rnl_status', 'in', ['out', 'late']), when('rnl_until', 'lte', { ref: 'today' })] }),
-            { id: 'days', kind: 'base', width: 'full', title: 'Брони по дням', baseId: RENTALS, view: 'calendar', field: 'rnl_from', columns: ['rnl_name', 'rnl_until', 'rnl_status'], filter: only(is('rnl_status', 'in', live)) },
+            { id: 'days', kind: 'base', width: 'full', title: 'Брони по дням', baseId: RENTALS, view: 'calendar', calendar: 'plan', processId: 'processes.rent_desk', field: 'rnl_from', columns: ['rnl_name', 'rnl_until', 'rnl_status'], filter: only(is('rnl_status', 'in', live)) },
             list('things', 'Вещи', THINGS, ['rth_name', 'rth_code', 'rth_price', 'rth_deposit', 'rth_status']), owe,
           ],
         },
@@ -220,7 +220,7 @@ export const rental: Builtin = {
         {
           name: 'Прокат в цифрах', icon: 'layout-dashboard', roles: ['owner'],
           blocks: [
-            text('begin', '# С чего начать\n- **Вещи.** Впишите в базу «Что сдаём» всё, что даёте напрокат: название, номер, цену за день и залог. Пока их нет, бронировать нечего.\n- **Люди.** На странице «Сотрудники» дайте роль «Менеджер» тем, кто выдаёт, и «Мастер» тому, кто чинит. Мастера нет? Возьмите эту роль себе.\n- **Первый прокат.** Нажмите «Выдать или забронировать».\n- **Ссылка для клиентов.** Откройте процесс «Забронировать вещь по ссылке», шаг «Старт», и поставьте ссылку в соцсети и на карты.\n\nВсё готово? Удалите этот блок.', 'half'), tasks,
+            text('begin', '# С чего начать\n- **Вещи.** Впишите в базу «Что сдаём» всё, что даёте напрокат: название, номер, цену за день и залог. Пока их нет, бронировать нечего.\n- **Люди.** На странице «Сотрудники» дайте роль «Менеджер» тем, кто выдаёт, и «Мастер» тому, кто чинит. Мастера нет? Возьмите эту роль себе.\n- **Первый прокат.** Нажмите «Выдать или забронировать».\n- **Ссылка для клиентов.** Откройте процесс «Забронировать вещь по ссылке», шаг «Старт», и поставьте ссылку в соцсети и на карты.\n\nВсё готово? Администратор может убрать этот блок.', 'half'), tasks,
             income, number('away', 'Сейчас на руках', ['out', 'late'], amount('n', 'Прокатов')), number('late', 'Не вернули вовремя', ['late'], amount('n', 'Не вернули', undefined, 'down')),
             show('pledge', 'half', 'Залоги у нас', report('base', RENTALS, { view: 'number', period: period('all'), filter: only(is('rnl_kept', 'eq', 'here')), measures: [calc('sum', 'Залоги', 'sum', 'rnl_deposit')] })), show('debts', 'half', 'Кто должен', REPORTS.debts.config),
             list('worth', 'Сколько вещи заработали и сколько на них потратили', THINGS, ['rth_name', 'rth_earned', 'rth_spent', 'rth_status', 'rth_check']),
@@ -233,7 +233,7 @@ export const rental: Builtin = {
       roles: { manager: { ...ROLES.manager, about: 'Бронирует, выдаёт и принимает вещи, берёт залог и оплату' }, master: { ...ROLES.master, about: 'Чинит вещи после возврата. Клиентов и денег не видит' }, ...roles('owner') },
       bases: {
         ...CORE.bases, clients: clientBase(bases.clients, 'Кто берёт у вас напрокат'), rent_things: { ...base('Что сдаём', 'tag', 'Каждая вещь: цена за день, залог, комплект и в каком она виде', things), views: board('rth_status') },
-        rentals: { ...base('Прокаты', 'key', 'Кто, что и на какие дни взял', rentals), views: { ...calendar('rnl_from'), ...board('rnl_status') } }, payments: paymentBase(bases.payments),
+        rentals: { ...base('Прокаты', 'key', 'Кто, что и на какие дни взял', rentals), views: { ...calendar('rnl_from', 'plan'), ...board('rnl_status') } }, payments: paymentBase(bases.payments),
       },
       rights: {
         // Документ клиента записывает тот, кто выдаёт.

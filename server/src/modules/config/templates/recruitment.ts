@@ -11,7 +11,7 @@ import { tuned } from '../recipes/book.ts';
 import { moneyRecipes } from '../recipes/money.ts';
 import { bill, count, onlyFor, pause, someone, untilDay } from '../recipes/orders.ts';
 import { byRole, newOne } from '../recipes/pipeline.ts';
-import { board, calendar, hiddenFrom, howMany, onDate, onlyMail, tell, withClient } from '../recipes/steps.ts';
+import { board, calendar, hiddenFrom, howMany, onDate, onlyMail, tell, withClient, weekly } from '../recipes/steps.ts';
 import { CANDIDATES, candidates } from '../recipes/team.ts';
 import { reply } from '../recipes/terms.ts';
 import { categories, client, clientBase, CLIENTS, clients, def, INBOX, kinds, nameOnly, paymentBase, PAYMENTS, payments, ROLES, roles, seen } from './common.ts';
@@ -303,7 +303,7 @@ export const recruitment: Builtin = {
       sections: [
         {
           name: 'Мои кандидаты', icon: 'users', roles: ['recruiter'],
-          blocks: [tasks, start('apply_new'), rows('board', 'Кандидаты по этапам', APPS, 'board', 'apl_step', ['apl_name', 'apl_wait', 'apl_who'], only(is('apl_step', 'in', [...LIVE, 'start']))), rows('meets', 'Собеседования', APPS, 'calendar', 'apl_meet', ['apl_name', 'apl_place'], only(is('apl_step', 'eq', 'meet'))), rows('jobs', 'Кого ищем', JOBS, 'table', null, ['vac_name', 'vac_client', 'vac_left', 'vac_until', 'vac_who'], searching)],
+          blocks: [tasks, start('apply_new'), rows('board', 'Кандидаты по этапам', APPS, 'board', 'apl_step', ['apl_name', 'apl_wait', 'apl_who'], only(is('apl_step', 'in', [...LIVE, 'start']))), weekly(rows('meets', 'Собеседования', APPS, 'calendar', 'apl_meet', ['apl_name', 'apl_place'], only(is('apl_step', 'eq', 'meet')))), rows('jobs', 'Кого ищем', JOBS, 'table', null, ['vac_name', 'vac_client', 'vac_left', 'vac_until', 'vac_who'], searching)],
         },
         {
           name: 'Вакансии и заказчики', icon: 'briefcase', roles: ['manager'],
@@ -328,7 +328,7 @@ export const recruitment: Builtin = {
       bases: {
         ...CORE.bases, clients: clientBase(customers, 'Компании и люди, которым вы ищете сотрудников'), vacancies: { ...base('Вакансии', 'briefcase', 'Кого ищем, для кого и сколько ещё нужно', jobs), views: { ...board('vac_status'), ...calendar('vac_until') } },
         candidates: { ...base('Кандидаты', 'users', 'Все, кто откликнулся: кто ищет сейчас, а кто остался в запасе', pool), views: board('cdt_status') },
-        applications: { ...base('Кандидаты на вакансиях', 'id-card', 'Кто на какую вакансию идёт, на каком он этапе и кто держит ответ', apps), views: { po_etapam: { name: 'По этапам', type: 'board', config: { sort: [], columns: [], boardField: 'apl_step' } }, ...calendar('apl_meet') } }, payments: paymentBase(bases.payments),
+        applications: { ...base('Кандидаты на вакансиях', 'id-card', 'Кто на какую вакансию идёт, на каком он этапе и кто держит ответ', apps), views: { po_etapam: { name: 'По этапам', type: 'board', config: { sort: [], columns: [], boardField: 'apl_step' } }, ...calendar('apl_meet', 'week') } }, payments: paymentBase(bases.payments),
       },
       inbox: INBOX, processes: flows(),
       rights: {
