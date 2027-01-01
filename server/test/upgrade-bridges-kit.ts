@@ -27,7 +27,7 @@ const was = existsSync(db) ? JSON.parse(readFileSync(db, 'utf8')) : { base: 0, r
 if (was.base > ${base}) { log({ level: 'fatal', message: 'Failed to initialize database', error: 'unsupported database schema version: currently on v9' }); process.exit(15); }
 writeFileSync(db, JSON.stringify({ base: ${base}, runs: [...was.runs, '${version}'] }));
 if ('${how}' === 'crash') process.exit(3);
-writeFileSync(db.replace('bridge.db', 'seen.json'), JSON.stringify({ env: Object.keys(process.env), ticks: process.env.MAUTRIX_EVENT_HANDLING_TIMEOUT_TICKS, list: cfg.bridge.portal_create_filter.list }));
+writeFileSync(db.replace('bridge.db', 'seen.json'), JSON.stringify({ pid: process.pid, parent: process.ppid, env: Object.keys(process.env), ticks: process.env.MAUTRIX_EVENT_HANDLING_TIMEOUT_TICKS, list: cfg.bridge.portal_create_filter.list }));
 log({ message: 'Initializing bridge', version: 'v${version}', name: 'Ivan Petrov' });
 log({ message: 'Starting user login', user_login_id: '77010001122' });
 for (const x of ${JSON.stringify(PRIVATE)}) { log({ message: x }); log({ level: 'error', message: 'Failed to handle ' + x, error: x, name: x, component: x, method: x, status_code: x, duration: x }); console.log(x); console.error('panic: ' + x); }
@@ -100,7 +100,7 @@ export interface BridgeBench {
   door: () => BridgeDoor | null;
   pulse: () => BridgePulse | null;
   /** Что видела программа при запуске. */
-  seen: () => { env: string[]; ticks: string; list: unknown[] };
+  seen: () => { pid: number; parent: number; env: string[]; ticks: string; list: unknown[] };
   runs: () => { base: number; runs: string[] } | null;
   /** Кладёт список и файлы туда, куда их кладёт CRM. */
   give: (no: number, wa: object[], files?: Record<string, Buffer>) => void;
@@ -138,7 +138,8 @@ export async function bridgeBench(): Promise<BridgeBench> {
     child = null;
     if (!c || c.exitCode !== null || c.signalCode !== null) return;
     const gone = new Promise((done) => c.on('close', done));
-    c.send('stop');
+    // Упавший уходит сам: канал к нему уже закрыт, а о выходе ещё не сказано.
+    if (c.connected) c.send('stop', () => {});
     await gone;
   };
   const b: BridgeHands = {
@@ -150,15 +151,17 @@ export async function bridgeBench(): Promise<BridgeBench> {
     async start(net) {
       if (child) return;
       did.push(`start ${json<BridgesFile>('state/bridges.json')!.nets[net]!.version}`);
-      const go = async () => {
+      const go = async (after: ChildProcess | null) => {
         await readyBridge(h, b, net);
+        // Пока собирали настройку, мост остановили: такого запуска никто уже не ждёт и не остановит.
+        if (child !== after) return;
         const c = spawn(process.execPath, [resolve(import.meta.dirname, '../../deploy/bridge-run.ts'), at('bridge', net, 'run.json')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: { ...process.env, NODE_TEST_CONTEXT: undefined, DATABASE_URL: 'postgres://тайна' } });
         for (const out of [c.stdout!, c.stderr!]) out.on('data', (x) => (text += x));
         child = c;
         // Как systemd: упавшего поднимает снова, кроме тех кодов, с которыми это бесполезно.
-        c.on('close', (code) => setTimeout(() => void (child === c && !FINAL.includes(code ?? 0) && go().catch((e) => (text += `${e}\n`))), 50));
+        c.on('close', (code) => setTimeout(() => void (child === c && !FINAL.includes(code ?? 0) && go(c).catch((e) => (text += `${e}\n`))), 50));
       };
-      await go();
+      await go(null);
     },
     async stop() { did.push('stop'); await end(); },
     async keep(_net, on) { did.push(on ? 'enable' : 'disable'); },

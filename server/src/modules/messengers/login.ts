@@ -17,6 +17,8 @@ import { chatsOut, teach } from './skip.ts';
 const LIVES = [60_000, 20_000, 20_000, 20_000, 20_000, 20_000];
 /** Забытый вход: окно закрыли, а процесс сменился. */
 const STALE = 10 * 60_000;
+/** Коды кончились, а телефон не пришёл. До 0.2612.0 мост называл это другим словом, FI.MAU.WHATSAPP.LOGIN_TIMEOUT. */
+const TIMED_OUT = /\.LOGIN_TIME(D_)?OUT$/;
 
 const running = new Map<string, { startedAt: string; stop: AbortController }>();
 
@@ -62,8 +64,9 @@ async function run(sql: Sql, door: BridgeDoor, id: string, startedAt: string, si
     if (signal.aborted) return;
     const code = e instanceof BridgeError ? e.code : '';
     if (!code) grumble(tr('вход не закончился'), e);
-    if (code === 'FI.MAU.BRIDGE.LOGIN_TIMED_OUT') at = '';
-    await step(sql, id, startedAt, code === 'FI.MAU.BRIDGE.LOGIN_TIMED_OUT' ? { step: 'expired' } : { step: 'failed', why: e instanceof BridgeError && !e.status ? phrase('Программа моста не ответила. Подождите минуту и покажите код ещё раз') : phrase('WhatsApp не дал войти. Проверьте, что телефон в сети и в «Связанных устройствах» есть место, и покажите код ещё раз. Код причины: {code}', { code: code || '-' }) });
+    const late = TIMED_OUT.test(code);
+    if (late) at = '';
+    await step(sql, id, startedAt, late ? { step: 'expired' } : { step: 'failed', why: e instanceof BridgeError && !e.status ? phrase('Программа моста не ответила. Подождите минуту и покажите код ещё раз') : phrase('WhatsApp не дал войти. Проверьте, что телефон в сети и в «Связанных устройствах» есть место, и покажите код ещё раз. Код причины: {code}', { code: code || '-' }) });
   } finally {
     // Остановленный код перестаёт действовать и на мосте.
     if (at) await manage(door, 'POST', `/login/cancel/${encodeURIComponent(at)}`, user).catch(() => {});

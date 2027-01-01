@@ -3,7 +3,7 @@
 // Ждёт CRM, запускает программу, пропускает из её журнала только безличное, раз в 15 секунд пишет пульс. Упала программа: уходит с её кодом, а поднимает снова тот, кто его запустил.
 // CRM замолчала надолго: мост останавливается сам и ждёт её возвращения. Работал бы он дальше, его повторы кончились бы и принятые сообщения пропали.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -18,6 +18,8 @@ const run = JSON.parse(readFileSync(process.argv[2], 'utf8')) as BridgeRun;
 process.umask(0o007);
 /** Сам мост заканчивает начатое не дольше десяти секунд, остальное запас. */
 const LAST = 15_000;
+/** Присмотр могут убить, например когда кончилась память. Мост должен уйти вместе с ним: иначе следующий присмотр запустил бы второй, с той же базой и тем же номером. На Ubuntu за этим следит и systemd, в Docker больше некому. Новых прав мост тоже не получит. */
+const TIED = process.platform === 'linux' && existsSync('/usr/bin/setpriv') ? ['/usr/bin/setpriv', '--pdeathsig', 'KILL', '--no-new-privs', '--'] : [];
 const signs: BridgePulse['signs'] = {};
 let bridge: ChildProcess | null = null;
 let stopping = false;
@@ -33,7 +35,7 @@ const quiet = (work: Promise<unknown>) => work.then(() => {}, () => {});
 const memoryOf = (pid: number): Promise<number> => readFile(`/proc/${pid}/status`, 'utf8').then((x) => Math.round(Number(/^VmRSS:\s*(\d+)/m.exec(x)?.[1] ?? 0) / 1024), () => 0);
 
 function start(): { child: ChildProcess; code: Promise<number> } {
-  const [file, ...args] = run.program;
+  const [file, ...args] = [...TIED, ...run.program];
   const child = spawn(file, [...args, '-n', '-c', run.config], {
     cwd: run.data, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     // Только своё: в окружении Docker лежит пароль базы, чужой программе он ни к чему. TICKS это 40 минут вместо пяти: иначе после простоя CRM сообщения обгоняли бы друг друга.

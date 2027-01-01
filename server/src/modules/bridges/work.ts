@@ -120,6 +120,8 @@ async function hear(sql: Sql): Promise<void> {
 // ——— Что заметила сама CRM ———
 
 const fell = new Map<BridgeNet, number>();
+/** Каким мост видят экраны: с какого времени работает, пусто: не работает. */
+const shown = new Map<BridgeNet, string>();
 /** Мост должен работать, а не работает. Или работает, но CRM молчала так долго, что часть сообщений потерялась. */
 async function watch(sql: Sql): Promise<void> {
   const file = bridgesFile();
@@ -129,13 +131,17 @@ async function watch(sql: Sql): Promise<void> {
     const due = !!file?.nets[net]?.on && !file.job && !bridgesOff();
     const k = known.nets[net] ?? {};
     const alive = beats(pulse);
-    if (!due || alive) {
-      if (fell.delete(net)) push('all', 'messengers');
-      if (alive && k.down) await atomic(sql, (tx) => keep(tx, (x) => void delete x.nets[net]?.down));
-    } else if (!fell.has(net)) {
-      fell.set(net, Date.now());
+    // Упал и поднялся между двумя взглядами: экран мог успеть показать «не работает», а другого повода обновиться у него не будет.
+    const now = alive ? pulse.startedAt : '';
+    if (shown.get(net) !== now) {
+      shown.set(net, now);
       push('all', 'messengers');
-    } else if (!k.down && Date.now() - fell.get(net)! >= patience.down) await atomic(sql, async (tx) => {
+    }
+    if (!due || alive) {
+      fell.delete(net);
+      if (alive && k.down) await atomic(sql, (tx) => keep(tx, (x) => void delete x.nets[net]?.down));
+    } else if (!fell.has(net)) fell.set(net, Date.now());
+    else if (!k.down && Date.now() - fell.get(net)! >= patience.down) await atomic(sql, async (tx) => {
       await keep(tx, (x) => void ((x.nets[net] ??= {}).down = true));
       await tellAdmins(tx, phrase('Программа моста не работает: сообщения из {name} не приходят и не уходят. Откройте «Каналы» и перезапустите её', { name: nameOf(net) }));
     });
@@ -150,7 +156,7 @@ async function watch(sql: Sql): Promise<void> {
     const w = known.nets[net]?.wish;
     if (w?.stage === 'waits' && w.sent && file?.job?.id !== w.id && file?.last[net]?.id !== w.id && Date.now() - Date.parse(w.sent) > patience.service) {
       await dropAsk(w.id);
-      await fail(sql, net, w, phrase('Служба на сервере не взялась за работу. Проверьте её: sudo crm check'));
+      await fail(sql, net, w, phrase('Служба на сервере не взялась за работу. Проверьте её: на своём сервере sudo crm check, в Docker docker compose logs crm'));
     }
   }
 }
@@ -237,7 +243,9 @@ async function viewOf(db: Db, net: BridgeNet, known: Known, list: Awaited<Return
   const [b, now, wish] = [BRIDGES[net], file?.nets[net], known.nets[net]?.wish];
   const pulse = await pulseOf(net);
   const works = beats(pulse);
-  const job: BridgeView['job'] = file?.job?.net === net ? { do: file.job.do, stage: file.job.stage, text: SAYS[file.job.do](), startedAt: file.job.startedAt }
+  // Служба закончила, а CRM услышит об этом через секунду: до тех пор рассказ прежний, а не «передаём просьбу».
+  const serving = file?.job?.net === net ? file.job : open(wish) && file?.last[net]?.id === wish.id ? file.last[net]! : null;
+  const job: BridgeView['job'] = serving ? { do: serving.do, stage: serving.stage, text: SAYS[serving.do](), startedAt: serving.startedAt }
     : open(wish) ? { do: wish.do, stage: wish.stage as 'loading' | 'waits', text: await sayWish(wish, b.program), startedAt: wish.at } : null;
   const state = job ? 'busy' : !now ? 'none' : !now.on || bridgesOff()?.id === 'closed' ? 'off' : works ? 'on' : 'down';
   const r = now ? bridgeIn(list, net, now.version) : null;

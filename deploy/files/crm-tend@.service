@@ -8,6 +8,9 @@ ConditionPathExists=/etc/crm/%i.json
 Type=oneshot
 ExecStart=/usr/local/bin/crm tend %i
 TimeoutStartSec=infinity
+# Службу убили посреди работы, например кончилась память: новая доделает или вернёт как было сразу, а не через четверть часа. Обычная неудача сюда не относится.
+Restart=on-abnormal
+RestartSec=5
 # Копия и репетиция не должны мешать тем, кто работает.
 Nice=10
 IOSchedulingClass=best-effort

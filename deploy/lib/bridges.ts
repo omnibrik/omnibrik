@@ -182,7 +182,7 @@ async function needRoom(w: Work, file: number): Promise<void> {
   if (free < need) throw bad(tr('На диске мало места: свободно {free} МБ, а для моста нужно {need} МБ', { free: Math.floor(free / MB), need: Math.ceil(need / MB) }));
 }
 async function download(w: Work, url: string, size: number, to: string): Promise<void> {
-  const lost = tr('Скачать программу моста не вышло: связь с GitHub прервалась. Повторите. Если сервер не выходит на GitHub, принесите файл сами: sudo crm bridge wa install --file …');
+  const lost = tr('Скачать программу моста не вышло: связь с GitHub прервалась. Повторите. Если сервер не выходит на GitHub, принесите файл сами: как это сделать, написано в справке, страница «WhatsApp с обычного номера»');
   const res = await (w.b.fetch ?? fetch)(url, { headers: { 'user-agent': 'CRM' }, signal: AbortSignal.timeout(20 * 60_000) }).catch(() => null);
   if (!res) throw bad(lost);
   if (!res.ok || !res.body) throw bad(tr('Страница авторов моста ответила ошибкой {status}', { status: res.status }));
@@ -302,12 +302,18 @@ async function launch(w: Work, seconds: number, online: number | null, stages = 
   await w.b.start(w.job.net);
   if (stages) await w.stage('wait');
   let ready = 0;
+  let raised = Date.now();
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(Math.min(1000, seconds * 20))) {
     const falls = await fallsSince(w, since);
     const last = falls.at(-1);
     if (last && (FINAL.includes(last.code) || falls.length > 3)) throw new Fell(last.code);
     if ((await knock(w.at.door.bridge, READY)) !== 200) {
       ready = 0;
+      // Упал посреди работы. В Docker его никто другой не поднимет: коробка ждёт, чем работа закончится. Три секунды нужны присмотру, чтобы уйти. Не поднялся и так: решат счёт падений и срок.
+      if (falls.length && Date.now() - raised > 3000) {
+        raised = Date.now();
+        await w.b.start(w.job.net).catch(() => {});
+      }
       continue;
     }
     ready ||= Date.now();
@@ -533,7 +539,7 @@ export async function mendBridges(h: Hands, b: BridgeHands): Promise<BridgeJob |
   const { job } = await new BridgeState(h, b).load();
   if (!job) return null;
   const w = new Work(h, b, job);
-  const off = bad('Сервер выключился посреди работы');
+  const off = bad('Работа прервалась посередине: сервер перезапустили, или службе не хватило памяти');
   if (job.do === 'install') {
     await clear(w);
     return w.finish('failed', wordsOf(off));

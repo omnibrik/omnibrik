@@ -55,6 +55,9 @@ services:
       - "${CRM_BACKUPS:-./backups}:/backups"
     # Сначала останавливается мост, если он стоит, потом CRM: начатые запросы успевают закончиться.
     stop_grace_period: 60s
+    # Снимок памяти упавшей программы лёг бы на диск вместе с перепиской и ключами номеров.
+    ulimits:
+      core: 0
     restart: unless-stopped
 
 volumes:

@@ -158,22 +158,30 @@ async function bridgeStart(net: BridgeNet): Promise<void> {
 async function bridgeStop(net: BridgeNet): Promise<void> {
   const child = bridges.get(net) ?? null;
   bridges.delete(net);
+  // Остановили намеренно: прежние падения к следующему запуску не относятся.
+  bridgeFails.delete(net);
   await end(child);
+}
+/** Что записал о мостах помощник. null: мостов здесь ещё не ставили. */
+function bridgesNow(): BridgesFile | null {
+  try {
+    return JSON.parse(readFileSync(resolve(b.home, 'state/bridges.json'), 'utf8')) as BridgesFile;
+  } catch {
+    return null;
+  }
+}
+/** Включён, и помощник с ним ничего не делает: прерванную работу он сначала отменит и мост запустит сам. */
+function isDue(net: BridgeNet): boolean {
+  const s = bridgesNow();
+  return !!s && !s.off && !!s.nets[net]?.on && s.job?.net !== net;
 }
 /** Поднимает включённые. CRM не ждёт их и от их поломки не зависит. */
 function bridgesUp(only?: BridgeNet): void {
   if (!b.bridge || off || stopping) return;
-  let s: BridgesFile;
-  try {
-    s = JSON.parse(readFileSync(resolve(b.home, 'state/bridges.json'), 'utf8')) as BridgesFile;
-  } catch {
-    // Мостов здесь ещё не ставили.
-    return;
-  }
-  // Прерванную работу сначала отменит помощник, он же мост и запустит.
-  for (const net of s.off ? [] : (Object.keys(s.nets) as BridgeNet[])) {
-    if (!s.nets[net]!.on || s.job?.net === net || bridges.has(net) || (only && only !== net)) continue;
-    void toolOf(b).then((tool) => help(tool, 'bridge-ready', net)).then((code) => (code === 0 ? bridgeStart(net) : undefined)).catch((e: Error) => console.error(e.message));
+  for (const net of Object.keys(bridgesNow()?.nets ?? {}) as BridgeNet[]) {
+    if (!isDue(net) || bridges.has(net) || (only && only !== net)) continue;
+    // Пока собиралась настройка, мост могли выключить или начать обновлять: тогда второй запуск ему только помешает.
+    void toolOf(b).then((tool) => help(tool, 'bridge-ready', net)).then((code) => (code === 0 && isDue(net) ? bridgeStart(net) : undefined)).catch((e: Error) => console.error(e.message));
   }
 }
 
@@ -259,8 +267,8 @@ while (!off && !stopping) {
   first = false;
   if (stopping) break;
   next = Date.now() + ROUND;
-  // Помощник не дожил до конца перехода: следующий вернёт прежнюю версию сразу, а не через четверть часа.
-  if (closed) next = Date.now() + (broken++ < 3 ? 2000 : ROUND);
+  // Помощник не дожил до конца перехода или работы с мостом: следующий вернёт прежнюю версию сразу, а не через четверть часа.
+  if (closed || bridgesNow()?.job) next = Date.now() + (broken++ < 3 ? 2000 : ROUND);
   else broken = 0;
   // Просьба осталась неразобранной: следующая попытка через минуту, а не сразу. Ту, что пришла за это время, берём сразу: человек уже ждёт.
   const left = asks();

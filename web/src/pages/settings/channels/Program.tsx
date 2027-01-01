@@ -48,14 +48,15 @@ const stateOf = (b: BridgeView): State => ({
 export function Update({ b, busy, onYes }: { b: BridgeView; busy: boolean; onYes: (x: { do: BridgeDo; version: string }) => void }) {
   return b.next && <ConfirmButton calm className="btn primary" disabled={busy} title={tr('Обновить программу моста до версии {version}?', { version: b.next.version })} text={tr('Связь прервётся на пару минут, остальная CRM работает. Сообщения, которые придут за это время, появятся после запуска. Если новая версия не заработает, вернётся прежняя.')} confirm={tr('Обновить⟨до новой версии⟩')} onConfirm={() => onYes({ do: 'update', version: b.next!.version })}>{tr('Обновить⟨до новой версии⟩')}</ConfirmButton>;
 }
-/** off: мостам здесь нельзя работать. Тогда программу можно только убрать: остальное ответило бы отказом. */
-export function Program({ b, icon = 'box', list, off }: { b: BridgeView; icon?: string; list: BridgesPage['list']; off: BridgesPage['off'] }) {
+/** off: мостам здесь нельзя работать. Тогда программу можно только убрать: остальное ответило бы отказом. onConnect: номера ещё нет, и главное здесь подключить его, а не перезапускать программу. */
+export function Program({ b, icon = 'box', list, off, onConnect }: { b: BridgeView; icon?: string; list: BridgesPage['list']; off: BridgesPage['off']; onConnect?: () => void }) {
   const ask = useAskBridge(b.net);
   const look = useLook();
   const closed = off?.text;
   const state: State = off?.id === 'closed' && b.version ? { color: 'slate', text: tr('Закрыто на этом сервере') } : stateOf(b);
   const next = closed ? null : b.next;
   const busy = !!b.job || ask.isPending;
+  const waits = b.state === 'on' && !closed ? onConnect : undefined;
   const will = (x: BridgeDo, version?: string) => () => ask.mutate({ do: x, ...(version ? { version } : {}) });
   return (
     <li className="mail-box" id={`program-${b.net}`}>
@@ -73,8 +74,10 @@ export function Program({ b, icon = 'box', list, off }: { b: BridgeView; icon?: 
           <div><b>{next.urgent ? tr('Срочно обновите до версии {version}', { version: next.version }) : tr('Есть проверенная версия {version}', { version: next.version })}</b><p>{[next.why, `${day(next.date)}, ${size(next.bytes)}.`, b.state === 'off' && tr('Сначала включите программу: удалось ли обновление, видно только по номерам на связи.')].filter(Boolean).join(' ')}</p></div>
         </div>
       )}
+      {waits && <p>{tr('Программа готова, осталось подключить номер. CRM покажет код, а вы наведёте на него камеру телефона.')}</p>}
       <About b={b} />
       <div className="row wrap">
+        {waits && <button type="button" className="btn primary" disabled={busy} onClick={waits}>{tr('Подключить номер')}</button>}
         {b.version && next && b.state !== 'off' && <Update b={b} busy={busy} onYes={ask.mutate} />}
         {!b.version && next && !b.job && <button type="button" className="btn primary" disabled={busy} onClick={will('install', next.version)}>{tr('Поставить⟨программу⟩')}</button>}
         {b.state === 'off' && !closed && <button type="button" className="btn primary" disabled={busy} onClick={will('start')}>{tr('Включить')}</button>}

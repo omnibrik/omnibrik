@@ -10,6 +10,7 @@ const PHRASES = new Set([
   'The homeserver is outdated (supported spec versions are below minimum required by bridge)',
   'Starting user login', 'No user logins found', 'Failed to log out', 'Login completed with error', 'Login process timed out, deleting', 'QR code scanned without multidevice enabled', 'Timed out waiting for first QR', 'Timed out waiting for connection',
   'Sending delayed transient disconnect notice', 'Keepalive restored after timeouts, sending connected event', 'Not reconnecting as the maximum number of unknown error reconnects has been reached',
+  'Failed to update global bridge state', 'Failed to update bridge state', 'Got disconnected event before QR codes ran out', 'Got client outdated error',
   'Request failed', 'Access', 'Handling event in appservice transaction channel is taking long',
 ]);
 const LEVELS = new Set(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic']);

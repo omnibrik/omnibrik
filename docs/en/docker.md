@@ -119,6 +119,18 @@ docker compose build --pull
 docker compose up -d
 ```
 
+### A bridge without access to GitHub
+
+The server cannot reach GitHub? Download the file `mautrix-whatsapp-amd64` from the [authors’ page](https://github.com/mautrix/whatsapp/releases) on another computer, move it to the server and put it into the data folder. The version in the name is the one the **Channels** page shows:
+
+```sh
+docker compose exec -u node crm mkdir -p /data/bridges
+docker compose cp mautrix-whatsapp-amd64 crm:/data/bridges/mautrix-whatsapp-0.2612.0-amd64
+docker compose exec crm chown -R node:node /data/bridges
+```
+
+Then press **Install** or **Update** on the **Channels** page. The file is checked against the signed list, and a different one will not be installed.
+
 ### Change the database password
 
 `CRM_DB_PASSWORD` from `.env` sets the password only while there is no database yet. Is the system already running? First change it in the database itself:

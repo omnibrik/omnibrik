@@ -251,7 +251,8 @@ export class FakeBridge {
       const phone = await new Promise<string | null>((done) => { this.scanned = done; });
       if (phone === 'passkey') return [200, { login_id: 'L1', type: 'webauthn', step_id: 'passkey' }];
       if (phone === 'next') return [200, qr];
-      if (phone === null) return [400, { errcode: 'FI.MAU.BRIDGE.LOGIN_TIMED_OUT', error: 'timed out' }];
+      if (phone === null) return [410, { errcode: 'FI.MAU.BRIDGE.LOGIN_TIMED_OUT', error: 'timed out' }];
+      if (phone === 'late') return [400, { errcode: 'FI.MAU.WHATSAPP.LOGIN_TIMEOUT', error: 'timed out' }];
       // Тот же номер под другим пользователем настоящий мост убирает сам.
       for (const [other, l] of [...this.logins]) if (l.phone === phone && other !== user) { await this.tell(other, 'LOGGED_OUT', { reason: 'LOGIN_OVERRIDDEN_ANOTHER_USER' }); this.logins.delete(other); }
       this.logins.set(user, { phone, state: 'CONNECTED' });

@@ -1,7 +1,7 @@
 // Сервер для моста: только те запросы, которые мост действительно делает. Слушает сокет, порта нет. Путь к сокету назвала служба.
 // Держит его один процесс: остальные ждут у замка в базе и подхватят, если этот остановится.
 import { timingSafeEqual } from 'node:crypto';
-import { chmodSync, rmSync } from 'node:fs';
+import { chmodSync, rmSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tr } from '@crm/shared/i18n';
 import { beats, type BridgeDoor } from '@crm/shared/upgrade/bridges';
@@ -298,6 +298,8 @@ class Line {
   readonly door: BridgeDoor;
   private duty: Hold;
   private server: Server | null = null;
+  /** Номер файла сокета на диске. null: файла у него не бывает. */
+  private file: number | null = null;
   private timer: NodeJS.Timeout | null = null;
   working: Promise<void> | null = null;
   private again = false;
@@ -329,7 +331,10 @@ class Line {
     const server = createServer({ keepAliveTimeout: 60_000, requestTimeout: 15 * 60_000 }, (req, res) => void take(this, req, res).catch((e) => grumble(tr('запрос моста не выполнен'), e)));
     await new Promise<void>((done, fail) => { server.once('error', fail); server.listen({ path: crm, exclusive: true }, done); });
     server.on('error', (e) => grumble(tr('сокет закрылся'), e));
-    if (file) chmodSync(crm, 0o660);
+    if (file) {
+      chmodSync(crm, 0o660);
+      this.file = statSync(crm).ino;
+    }
     this.server = server;
     this.duty.gone.addEventListener('abort', () => void this.close());
     this.timer = setInterval(() => void this.work(), 3000).unref();
@@ -349,6 +354,12 @@ class Line {
     if (this.closed) return;
     const door = await doorOf(NET);
     if (!door || door.crm !== this.door.crm || door.asToken !== this.door.asToken) return void (await this.close());
+    // Файл сокета стёрли, подменили или закрыли правами, например уборкой или общим chmod на сервере: мост до нас уже не дойдёт. Открываем заново.
+    const s = this.file === null ? null : statSync(this.door.crm, { throwIfNoEntry: false });
+    if (s !== null && (s?.ino !== this.file || (s.mode & 0o660) !== 0o660)) {
+      console.error(tr('Мост {net}: {what}', { net: NET, what: tr('файл сокета пропал или закрыт правами, открываем его заново') }));
+      return void (await this.close());
+    }
     await loginTick(this.sql, this.door);
     // Мост только что запустили: служба ждёт, вернулись ли номера, и от этого зависит, останется ли новая версия.
     const started = Date.parse((await pulseOf(NET))?.startedAt ?? '');

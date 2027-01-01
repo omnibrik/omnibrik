@@ -54,7 +54,9 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 TasksMax=128
-# Замер: мост 47 МБ с номером на Linux, присмотр 82 МБ на Windows. На Linux присмотр ещё не меряли.
+# Снимок памяти упавшей программы лёг бы на диск вместе с перепиской и ключами номеров.
+LimitCORE=0
+# Замер на Linux: мост 47 МБ с номером и 40 без него, присмотр 79 МБ, из них своих 27, остальное сама программа Node.
 MemoryHigh=300M
 MemoryMax=400M
 # Мост ходит только в интернет. Внутренняя сеть компании ему закрыта, кроме серверов имён.

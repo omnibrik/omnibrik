@@ -1,6 +1,6 @@
 // Программа моста для bridges-path.test.ts: поддельный мост из messengers-kit.ts отдельным процессом. Настройку и ключи берёт там же, где настоящий, номера помнит в своей базе.
 // Что «случилось в WhatsApp», рассказывает проверка: по второму сокету, рядом с сокетом моста.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { BridgeDoor } from '@crm/shared/upgrade/bridges';
 import { FakeBridge } from './messengers-kit.ts';
@@ -19,6 +19,9 @@ if (existsSync(db)) {
 for (const x of deny) b.filter.add(x);
 const save = () => writeFileSync(db, JSON.stringify({ logins: [...b.logins], rooms: [...b.rooms], told: [...b.told] }));
 await b.start();
+const say = `${door.bridge}-say`;
+// Свой сокет убирает присмотр, а этот остался бы от прошлого запуска. В Windows это канал, и файла у него нет.
+if (process.platform !== 'win32') rmSync(say, { force: true });
 createServer((req, res) => {
   let text = '';
   req.on('data', (x) => (text += x)).on('end', () => void (async () => {
@@ -27,7 +30,7 @@ createServer((req, res) => {
     save();
     res.end(JSON.stringify(out ?? null));
   })().catch((e) => res.writeHead(500).end(String(e))));
-}).listen(`${door.bridge}-say`);
+}).listen(say);
 setInterval(save, 100);
 // Настоящий после запуска сам рассказывает, какие номера вернулись на связь.
 for (const user of b.logins.keys()) void b.tell(user, 'CONNECTED');

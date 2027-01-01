@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { BridgeAsk, BridgeJob, BridgesFile, BridgesPage } from '@crm/shared/upgrade/bridges';
 import { config } from '../src/config.ts';
+import { hear } from '../src/core/bus.ts';
 import { trust } from '../src/modules/bridges/list.ts';
 import { bridgesIdle, bridgesTick, hurryBridges, patience } from '../src/modules/bridges/work.ts';
 import { hub } from '../src/modules/system/source.ts';
@@ -171,6 +172,7 @@ test('просьба: файл скачан и сверен, службе ушл
   assert.equal((await ask({ do: 'stop' })).status, 409);
   pulse(true);
   write((f) => { f.job = null; f.last.wa = job(id, 'install', { to: '0.2613.0' }); f.nets.wa = { version: '0.2613.0', since: '', previous: null, on: true }; });
+  assert.deepEqual([(await wa()).state, (await wa()).job?.stage, (await wa()).job?.text], ['busy', 'wait', 'Служба ставит программу моста. Обычно это пара минут.'], 'CRM услышит об этом через секунду, а до тех пор рассказ не откатывается назад');
   await tick();
   await tick();
   const b = await wa();
@@ -240,6 +242,23 @@ test('мост упал: администраторы узнают один ра
   await tick();
   assert.deepEqual([(await wa()).state, await notices()], ['off', []]);
   assert.match(why(await ask({ do: 'update' })), /выключен/);
+});
+
+test('мост упал и поднялся раньше, чем CRM посмотрела: экран всё равно обновится', async () => {
+  let told = 0;
+  hear('push', (p: { topic: string } | null) => void (p?.topic === 'messengers' && told++));
+  stands('0.2612.0');
+  pulse(true);
+  await tick();
+  await tick();
+  const before = told;
+  await tick();
+  assert.equal(told, before, 'ничего не поменялось, и тревожить экраны незачем');
+  await new Promise((done) => setTimeout(done, 5));
+  // Запущен заново: для CRM он и не падал, но экран мог успеть показать «не работает».
+  pulse(true);
+  await tick();
+  assert.ok(told > before);
 });
 
 test('новая версия: о ней сказано один раз. Срочная и отозванная громче. Без человека ставится, только если разрешили, и один раз', async () => {

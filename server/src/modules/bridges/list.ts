@@ -119,7 +119,7 @@ export async function needProgram(db: Db, net: BridgeNet, version: string): Prom
   if ((await sumOf(to).catch(() => '')) === f.sha256) return;
   await mkdir(dir(), { recursive: true, mode: 0o700 });
   const temp = `${to}.part`;
-  const lost = () => bad(tr('Скачать программу моста не вышло: связь с GitHub прервалась. Повторите. Если сервер не выходит на GitHub, принесите файл сами: sudo crm bridge wa install --file …'));
+  const lost = () => bad(tr('Скачать программу моста не вышло: связь с GitHub прервалась. Повторите. Если сервер не выходит на GitHub, принесите файл сами: как это сделать, написано в справке, страница «WhatsApp с обычного номера»'));
   try {
     const res = await askProgram(f.url, f.size + 1).catch(() => { throw lost(); });
     if (!res.ok || !res.body) throw bad(tr('Страница авторов моста ответила ошибкой {status}', { status: String(res.status) }));

@@ -1,6 +1,6 @@
 // WhatsApp через мост: что приходит. Настоящая база, настоящий сокет, поддельный только мост: messengers-kit.ts.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { chmodSync, existsSync, rmSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { ClientMessage, DialogDetail } from '@crm/shared/talk';
@@ -419,4 +419,14 @@ test('прежнее событие мост получает из самой п
   const members = await b.ask('GET', `${b.at(chatOf(17), OWN)}/members`);
   assert.ok((members.body.chunk as { state_key: string }[]).some((m) => m.state_key === ghostOf(chatOf(17))));
   assert.equal((await b.ask('GET', `${b.at(chatOf(17), OWN)}/state/m.bridge/${encodeURIComponent('fi.mau.whatsapp')}`)).body.channel.id, chatOf(17));
+});
+
+test('файл сокета стёрли или закрыли правами: CRM сама открывает его заново, и сообщения идут дальше', { skip: process.platform === 'win32' && 'в Windows это канал, файла у него нет' }, async () => {
+  const { crm } = b.door;
+  for (const [text, spoil] of [['После уборки', () => rmSync(crm)], ['После chmod', () => chmodSync(crm, 0o400)]] as const) {
+    spoil();
+    await until(w.t, async () => ((statSync(crm, { throwIfNoEntry: false })?.mode ?? 0) & 0o777) === 0o660);
+    await b.says(OWN, { chat: chatOf(18), name: 'Пётр', text });
+    assert.equal((await talk(chatOf(18))).messages.at(-1)!.text, text);
+  }
 });

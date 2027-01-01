@@ -20,16 +20,22 @@ const NAMES = (): Record<Step, string> => ({ warn: tr('Чем вы рискуе�
 function Warning({ b, onAgree }: { b: BridgeView; onAgree: () => void }) {
   const a = AGREEMENTS[b.channel];
   const [yes, setYes] = useState(false);
+  /** Нажали «Дальше» без отметки. На телефоне кнопка видна всегда, а отметка бывает ниже края: серая кнопка не сказала бы, чего ей не хватает. */
+  const [asked, setAsked] = useState(0);
+  const box = useRef<HTMLInputElement>(null);
+  // После показа, а не по нажатию: слова под отметкой тоже должны поместиться над кнопкой.
+  useEffect(() => { if (asked) { box.current?.focus({ preventScroll: true }); box.current?.scrollIntoView({ block: 'center' }); } }, [asked]);
   return (
-    <form data-kept onSubmit={(e: FormEvent) => { e.preventDefault(); if (yes) onAgree(); }}>
+    <form data-kept onSubmit={(e: FormEvent) => { e.preventDefault(); if (yes) onAgree(); else setAsked(asked + 1); }}>
       <div className="channel-risk">
         <p><TriangleAlert size={18} aria-hidden="true" /> <b>{tr(a.title)}</b></p>
         <p>{tr(a.text)}</p>
         <ul>{a.lines.map((x) => <li key={x}>{tr(x)}</li>)}</ul>
       </div>
       <About b={b} />
-      <label className="toggle"><input type="checkbox" checked={yes} onChange={(e) => setYes(e.target.checked)} /><span>{tr(a.confirm)}</span></label>
-      <div className="dialog-actions"><button type="submit" className="btn primary" disabled={!yes}>{tr('Дальше')}</button></div>
+      <label className="toggle"><input ref={box} type="checkbox" checked={yes} onChange={(e) => setYes(e.target.checked)} aria-invalid={(asked > 0 && !yes) || undefined} /><span>{tr(a.confirm)}</span></label>
+      {asked > 0 && !yes && <p className="form-error" role="alert">{tr('Поставьте отметку: без согласия номер не подключить')}</p>}
+      <div className="dialog-actions"><button type="submit" className="btn primary">{tr('Дальше')}</button></div>
     </form>
   );
 }
@@ -75,7 +81,7 @@ function Install({ b, problem }: { b: BridgeView; problem: string | null }) {
     <div className="mail channel-parts">
       {b.job ? <><Going job={b.job} /><p className="hint">{tr('Остальная CRM работает как обычно. Окно можно закрыть: служба доделает сама, а номер вы подключите кнопкой на его карточке.')}</p></> : (
         <>
-          <p>{stands ? (b.state === 'off' ? tr('Программа моста стоит, но выключена.') : tr('Программа моста стоит, но не работает.')) : tr('CRM скачает её у авторов, сверит с версией, которую мы проверили, и запустит на вашем сервере. Обычно хватает пары минут.')}</p>
+          <p>{stands ? (b.state === 'off' ? tr('Программа моста стоит, но выключена.') : tr('Программа моста стоит, но сейчас не работает. Обычно она поднимается сама за минуту.')) : tr('CRM скачает её у авторов, сверит с версией, которую мы проверили, и запустит на вашем сервере. Обычно хватает пары минут.')}</p>
           {b.error && <p className="form-error" role="alert">{b.error}</p>}
           {!stands && (r ? <p className="hint">{[`${b.program.name} ${r.version}`, day(r.date), size(r.bytes)].join(', ')}</p> : <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{problem ?? tr('Проверенной версии для этого сервера сейчас нет. Загляните сюда позже.')}</span></p>)}
           <About b={b} />
@@ -172,7 +178,7 @@ function Code({ id, n, onDone, onOfficial }: { id: string; n: NumberView; onDone
         </label>
       )}
       {!theirs && login?.step !== 'passkey' && how}
-      {start.error && !start.error.fields.personal && <p className="form-error" role="alert">{start.error.message}</p>}
+      {start.error && !theirs && !start.error.fields.personal && <p className="form-error" role="alert">{start.error.message}</p>}
       <div className="dialog-actions">
         {going ? <button type="button" className="btn" disabled={stop.isPending} onClick={() => stop.mutate()}>{tr('Остановить')}</button>
           : login?.step === 'passkey' ? <><button type="button" className="btn" onClick={onDone}>{tr('Закрыть')}</button>{onOfficial && <button type="button" className="btn primary" onClick={onOfficial}>{tr('Подключить официально')}</button>}</> : <button type="submit" className="btn primary" disabled={start.isPending}>{start.isPending ? tr('Просим код…') : fail ? tr('Показать новый код') : tr('Показать код')}</button>}

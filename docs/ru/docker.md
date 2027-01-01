@@ -119,6 +119,18 @@ docker compose build --pull
 docker compose up -d
 ```
 
+### Мост без выхода на GitHub
+
+Сервер не выходит на GitHub? Скачайте файл `mautrix-whatsapp-amd64` со [страницы авторов](https://github.com/mautrix/whatsapp/releases) на другом компьютере, перенесите на сервер и положите в папку данных. Версия в имени та, которую называет страница **Каналы**:
+
+```sh
+docker compose exec -u node crm mkdir -p /data/bridges
+docker compose cp mautrix-whatsapp-amd64 crm:/data/bridges/mautrix-whatsapp-0.2612.0-amd64
+docker compose exec crm chown -R node:node /data/bridges
+```
+
+Потом нажмите **Поставить** или **Обновить** на странице **Каналы**. Файл сверят с подписанным списком, чужой не поставят.
+
 ### Сменить пароль базы
 
 `CRM_DB_PASSWORD` из `.env` задаёт пароль, только пока базы ещё нет. Система уже работает? Сначала поменяйте его в самой базе:

@@ -64,7 +64,7 @@
 .channel-risk p { margin: 0; }
 .channel-risk p svg { margin-right: 4px; color: var(--warn); vertical-align: -3px; }
 .channel-risk ul { display: grid; gap: 6px; margin: 0; padding: 0 0 0 18px; list-style: disc; font-size: 14px; }
-.dialog form > .toggle:has(+ .dialog-actions) { align-items: flex-start; font-weight: 500; }
+.dialog form > .toggle:is(:has(+ .dialog-actions), :has(+ .form-error + .dialog-actions)) { align-items: flex-start; font-weight: 500; }
 .channel-about { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .channel-about p { margin: 0; }
 .channel-about .link { display: inline-flex; align-items: center; gap: 4px; margin-right: 16px; font-size: 13px; }

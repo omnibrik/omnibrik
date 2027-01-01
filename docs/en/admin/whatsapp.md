@@ -112,7 +112,7 @@ The reason is on the card. For anything serious, the administrator gets a notifi
 | The codes ran out and you couldn’t sign in | Show the code again. If it fails for every number, WhatsApp may have changed the sign-in. Check whether there’s a new version of the program |
 | WhatsApp asks for a passkey | Such a number can’t be connected this way. Use another one or the official way |
 | The CRM didn’t respond for more than 15 minutes | Some messages from that time may not have arrived. Look at the latest chats on the phone |
-| The server can’t reach GitHub | Download the file from the [authors’ page](https://github.com/mautrix/whatsapp/releases) and [install it with a command](../server.md#the-whatsapp-bridge). Docker doesn’t have this command: the server must be able to reach GitHub |
+| The server can’t reach GitHub | Download the file from the [authors’ page](https://github.com/mautrix/whatsapp/releases) and [install it with a command](../server.md#the-whatsapp-bridge). In Docker you [put the file into the data folder](../docker.md#a-bridge-without-access-to-github) and press the same button |
 
 ## If you need to forbid this
 

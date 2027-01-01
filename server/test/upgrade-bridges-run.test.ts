@@ -115,6 +115,17 @@ test('пульс: память, версия, признаки из журнал
   assert.deepEqual(falls.map((f) => f.code), [7]);
 });
 
+test('присмотр убили: мост уходит вместе с ним, второй на той же базе не появляется', { skip: process.platform !== 'linux' && 'так умеет только Linux' }, async () => {
+  await t.until('мост работает', async () => (await t.tell('/_matrix/mau/ready')) === 200);
+  const { pid, parent } = t.seen();
+  const alive = () => { try { process.kill(pid, 0); return !/^State:\s*Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return false; } };
+  assert.ok(alive());
+  process.kill(parent, 'SIGKILL');
+  await t.until('прежний мост ушёл', () => !alive(), 3);
+  await t.until('поднялся новый', () => t.seen().pid !== pid && t.pulse());
+  assert.match(readFileSync(`/proc/${t.seen().pid}/status`, 'utf8'), /^NoNewPrivs:\s*1$/m);
+});
+
 test('CRM молчит: мост останавливается до её возвращения и потом говорит об этом. Короткий сбой он пережидает', async () => {
   await t.until('мост работает', async () => (await t.tell('/_matrix/mau/ready')) === 200);
   const was = t.pulse()!.startedAt;

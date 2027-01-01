@@ -254,6 +254,10 @@ test('вход остановили, коды кончились, нужен к�
   await start();
   b.scan(null);
   await step('expired');
+  // Так о том же говорил мост 0.2611.0.
+  await start();
+  b.scan('late');
+  await step('expired');
   await start();
   b.scan('passkey');
   await step('passkey');

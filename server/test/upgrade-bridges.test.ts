@@ -142,7 +142,7 @@ test('выключили свет посреди установки: следу�
   Object.assign(t.b, { start: half, forget: real });
   await tendBridges(t.h, t.b);
   nothing();
-  assert.match(t.state().last.wa!.error!.text, /Сервер выключился/);
+  assert.match(t.state().last.wa!.error!.text, /Работа прервалась/);
   assert.equal((await t.ask('install', '0.2612.0')).result, 'ok', t.log());
 });
 

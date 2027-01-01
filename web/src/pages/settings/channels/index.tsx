@@ -145,7 +145,7 @@ export default function Channels() {
       </section>}
       {programs.length > 0 && <section>
         <h2>{tr('Программы мостов')}</h2>
-        <ul className="mail-boxes">{programs.map((b) => <Program key={b.net} b={b} icon={kind(b.channel)?.icon} list={bridges!.list} off={bridges!.off} />)}</ul>
+        <ul className="mail-boxes">{programs.map((b) => <Program key={b.net} b={b} icon={kind(b.channel)?.icon} list={bridges!.list} off={bridges!.off} onConnect={data.accounts.some((a) => a.channel === b.channel) ? undefined : () => add(b.channel)} />)}</ul>
       </section>}
       {data.gone.length > 0 && <section>
         <h2>{tr('Отключены')}</h2>
