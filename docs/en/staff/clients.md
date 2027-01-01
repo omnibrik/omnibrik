@@ -22,6 +22,14 @@ Above the reply box there may be a hint until when the channel accepts an ordina
 
 If a connection breaks, the message says that the administrator already knows. There is no need to retry: the reply goes out on its own when the connection is back.
 
+### If the number also works on the phone
+
+This is how WhatsApp from a regular number is connected. You may then see these marks in a conversation:
+
+- **From the phone**: someone replied from the app, not from the CRM. The system doesn’t know who, but the conversation no longer waits for a reply.
+- **Not confirmed**: the messenger didn’t say whether the message got through. Click **Retry**: if it did get through, the client won’t get a second one.
+- “A message that can only be seen in WhatsApp”: for example, a view-once photo. Open it on the company’s phone.
+
 ## Find what you need
 
 Conversations with something new for you are shown in bold. Yours and unassigned ones are counted, other people’s do not distract you. The number is also shown in the menu next to the section. Once you open a conversation it is read for you but stays new for your colleagues. Want to come back later? The menu with three dots, **Mark as unread**.
@@ -53,6 +61,8 @@ If the client edits or deletes a message, you see that in the conversation too. 
 ## Pass to a coworker
 
 Open the menu with three dots in the conversation and choose **Pass to a coworker**. Select an employee or a team and write a note: what was agreed and what is left to do. The client will not see it, and your coworker reads it in the notification and right in the conversation.
+
+Is the number the client writes to closed to your coworker? The system warns you: this conversation will open to them in full, with the earlier messages. They still won’t see the other conversations of that number.
 
 ## Write first
 

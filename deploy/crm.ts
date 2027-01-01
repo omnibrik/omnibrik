@@ -4,17 +4,21 @@ import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { langFrom, phrase, tr, type Lang } from '@crm/shared/i18n';
+import { BRIDGES, isBridgeNet, type BridgeDo, type BridgeNet } from '@crm/shared/upgrade/bridges';
 import { compareVersions, type Job } from '@crm/shared/upgrade/system';
 import { AppError, bad } from '../server/src/core/errors.ts';
 // Вместе с ним загружаются переводы.
 import '../server/src/core/lang.ts';
 import { needSign, openRelease } from '../server/src/modules/system/release.ts';
+import { bridgeUnit, READY_NETS } from './lib/bridge-files.ts';
+import { bridgeHands } from './lib/bridge-linux.ts';
+import { BridgeState, mendBridges, readyBridge, serveBridge } from './lib/bridges.ts';
 import { checkSite } from './lib/check.ts';
-import { changeSite, createSite, exportSite, halt, importSite, KEEP_DAYS, keepSite, launch, placeUnits, purge, purgeOld, removeSite, sweepReleases, useTool, type NewSite } from './lib/copies.ts';
+import { changeSite, createSite, exportSite, halt, importSite, KEEP_DAYS, keepSite, launch, placeUnits, purge, purgeOld, removeSite, restartSite, sweepReleases, useTool, type NewSite } from './lib/copies.ts';
 import { BACKUPS, isFar, needPlace, needUrl, postgresFile, processesFor, TOOL, VAR, type Site } from './lib/files.ts';
 import { backup, exists, repair, restore, undoData, update } from './lib/flow.ts';
 import { State } from './lib/hands.ts';
-import { cores, handsOf, isActive, listSites, loadSite, locked, memoryMb, onlyAway, onOtherDisk, quiet, releasesHere, systemctl, unit, versionOf } from './lib/linux.ts';
+import { cores, handsOf, isActive, listSites, loadSite, locked, memoryMb, onlyAway, onOtherDisk, quiet, releasesHere, unit, versionOf } from './lib/linux.ts';
 import { loadRules, tend } from './lib/tend.ts';
 
 // У хозяина сервера могут стоять строгие права для новых файлов, тогда программу не прочла бы сама CRM. Закрытые файлы называют свои права сами.
@@ -50,12 +54,17 @@ crm remove <имя>                              остановить и уда�
 crm keep <имя>                                передумали удалять
 crm admin reset <имя> [логин]                 новый пароль администратору, второй шаг снят; --unblock: и открыть вход
 
-Если копия на сервере одна, имя можно не писать.`, { days: KEEP_DAYS });
+Если копия на сервере одна, имя можно не писать.`, { days: KEEP_DAYS }) + '\n\n' + tr(`Мост: отдельная программа, через которую CRM пишет с обычного номера компании. Её скачивает этот сервер у авторов.
+crm bridge <имя> wa                           что стоит и работает ли
+crm bridge <имя> wa install|update            поставить или обновить: --file: скачанный вами файл, --list: список проверенных версий
+crm bridge <имя> wa start|stop|restart|back   включить, выключить, перезапустить, вернуть прежнюю версию
+crm bridge <имя> wa remove                    убрать вместе с ключами номеров, их придётся подключить заново
+crm logs <имя> wa                             журнал моста, в нём нет ни имён, ни номеров, ни текстов`);
 
 const { values: o, positionals: words } = parseArgs({
   allowPositionals: true,
   options: {
-    all: { type: 'boolean' }, file: { type: 'string' }, from: { type: 'string' }, memory: { type: 'string' }, processes: { type: 'string' }, lang: { type: 'string' }, seed: { type: 'string' }, url: { type: 'string' }, env: { type: 'string', multiple: true },
+    all: { type: 'boolean' }, file: { type: 'string' }, list: { type: 'string' }, from: { type: 'string' }, memory: { type: 'string' }, processes: { type: 'string' }, lang: { type: 'string' }, seed: { type: 'string' }, url: { type: 'string' }, env: { type: 'string', multiple: true },
     follow: { type: 'boolean' }, now: { type: 'boolean' }, yes: { type: 'boolean' }, unblock: { type: 'boolean' }, 'without-key': { type: 'boolean' }, hold: { type: 'string' }, help: { type: 'boolean' },
   },
 });
@@ -77,6 +86,12 @@ async function pick(name: string | undefined): Promise<Site> {
   const all = await listSites();
   if (all.length === 1) return all[0];
   throw bad(all.length ? tr('Копий несколько, назовите одну: {names}', { names: all.map((s) => s.name).join(', ') }) : 'На этом сервере ещё нет ни одной копии. Заведите её: crm new <имя> <адрес>');
+}
+/** «main wa», «main» или «wa»: имя копии можно не писать, если она одна. Копию могут звать и так же, как мост: тогда это копия. */
+async function pickBridge([a, b]: string[]): Promise<[Site, BridgeNet | null]> {
+  const net = b ?? (isBridgeNet(a) && !(await listSites()).some((s) => s.name === a) ? a : undefined);
+  if (net !== undefined && !isBridgeNet(net)) throw bad(tr('Моста «{name}» нет. Есть: {names}', { name: net, names: READY_NETS.join(', ') }));
+  return [await pick(b === undefined && net ? undefined : a), net ?? null];
 }
 const live = (list: Site[]) => list.filter((s) => !s.removeAt);
 /** Опасное переспрашивается словом, а не клавишей: сюда попадают и по ошибке. */
@@ -105,7 +120,7 @@ async function freshTool(): Promise<void> {
   await useTool((await releasesHere()).sort(compareVersions).at(-1)!);
   await sweepReleases();
 }
-const need = (x: string | undefined, what: string): string => {
+const need = <T extends string>(x: T | null | undefined, what: string): T => {
   if (!x) throw bad(what);
   return x;
 };
@@ -114,6 +129,24 @@ async function updateOne(s: Site, only = false): Promise<boolean> {
   const job = await locked(s.name, async () => update(await handsOf(s), { file, only }));
   if (job.result === 'ok' && !only) await freshTool();
   return tell(s.name, job);
+}
+
+const BRIDGE_DOES: readonly string[] = ['install', 'start', 'stop', 'restart', 'update', 'back', 'remove'] satisfies BridgeDo[];
+async function showBridges(s: Site, nets: readonly BridgeNet[]): Promise<void> {
+  const h = await handsOf(s);
+  const state = await new BridgeState(h, bridgeHands(s)).load();
+  for (const net of nets) {
+    const now = state.nets[net];
+    const [name, last] = [BRIDGES[net].program, state.last[net]];
+    if (!now) say(tr('{site}: мост {name} не поставлен', { site: s.name, name }));
+    else {
+      const works = (await quiet('/usr/bin/systemctl', ['is-active', bridgeUnit(s.name, net)])) === 'active';
+      say(`${s.name}: ${name} ${now.version}, ${works ? tr('работает') : now.on ? tr('включён, но не работает') : tr('выключен')}${now.previous ? `, ${tr('прежняя версия {version}', { version: now.previous })}` : ''}`);
+    }
+    if (state.job?.net === net) say(`  ${tr('служба им занята')}`);
+    else if (last?.error) say(`  ${tr(last.error.text, last.error.params)}`);
+  }
+  if (state.off === 'closed') say(tr('На этом сервере разрешены только официальные подключения: так решает CRM_MESSENGERS'));
 }
 
 type Command = (args: string[]) => Promise<unknown>;
@@ -168,13 +201,14 @@ const COMMANDS: Record<string, Command> = {
   },
   async restart([name]) {
     const s = await pick(name);
-    await systemctl('restart', unit(s.name));
+    await restartSite(s);
     say(tr('{site}: перезапущена', { site: s.name }));
   },
-  async logs([name]) {
-    const s = await pick(name);
+  async logs(args) {
+    const [s, net] = await pickBridge(args);
     const { spawnSync } = await import('node:child_process');
-    spawnSync('/usr/bin/journalctl', ['-u', unit(s.name), '-u', `crm-tend@${s.name}.service`, '-n', '200', ...(o.follow ? ['-f'] : ['--no-pager'])], { stdio: 'inherit' });
+    const units = net ? [bridgeUnit(s.name, net)] : [unit(s.name), `crm-tend@${s.name}.service`];
+    spawnSync('/usr/bin/journalctl', [...units.flatMap((u) => ['-u', u]), '-n', '200', ...(o.follow ? ['-f'] : ['--no-pager'])], { stdio: 'inherit' });
   },
   async check([name]) {
     let bads = 0;
@@ -269,6 +303,25 @@ const COMMANDS: Record<string, Command> = {
     if (old.length) say(tr('Там лежат и другие копии, которых нет на этом сервере: {n}. Система их не тронет, ненужные удалите сами.', { n: old.length }));
   },
 
+  async bridge(args) {
+    const does = args.findIndex((x) => BRIDGE_DOES.includes(x));
+    const what = args[does] as BridgeDo | undefined;
+    const [s, named] = await pickBridge(what ? args.slice(0, does) : args);
+    if (!what) return showBridges(s, named ? [named] : READY_NETS);
+    const net = named ?? READY_NETS[0];
+    const b = bridgeHands(s);
+    if (what === 'remove') await sure(tr('Мост уберётся вместе с ключами номеров. Переписка останется, а номера придётся подключить заново. Сначала отключите их на странице «Каналы»: иначе мост останется в «Связанных устройствах» телефона.'), s.name);
+    const job = await locked(s.name, async () => {
+      const h = await handsOf(s);
+      await mendBridges(h, b);
+      return serveBridge(h, b, { net, do: what, by: null, ...(o.file ? { file: resolve(o.file) } : {}), ...(o.list ? { list: resolve(o.list) } : {}) });
+    });
+    const why = job.error ? tr(job.error.text, job.error.params) : '';
+    if (job.result === 'ok') return say(job.to && what !== 'remove' ? tr('{site}: готово, работает версия {version}', { site: s.name, version: job.to }) : tr('{site}: готово', { site: s.name }));
+    say(tr('{site}: не сделано. {why}', { site: s.name, why }));
+    process.exitCode = 1;
+  },
+
   async export([a, b]) {
     const [name, file] = b ? [a, b] : [undefined, a];
     const s = await pick(name);
@@ -307,17 +360,20 @@ const COMMANDS: Record<string, Command> = {
 
   async tend([name]) {
     const site = need(name, tr('Назовите копию'));
+    const asks = () => readdir(`${VAR}/${site}/data/ask`).catch((): string[] => []);
+    const before = await asks();
     try {
       // Ждёт, пока закончится работа, начатая руками. Иначе systemd поднимал бы службу по кругу и скоро отказался бы от неё совсем.
       await locked(site, async () => {
         const s = await loadSite(site);
-        if (!s.removeAt) await tend(await handsOf(s));
+        if (!s.removeAt) await tend(await handsOf(s), bridgeHands(s));
       }, Infinity);
       await freshTool();
       await purgeOld();
     } finally {
-      // Просьба осталась неразобранной: следующая попытка через минуту, а не сразу.
-      if ((await readdir(`${VAR}/${site}/data/ask`).catch(() => [])).length) await sleep(60_000);
+      // Просьба осталась неразобранной: следующая попытка через минуту, а не сразу. Ту, что пришла за это время, берём через миг: человек уже ждёт.
+      const left = await asks();
+      if (left.length) await sleep(before.some((x) => left.includes(x)) ? 60_000 : 3000);
     }
   },
   /** Перед каждым запуском CRM: переход, который прервался вместе с сервером, отменяется раньше, чем кто-то начнёт работать. */
@@ -335,6 +391,11 @@ const COMMANDS: Record<string, Command> = {
       await state.change((x) => void (x.job = done));
       await state.remember(done);
     }
+  },
+  /** Перед каждым запуском моста: main-wa. Замок не берём: этот запуск начала работа, которая его держит. */
+  async 'bridge-ready'([name]) {
+    const [s, net] = await pickBridge(need(name, tr('Назовите копию')).split('-'));
+    await readyBridge(await handsOf(s), bridgeHands(s), need(net, tr('Мост не поставлен')));
   },
   /** Из install.sh: программа уже распакована и проверена подписью. */
   async setup([version]) {

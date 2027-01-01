@@ -1,0 +1,305 @@
+// Мосты глазами CRM: где их не поставить и почему, подписанный список, просьбы к службе, что замечает сама CRM, обновление без человека, операции агента.
+// Службы здесь нет: её файлы пишет проверка. Весь путь с настоящей службой в bridges-path.test.ts.
+import assert from 'node:assert/strict';
+
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { resolve } from 'node:path';
+import { after, before, beforeEach, test } from 'node:test';
+import type { BridgeAsk, BridgeJob, BridgesFile, BridgesPage } from '@crm/shared/upgrade/bridges';
+import { config } from '../src/config.ts';
+import { trust } from '../src/modules/bridges/list.ts';
+import { bridgesIdle, bridgesTick, hurryBridges, patience } from '../src/modules/bridges/work.ts';
+import { hub } from '../src/modules/system/source.ts';
+import { makeKey } from './api-kit.ts';
+import { ok } from './channels-kit.ts';
+import { testApp, type Client, type TestApp } from './helpers.ts';
+import { entry, packList } from './upgrade-bridges-kit.ts';
+import { newKey } from './upgrade-kit.ts';
+
+const dir = mkdtempSync(resolve(import.meta.dirname, '.files-'));
+const at = (...x: string[]) => resolve(dir, ...x);
+const [key, alien] = [newKey(), newKey()];
+const was = { systemDir: config.systemDir, dataDir: config.dataDir, inner: config.innerHosts, messengers: config.messengers, hub: { ...hub }, trust: { ...trust }, patience: { ...patience } };
+const [v12, v13] = [Buffer.from('программа 12'), Buffer.from('программа 13')];
+let list = '';
+/** Что отдаёт страница авторов. */
+let programs: Record<string, Buffer> = {};
+const asked: string[] = [];
+const github = createServer((req, res) => {
+  asked.push(`${req.url} ${req.headers['user-agent']} ${req.headers.authorization ?? ''}`.trim());
+  const body = req.url === '/our/crm/releases/download/bridges/bridges.json' ? list : programs[/\/v([\d.]+)\/mautrix-whatsapp-amd64$/.exec(req.url!)?.[1] ?? ''];
+  return body ? void res.end(body) : void res.writeHead(404).end();
+});
+
+let t: TestApp;
+let junior: Client;
+let file: BridgesFile;
+let n = 0;
+/** Служба написала о себе. Время файла двигаем сами: на Windows две записи подряд могут получить одно и то же. */
+const write = (change: (f: BridgesFile) => void = () => {}) => {
+  change(file);
+  writeFileSync(at('state/bridges.json'), JSON.stringify(file));
+  const when = new Date(Date.now() + ++n);
+  utimesSync(at('state/bridges.json'), when, when);
+};
+const stands = (version: string, previous: string | null = null, on = true) => write((f) => void (f.nets.wa = { version, since: '2027-01-01T00:00:00.000Z', previous, on }));
+const job = (id: string, what: BridgeJob['do'], more: Partial<BridgeJob> = {}): BridgeJob => ({ id, net: 'wa', do: what, from: null, to: null, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), stage: 'wait', result: 'ok', error: null, by: null, ...more });
+const pulse = (alive: boolean, signs: object = {}) => {
+  writeFileSync(at('state/bridge-wa.json'), JSON.stringify({ net: 'wa', bridge: '', crm: at('нет', 'crm.sock'), pulse: at('pulse.json'), needs: at('needs.json'), asToken: '', hsToken: '', shared: '', prefix: '' }));
+  writeFileSync(at('pulse.json'), JSON.stringify({ at: new Date(alive ? Date.now() : 0).toISOString(), startedAt: new Date().toISOString(), version: '0.2612.0', memory: 47, signs }));
+};
+const page = (): Promise<BridgesPage> => ok(t.admin.get('/bridges'));
+const wa = async () => (await page()).bridges[0];
+const asks = (): BridgeAsk[] => (existsSync(at('data/ask')) ? readdirSync(at('data/ask')) : []).map((x) => JSON.parse(readFileSync(at('data/ask', x), 'utf8')) as BridgeAsk);
+/** Дежурный процесс прошёл круг и всё, что он начал, закончилось. */
+const tick = async () => {
+  hurryBridges();
+  await bridgesTick(t.sql);
+  await bridgesIdle();
+  await new Promise((done) => setTimeout(done, 30));
+  await bridgesTick(t.sql);
+  await bridgesIdle();
+};
+const ask = (body: object, who = t.admin) => who.post('/bridges/wa/ask', body);
+const why = (r: { body: any }): string => r.body.error.message;
+const notices = async (who = t.admin) => (await t.sql<{ text: string }[]>`select text from notifications where user_id = ${who.id} order by created_at, id`).map((x) => x.text);
+const publish = (no: number, entries: object[], secret = key.secret) => void (list = packList(no, entries, secret));
+const both = (more: object = {}) => [entry('0.2613.0', v13, more), entry('0.2612.0', v12)];
+
+before(async () => {
+  for (const x of ['state', 'data']) mkdirSync(at(x));
+  await new Promise<void>((done) => github.listen(0, '127.0.0.1', done));
+  const web = `http://127.0.0.1:${(github.address() as AddressInfo).port}`;
+  t = await testApp();
+  junior = await t.user({ roles: ['junior'] });
+  Object.assign(config, { innerHosts: [web.slice(7)], dataDir: at('data') });
+  Object.assign(hub, { web, repo: 'our/crm' });
+  Object.assign(trust, { keys: [key.open], own: at('own.json') });
+});
+beforeEach(async () => {
+  Object.assign(config, { systemDir: at('state'), messengers: 'all', sandbox: false });
+  Object.assign(patience, was.patience);
+  for (const x of ['data/ask', 'data/bridges', 'own.json', 'pulse.json', 'state/bridge-wa.json']) rmSync(at(x), { recursive: true, force: true });
+  file = { off: null, arch: 'amd64', listNo: 0, nets: {}, job: null, last: {} };
+  write();
+  programs = { '0.2612.0': v12, '0.2613.0': v13 };
+  list = '';
+  await t.sql`delete from settings where key in ('bridges', 'choices')`;
+  await t.sql`delete from notifications`;
+});
+after(async () => {
+  await t.close();
+  Object.assign(config, { systemDir: was.systemDir, dataDir: was.dataDir, innerHosts: was.inner, messengers: was.messengers });
+  Object.assign(hub, was.hub);
+  Object.assign(trust, was.trust);
+  github.close();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+});
+
+test('где мост не поставить: причина на странице, в подключении и в ответе на просьбу одна и та же', async () => {
+  for (const r of [junior.get('/bridges'), junior.post('/bridges/look'), ask({ do: 'install' }, junior)]) assert.equal((await r).status, 403);
+  assert.equal((await t.admin.post('/bridges/tg/ask', { do: 'install' })).status, 404);
+  const cases: [string, () => void, RegExp][] = [
+    ['plain', () => void (config.systemDir = ''), /без службы на сервере/], ['folder', () => write((f) => void (f.off = 'folder')), /запущена из папки/], ['image', () => write((f) => void (f.off = 'image')), /docker compose build --pull/],
+    ['arch', () => write((f) => void (f.off = 'arch')), /процессора/], ['closed', () => void (config.messengers = 'official'), /только официальные/], ['closed', () => void (config.messengers = 'off'), /мессенджеры выключены/], ['copy', () => void (config.sandbox = true), /пробной копии/],
+  ];
+  for (const [id, set, like] of cases) {
+    Object.assign(config, { systemDir: at('state'), messengers: 'all', sandbox: false });
+    write((f) => void (f.off = null));
+    set();
+    const p = await page();
+    assert.equal(p.off?.id, id);
+    assert.match(p.off!.text, like);
+    assert.equal(p.bridges[0].state, 'none');
+    for (const r of [ask({ do: 'install' }), t.admin.post('/bridges/look')]) {
+      assert.equal((await r).status, 400, id);
+      assert.match(why(await r), like);
+    }
+    const way = (await ok(t.admin.get('/channels'))).messengers.find((m: any) => m.id === 'whatsapp').ways.find((w: any) => w.channel === 'whatsapp_bridge');
+    if (config.messengers === 'all') assert.equal(way.obstacle, p.off!.text);
+    else assert.equal(way.state, 'off');
+  }
+  assert.deepEqual(asks(), []);
+});
+
+test('список: чужая подпись, старый номер и пустое место не проходят, хороший виден сразу, о компании не спрашивают ничего', async () => {
+  assert.deepEqual([(await wa()).next, (await page()).list.no], [null, null]);
+  assert.match(why(await ask({ do: 'install' })), /Списка проверенных версий ещё нет/);
+  list = '';
+  assert.match(why(await t.admin.post('/bridges/look')), /Проверенных версий здесь пока не опубликовали/);
+  assert.match((await page()).list.error!, /не опубликовали/);
+  publish(5, both(), alien.secret);
+  assert.match(why(await t.admin.post('/bridges/look')), /Подпись списка мостов не сходится/);
+  publish(5, both());
+  const p = await ok<BridgesPage>(t.admin.post('/bridges/look'));
+  assert.deepEqual([p.list.no, p.list.error, p.bridges[0].next?.version, p.bridges[0].next?.bytes, p.bridges[0].program.version], [5, null, '0.2613.0', v13.length, '0.2613.0']);
+  assert.match(p.bridges[0].program.source!, /v0\.2613\.0$/);
+  publish(4, both());
+  assert.match(why(await t.admin.post('/bridges/look')), /старый список мостов, номер 4, а CRM уже видела номер 5/);
+  assert.equal((await wa()).next?.version, '0.2613.0', 'прежний список остался');
+  assert.ok(asked.every((x) => / CRM$/.test(x)), asked.join('\n'));
+  // Администратор принёс службе более новый список: из старого предлагать нельзя.
+  write((f) => void (f.listNo = 6));
+  assert.equal((await wa()).next, null);
+  // Такой же пришёл и с самой CRM: он новее, берём его.
+  writeFileSync(at('own.json'), packList(7, [entry('0.2612.0', v12)], key.secret));
+  assert.deepEqual([(await page()).list.no, (await wa()).next?.version], [7, '0.2612.0']);
+});
+
+test('просьба: файл скачан и сверен, службе ушли только нужные поля, вторая ждёт первую', async () => {
+  publish(1, both());
+  await ok(t.admin.post('/bridges/look'));
+  for (const what of ['start', 'stop', 'restart', 'update', 'back', 'remove']) assert.match(why(await ask({ do: what })), /не поставлен/);
+  assert.match(why(await ask({ do: 'install', version: '0.9999.0' })), /нет в списке проверенных/);
+  const { id, version } = await ok(ask({ do: 'install' }));
+  assert.equal(version, '0.2613.0');
+  assert.deepEqual([(await wa()).state, (await wa()).job?.stage], ['busy', 'loading']);
+  assert.equal((await ask({ do: 'install' })).status, 409);
+  await tick();
+  assert.deepEqual(asks(), [{ id, kind: 'bridge', net: 'wa', do: 'install', version: '0.2613.0', by: (await t.sql`select name from users where id = ${t.admin.id}`)[0].name }]);
+  assert.deepEqual(readFileSync(at('data/bridges/mautrix-whatsapp-0.2613.0-amd64')), v13);
+  assert.equal(readFileSync(at('data/bridges/bridges.json'), 'utf8'), list, 'список служба проверит сама');
+  assert.equal((await wa()).job?.stage, 'waits');
+  await tick();
+  assert.equal(asks().length, 1, 'второй раз просьба не уходит');
+  // Служба взялась, потом закончила.
+  rmSync(at('data/ask'), { recursive: true });
+  write((f) => void (f.job = job(id, 'install', { to: '0.2613.0', stage: 'place', result: null, finishedAt: null })));
+  assert.deepEqual([(await wa()).job?.stage, (await wa()).job?.text], ['place', 'Служба ставит программу моста. Обычно это пара минут.']);
+  assert.equal((await ask({ do: 'stop' })).status, 409);
+  pulse(true);
+  write((f) => { f.job = null; f.last.wa = job(id, 'install', { to: '0.2613.0' }); f.nets.wa = { version: '0.2613.0', since: '', previous: null, on: true }; });
+  await tick();
+  await tick();
+  const b = await wa();
+  assert.deepEqual([b.state, b.job, b.error, b.memory, b.next], ['on', null, null, 47, null]);
+  assert.deepEqual(readdirSync(at('data/bridges')), ['bridges.json']);
+  assert.deepEqual(await notices(), ['Программа моста поставлена. Теперь подключите номер: покажите код с этой страницы телефону']);
+  assert.equal((await t.sql`select 1 from audit_log where action in ('ask_service', 'bridge') and entity = 'system'`).length, 2);
+});
+
+test('подменённый файл и обрыв до службы не доходят, причина остаётся на странице, повторить можно сразу', async () => {
+  publish(1, both());
+  await ok(t.admin.post('/bridges/look'));
+  for (const [body, like] of [[Buffer.from('подмена!!!!!'), /не совпал с проверенным/], [Buffer.alloc(5000), /связь с GitHub прервалась/], [undefined, /ответила ошибкой 404/]] as const) {
+    programs = body ? { '0.2613.0': body } : {};
+    await ok(ask({ do: 'install' }));
+    await tick();
+    assert.deepEqual(asks(), []);
+    const b = await wa();
+    assert.deepEqual([b.state, b.job], ['none', null]);
+    assert.match(b.error!, like);
+    assert.ok((await notices()).some((x) => like.test(x)));
+    assert.deepEqual(readdirSync(at('data/bridges')), ['bridges.json'], 'недокачанного на диске нет');
+  }
+  programs = { '0.2613.0': v13 };
+  await ok(ask({ do: 'install' }));
+  assert.equal((await wa()).error, null);
+  await tick();
+  assert.equal(asks().length, 1);
+});
+
+test('служба молчит: через два часа человек узнаёт, что проверить, а забытая просьба уже не выполнится', async () => {
+  stands('0.2612.0');
+  await ok(ask({ do: 'restart' }));
+  await tick();
+  assert.equal(asks().length, 1);
+  assert.equal((await wa()).job?.text, 'Передаём просьбу службе на сервере.');
+  patience.service = -1;
+  await tick();
+  assert.deepEqual(asks(), []);
+  assert.match((await wa()).error!, /Служба на сервере не взялась за работу.*sudo crm check/);
+  patience.service = was.patience.service;
+  assert.equal((await ask({ do: 'restart' })).status, 200);
+});
+
+test('мост упал: администраторы узнают один раз. CRM долго молчала: тоже. Чужим об этом не говорят', async () => {
+  stands('0.2612.0');
+  pulse(false);
+  await tick();
+  assert.equal((await wa()).state, 'down');
+  assert.deepEqual(await notices(), [], 'сначала ждём: после перезагрузки сервера он поднимается сам');
+  patience.down = 0;
+  await tick();
+  await tick();
+  assert.deepEqual(await notices(), ['Программа моста не работает: сообщения из WhatsApp не приходят и не уходят. Откройте «Каналы» и перезапустите её']);
+  pulse(true, { silent: '2027-01-01T10:00:00.000Z' });
+  await tick();
+  await tick();
+  assert.equal((await wa()).state, 'on');
+  assert.match((await notices())[1], /CRM не отвечала программе моста дольше 15 минут, и часть сообщений из WhatsApp/);
+  assert.equal((await notices()).length, 2);
+  assert.deepEqual(await notices(junior), []);
+  // Выключил человек: это не поломка.
+  await t.sql`delete from notifications`;
+  stands('0.2612.0', null, false);
+  rmSync(at('pulse.json'));
+  await tick();
+  await tick();
+  assert.deepEqual([(await wa()).state, await notices()], ['off', []]);
+  assert.match(why(await ask({ do: 'update' })), /выключен/);
+});
+
+test('новая версия: о ней сказано один раз. Срочная и отозванная громче. Без человека ставится, только если разрешили, и один раз', async () => {
+  stands('0.2612.0');
+  pulse(true);
+  publish(1, both());
+  await ok(t.admin.post('/bridges/look'));
+  await tick();
+  await tick();
+  assert.deepEqual(await notices(), ['Проверена новая версия программы моста для WhatsApp: 0.2613.0. Обновить её можно на странице «Каналы»']);
+  assert.deepEqual(asks(), [], 'сама не ставится');
+  publish(2, [entry('0.2613.0', v13, { urgent: true, why: { ru: 'WhatsApp сменил вход', en: 'WhatsApp changed the login' } }), entry('0.2612.0', v12, { mark: 'stop', why: { ru: 'Номера отключаются', en: 'Numbers get disconnected' } })]);
+  await ok(t.admin.post('/bridges/look'));
+  await tick();
+  const b = await wa();
+  assert.deepEqual([b.next?.urgent, b.next?.why, b.stopped], [true, 'WhatsApp сменил вход', 'Номера отключаются']);
+  assert.match((await notices())[1], /Срочно обновите программу моста для WhatsApp до версии 0\.2613\.0/);
+  await ok(t.admin.put('/choices/updateHours', { value: { from: '00:00', to: '23:59' } }));
+  await ok(t.admin.put('/choices/bridgeUpdates', { value: true }));
+  await tick();
+  const [a] = asks();
+  assert.deepEqual([a.do, a.version, a.by], ['update', '0.2613.0', null]);
+  // Не заработала: вернулась прежняя, и больше система её сама не пробует.
+  rmSync(at('data/ask'), { recursive: true });
+  write((f) => void (f.last.wa = job(a.id, 'update', { from: '0.2612.0', to: '0.2613.0', result: 'undone', error: { text: '{why}. Работает прежняя версия', params: { why: 'Мост запускается и сразу закрывается, код 3' } } })));
+  await tick();
+  await tick();
+  assert.deepEqual(asks(), []);
+  assert.match((await wa()).error!, /код 3\. Работает прежняя версия/);
+  // Какая версия не прижилась, видно и на кнопке: её не предлагают как новую.
+  assert.deepEqual([(await wa()).failed?.do, (await wa()).failed?.version], ['update', '0.2613.0']);
+  assert.match((await notices()).at(-1)!, /^Обновить программу моста: не вышло\. Мост запускается/);
+  assert.equal((await ask({ do: 'update' })).status, 200, 'а человек может');
+});
+
+test('ИИ-агент: видит мост и номера, ставит и перезапускает, номер заводит настройкой, а войти в него просит человека', async () => {
+  publish(1, both());
+  await ok(t.admin.post('/bridges/look'));
+  const reader = await makeKey(t, t.admin, { scopes: { messengers: { '*': 'read' } } });
+  const boss = await makeKey(t, t.admin, { scopes: { messengers: { '*': 'write' } } });
+  const s = await reader.ok('bridges.state');
+  assert.deepEqual([s.obstacle, s.bridges[0].state, s.bridges[0].new_version, s.bridges[0].program], [null, 'none', '0.2613.0', 'mautrix-whatsapp']);
+  for (const op of ['bridges.look', 'bridges.install', 'bridges.update', 'bridges.back', 'bridges.remove']) assert.equal((await reader.call(op, {})).status, 403, op);
+  assert.equal((await boss.ok('bridges.look')).bridges[0].new_version, '0.2613.0');
+  const { id } = await boss.ok('bridges.install', { version: '0.2612.0' });
+  await tick();
+  assert.deepEqual(asks().map((a) => [a.id, a.version]), [[id, '0.2612.0']]);
+  assert.equal((await reader.ok('bridges.state')).bridges[0].working.do, 'install');
+  assert.equal((await boss.call('bridges.install', { net: 'zz' })).status, 400);
+  await t.sql`delete from settings where key = 'bridges'`;
+  stands('0.2612.0', '0.2611.0');
+  assert.ok((await boss.ok('bridges.run', { do: 'restart' })).id);
+  // Номер заводят настройкой, а войти в него может только человек.
+  const doc = { version: (await ok(t.admin.post('/config/export', {}))).version, parts: { channels: { whatsapp: { channel: 'whatsapp_bridge', name: 'Продажи', data: { vanish: 'keep', calls: 'note' } } } } };
+  const plan = await ok(t.admin.post('/config/plan', { doc }));
+  const done = await ok(t.admin.post('/config/apply', { doc, stamp: plan.stamp }));
+  assert.match(JSON.stringify(done), /номер ещё не вошёл/);
+  const { items } = await reader.ok('messengers.numbers');
+  assert.deepEqual(items.map((x: any) => [x.name, x.state, x.vanish, x.calls, x.phone, x.agreed]), [['Продажи', 'new', 'keep', 'note', '', null]]);
+  const fields = (await reader.ok('messengers.list')).channels.find((c: any) => c.id === 'whatsapp_bridge').fields;
+  assert.deepEqual(fields.map((f: any) => [f.id, f.options.map((o: any) => o.value)]), [['vanish', ['wipe', 'keep']], ['calls', ['wait', 'note', 'off']]]);
+  assert.deepEqual((await ok(t.admin.post('/config/export', {}))).parts.channels.whatsapp.data, { vanish: 'keep', calls: 'note' });
+});

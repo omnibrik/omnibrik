@@ -7,7 +7,7 @@ import type { ActKind } from '@crm/shared/talk';
 import { config } from '../config.ts';
 import type { Db, Sql } from '../db.ts';
 import { findAccount } from './accounts.ts';
-import { begin, busyIds, ChannelError, failureOf, getChannel, inTime, offLimits, PAUSES, plainAddress, standing, tooOld, type Channel, type Failure } from './channels.ts';
+import { begin, busyIds, ChannelError, failureOf, getChannel, inTime, keepFiles, offLimits, PAUSES, plainAddress, standing, tooOld, type Channel, type Failure } from './channels.ts';
 import { choiceOf } from './choices.ts';
 import { bad, missing } from './errors.ts';
 import { emit } from './events.ts';
@@ -153,19 +153,42 @@ export async function deliverActs(sql: Sql): Promise<void> {
 /** Если это последнее сообщение диалога, список «Входящих» показывает его начало. */
 const shownLast = (tx: Db, id: string, text: string) => tx`update dialogs d set last_text = ${text} from client_messages m where m.id = ${id} and d.id = m.dialog_id
   and not exists (select 1 from client_messages x where x.dialog_id = d.id and (x.at, x.id) > (m.at, m.id))`;
-async function rewrite(tx: Db, id: string, text: string, at: Date): Promise<void> {
+async function rewrite(tx: Db, id: string, text: string, at: Date | null): Promise<void> {
   await tx`update client_messages set text = ${text}, edited_at = ${at} where id = ${id}`;
   await shownLast(tx, id, text.replace(/\s+/g, ' ').slice(0, 200));
 }
-/** wipe: стереть и у себя текст с файлами, а не только отметить. */
-async function erase(tx: Db, id: string, at: Date, wipe: boolean): Promise<void> {
-  await tx`update client_messages set removed_at = ${at} ${wipe ? tx`, text = '', meta = '{}'` : tx``} where id = ${id}`;
+/** wipe: стереть и у себя текст с файлами, а не только отметить. timer: исчезло само, и в переписке это видно. */
+async function erase(tx: Db, id: string, at: Date, wipe: boolean | 'timer'): Promise<void> {
+  await tx`update client_messages set removed_at = ${at} ${wipe ? tx`, text = '', meta = ${tx.json(wipe === 'timer' ? { hidden: 'timer' } : {})}` : tx``} where id = ${id}`;
   await shownLast(tx, id, tr('Сообщение удалено'));
   if (!wipe) return;
-  const files = (await tx<{ file_id: string }[]>`delete from client_files where message_id = ${id} returning file_id`).map((f) => f.file_id);
-  // Файл, который уже взяла заявка или строка, остаётся им. Остальное уберёт обычная уборка файлов.
+  const requests = (await tx<{ id: string }[]>`select r.id from requests r join client_messages m on m.id = ${id} and (r.dialog_id = m.dialog_id or r.id = m.request_id)`).map((r) => r.id);
+  await letGo(tx, (await tx<{ file_id: string }[]>`delete from client_files where message_id = ${id} returning file_id`).map((f) => f.file_id), requests);
+}
+/** Файл, который уже взяла заявка или строка, остаётся им. Остальное уберёт обычная уборка файлов. */
+async function letGo(tx: Db, files: string[], requests: string[]): Promise<void> {
   if (files.length) await tx`update files f set used_at = null, created_at = least(created_at, now() - interval '2 days') where f.id = any(${files}::uuid[]) and not exists (select 1 from file_links x where x.file_id = f.id) and not exists (select 1 from client_files x where x.file_id = f.id)
-    and not exists (select 1 from talk_files x where x.file_id = f.id) and not exists (select 1 from requests r join client_messages m on m.id = ${id} and (r.dialog_id = m.dialog_id or r.id = m.request_id) where strpos(r.steps::text, f.id::text) > 0)`;
+    and not exists (select 1 from talk_files x where x.file_id = f.id) and not exists (select 1 from requests r where r.id = any(${requests}::uuid[]) and strpos(r.steps::text, f.id::text) > 0)`;
+}
+/** Человек решил, что этой переписке здесь не место: адрес и всё, что через него писали, стираются совсем. Диалог остаётся, только если в нём есть другие адреса. */
+export async function forgetContact(tx: Db, id: string): Promise<void> {
+  const [c] = await tx<{ dialog_id: string }[]>`select dialog_id from contacts where id = ${id}`;
+  if (!c) return;
+  await tx`select 1 from dialogs where id = ${c.dialog_id} for update`;
+  const requests = (await tx<{ id: string }[]>`select id from requests where dialog_id = ${c.dialog_id} or id in (select request_id from client_messages where contact_id = ${id})`).map((r) => r.id);
+  const files = (await tx<{ file_id: string }[]>`delete from client_files x using client_messages m where m.id = x.message_id and m.contact_id = ${id} returning x.file_id`).map((f) => f.file_id);
+  await tx`delete from contacts where id = ${id}`;
+  await letGo(tx, files, requests);
+  const [left] = await tx`select 1 from contacts where dialog_id = ${c.dialog_id} limit 1`;
+  if (!left) {
+    await tx`delete from dialogs where id = ${c.dialog_id}`;
+    // «Написал клиент: Мария»: имя стёртого человека не должно остаться и в колокольчике.
+    const told = await tx<{ user_id: string }[]>`delete from notifications where link = ${`/inbox/${c.dialog_id}`} returning user_id`;
+    if (told.length) await emit(tx, 'push', { userIds: [...new Set(told.map((n) => n.user_id))], topic: 'notifications' });
+  } else await tx`update dialogs d set last_text = coalesce(left(regexp_replace(m.text, '\\s+', ' ', 'g'), 200), ''), last_at = coalesce(m.at, d.last_at), last_out = coalesce(not m.incoming, d.last_out),
+      waiting_since = case when d.waiting_since is null then null else (select min(x.at) from client_messages x where x.dialog_id = d.id and x.incoming and x.removed_at is null and x.created_at >= d.waiting_since) end
+    from (select 1) one left join lateral (select text, at, incoming from client_messages where dialog_id = ${c.dialog_id} order by at desc, id desc limit 1) m on true where d.id = ${c.dialog_id}`;
+  await pushDialog(tx, c.dialog_id);
 }
 
 // ——— Клиент ———
@@ -184,6 +207,10 @@ export interface IncomingAct {
   out?: boolean;
   /** Сообщение исчезло по таймеру сервиса: стираем и у себя, что бы ни решила компания. */
   wipe?: boolean;
+  /** edit: это не правка. Сервис не сразу смог открыть сообщение, и вместо него стояла заглушка. */
+  reveal?: boolean;
+  /** edit вместе с reveal: вложения, id из storeFile. */
+  files?: string[];
 }
 /** false: такого сообщения у нас нет. Повтор и опоздавшая старая правка ничего не меняют. */
 export async function receiveAct(tx: Db, a: IncomingAct): Promise<boolean> {
@@ -205,7 +232,11 @@ export async function receiveAct(tx: Db, a: IncomingAct): Promise<boolean> {
   const said = a.at === undefined ? new Date() : new Date(a.at);
   const at = Number.isNaN(said.getTime()) ? new Date() : said;
   const text = (a.text ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
-  if (a.kind === 'edit') {
+  if (a.kind === 'edit' && a.reveal) {
+    await keepFiles(tx, m.id, a.files ?? []);
+    await tx`update client_messages set meta = meta - array['hidden', 'words'] where id = ${m.id}`;
+    await rewrite(tx, m.id, text.slice(0, 50_000), m.edited_at);
+  } else if (a.kind === 'edit') {
     if (m.text === text || (m.edited_at && m.edited_at > at)) return true;
     if (!text && !(await tx`select 1 from client_files where message_id = ${m.id} limit 1`).length) return true;
     await rewrite(tx, m.id, text.slice(0, 50_000), at);
@@ -214,7 +245,7 @@ export async function receiveAct(tx: Db, a: IncomingAct): Promise<boolean> {
     if ((a.out ? m.react_out : m.react_in) === emoji) return true;
     await tx`update client_messages set ${tx({ [a.out ? 'react_out' : 'react_in']: emoji })} where id = ${m.id}`;
   } else {
-    await erase(tx, m.id, at, !!a.wipe || (m.incoming && !(await choiceOf(tx, 'clientGone'))));
+    await erase(tx, m.id, at, a.wipe ? 'timer' : (m.incoming && !(await choiceOf(tx, 'clientGone'))));
     // Клиент убрал всё, на что ждал ответа: отвечать больше не на что.
     await tx`update dialogs d set waiting_since = null where id = ${c.dialog_id} and waiting_since is not null
       and not exists (select 1 from client_messages x where x.dialog_id = d.id and x.incoming and x.removed_at is null and x.created_at >= d.waiting_since)`;

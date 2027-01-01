@@ -29,7 +29,7 @@ Object.assign(ACTIONS, { link: tr('Привязка'), unlink: tr('Отвязк�
 Object.assign(ACTIONS, { ask_consent: tr('Просьба о согласии'), close_consent: tr('Просьба о согласии закрыта'), agree: tr('Клиент согласился'), refuse: tr('Клиент не согласился') });
 Object.assign(ACTIONS, { install: tr('Установка'), update: tr('Обновление'), offer: tr('Обновление ждёт согласия'), view_secret: tr('Просмотр секрета') });
 Object.assign(ACTIONS, { take: tr('Взята свободная смена'), swap: tr('Обмен сменами') });
-Object.assign(ACTIONS, { merge: tr('Объединение'), unmerge: tr('Отмена объединения'), split: tr('Разделение'), stop: tr('Остановка'), settle: tr('Расчёт при увольнении'), rebuild: tr('Пересчёт'), close_month: tr('Закрытие месяца'), open_month: tr('Открытие месяца'), view: tr('Просмотр'), upload: tr('Загрузка файла'), reset_admin: tr('Сброс пароля с сервера'), backup: tr('Резервная копия'), rehearse: tr('Проверка обновления') });
+Object.assign(ACTIONS, { merge: tr('Объединение'), unmerge: tr('Отмена объединения'), split: tr('Разделение'), stop: tr('Остановка'), settle: tr('Расчёт при увольнении'), rebuild: tr('Пересчёт'), close_month: tr('Закрытие месяца'), open_month: tr('Открытие месяца'), view: tr('Просмотр'), upload: tr('Загрузка файла'), reset_admin: tr('Сброс пароля с сервера'), backup: tr('Резервная копия'), rehearse: tr('Проверка обновления'), bridge: tr('Программа моста'), ask_service: tr('Просьба к службе сервера') });
 Object.assign(ACTIONS, { import_check: tr('Сверка файла со скрытым полем') });
 export const ENTITIES: Record<string, string> = {
   plugin: tr('Модуль'), message: tr('Сообщение'), chat: tr('Чат'),
@@ -75,7 +75,7 @@ Object.assign(KEYS, {
   added: tr('Добавлено'), changed: tr('Изменено'), removed: tr('Убрано'), restored: tr('Восстановлено'), users: tr('Сотрудники'), limits: tr('Пределы'), reveal: tr('Открывает скрытое'), doubles: tr('Поиск повторов'), titleField: tr('Поле названия'),
   line: tr('Линейка'), lineId: tr('Линейка'), kinds: tr('Виды'), steps: tr('Ступени'), expr: tr('Формула'), processes: tr('Процессы'), assign: tr('Назначение'), mode: tr('Режим'), rules: tr('Правила'), baseId: tr('База'), emailField: tr('Поле почты'), phoneField: tr('Поле телефона'), nickField: tr('Поле имени в Телеграме'),
   rights: tr('Права'), bases: tr('Базы'), expiresAt: tr('Действует до'), events: tr('События'), active: tr('Включён'), hosts: tr('Адреса сервисов'), secret: tr('Секрет'), secrets: tr('Секреты'), settings: tr('Настройки'), tool: tr('Инструмент'), ask: tr('Просьба'), retry: tr('Повтор'), problem: tr('Что случилось'),
-  field: tr('Поле'), sections: tr('Разделы'), link: tr('Ссылка'), sign: tr('Подпись'), result: tr('Итог'), by: tr('Кто'), at: tr('Когда'), backup: tr('Резервная копия'), state: tr('Состояние'), shots: tr('Снимки экрана'), place: tr('Где'), author: tr('Автор'), range: tr('Период'), schedule: tr('Расписание'), ip: tr('IP-адрес'),
+  field: tr('Поле'), sections: tr('Разделы'), link: tr('Ссылка'), sign: tr('Подпись'), result: tr('Итог'), by: tr('Кто'), at: tr('Когда'), backup: tr('Резервная копия'), state: tr('Состояние'), shots: tr('Снимки экрана'), place: tr('Где'), author: tr('Автор'), range: tr('Период'), schedule: tr('Расписание'), ip: tr('IP-адрес'), net: tr('Канал'),
 });
 /** Записи из таблиц хранят hour_rate, присланное человеком hourRate: это одно и то же поле. */
 const camel = (k: string) => k.replace(/_([a-z])/g, (_, x: string) => x.toUpperCase());
@@ -94,7 +94,7 @@ const VALUES: Record<string, Record<string, string>> = {
   },
   source: said(SOURCES), events: names(HOOK_EVENTS), way: WAY, ways: WAY, base: said(DEDUCTION_BASES), type: said(FIELD_TYPES), state: said(WISH_STATES),
   scope: { ...SCOPES, role: tr('одна роль'), user: tr('один сотрудник') }, reveal: SCOPES,
-  result: { ok: tr('получилось'), failed: tr('не получилось'), undone: tr('вернули как было'), broken: tr('сломалось') },
+  result: { ok: tr('получилось'), failed: tr('не получилось'), undone: tr('вернули как было'), broken: tr('сломалось') }, net: { wa: 'WhatsApp' },
 };
 /** Номер записи, которой в справочнике нет: сам номер человеку ничего не скажет. */
 const UNKNOWN = '…';

@@ -2,16 +2,20 @@
 //   begin          до запуска CRM: папки, программа из образа, копия перед первым переходом
 //   ready          до запуска CRM: отменить переход, который прервался вместе с сервером
 //   tend [first]   обход: просьбы CRM, копия по расписанию, новая версия из образа, уборка
+//   bridge-ready wa   перед запуском моста: собрать его настройку
 //   reset [логин] [--unblock]   вернуть доступ администратору: docker compose exec crm node deploy/box-work.ts reset
 import { chmod, lchown, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { phrase, tr } from '@crm/shared/i18n';
+import { isBridgeNet } from '@crm/shared/upgrade/bridges';
 import { compareVersions, VERSION, type Job } from '@crm/shared/upgrade/system';
 import { AppError } from '../../server/src/core/errors.ts';
 import { connect, migrationFiles } from '../../server/src/db.ts';
 import type { Measure } from '../../server/src/modules/system/measure.ts';
 import { makeBackup, oldPrograms } from './backup.ts';
 import { boxHands, type BoxOptions, type Door, type DoorWord } from './box-hands.ts';
+import { boxBridges, shutData, type BridgeBoxOptions } from './bridge-box.ts';
+import { readyBridge } from './bridges.ts';
 import { boxOf, bringOwn, findTools, isHere, programOf, readMark, speak, stampOf, versionIn, writeMark, type Box } from './box.ts';
 import { repair, undoData, update } from './flow.ts';
 import { State, type Hands } from './hands.ts';
@@ -53,10 +57,11 @@ async function place(b: Box): Promise<void> {
     // Данные, которые хозяин сервера положил сюда сам, например из копии, снова принадлежат CRM.
     for (const name of await readdir(b.data)) {
       const at = resolve(b.data, name);
-      if (at === b.home || at === b.backups || (await lstat(at)).uid === b.user.uid) continue;
+      if (at === b.home || at === b.backups || at === resolve(b.data, 'bridge') || (await lstat(at)).uid === b.user.uid) continue;
       await lchown(at, b.user.uid, b.user.gid);
       for (const e of (await lstat(at)).isDirectory() ? await readdir(at, { recursive: true }) : []) await lchown(resolve(at, e), b.user.uid, b.user.gid);
     }
+    await shutData(b);
   }
   const s = await lstat(b.home).catch(() => null);
   if (s && (!s.isDirectory() || (b.user && s.uid !== 0))) await rename(b.home, `${b.home}.${Date.now()}`);
@@ -154,6 +159,7 @@ async function sweep(b: Box, h: Hands): Promise<void> {
 }
 
 export interface WorkOptions extends BoxOptions {
+  bridges?: BridgeBoxOptions;
   /** Класть ли рядом с программой её зависимости. */
   modules?: boolean;
 }
@@ -163,18 +169,20 @@ export async function work([command, ...args]: string[], o: WorkOptions = {}): P
   const b = boxOf();
   speak(resolve(import.meta.dirname, '../..'));
   const { hands: h, end } = boxHands(b, door, o);
+  const bridges = boxBridges(b, h, door, o.bridges);
   try {
     if (command === 'begin') await begin(b, h, o);
     else if (command === 'ready') await ready(h);
     else if (command === 'tend') {
       if (args.includes('first')) await arrive(b, h);
-      await tend(h);
+      await tend(h, bridges);
       await sweep(b, h);
-    } else if (command === 'reset') {
+    } else if (command === 'bridge-ready' && isBridgeNet(args[0])) await readyBridge(h, bridges, args[0]);
+    else if (command === 'reset') {
       const r = await h.run<{ login: string; name: string; password: string }>(await h.current(), h.names.main, ['reset', ...args]);
       console.log(`${tr('{name}: вход восстановлен', { name: r.name })}\n\n  ${tr('Логин: {login}', { login: r.login })}\n  ${tr('Одноразовый пароль: {password}', { password: r.password })}\n\n${tr('При входе система попросит сменить пароль. Второй шаг снят, все прежние входы закрыты, остальные администраторы получили уведомление.')}`);
     } else {
-      console.error('box-work.ts begin | ready | tend | reset');
+      console.error('box-work.ts begin | ready | tend | bridge-ready | reset');
       return 2;
     }
     return 0;

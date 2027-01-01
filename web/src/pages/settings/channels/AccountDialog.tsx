@@ -3,7 +3,9 @@ import { BadgeCheck, ExternalLink, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'wouter';
 import { tr } from '@crm/shared/i18n';
+import { numberRules } from '@crm/shared/messengers';
 import { usualRules, type AccountAsk, type AccountView, type ChannelsPage, type ConnectField, type GuideStep } from '@crm/shared/talk';
+import { netOf } from '@crm/shared/upgrade/bridges';
 import { api, useSend } from '../../../app/api';
 import { useDirectory } from '../../../app/session';
 import { Chips, ConfirmButton, Dialog, NumberField, Picker, Select, Toggle } from '../../../ui/kit';
@@ -11,7 +13,7 @@ import { say } from '../../../ui/toast';
 import { Copy } from '../api/parts';
 import { BotDialog } from '../telegram/BotDialog';
 
-const REFRESH = ['/channels', '/inbox/channels', '/inbox'];
+const REFRESH = ['/channels', '/inbox/channels', '/inbox', '/messengers'];
 /** Почему подключение не работает. at: поле или шаг, где это исправить. */
 interface Why {
   text: string;
@@ -20,6 +22,9 @@ interface Why {
 /** onMade: подключение только что завелось. Окно остаётся открытым, пока связь не проверена. asks: аккаунты этого канала, которые уже подключили и осталось подтвердить. */
 export function AccountDialog({ channel, account, asks, onClose, onMade }: { channel: ChannelsPage['channels'][number]; account: AccountView | null; asks: AccountAsk[]; onClose: () => void; onMade: (id: string) => void }) {
   const d = useDirectory();
+  /** Номер через мост: работает ли он, видно и без проверки, а отключает его карточка, вместе с просьбой посмотреть в телефон. */
+  const bridge = netOf(channel.id) !== null;
+  const checks = channel.checks && !bridge;
   const form = useRef<HTMLFormElement>(null);
   const [fault, setWhy] = useState<Why | null>(account?.status === 'error' && account.error ? { text: account.error, at: account.errorAt } : null);
   // Пока инструкция открыта, аккаунт подключили с телефона: прежняя причина уже неправда, осталось его подтвердить.
@@ -32,7 +37,7 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
   /** Проверили прямо сейчас, а не когда-то раньше. */
   const [tried, setTried] = useState(false);
   const touch = (key: string) => setTouched((old) => (old.includes(key) ? old : [...old, key]));
-  const [data, setData] = useState<Record<string, string>>(() => account?.data ?? Object.fromEntries(channel.fields.flatMap((f) => (f.options?.length === 1 && f.required ? [[f.id, f.options[0].value]] : []))));
+  const [data, setData] = useState<Record<string, string>>(() => bridge ? { ...numberRules(account?.data ?? {}) } : account?.data ?? Object.fromEntries(channel.fields.flatMap((f) => (f.options?.length === 1 && f.required ? [[f.id, f.options[0].value]] : []))));
   const [guide, setGuide] = useState(account?.status !== 'ok');
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [rules, setRules] = useState(() => { const { roleIds, teamIds, first, firstDaily, robots, perMinute, reads } = account ?? usualRules(); return { roleIds, teamIds, first, firstDaily, robots, perMinute, reads }; });
@@ -57,7 +62,7 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
       const made = id ?? r.id!;
       onMade(made);
       // Ключи вписаны: сразу проверяем, и итог виден здесь же. Без ключей проверять нечего.
-      if (channel.checks && channel.fields.every((f) => !f.secret || !f.required || typed[f.id] || account?.secrets.includes(f.id))) return check.mutate(made);
+      if (checks && channel.fields.every((f) => !f.secret || !f.required || typed[f.id] || account?.secrets.includes(f.id))) return check.mutate(made);
       say(tr('Сохранено'));
       onClose();
     },
@@ -93,7 +98,7 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
   }, [channel.fields]);
   const input = (f: ConnectField) => {
     const kept = !!f.secret && !!account?.secrets.includes(f.id);
-    const title = <span>{f.required ? f.name : tr('{name}, если нужно', { name: f.name })}</span>;
+    const title = <span>{f.required || bridge ? f.name : tr('{name}, если нужно', { name: f.name })}</span>;
     const more = <>{f.hint && <small className="hint">{f.hint}</small>}{line(f.id)}</>;
     if (f.options) {
       return (
@@ -154,7 +159,7 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
           <>
             <div className="input-field"><span>{tr('Роли')}</span><Chips options={d.roles.map((r) => ({ value: r.id, label: r.name, color: r.color }))} value={rules.roleIds} onChange={(roleIds) => set({ roleIds })} />{line('roleIds')}</div>
             <div className="input-field"><span>{tr('Команды')}</span><Picker multiple label={tr('Команды')} placeholder={tr('Не выбраны')} value={rules.teamIds} options={d.teams.map((t) => ({ value: t.id, label: t.name }))} onChange={(teamIds) => set({ teamIds })} />{line('teamIds')}</div>
-            <p className="hint">{rules.roleIds.length + rules.teamIds.length ? tr('Переписку этого подключения не увидят даже те, кому открыты все «Входящие». Администратор видит всё.') : tr('Никто не выбран: подключение останется открыто всем, у кого есть «Входящие».')}</p>
+            <p className="hint">{rules.roleIds.length + rules.teamIds.length ? tr('Переписку этого подключения не увидят даже те, кому открыты все «Входящие». Администратор видит всё, а тот, кому передали диалог, увидит этот диалог целиком.') : tr('Никто не выбран: подключение останется открыто всем, у кого есть «Входящие».')}</p>
           </>
         )}
         {channel.oneByOne && (
@@ -180,8 +185,8 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
         {save.error && (first || !Object.keys(save.error.fields).length) && <p className="form-error" role="alert">{first && nameOf(first) ? tr('Проверьте поле «{name}»', { name: nameOf(first)! }) : save.error.message}</p>}
         {tried && !save.error && why && <p className="form-error">{whyStep >= 0 ? tr('Сохранено, но пока не работает. Причина в шаге {n}.', { n: whyStep + 1 }) : tr('Сохранено, но пока не работает. {text}', { text: why.text })}</p>}
         <div className="dialog-actions">
-          {id && <ConfirmButton title={tr('Отключить «{name}»?', { name: account!.name })} text={tr('Сообщения перестанут приходить и уходить, ключи сотрутся. Переписка останется.')} confirm={tr('Отключить')} onConfirm={() => off.mutate()}>{tr('Отключить')}</ConfirmButton>}
-          <button className="btn primary" disabled={busy() || !name.trim()}>{check.isPending ? tr('Проверяем…') : channel.checks ? tr('Сохранить и проверить') : tr('Сохранить')}</button>
+          {id && !bridge && <ConfirmButton title={tr('Отключить «{name}»?', { name: account!.name })} text={tr('Сообщения перестанут приходить и уходить, ключи сотрутся. Переписка останется.')} confirm={tr('Отключить')} onConfirm={() => off.mutate()}>{tr('Отключить')}</ConfirmButton>}
+          <button className="btn primary" disabled={busy() || !name.trim()}>{check.isPending ? tr('Проверяем…') : checks ? tr('Сохранить и проверить') : tr('Сохранить')}</button>
         </div>
         {off.error && <p className="form-error" role="alert">{off.error.message}</p>}
       </form>

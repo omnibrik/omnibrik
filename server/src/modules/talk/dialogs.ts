@@ -11,7 +11,7 @@ import { scopeSql, type SessionUser } from '../../core/access.ts';
 import { chooseDoor, doorSql, isClosed, isShut, lostKeys, opensTo, writerOf, type Account } from '../../core/accounts.ts';
 import { actInTime } from '../../core/channel-acts.ts';
 import { refusal, type How, type Place } from '../../core/channel-rules.ts';
-import { DOWN, findRows, firstChannels, getChannel, loadInbox, plainAddress, whyText, type Channel } from '../../core/channels.ts';
+import { DOWN, findRows, firstChannels, getChannel, isUnsure, loadInbox, plainAddress, whyText, type Channel } from '../../core/channels.ts';
 import { bad, forbidden, missing, nowhere } from '../../core/errors.ts';
 import { loadPhoneRule } from '../../core/phones.ts';
 import type { Db, Fragment } from '../../db.ts';
@@ -65,10 +65,28 @@ export async function openDialog(db: Db, u: SessionUser, id: string, lock = fals
   if (!d) throw missing('Такого диалога нет, или его ведёт другой сотрудник');
   return d;
 }
-type Card = Omit<DialogCard, 'unread' | 'marked' | 'failed' | 'until'>;
+interface Way {
+  channel: string;
+  account: string;
+}
+const wayKey = (w: Way): string => JSON.stringify([w.channel, w.account]);
+/** Наши номера, которые без названия не различить: у мессенджера их несколько. Официальный и обычный WhatsApp для человека называются одинаково, поэтому считаются вместе. */
+export async function doorNames(db: Db): Promise<Map<string, string>> {
+  const list = await db<(Way & { name: string })[]>`select channel, account, name from channel_accounts a where archived_at is null or exists (select 1 from contacts c where c.channel = a.channel and c.account = a.account)`;
+  const groups = Map.groupBy(list.filter((a) => getChannel(a.channel)), (a) => tr(getChannel(a.channel)!.name));
+  return new Map([...groups.values()].filter((g) => g.length > 1).flat().map((a) => [wayKey(a), a.name]));
+}
+/** Откуда пишет клиент: каналы диалога и названия наших номеров там, где без них не понять. */
+export function waysOf(ways: Way[], names: Map<string, string>): Pick<DialogCard, 'channels' | 'doors'> {
+  const doors = ways.flatMap((w) => { const name = names.get(wayKey(w)); return name === undefined ? [] : [{ channel: w.channel, name }]; });
+  return { channels: [...new Set(ways.map((w) => w.channel))], ...(doors.length ? { doors } : {}) };
+}
+/** Столбец ways для waysOf. Таблица d. */
+export const waysSql = (db: Db): { column: Fragment } => ({ column: db`(select coalesce(json_agg(distinct jsonb_build_object('channel', c.channel, 'account', c.account)), '[]') from contacts c where c.dialog_id = d.id) as ways` as unknown as Fragment });
+type Card = Omit<DialogCard, 'unread' | 'marked' | 'failed' | 'unsure' | 'until'>;
 /** title: как клиент назван в своей карточке. В мессенджере он бывает «Мария», а ищут его по фамилии. */
-export const toCard = (d: DialogRow, channels: string[], cover: AddressCover, title?: string): Card => ({
-  id: d.id, no: d.no, name: title ?? cover.dialog(d), channels, assigneeId: d.assignee_id, teamId: d.team_id, closed: d.status === 'closed', waitingSince: d.waiting_since?.toISOString() ?? null,
+export const toCard = (d: DialogRow, ways: Pick<DialogCard, 'channels' | 'doors'>, cover: AddressCover, title?: string): Card => ({
+  id: d.id, no: d.no, name: title ?? cover.dialog(d), ...ways, assigneeId: d.assignee_id, teamId: d.team_id, closed: d.status === 'closed', waitingSince: d.waiting_since?.toISOString() ?? null,
   lastAt: d.last_at.toISOString(), lastText: d.last_text, lastOut: d.last_out,
 });
 
@@ -76,11 +94,12 @@ export const toCard = (d: DialogRow, channels: string[], cover: AddressCover, ti
 export async function contactsOf(db: Db, dialogId: string, how: How = {}): Promise<ContactView[]> {
   const list = await db<(Place & { id: string; address: string; name: string; label: string; phone: string | null; account_name: string | null; paused: boolean })[]>`select c.id, c.channel, c.account, c.address, c.name, c.label, c.phone, c.last_in_at, c.until, a.name as account_name
     from contacts c left join channel_accounts a on a.channel = c.channel and a.account = c.account where c.dialog_id = ${dialogId} order by c.last_in_at desc nulls last, c.created_at`;
+  const names = await doorNames(db);
   const out: ContactView[] = [];
   for (const c of list) {
     const sends = !!getChannel(c.channel)?.send;
     const no = sends ? await refusal(db, c, how) : null;
-    out.push({ id: c.id, channel: c.channel, address: c.address, name: c.name, label: c.label, phone: c.phone ?? '', account: c.account_name ?? '', sends, until: c.until?.toISOString() ?? null, closed: no?.text ?? null, template: !!no?.template });
+    out.push({ id: c.id, channel: c.channel, address: c.address, name: c.name, label: c.label, phone: c.phone ?? '', account: c.account_name ?? '', ...(names.has(wayKey(c)) ? { several: true } : {}), sends, until: c.until?.toISOString() ?? null, closed: no?.text ?? null, template: !!no?.template });
   }
   return out;
 }
@@ -150,10 +169,12 @@ export async function messagesOf(db: Db, u: SessionUser, dialogId: string, o: Me
   const page = await pageOf(db, u, dialogId, o, PAGE);
   return { messages: page.messages, more: true, newer: page.more };
 }
+/** Вместо того, что видно только в телефоне, стоят слова системы, первой строкой. Каждый читает их на своём языке, а подпись клиента ниже остаётся как есть. */
+const shownText = (text: string, meta: { hidden?: unknown; words?: Phrase } | null): string => (meta?.hidden === 'phone' && meta.words ? [told(meta.words), ...text.split('\n').slice(1)].join('\n') : text);
 /** Одна страница по порядку. own: вместе с самим сообщением after. more: в эту сторону есть ещё. */
 async function pageOf(db: Db, u: SessionUser, dialogId: string, o: MessagesAsk, size: number, own = false): Promise<{ messages: ClientMessage[]; more: boolean }> {
   const after = o.after ? db`and (m.at, m.id) ${own ? db`>=` : db`>`} (select at, id from client_messages where id = ${o.after})` : db``;
-  const list = await db`select m.*, c.channel, d.assignee_id, q.incoming as quoted_in, q.text as quoted_text,
+  const list = await db`select m.*, c.channel, d.assignee_id, q.incoming as quoted_in, q.text as quoted_text, q.meta as quoted_meta,
       case when q.text = '' and q.removed_at is null then (select json_agg(json_build_object('name', f.name, 'mime', f.mime) order by x.position) from client_files x join files f on f.id = x.file_id where x.message_id = q.id) end as quoted_files, a.kind as act_kind, a.status as act_status, a.error as act_error, a.why as act_why, x.name as door, x.status as door_status
       from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id left join client_messages q on q.id = m.reply_to left join channel_accounts x on x.channel = c.channel and x.account = c.account
       left join lateral (select kind, status, error, why from client_acts where message_id = m.id and kind <> 'read' and status <> 'done' order by id desc limit 1) a on true
@@ -167,8 +188,8 @@ async function pageOf(db: Db, u: SessionUser, dialogId: string, o: MessagesAsk, 
   return {
     more: list.length > size,
     messages: page.map((m) => ({
-      id: m.id, contactId: m.contact_id, channel: m.channel, incoming: m.incoming, kind: m.kind, text: m.text, files: (files.get(m.id) ?? []).filter((f) => f.id !== m.call?.recording), call: m.call, userId: m.user_id,
-      requestId: m.request_id, replyTo: m.reply_to ? { id: m.reply_to, incoming: m.quoted_in, text: cutText(String(m.quoted_text) || fileWords(m.quoted_files ?? []), 200) } : null, status: m.status, error: whyOf(m), at: m.at.toISOString(),
+      id: m.id, contactId: m.contact_id, channel: m.channel, incoming: m.incoming, kind: m.kind, text: shownText(m.text, m.meta), files: (files.get(m.id) ?? []).filter((f) => f.id !== m.call?.recording), call: m.call, userId: m.user_id, ...(m.meta.byPhone ? { byPhone: true } : {}), ...(m.meta.hidden === 'phone' || m.meta.hidden === 'timer' ? { hidden: m.meta.hidden } : {}), ...(m.status === 'failed' && isUnsure(m as never) ? { unsure: true } : {}),
+      requestId: m.request_id, replyTo: m.reply_to ? { id: m.reply_to, incoming: m.quoted_in, text: cutText(shownText(String(m.quoted_text), m.quoted_meta) || fileWords(m.quoted_files ?? []), 200) } : null, status: m.status, error: whyOf(m), at: m.at.toISOString(),
       editedAt: m.edited_at?.toISOString() ?? null, removed: !!m.removed_at, reactions: { client: m.react_in, ours: m.react_out }, act: m.act_kind ? { kind: m.act_kind, error: m.act_status === 'failed' ? (whyText({ why: m.act_why, error: m.act_error }) ?? '') : null } : null, may: o.locked ? [] : mayWith(u, m as never), ...markOf(m as never),
     })),
   };
@@ -264,7 +285,7 @@ function firstAddresses(channels: Channel[], settings: Pick<InboxSettings, 'base
     const plain = plainAddress(kind, String(raw), rule, true);
     if (!plain) return [];
     const inner = c.address === 'id';
-    return [{ channel: c.id, address: inner ? `${kind}:${plain}` : plain, account: '', accountName: '', template: c.replyHours !== undefined, fieldId, label: !inner ? '' : kind === 'nick' ? `@${plain}` : plain }];
+    return [{ channel: c.id, address: inner ? `${kind}:${plain}` : plain, account: '', accountName: '', template: c.replyHours !== undefined, fieldId, label: !inner ? '' : kind === 'nick' ? `@${plain}` : `+${plain}` }];
   });
 }
 /** Есть ли у подключения всё, без чего канал не работает. Файл настройки приносит его без ключей. */

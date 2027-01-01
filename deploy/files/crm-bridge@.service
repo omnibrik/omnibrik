@@ -1,0 +1,65 @@
+# Мост, экземпляр %i: main-wa это копия CRM main и сеть wa. Чужая программа, поэтому свой пользователь и закрыто всё, что ей не нужно.
+# Группу CRM и папку её сокета дописывает crm-bridge@%i.service.d/site.conf: шаблон имя копии из %i не выделит.
+[Unit]
+Description=CRM bridge %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=crmb_%i
+# Перед каждым запуском собирается настройка с нынешними запретами CRM. Плюс: эта строка идёт от root.
+ExecStartPre=+/usr/local/bin/crm bridge-ready %i
+ExecStart=/opt/crm/tool/node/bin/node --max-old-space-size=48 /opt/crm/tool/deploy/bridge-run.ts /var/lib/crm-bridge/%i/run.json
+# Упала CRM: мост не трогаем, он держит сообщения, которые ещё не передал. Поэтому связи PartOf с crm@ здесь нет намеренно.
+Restart=on-failure
+RestartSec=5
+RestartSteps=6
+RestartMaxDelaySec=300
+# С этими кодами мост отказывается от своей базы или настройки: повторять бесполезно. Тот же список в deploy/lib/bridge-files.ts.
+RestartPreventExitStatus=10 11 15 17 18 31 32
+KillMode=mixed
+TimeoutStopSec=30
+# Сокет моста открывает CRM из той же группы.
+UMask=0007
+StateDirectory=crm-bridge/%i
+StateDirectoryMode=0700
+RuntimeDirectory=crm-bridge/%i
+RuntimeDirectoryMode=0750
+WorkingDirectory=/var/lib/crm-bridge/%i
+
+InaccessiblePaths=-/var/lib/crm -/etc/crm -/var/backups/crm -/run/postgresql
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+TasksMax=128
+# Замер: мост 47 МБ с номером на Linux, присмотр 82 МБ на Windows. На Linux присмотр ещё не меряли.
+MemoryHigh=300M
+MemoryMax=400M
+# Мост ходит только в интернет. Внутренняя сеть компании ему закрыта, кроме серверов имён.
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16 fc00::/7
+IPAddressAllow=127.0.0.53 127.0.0.54
+
+[Install]
+WantedBy=multi-user.target

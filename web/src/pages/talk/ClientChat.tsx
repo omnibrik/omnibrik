@@ -96,6 +96,8 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   const list = useRef<HTMLDivElement>(null);
   const box = useRef<ComposerHandle>(null);
   const typed = useRef(0);
+  /** Метка нажатия. Нажали дважды или ответ сервера потерялся: то же сообщение с той же меткой второй раз не уйдёт. Поправили текст: это уже другое сообщение. */
+  const press = useRef({ body: '', id: '' });
   const typing = useTyping(dialogId);
   const last = messages.at(-1);
 
@@ -158,8 +160,10 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   const contact = picked ? undefined : (open.find((c) => c.id === (reply?.contactId ?? via ?? replyVia)) ?? open[0]);
   const start = picked ?? (contact ? undefined : first[0]);
   const channel = channels.find(contact?.channel ?? start?.channel ?? '');
-  // Номеров у канала несколько: без названия не понять, с какого уйдёт ответ.
-  const ours = (c: ContactView) => (open.filter((x) => x.channel === c.channel).length > 1 || first.some((x) => x.channel === c.channel) ? c.account : '');
+  // Номеров у мессенджера несколько: без названия не понять, с какого уйдёт ответ.
+  const ours = (c: ContactView) => (c.several || open.filter((x) => x.channel === c.channel).length > 1 || first.some((x) => x.channel === c.channel) ? c.account : '');
+  /** Откуда это сообщение. Адрес у клиента один: подписывать каждое незачем. */
+  const wayOf = (m: ClientMessage) => { const c = contacts.length > 1 ? contacts.find((x) => x.id === m.contactId) : undefined; return c && channels.place(c.channel, ours(c)); };
   const options = [
     ...open.map((c) => ({ value: c.id, label: [channels.place(c.channel, ours(c)), c.name || channels.who(c)].filter(Boolean).join(': ') })),
     ...first.map((x) => { const label = `${channels.place(x.channel, x.accountName)}: ${x.address}`; return { value: wayKey(x), label: open.length ? tr('Написать первым. {way}', { way: label }) : label }; }),
@@ -171,11 +175,15 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
   useEffect(() => {
     if (ready && !isTouch() && !document.activeElement?.matches('input, textarea, [role="dialog"] *')) box.current?.focus();
   }, [ready]);
-  // Того, что до клиента не дошло, он не видел: отвечать на это нечем.
-  const quotable = (m: ClientMessage) => canWrite && m.status !== 'failed' && open.some((c) => c.id === m.contactId);
+  // Того, что до клиента не дошло, он не видел: отвечать на это нечем. А где поля ответа нет, кнопке некуда вести.
+  const quotable = (m: ClientMessage) => canWrite && m.status !== 'failed' && open.some((c) => c.id === m.contactId && !c.closed);
   const byTemplate = contact ? !!contact.closed && contact.template : !!start?.template;
   const put = async (body: object) => {
-    await api.post(url, { ...body, contactId: contact?.id, ...(contact || !start ? {} : { first: { channel: start.channel, address: start.address, account: start.account } }) });
+    const full = { ...body, contactId: contact?.id, ...(contact || !start ? {} : { first: { channel: start.channel, address: start.address, account: start.account } }) };
+    const same = JSON.stringify(full);
+    if (press.current.body !== same) press.current = { body: same, id: [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('') };
+    await api.post(url, { ...full, press: press.current.id });
+    press.current = { body: '', id: '' };
     set({ reply: null, subject: '' });
     setVia(null);
     await refresh('/inbox');
@@ -223,7 +231,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
               <Fragment key={'m' in x ? x.m.id : x.n.id}>
                 {(!i || dayName(line[i - 1].at) !== day) && <p className="chat-day"><time dateTime={x.at.slice(0, 10)}>{day}</time></p>}
                 {'m' in x && x.m.id === newFrom && <p className="chat-new" role="separator">{tr('Новые')}</p>}
-                {'m' in x ? <Bubble m={x.m} many={contacts.length > 1} onReply={quotable(x.m) ? () => { set({ reply: { id: x.m.id, contactId: x.m.contactId, text: cutText(x.m.text, 200) || fileWords(x.m.files) } }); box.current?.focus(); } : undefined} onFind={onFind} /> : <Note n={x.n} />}
+                {'m' in x ? <Bubble m={x.m} way={wayOf(x.m)} onReply={quotable(x.m) ? () => { set({ reply: { id: x.m.id, contactId: x.m.contactId, text: cutText(x.m.text, 200) || fileWords(x.m.files) } }); box.current?.focus(); } : undefined} onFind={onFind} /> : <Note n={x.n} />}
               </Fragment>
             );
           })}

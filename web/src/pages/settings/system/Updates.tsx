@@ -56,7 +56,7 @@ function Release({ s, busy, onUpdate }: { s: SystemView; busy: boolean; onUpdate
     <section className="panel sys-release" aria-label={tr('Новая версия')}>
       <header>
         <h2>{tr('Вышла версия {version}', { version: r.version })}</h2>
-        {r.care ? <Pill color="amber">{tr('Требует внимания')}</Pill> : r.fix ? <Pill color="green">{tr('Только исправления')}</Pill> : null}
+        {r.care ? <Pill color="orange">{tr('Требует внимания')}</Pill> : r.fix ? <Pill color="green">{tr('Только исправления')}</Pill> : null}
       </header>
       <p className="hint">{[day(r.date), size(r.bytes), r.ready && tr('файл уже на сервере')].filter(Boolean).join(' · ')}</p>
       <ReleaseNews r={r} />

@@ -20,7 +20,7 @@ import { nthTime } from './bus.ts';
 import { deliverActs, queueRead, type Act } from './channel-acts.ts';
 import { isCold, refusal, type How, type Place } from './channel-rules.ts';
 import { choiceOf } from './choices.ts';
-import { bad, missing, nowhere } from './errors.ts';
+import { bad, faultOf, missing, nowhere } from './errors.ts';
 import { emit } from './events.ts';
 import { outside } from './outside.ts';
 import { loadPhoneRule, phoneKeySql } from './phones.ts';
@@ -111,6 +111,8 @@ export interface Channel {
   ready?: (db: Db) => Promise<boolean>;
   /** Работает ли это подключение сейчас. Строка: почему нет. Тогда его сообщения ждут в очереди и попыток не тратят, а остальные подключения работают. */
   alive?: (db: Db, account: string) => Promise<true | string>;
+  /** Почему именно этому клиенту отсюда сейчас не написать, хотя остальным можно: его чат больше не берём. Это видно вместо поля ответа, поэтому отвечайте быстро. null: можно. */
+  shut?: (db: Db, contactId: string) => Promise<string | null>;
   /** Сколько сообщений одного подключения отправлять разом. Обычно 8. */
   atOnce?: number;
   /** Время сообщения ставит отправитель, а не сервис: порядок диалогов по нему не строим. */
@@ -179,15 +181,23 @@ export class ChannelError extends Error {
 export const phraseOf = (text: string): Phrase => { const said = recall(text); return typeof said === 'string' ? { text: said } : said; };
 /** Причина из базы на языке того, кто её читает. */
 export const whyText = (m: { why?: Phrase | null; error: string | null }): string | null => (m.error === null ? null : told(m.why ?? { text: m.error }));
+/** Эти слова есть в причине, когда сообщение могло и дойти. */
+export const UNSURE = /неизвестно, дошло ли/i;
+/** Сообщение могло и дойти: повторить решает человек, посмотрев на причину. */
+export const isUnsure = (m: { why?: Phrase | null; error: string | null }): boolean => UNSURE.test(m.why?.text ?? m.error ?? '');
 /** Вместо того, что делать с ключом: сотруднику в настройки не попасть, а администратор уведомление уже получил. */
 export const DOWN = (name: string): Phrase => phrase('Подключение «{name}» не работает, администратор уже знает', { name });
 
 /** Сработал Outgoing.signal: то, что уже ушло, записано частями, и повтор его не удвоит. */
 export const outOfTime = (): ChannelError => new ChannelError(tr('Отправка заняла слишком много времени, и CRM её остановила. Нажмите «Повторить»: то, что уже дошло, второй раз не уйдёт'), { fatal: true });
 
-/** Владелец сервера разрешил только то, что разрешают сами сервисы: CRM_MESSENGERS=official. Так же и с каналами, которые принёс модуль. null: можно. */
-export const offLimits = (c: Pick<Channel, 'oneByOne'> | undefined): string | null =>
-  c?.oneByOne && config.messengers === 'official' ? tr('На этом сервере разрешены только официальные подключения. Так решил тот, кто его настраивал') : null;
+/**
+ * Что запретил владелец сервера. CRM_MESSENGERS=official: всё, чего не разрешают сами сервисы. off: ещё и официальные подключения мессенджеров.
+ * Так же и с каналами, которые принёс модуль. Почта, боты Телеграма, сайт и кабинет подключений здесь не заводят, и запрет их не касается. null: можно.
+ */
+export const offLimits = (c: Pick<Channel, 'oneByOne' | 'connect'> | undefined): string | null =>
+  config.messengers === 'off' && (c?.oneByOne || c?.connect) ? tr('На этом сервере мессенджеры выключены. Так решил тот, кто его настраивал')
+    : config.messengers === 'official' && c?.oneByOne ? tr('На этом сервере разрешены только официальные подключения. Так решил тот, кто его настраивал') : null;
 
 const channels = new Map<string, Channel>();
 export const registerChannel = (c: Channel): void => void channels.set(c.id, c);
@@ -241,7 +251,7 @@ export interface Incoming {
   requestId?: string | null;
   /** Только то, что канал проверил сам: Телеграм прислал контакт, письмо прошло SPF и DKIM. По ним диалоги одного человека сводятся сами. */
   confirmed?: { phone?: string; email?: string };
-  /** Пригодится каналу для ответа, вернётся в Outgoing.last. */
+  /** Пригодится каналу для ответа, вернётся в Outgoing.last. Два слова понимает и переписка: byPhone: true, ответили с телефона; hidden: 'phone', содержимое видно только в приложении на телефоне. */
   meta?: Record<string, Json>;
   /** Писали мы, но мимо CRM: например, с телефона. */
   out?: boolean;
@@ -404,7 +414,7 @@ async function updateCall(tx: Db, old: { id: string; dialog_id: string; call: Ca
   await emit(tx, 'push', { userIds: 'all', topic: `inbox:${old.dialog_id}` });
 }
 
-async function keepFiles(tx: Db, messageId: string, ids: string[]): Promise<void> {
+export async function keepFiles(tx: Db, messageId: string, ids: string[]): Promise<void> {
   if (!ids.length) return;
   await tx`insert into client_files (message_id, file_id, position) select ${messageId}, f.id, array_position(${ids}::uuid[], f.id) from files f where f.id = any(${ids}::uuid[]) on conflict do nothing`;
   await tx`update files set used_at = coalesce(used_at, now()) where id = any(${ids}::uuid[])`;
@@ -581,6 +591,8 @@ export interface NewMessage {
   robot?: boolean;
   /** Одобренный сервисом шаблон из Channel.templates вместо текста. */
   template?: { id: string; values: string[] } | null;
+  /** Метка нажатия: у каждого нового сообщения своя. С той же меткой второе не появится, даже если нажали дважды или ответ сервера потерялся и запрос повторили. */
+  press?: string;
 }
 const howOf = (m: Pick<NewMessage, 'many' | 'robot' | 'userId' | 'template'>): How => ({ many: m.many, robot: m.robot ?? !m.userId, template: !!m.template });
 /** Адреса диалога, на которые можно писать. Первым тот, откуда клиент писал последним. */
@@ -624,6 +636,8 @@ async function allowed(tx: Db, place: Place, how: How): Promise<boolean> {
 export async function queueMessage(tx: Db, m: NewMessage): Promise<{ id: string; contactId: string }> {
   const [dialog] = await tx`select id, waiting_since from dialogs where id = ${m.dialogId} for update`;
   if (!dialog) throw missing('Такого диалога нет');
+  const [had] = m.press ? await tx<{ id: string; contact_id: string }[]>`select id, contact_id from client_messages where dialog_id = ${m.dialogId} and not incoming and meta ->> 'press' = ${m.press} and user_id is not distinct from ${m.userId} limit 1` : [];
+  if (had) return { id: had.id, contactId: had.contact_id };
   const how = howOf(m);
   const contactId = m.contactId ?? (await replyContact(tx, m.dialogId, m.requestId ?? null, how));
   if (!contactId) throw nowhere('Ответить некуда: ни один канал этого клиента не принимает сообщения');
@@ -651,7 +665,7 @@ export async function queueMessage(tx: Db, m: NewMessage): Promise<{ id: string;
     if (!quoted) throw bad('Сообщения, на которое вы отвечаете, в этом диалоге нет');
   }
   const [saved] = await tx<{ id: string }[]>`insert into client_messages ${tx({
-    dialog_id: m.dialogId, contact_id: contactId, incoming: false, text, user_id: m.userId, request_id: m.requestId ?? (await answeredRequest(tx, m.dialogId, contact as never, m.replyTo ?? null)), step_id: m.stepId ?? null, reply_to: m.replyTo ?? null, status: 'queued', cold, waited_since: dialog.waiting_since, meta: tx.json({ ...m.meta, ...(template ? { template: template.meta } : {}) } as never),
+    dialog_id: m.dialogId, contact_id: contactId, incoming: false, text, user_id: m.userId, request_id: m.requestId ?? (await answeredRequest(tx, m.dialogId, contact as never, m.replyTo ?? null)), step_id: m.stepId ?? null, reply_to: m.replyTo ?? null, status: 'queued', cold, waited_since: dialog.waiting_since, meta: tx.json({ ...m.meta, ...(template ? { template: template.meta } : {}), ...(m.press ? { press: m.press } : {}) } as never),
   })} returning id`;
   if (sealed) await tx`insert into sealed_messages (message_id, value) values (${saved.id}, ${sealSecret(sealed)})`;
   await keepFiles(tx, saved.id, files);
@@ -812,7 +826,7 @@ export function begin(id: string, lane: Lane, work: () => Promise<void>): void {
   const key = laneOf(lane);
   const mine = [...busy.values()].filter((x) => x.lane === key).length;
   if (mine >= (busy.size < AT_ONCE ? Math.min(MOST, channels.get(lane.channel)?.atOnce ?? 8) : 1)) return;
-  busy.set(id, { lane: key, work: work().catch((e) => console.error(tr('Отправка клиенту:'), e)).finally(() => busy.delete(id)) });
+  busy.set(id, { lane: key, work: work().catch((e) => console.error(tr('Отправка клиенту:'), faultOf(e))).finally(() => busy.delete(id)) });
 }
 /** Почему подключение сейчас не отправляет. null: отправляет. */
 export async function standing(db: Db, x: Lane): Promise<Phrase | null> {
@@ -844,7 +858,7 @@ export const tooOld = async (db: Db, since: Date): Promise<boolean> => since.get
 const NO_LINK = mark('Нет связи с каналом');
 export function failureOf(e: unknown, channel: string, attempts: number): Failure {
   const known = e instanceof ChannelError ? e : null;
-  if (!known) console.error(tr('Канал {channel}:', { channel }), e);
+  if (!known) console.error(tr('Канал {channel}:', { channel }), faultOf(e));
   return { text: known?.message ?? tr('Нет связи с каналом'), why: known?.phrase ?? { text: NO_LINK }, pause: known?.fatal ? null : (known?.retryAfter ?? PAUSES[attempts - 1] ?? null), free: known?.retryAfter != null };
 }
 

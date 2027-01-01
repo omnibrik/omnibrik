@@ -17,7 +17,7 @@ const when = (at: string) => new Date(at).toLocaleString(locale(), { day: 'numer
 
 function Bot({ bot, check, onEdit, onMenu }: { bot: BotView; check: { busy: boolean; result?: BotCheck; run: () => void }; onEdit: () => void; onMenu: () => void }) {
   const d = useDirectory();
-  const state = !bot.hasToken ? { color: 'amber', text: tr('Нужен токен') } : bot.status === 'error' ? { color: 'red', text: tr('Не работает') } : bot.status === 'ok' ? { color: 'green', text: tr('Работает') } : { color: 'slate', text: tr('Не проверен') };
+  const state = !bot.hasToken ? { color: 'orange', text: tr('Нужен токен') } : bot.status === 'error' ? { color: 'red', text: tr('Не работает⟨подключение⟩') } : bot.status === 'ok' ? { color: 'green', text: tr('Работает') } : { color: 'slate', text: tr('Не проверен') };
   const { result } = check;
   return (
     <li className="tg-card">
@@ -49,7 +49,7 @@ function Group({ g, choices, onEdit }: { g: GroupView; choices?: TelegramChoices
     <li className="tg-card">
       <div className="tg-top">
         <div><b>{g.name}</b><small>{g.chat === null ? tr('Чат ещё не выбран') : g.chat !== g.name ? tr('Чат «{name}»', { name: g.chat }) : tr('Чат в Телеграме')}</small></div>
-        {g.gone ? <Pill color="red">{tr('Бота убрали из чата')}</Pill> : g.chat === null ? <Pill color="amber">{tr('Нужен чат')}</Pill> : g.rules.length ? <Pill color="green">{tr('Пишет')}</Pill> : <Pill>{tr('Молчит')}</Pill>}
+        {g.gone ? <Pill color="red">{tr('Бота убрали из чата')}</Pill> : g.chat === null ? <Pill color="orange">{tr('Нужен чат')}</Pill> : g.rules.length ? <Pill color="green">{tr('Пишет')}</Pill> : <Pill>{tr('Молчит')}</Pill>}
       </div>
       {g.addedBy && !g.addedBy.known && !g.rules.length && <p className="tg-warn"><TriangleAlert size={16} /><span>{tr('Кто добавил бота: {name}. Такого сотрудника в CRM нет, поэтому сначала убедитесь, что это ваш чат.', { name: g.addedBy.name })}</span></p>}
       {g.rules.length > 0 && <ul className="tg-rules">{g.rules.map((r, i) => <li key={i}><b>{name(r.processId)}</b> {r.events.map((e) => tr(GROUP_EVENTS[e]).toLowerCase()).join(', ')}</li>)}</ul>}

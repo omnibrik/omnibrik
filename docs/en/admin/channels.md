@@ -46,10 +46,10 @@ To let a visitor choose a service or a flat from your table, allow it in the fie
 
 **Settings**, **Channels**. Here you see all the numbers and accounts clients write to: who can use them, whether they work and how many messages are waiting to be sent.
 
-- A number can be opened only to selected roles or teams. Even people who can see all of **Inbox** will not see the conversations of such a number.
+- A number can be opened only to selected roles or teams. Even people who can see all of **Inbox** will not see the conversations of such a number. But a conversation passed to an employee opens to them in full.
 - If a number stops working, the administrator gets a notification. Messages wait in the queue and go out when the connection returns.
 - **Pause sending** puts a number on hold: client messages arrive, replies wait.
-- A disconnected number stays at the bottom of the page. **Restore** continues the same conversations.
+- A disconnected number stays on the same page, in the **Disconnected** section. **Restore** continues the same conversations.
 
 Some channels write from an ordinary company account. Messengers block such a number for bulk mailings and messages to strangers, so these channels have their own rules:
 
@@ -63,6 +63,14 @@ The same rules apply to the **Retry** button of a message that wasn’t sent.
 An official number accepts ordinary replies only for some time after the client’s message. After that, and for the first message, you need a template approved by the messenger itself.
 
 How to connect WhatsApp, Instagram and a regular Telegram account: [step by step, with the difference between the ways](messengers.md).
+
+### WhatsApp from a regular number, unofficially
+
+A number from your phone is connected with a code on the screen: **Settings**, **Channels**, **From a regular number**. WhatsApp doesn’t allow this and may block the number forever, so CRM first shows a warning and asks you to agree.
+
+Such a number has its own card. It shows whether the number works and why not, who accepted the risk, and what to do with disappearing messages and calls. The **Personal** button keeps conversations with family and friends only on the phone. The connection is kept by a separate third-party program: it’s installed and updated from the same page.
+
+Risks, connecting, updates and what to do when it fails: [WhatsApp from a regular number](whatsapp.md).
 
 ## Making it easier to reply
 

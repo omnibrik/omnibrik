@@ -5,51 +5,19 @@ import { BadgeCheck, Plus, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'wouter';
 import { dateText, tr } from '@crm/shared/i18n';
+import type { MessengersPage } from '@crm/shared/messengers';
 import type { AccountAsk, AccountView, ChannelsPage, ChannelState, GoneAccount, MessengerView } from '@crm/shared/talk';
+import { netOf } from '@crm/shared/upgrade/bridges';
 import { api, useGet, useSend } from '../../../app/api';
-import { useDirectory } from '../../../app/session';
 import { Brand } from '../../../ui/Brand';
 import { ConfirmButton, Empty, Loading, Pill } from '../../../ui/kit';
 import { ChoiceGroupList } from '../Choices';
+import { Account, keyOf, PAGE, stateOf, titleOf, type Kind, type State } from './Account';
 import { AccountDialog } from './AccountDialog';
-
-const PAGE = ['/channels', '/inbox/channels'];
-type Kind = ChannelsPage['channels'][number];
-const titleOf = (c: Kind) => (c.note ? tr('{name}, {note}', { name: c.name, note: c.note }) : c.name);
-const lacks = (a: AccountView, c: Kind) => c.fields.some((f) => f.secret && f.required && !a.secrets.includes(f.id));
-const keyOf = (a: AccountView): string => a.id ?? `${a.channel}:${a.account}`;
-const stateOf = (a: AccountView, c: Kind): { color: string; text: string } => a.paused ? { color: 'amber', text: tr('Отправка остановлена') } : lacks(a, c) ? { color: 'amber', text: tr('Нужен ключ') } : a.status === 'error' ? { color: 'red', text: tr('Не работает') } : a.status === 'ok' ? { color: 'green', text: tr('Работает') } : { color: 'slate', text: tr('Не проверено') };
-
-function Account({ a, c, busy, onCheck, onEdit }: { a: AccountView; c: Kind; busy: boolean; onCheck: () => void; onEdit: () => void }) {
-  const d = useDirectory();
-  const turn = useSend((on: boolean) => api.post(`/channels/accounts/${a.id}/${on ? 'resume' : 'pause'}`), { refresh: PAGE });
-  const open = [...a.roleIds.map((id) => d.role(id)?.name), ...a.teamIds.map((id) => d.team(id)?.name)].filter(Boolean).join(', ');
-  const state = stateOf(a, c);
-  return (
-    <li className="mail-box" id={`account-${keyOf(a)}`}>
-      <div className="mail-box-top">
-        <div className="channel-name"><Brand channel={c.id} icon={c.icon} size={26} /><div><b>{a.name}</b><small>{titleOf(c)}</small></div></div>
-        <Pill color={state.color}>{state.text}</Pill>
-      </div>
-      <dl className="mail-facts">
-        <div><dt>{tr('Кому открыто')}</dt><dd>{open || tr('Всем, у кого есть «Входящие»')}</dd></div>
-        {c.oneByOne && <div><dt>{tr('Писать первыми')}</dt><dd>{a.first ? tr('Можно, до {n} новых людей за сутки', { n: a.firstDaily }) : tr('Нельзя, только отвечать')}</dd></div>}
-        {c.oneByOne && <div><dt>{tr('Процессы и ИИ')}</dt><dd>{a.robots ? tr('Отвечают тем, кто писал за последние сутки') : tr('Сюда не пишут')}</dd></div>}
-        {a.facts.map((f) => <div key={f.name}><dt>{f.name}</dt><dd data-tone={f.tone}>{f.text}</dd></div>)}
-        {a.waiting > 0 && <div><dt>{tr('Ждут отправки')}</dt><dd>{tr('{n} {n|сообщение|сообщения|сообщений}', { n: a.waiting })}</dd></div>}
-      </dl>
-      {a.error && !a.paused && <p className="form-error" role="alert">{a.error}</p>}
-      {a.paused && <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('{why}. Сообщения клиентов приходят, а ответы ждут.', { why: a.paused })}</span></p>}
-      <div className="row wrap">
-        {c.checks && <button type="button" className="btn" disabled={busy || lacks(a, c)} onClick={onCheck}>{busy ? tr('Проверяем…') : tr('Проверить')}</button>}
-        <button type="button" className="btn" onClick={onEdit}>{lacks(a, c) ? tr('Вписать ключ') : tr('Изменить')}</button>
-        {a.id && (a.paused
-          ? <ConfirmButton calm title={tr('Включить отправку через «{name}»?', { name: a.name })} text={a.waiting ? tr('Сразу уйдёт то, что ждало: {n} {n|сообщение|сообщения|сообщений}. Убедитесь, что это не рассылка.', { n: a.waiting }) : tr('Убедитесь, что причина остановки устранена.')} confirm={tr('Включить')} onConfirm={() => turn.mutate(true)}>{tr('Включить отправку')}</ConfirmButton>
-          : <button type="button" className="btn" disabled={turn.isPending} onClick={() => turn.mutate(false)}>{tr('Остановить отправку')}</button>)}
-      </div>
-    </li>
-  );
-}
+import { LeftDialog, NumberCard, numberState, type Left } from './Number';
+import { PersonalDialog } from './Personal';
+import { Program, useBridges } from './Program';
+import { NumberWizard } from './Wizard';
 
 /** Отключённое подключение: переписка на месте, а ключи стёрты, поэтому после возвращения их впишут заново. */
 function Gone({ g, c, onBack }: { g: GoneAccount; c: Kind; onBack: (id: string) => void }) {
@@ -76,9 +44,9 @@ function Ask({ ask, onMade }: { ask: AccountAsk; onMade: (id: string) => void })
     </li>
   );
 }
-const COLOR: Record<ChannelState['tone'], string> = { ok: 'green', warn: 'amber', bad: 'red', off: 'slate' };
+const COLOR: Record<ChannelState['tone'], string> = { ok: 'green', warn: 'orange', bad: 'red', off: 'slate' };
 /** Мессенджер и все способы его подключить рядом, чтобы разница была видна до выбора. */
-function Messenger({ m, accounts, kind, onAdd }: { m: MessengerView; accounts: AccountView[]; kind: (id: string) => Kind; onAdd: (channel: string) => void }) {
+function Messenger({ m, accounts, state, onAdd }: { m: MessengerView; accounts: AccountView[]; state: (a: AccountView) => State; onAdd: (channel: string) => void }) {
   const both = m.ways.some((w) => !w.official);
   return (
     <li className="mail-box">
@@ -87,8 +55,10 @@ function Messenger({ m, accounts, kind, onAdd }: { m: MessengerView; accounts: A
         {m.ways.map((w) => {
           const mine = accounts.filter((a) => a.channel === w.channel);
           // Подключено ещё не значит работает: число стоит у каждого состояния отдельно.
-          const states = mine.map((a) => stateOf(a, kind(a.channel)));
+          const states = mine.map(state);
           const none = w.official && w.channel === null;
+          // Мосту нужен свой сервер: там, где его не поставить, остаются причина и официальные способы рядом.
+          const shut = !!w.obstacle && !!w.channel && netOf(w.channel) !== null;
           return (
             <li key={w.id}>
               <div className="channel-way">
@@ -99,8 +69,9 @@ function Messenger({ m, accounts, kind, onAdd }: { m: MessengerView; accounts: A
               </div>
               <ul className="channel-lines">{w.lines.map((x) => <li key={x}>{x}</li>)}</ul>
               {w.obstacle && w.state === 'ready' && <p className="mail-warn"><TriangleAlert size={16} /><span>{w.obstacle}</span></p>}
-              {w.state === 'off' ? <p className="hint">{tr('На этом сервере разрешены только официальные подключения')}</p>
+              {w.state === 'off' ? <p className="hint">{w.official ? tr('На этом сервере мессенджеры выключены') : tr('На этом сервере разрешены только официальные подключения')}</p>
                 : w.channel === null || w.state === 'soon' ? w.official ? null : <p className="hint">{tr('Ещё не готово. Появится в следующих версиях.')}</p>
+                : shut ? null
                 : w.page ? <Link className="btn" href={w.page}>{tr('Настроить')}</Link>
                 : <button type="button" className="btn" onClick={() => onAdd(w.channel!)}><Plus size={16} /> {mine.length ? tr('Подключить ещё') : tr('Подключить')}</button>}
             </li>
@@ -113,8 +84,14 @@ function Messenger({ m, accounts, kind, onAdd }: { m: MessengerView; accounts: A
 
 export default function Channels() {
   const { data, error } = useGet<ChannelsPage>('/channels');
+  const { data: bridges } = useBridges();
+  const numbers = useGet<MessengersPage>('/messengers').data?.numbers ?? [];
   /** Открытое окно. key: подключение, которое в нём правят. Его нет, пока заводят новое. */
   const [edit, setEdit] = useState<{ channel: string; key: string | null } | null>(null);
+  /** Мастер номера через мост. id: в какой номер входят, null: новый. */
+  const [enter, setEnter] = useState<{ channel: string; id: string | null } | null>(null);
+  const [personal, setPersonal] = useState<AccountView | null>(null);
+  const [left, setLeft] = useState<Left | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const check = useSend(async (id: string) => {
     setBusy(id);
@@ -127,37 +104,58 @@ export default function Channels() {
   if (error) return <Empty title={tr('Каналы не загрузились')} text={error.message} />;
   if (!data) return <Loading />;
   const kind = (id: string) => data.channels.find((c) => c.id === id)!;
+  const numberOf = (a: AccountView) => numbers.find((n) => n.id === a.id);
+  const state = (a: AccountView): State => { const n = numberOf(a); return n ? numberState(n, a) : stateOf(a, kind(a.channel)); };
   /** Только что подтвердили или вернули: сразу спрашиваем, кому открыть, и просим ключи. */
   const open = (id: string) => setEdit({ channel: '', key: id });
+  const add = (id: string) => (netOf(id) ? setEnter({ channel: id, id: null }) : setEdit({ channel: id, key: null }));
   const shown = edit?.key ? (data.accounts.find((a) => keyOf(a) === edit.key) ?? null) : null;
   const channel = shown?.channel ?? edit?.channel;
+  /** Новая карточка стоит вверху страницы, а кнопка «Подключить» далеко внизу: показываем, чем всё закончилось. Сначала окно вернёт фокус на своё место. */
+  const see = (at: string) => setTimeout(() => { const card = document.getElementById(at); const r = card?.getBoundingClientRect(); if (r && (r.top < 0 || r.bottom > innerHeight)) card!.scrollIntoView({ block: 'center' }); }, 120);
   const close = () => {
     const at = edit?.key;
     setEdit(null);
-    // Новая карточка стоит вверху страницы, а кнопка «Подключить» далеко внизу: показываем, чем всё закончилось. Сначала окно вернёт фокус на своё место.
     // Аккаунт ждёт подтверждения: важнее карточки он.
     const first = shown?.status !== 'ok' && data.asks.some((a) => a.channel === channel);
-    if (at || first) setTimeout(() => { const card = document.getElementById(first ? 'channel-asks' : `account-${at}`); const r = card?.getBoundingClientRect(); if (r && (r.top < 0 || r.bottom > innerHeight)) card!.scrollIntoView({ block: 'center' }); }, 120);
+    if (at || first) see(first ? 'channel-asks' : `account-${at}`);
   };
   // Каналы модулей: в списке мессенджеров их нет.
   const own = new Set(data.messengers.flatMap((m) => m.ways.map((w) => w.channel)));
+  // Программа нужна, пока стоит, ставится или её ждёт номер. Ещё никто не подключал: о ней скажет мастер.
+  const programs = (bridges?.bridges ?? []).filter((b) => b.version !== null || b.job || (!bridges!.off && (b.error || data.accounts.some((a) => a.channel === b.channel))));
   const adds = data.channels.filter((c) => c.connects && !own.has(c.id));
+  /** Официальный способ того же мессенджера, если его здесь можно подключить. */
+  const officialOf = (channel: string) => data.messengers.find((m) => m.ways.some((w) => w.channel === channel))?.ways.find((w) => w.official && w.channel && w.state === 'ready')?.channel ?? null;
+  const official = enter && officialOf(enter.channel);
   return (
     <div className="settings-parts mail">
       {data.asks.length > 0 && <section id="channel-asks"><h2>{tr('Ждут подтверждения')}</h2><ul className="mail-boxes">{data.asks.map((x) => <Ask key={x.id} ask={x} onMade={open} />)}</ul></section>}
       {data.accounts.length > 0 && <section>
         <h2>{tr('Подключены')}</h2>
-        <ul className="mail-boxes">{data.accounts.map((a) => <Account key={keyOf(a)} a={a} c={kind(a.channel)} busy={busy === a.id && !!a.id} onCheck={() => check.mutate(a.id!)} onEdit={() => setEdit({ channel: a.channel, key: keyOf(a) })} />)}</ul>
+        <ul className="mail-boxes">
+          {data.accounts.map((a) => {
+            const c = kind(a.channel);
+            const n = numberOf(a);
+            const edits = () => setEdit({ channel: a.channel, key: keyOf(a) });
+            return n ? <NumberCard key={a.id} a={a} c={c} n={n} b={bridges?.bridges.find((x) => x.channel === a.channel)} onEdit={edits} onEnter={() => setEnter({ channel: a.channel, id: a.id })} onPersonal={() => setPersonal(a)} onLeft={setLeft} />
+              : <Account key={keyOf(a)} a={a} c={c} busy={busy === a.id && !!a.id} onCheck={() => check.mutate(a.id!)} onEdit={edits} />;
+          })}
+        </ul>
+      </section>}
+      {programs.length > 0 && <section>
+        <h2>{tr('Программы мостов')}</h2>
+        <ul className="mail-boxes">{programs.map((b) => <Program key={b.net} b={b} icon={kind(b.channel)?.icon} list={bridges!.list} off={bridges!.off} />)}</ul>
       </section>}
       {data.gone.length > 0 && <section>
         <h2>{tr('Отключены')}</h2>
-        <p className="hint">{tr('Переписка с клиентами осталась. Верните подключение, впишите ключи, и она продолжится в тех же диалогах.')}</p>
-        <ul className="channel-goners">{data.gone.map((g) => <Gone key={g.id} g={g} c={kind(g.channel)} onBack={open} />)}</ul>
+        <p className="hint">{tr('Переписка с клиентами осталась. Верните подключение, впишите ключи или войдите заново, и она продолжится в тех же диалогах.')}</p>
+        <ul className="channel-goners">{data.gone.map((g) => <Gone key={g.id} g={g} c={kind(g.channel)} onBack={(id) => (netOf(g.channel) ? setEnter({ channel: g.channel, id }) : open(id))} />)}</ul>
       </section>}
       <section>
         <h2>{tr('Что можно подключить')}</h2>
         <p className="hint">{tr('Клиенты пишут на номера и аккаунты компании, а сотрудники отвечают прямо во «Входящих» и в заявках.')}</p>
-        <ul className="mail-boxes">{data.messengers.map((m) => <Messenger key={m.id} m={m} accounts={data.accounts} kind={kind} onAdd={(id) => setEdit({ channel: id, key: null })} />)}</ul>
+        <ul className="mail-boxes">{data.messengers.map((m) => <Messenger key={m.id} m={m} accounts={data.accounts} state={state} onAdd={add} />)}</ul>
         {adds.length > 0 && (
           <div className="channel-adds">
             {adds.map((c) => (
@@ -168,7 +166,10 @@ export default function Channels() {
           </div>
         )}
       </section>
-      <ChoiceGroupList group="clients" only={(id) => id === 'coldDays' || id === 'clientGone' || id === 'holdHours'} title={tr('Правила переписки')} />
+      <ChoiceGroupList group="clients" only={(id) => id === 'coldDays' || id === 'clientGone' || id === 'holdHours' || (id === 'bridgeUpdates' && programs.length > 0)} title={tr('Правила переписки')} />
+      {enter && <NumberWizard channel={kind(enter.channel)} id={enter.id} name={data.accounts.find((a) => a.id === enter.id)?.name} taken={data.accounts.map((a) => a.name)} onMade={(id) => setEnter({ ...enter, id })} onClose={() => { setEnter(null); if (enter.id) see(`account-${enter.id}`); }} onOfficial={official ? () => { setEnter(null); add(official); } : undefined} />}
+      {personal && <PersonalDialog id={personal.id!} name={personal.name} onClose={() => setPersonal(null)} />}
+      {left && <LeftDialog left={left} onClose={() => setLeft(null)} />}
       {edit && channel && <AccountDialog channel={kind(channel)} account={shown} asks={data.asks.filter((a) => a.channel === channel)} onClose={close} onMade={(id) => setEdit({ channel, key: id })} />}
     </div>
   );

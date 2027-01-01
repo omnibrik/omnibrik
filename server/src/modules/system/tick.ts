@@ -135,6 +135,6 @@ export interface NewAsk {
 export async function addAsk(tx: Db, a: NewAsk): Promise<{ id: string; at: string }> {
   const at = a.night ? nextNight(await systemRules(tx)) : new Date();
   const [r] = await tx<{ id: string; at: Date }[]>`insert into system_asks (kind, version, backup, at, by_id, by_name) values (${a.kind}, ${a.version ?? null}, ${a.backup ?? null}, ${at}, ${a.by.id}, ${a.by.name.slice(0, 200)}) returning id, at`;
-  await audit(tx, { userId: a.by.id, action: 'ask', entity: 'system', entityId: r.id, title: { backup: tr('Сделать резервную копию'), rehearse: tr('Отрепетировать обновление'), update: tr('Обновить CRM'), restore: tr('Восстановить из копии'), forget: tr('Удалить резервную копию') }[a.kind], data: { version: a.version, backup: a.backup, at: at.toISOString() } });
+  await audit(tx, { userId: a.by.id, action: 'ask_service', entity: 'system', entityId: r.id, title: { backup: tr('Сделать резервную копию'), rehearse: tr('Отрепетировать обновление'), update: tr('Обновить CRM'), restore: tr('Восстановить из копии'), forget: tr('Удалить резервную копию') }[a.kind], data: { version: a.version, backup: a.backup, at: at.toISOString() } });
   return { id: r.id, at: r.at.toISOString() };
 }

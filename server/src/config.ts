@@ -23,7 +23,7 @@ export function trusted(value = ''): false | string | ((address: string, hop: nu
 const hosts = (value = ''): string[] => value.split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
 
 /** Непонятное слово не должно открыть лишнего, поэтому закрывает и опечатка. */
-const reach = (value = ''): 'official' | 'all' => (/^(|all)$/i.test(value.trim()) ? 'all' : 'official');
+const reach = (value = ''): 'official' | 'all' | 'off' => (/^(|all)$/i.test(value.trim()) ? 'all' : /^off$/i.test(value.trim()) ? 'off' : 'official');
 
 /** Целое число не меньше единицы. Непонятное значение не должно снять защиту, поэтому остаётся обычное. */
 const whole = (value: string | undefined, usual: number): number => (Number(value) >= 1 ? Math.floor(Number(value)) : usual);
@@ -61,7 +61,7 @@ export const config = {
   /** Серверы Meta: WhatsApp и Instagram. Другие адреса нужны только проверкам. */
   metaApi: (process.env.CRM_META_API ?? 'https://graph.facebook.com').replace(/\/+$/, ''),
   instagramApi: (process.env.CRM_INSTAGRAM_API ?? 'https://graph.instagram.com').replace(/\/+$/, ''),
-  /** Какие мессенджеры можно подключать на этом сервере. official: только разрешённые самими сервисами. */
+  /** Какие мессенджеры можно подключать на этом сервере. official: только разрешённые самими сервисами. off: никаких, остаются почта, боты Телеграма, сайт и кабинет. */
   messengers: reach(process.env.CRM_MESSENGERS),
   /** Пробная копия: наружу ничего не уходит, вместо ответов сервисов стоят примеры. */
   sandbox: process.env.CRM_SANDBOX === '1',

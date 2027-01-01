@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { tr } from '@crm/shared/i18n';
 import { fileWords, type ClientAlert, type InboxHabits, type InboxUnread } from '@crm/shared/talk';
 import { me, needInbox, type SessionUser } from '../../core/access.ts';
+import { UNSURE } from '../../core/channels.ts';
 import { loadChoices } from '../../core/choices.ts';
 import { missing } from '../../core/errors.ts';
 import { emit } from '../../core/events.ts';
@@ -36,6 +37,7 @@ export interface Extra {
   unread: number;
   marked: boolean;
   failed: boolean;
+  unsure?: boolean;
   until: string | null;
   newFrom: string | null;
 }
@@ -43,12 +45,12 @@ export interface Extra {
 export async function extrasOf(db: Db, u: SessionUser, ids: string[]): Promise<Map<string, Extra>> {
   if (!ids.length) return new Map();
   const { join, since, fresh } = freshSql(db, u);
-  const list = await db<{ id: string; fresh: boolean; marked: boolean; failed: boolean; until: Date | null; n: number; first: string | null }[]>`select q.*, coalesce(x.n, 0) as n, x.first from (
-      select d.id, ${fresh} as fresh, coalesce(r.marked, false) as marked, ${since} as since, exists (select 1 from client_messages m where m.dialog_id = d.id and m.status = 'failed' and m.removed_at is null) as failed,
+  const list = await db<{ id: string; fresh: boolean; marked: boolean; unsure: boolean | null; until: Date | null; n: number; first: string | null }[]>`select q.*, coalesce(x.n, 0) as n, x.first from (
+      select d.id, ${fresh} as fresh, coalesce(r.marked, false) as marked, ${since} as since, (select bool_and(coalesce(m.why ->> 'text', m.error, '') ilike ${`%${UNSURE.source}%`}) from client_messages m where m.dialog_id = d.id and m.status = 'failed' and m.removed_at is null) as unsure,
         case when d.status = 'open' and d.waiting_since is not null then (select c.until from contacts c where c.dialog_id = d.id order by c.last_in_at desc nulls last limit 1) end as until
       from dialogs d ${join} where d.id = any(${ids}::uuid[])) q
     left join lateral (select count(*)::int as n, (array_agg(m.id order by m.at, m.id))[1] as first from (select id, at from client_messages where dialog_id = q.id and incoming and created_at > q.since order by created_at limit ${MOST}) m) x on q.fresh`;
-  return new Map(list.map((x) => [x.id, { unread: x.fresh ? Math.max(x.n, x.marked ? 0 : 1) : 0, marked: x.marked, failed: x.failed, until: x.until?.toISOString() ?? null, newFrom: x.first }]));
+  return new Map(list.map((x) => [x.id, { unread: x.fresh ? Math.max(x.n, x.marked ? 0 : 1) : 0, marked: x.marked, failed: x.unsure !== null, ...(x.unsure ? { unsure: true } : {}), until: x.until?.toISOString() ?? null, newFrom: x.first }]));
 }
 export const NOTHING: Extra = { unread: 0, marked: false, failed: false, until: null, newFrom: null };
 

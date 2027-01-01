@@ -109,6 +109,26 @@ The command prints a one-time password, removes the second step and closes the e
 
 Two of them work there: the service as `root` and the CRM itself as the `node` user. The CRM only asks for an update or a backup, and the service checks the signature and does the work. So a CRM that has been broken into cannot replace its own program or erase the backups.
 
+Have you connected [WhatsApp from a regular number](admin/whatsapp.md)? Then there is a third one: a third-party bridge program running as the `crmb` user. It cannot see the company’s files, the key or the database password. It is not in the image: it is downloaded from its authors when someone installs it with the button. It shares a network with the CRM and the database, and there is nothing to close it with inside the container. So while the database password is still the one from the example, the bridge program cannot be installed: everyone knows that password.
+
+Did the button say that the image was built earlier? Build it again, your data stays in place:
+
+```sh
+git pull
+docker compose build --pull
+docker compose up -d
+```
+
+### Change the database password
+
+`CRM_DB_PASSWORD` from `.env` sets the password only while there is no database yet. Is the system already running? First change it in the database itself:
+
+```sh
+docker compose exec db psql -U crm -d crm -c "alter user crm password 'NEW'"
+```
+
+Put your own password instead of `NEW`, for example from `openssl rand -hex 24`. Use only Latin letters and digits: it becomes part of the database address, and other characters will break it. Then put the same password into `.env`, the `CRM_DB_PASSWORD=` line, and run `docker compose up -d`.
+
 ## Without Docker, by hand
 
 You need Node.js 26 and PostgreSQL 18. Create the database with ICU ordering, otherwise lists are sorted wrongly:

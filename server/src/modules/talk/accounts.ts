@@ -9,7 +9,7 @@ import { config } from '../../config.ts';
 import { need } from '../../core/access.ts';
 import { accountsChanged, findAccount, freeName, loadAccount, lostKeys, pauseAccount, pausedText, resumeAccount, secretsOf, wakeQueue, type Account } from '../../core/accounts.ts';
 import { allChannels, channelView, ChannelError, getChannel, offLimits, type Channel } from '../../core/channels.ts';
-import { bad, conflict, missing } from '../../core/errors.ts';
+import { bad, conflict, faultOf, missing } from '../../core/errors.ts';
 import { audit } from '../../core/events.ts';
 import { read } from '../../core/read.ts';
 import { sealSecret } from '../../core/security.ts';
@@ -82,7 +82,7 @@ async function messengers(db: Db): Promise<MessengerView[]> {
       const c = w.channel ? getChannel(w.channel) : undefined;
       ways.push({
         id: w.id, name: tr(w.name), official: w.official, channel: c ? c.id : null, page: c?.page ?? null, status: c?.state ? await c.state(db) : null, obstacle: c?.connect?.obstacle?.() ?? null,
-        state: !w.official && config.messengers === 'official' ? 'off' : c ? 'ready' : 'soon', lines: w.lines.map((x) => tr(x)),
+        state: (config.messengers === 'off' && !c?.page) || (config.messengers === 'official' && !w.official) ? 'off' : c ? 'ready' : 'soon', lines: w.lines.map((x) => tr(x)),
       });
     }
     out.push({ id: m.id, name: tr(m.name), icon: m.icon, ways });
@@ -201,7 +201,7 @@ export default async function accounts(app: FastifyInstance) {
     const { id } = read(one, req.params);
     const old = await loadAccount(sql, id);
     // Сервис забывает нас, если успеет: сбой на его стороне отключению не мешает.
-    if (!config.sandbox) await getChannel(old.channel)?.connect?.off?.(sql, old).catch((e: unknown) => console.error(tr('Канал {channel}:', { channel: old.channel }), e));
+    if (!config.sandbox) await getChannel(old.channel)?.connect?.off?.(sql, old).catch((e: unknown) => console.error(tr('Канал {channel}:', { channel: old.channel }), faultOf(e)));
     await atomic(sql, async (tx) => {
       const a = await loadAccount(tx, id, true);
       // Ключи отключённого подключения не храним.
@@ -242,7 +242,7 @@ export default async function accounts(app: FastifyInstance) {
     try {
       await channel.connect.check(sql, a);
     } catch (e) {
-      if (!(e instanceof ChannelError)) console.error(tr('Канал {channel}:', { channel: a.channel }), e);
+      if (!(e instanceof ChannelError)) console.error(tr('Канал {channel}:', { channel: a.channel }), faultOf(e));
       error = e instanceof ChannelError ? e.message : tr('Нет связи с каналом');
       [at, why] = e instanceof ChannelError ? [e.at, e.phrase] : [null, null];
     }

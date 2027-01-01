@@ -1,6 +1,7 @@
 // Разговор со службой обновлений: она пишет файлы в свою папку, CRM их читает, а просьбы кладёт в папку ask. Прав что-то поставить у CRM нет.
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import type { BridgeAsk } from '@crm/shared/upgrade/bridges';
 import type { Ask, Backup, Job, SystemFile, SystemView } from '@crm/shared/upgrade/system';
 import { config } from '../../config.ts';
 import { swap } from '../../core/swap.ts';
@@ -30,7 +31,7 @@ export const probeWord = (): Promise<string | null> => (managed() ? readFile(res
 export const releasesDir = (): string => resolve(config.dataDir, 'releases');
 export const releaseName = (version: string): string => `crm-${version}.tar`;
 /** Файл появляется в папке целиком: служба просыпается, как только там что-то есть. */
-export async function sendAsk(ask: Ask): Promise<void> {
+export async function sendAsk(ask: Ask | BridgeAsk): Promise<void> {
   const dir = resolve(config.dataDir, 'ask');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const temp = resolve(config.dataDir, `ask-${ask.id}.json`);

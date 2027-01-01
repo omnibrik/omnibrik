@@ -403,14 +403,20 @@ export interface ClientMessage {
   call: Call | null;
   /** Сотрудник, который ответил. У ответа процесса null. */
   userId: string | null;
+  /** Ответили с телефона, мимо CRM: кто именно, неизвестно. */
+  byPhone?: boolean;
   requestId: string | null;
   replyTo: { id: string; incoming: boolean; text: string } | null;
   status: ClientStatus;
+  /** Только у неотправленного: могло и дойти. Связь прервалась, или сервис промолчал. */
+  unsure?: boolean;
   error: string | null;
   at: string;
   editedAt: string | null;
   /** Удалено у клиента: им самим или нами. */
   removed: boolean;
+  /** Почему сообщения здесь нет. phone: видно только в приложении на телефоне, например снимок на один просмотр. timer: исчезло само, так настроил клиент. */
+  hidden?: 'phone' | 'timer';
   /** Отклики: клиента и наш. */
   reactions: { client: string | null; ours: string | null };
   /** Правка, удаление или отклик ещё не дошли до клиента. error: и уже не дойдут. */
@@ -431,6 +437,8 @@ export interface ContactView {
   phone: string;
   /** Через какой наш номер или аккаунт пишет клиент. Пусто: он в канале один. */
   account: string;
+  /** Номеров у этого мессенджера несколько: без названия не понять, на какой пишут. */
+  several?: boolean;
   /** Через этот адрес можно ответить. */
   sends: boolean;
   /** До какого времени канал принимает обычный ответ. null: срока нет. */
@@ -445,6 +453,8 @@ export interface DialogCard {
   no: number;
   name: string;
   channels: string[];
+  /** На какие наши номера пишет клиент. Только там, где номеров у мессенджера несколько: официальный и обычный WhatsApp тоже считаются вместе. */
+  doors?: { channel: string; name: string }[];
   assigneeId: string | null;
   teamId: string | null;
   closed: boolean;
@@ -459,6 +469,8 @@ export interface DialogCard {
   marked: boolean;
   /** Есть сообщение, которое не ушло. */
   failed: boolean;
+  /** Вместе с failed: все такие сообщения могли и дойти. */
+  unsure?: boolean;
   /** До какого времени клиент, который ждёт, примет обычный ответ. null: срока нет или никто не ждёт. */
   until: string | null;
   /** Поиск нашёл слово в переписке: последнее такое сообщение. */
@@ -471,6 +483,12 @@ export interface InboxFilters {
   channels: { id: string; name: string; icon: string; accounts: { account: string; name: string }[] }[];
   /** Кто ведёт хоть один открытый мне диалог. */
   people: string[];
+}
+/** GET /api/inbox/:id/takers: кому этот диалог можно передать. */
+export interface Takers {
+  ids: string[];
+  /** Из них те, кому наш номер или ящик не открыт: увидят только этот диалог, зато целиком. */
+  strangers: string[];
 }
 /** GET /api/inbox/unread: сколько диалогов с новыми сообщениями, число у пункта меню. */
 export interface InboxUnread {
@@ -546,7 +564,7 @@ export interface DialogDetail extends DialogCard {
   /** Заметки коллег, по порядку. */
   notes: DialogNote[];
   /** Другие диалоги этого же клиента. joins: их можно объединить с этим. */
-  twins: { id: string; name: string; channels: string[]; lastAt: string; joins: boolean }[];
+  twins: { id: string; name: string; channels: string[]; doors?: DialogCard['doors']; lastAt: string; joins: boolean }[];
 }
 /** GET /api/inbox/request/:id: вкладка «Клиент» в заявке. */
 export interface RequestClient {

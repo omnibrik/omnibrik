@@ -5,6 +5,7 @@ import { lchown, statfs } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { tr } from '@crm/shared/i18n';
+import type { BridgeNet } from '@crm/shared/upgrade/bridges';
 import { RELEASE_KEYS } from '@crm/shared/upgrade/keys';
 import { bad } from '../../server/src/core/errors.ts';
 import { connect, createLike, likeOf, type BaseLike, type Sql } from '../../server/src/db.ts';
@@ -14,7 +15,7 @@ import type { Hands } from './hands.ts';
 import { holdInner, runInner, type InnerCall } from './inner.ts';
 
 /** Что помощник просит у постоянного процесса. Это договор между версиями: слова можно добавлять, но не менять. */
-export type DoorWord = 'close' | 'stop' | 'start' | 'open';
+export type DoorWord = 'close' | 'stop' | 'start' | 'open' | `bridge-start:${BridgeNet}` | `bridge-stop:${BridgeNet}`;
 export type Door = (word: DoorWord) => Promise<void>;
 
 /** Адрес базы для программ PostgreSQL. Пароль идёт через окружение: список процессов видят все. */

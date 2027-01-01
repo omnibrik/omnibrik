@@ -8,6 +8,7 @@ import { tr } from '@crm/shared/i18n';
 import type { Release } from '../../server/src/modules/system/release.ts';
 import { needSign } from '../../server/src/modules/system/release.ts';
 import { RELEASE_KEYS } from '@crm/shared/upgrade/keys';
+import { checkBridges } from './bridge-linux.ts';
 import { BACKUPS, envOf, RELEASES, userOf, VAR, type Site } from './files.ts';
 import { put, State } from './hands.ts';
 import { handsOf, idsOf, isActive, quiet, versionOf } from './linux.ts';
@@ -103,5 +104,5 @@ export async function checkSite(s: Site): Promise<Finding[]> {
   const mode = (await stat(`${BACKUPS}/${s.name}`)).mode & 0o777;
   out.push(seen(mode === 0o700, tr('Папка копий закрыта от остальных'), tr('Папку копий может прочитать кто-то ещё'), `chmod 700 ${BACKUPS}/${s.name}`));
   out.push(seen((await quiet('/usr/bin/systemctl', ['is-enabled', `crm@${s.name}.service`])) === 'enabled', tr('CRM запустится сама после перезагрузки сервера'), tr('После перезагрузки сервера CRM сама не запустится'), `systemctl enable crm@${s.name}`));
-  return out;
+  return [...out, ...(await checkBridges(s))];
 }

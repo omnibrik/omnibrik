@@ -55,6 +55,8 @@ function NewClient({ d, errors, onClose }: { d: DialogDetail; errors: Record<str
 /** Состояние заявки одним словом. Работающую не подписываем: их большинство. */
 const STATUS: Record<string, string> = { done: mark('Закончена'), failed: mark('Отказ'), cancelled: mark('Отменена'), error: mark('Остановлена ошибкой') };
 const FEW = 5;
+/** Один и тот же телефон бывает записан с пробелами и без. */
+const digits = (x: string) => x.replace(/\D/g, '');
 
 export function ClientSide({ d }: { d: DialogDetail }) {
   const dir = useDirectory();
@@ -103,7 +105,7 @@ export function ClientSide({ d }: { d: DialogDetail }) {
           {d.contacts.map((c) => (
             <li key={c.id}>
               <Brand channel={c.channel} icon={channels.icon(c.channel)} size={20} />
-              <span>{channels.who(c) || channels.name(c.channel)}<small>{[channels.place(c.channel, c.account), c.name !== channels.who(c) && c.name, c.phone && !channels.who(c).includes(c.phone) && c.phone].filter(Boolean).join(', ')}</small></span>
+              <span>{channels.who(c) || channels.title(c.channel)}<small>{[channels.place(c.channel, c.account), c.name !== channels.who(c) && c.name, c.phone && !digits(channels.who(c)).includes(digits(c.phone)) && c.phone].filter(Boolean).join(', ')}</small></span>
               {d.contacts.length > 1 && <button type="button" className="link" disabled={split.isPending} onClick={() => split.mutate(c.id)}>{tr('Отделить')}</button>}
             </li>
           ))}
@@ -111,7 +113,7 @@ export function ClientSide({ d }: { d: DialogDetail }) {
         {d.row && <Contact rowId={d.row.id} title={d.row.title} other />}
         {d.twins.map((x) => (
           <div key={x.id} className="client-twin">
-            <Link href={`/inbox/${x.id}`}>{tr('Ещё диалог: {name}', { name: x.name })}<small>{[...x.channels.map(channels.name), clock(x.lastAt)].join(', ')}</small></Link>
+            <Link href={`/inbox/${x.id}`}>{tr('Ещё диалог: {name}', { name: x.name })}<small>{[...channels.ways(x).map((w) => w.title), clock(x.lastAt)].join(', ')}</small></Link>
             {x.joins && <button type="button" className="btn small" onClick={() => { setTwin(x.id); setDialog('merge'); }}><Combine size={14} /> {tr('Объединить')}</button>}
           </div>
         ))}

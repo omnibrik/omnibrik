@@ -1,6 +1,6 @@
 // Телефон и почта клиента в переписке закрыты так же, как в самой базе клиентов: иначе скрытую часть прочитали бы во «Входящих».
 import { coverValue, isCovered, type FieldDef } from '@crm/shared/fields';
-import { tr } from '@crm/shared/i18n';
+import { inEvery, tr } from '@crm/shared/i18n';
 import { baseGrant } from '@crm/shared/rights';
 import { loadUser, type SessionUser } from '../../core/access.ts';
 import { getChannel, loadInbox } from '../../core/channels.ts';
@@ -25,6 +25,17 @@ const PHONE = /^\+?\d{7,16}$/;
 const PHONES = /\+?\d(?:[\s().-]*\d){8,15}/g;
 const MAIL = /^[^\s@]+@[^\s@]+$/;
 const MAILS = /[^\s@<>(),;]+@[^\s@<>(),;]+\.[^\s@<>(),;.]+/g;
+/** Сервис не назвал телефон собеседника: вместо него подпись с концом внутреннего номера. */
+export const hiddenLabel = (end: string): string => tr('Скрытый номер, …{n}', { n: end });
+/** Подпись записана на языке системы, а читает её каждый на своём. */
+function resay(x: string): string {
+  if (!x.includes('…')) return x;
+  for (const [a, b] of inEvery(() => hiddenLabel('|')).map((s) => s.split('|'))) {
+    const end = x.slice(a.length, x.length - b.length);
+    if (/^(\d\d|--)$/.test(end) && x === a + end + b) return hiddenLabel(end);
+  }
+  return x;
+}
 /** Это не имя, а телефон или почта целиком. */
 export const addressLike = (x: string): boolean => PHONE.test(x.replace(/[\s().-]/g, '')) || MAIL.test(x);
 /** Имя, в котором есть телефон или почта. Условие для поиска: по частям закрытое не подбирают. */
@@ -47,13 +58,16 @@ const DOTS = '•••';
 export async function addressCover(db: Db, u?: SessionUser): Promise<AddressCover> {
   const s = await loadInbox(db);
   const fields = s.baseId ? await loadFields(db, s.baseId) : [];
-  const grant = u && s.baseId ? baseGrant(u.access, s.baseId) : null;
+  const own = u && s.baseId ? baseGrant(u.access, s.baseId) : null;
+  // Ключу база клиентов бывает не открыта, но закрытое от самого человека он здесь всё равно не увидит: список кладёт narrow в core/operations.ts.
+  const grant = own && u!.key && own.view === 'none' ? { ...own, hidden: u!.access.roles.flatMap((r) => r.bases[s.baseId!]?.hidden ?? []) } : own;
   const shut = grant?.view === 'none' && !(await choiceOf(db, 'inboxContacts'));
   const open = new Set((shut ? [] : u && grant ? visibleFields(u, fields, grant) : fields).map((f) => f.id));
   const of = (id: string | null): (FieldDef & { gone?: boolean }) | undefined => { const f = fields.find((x) => x.id === id); return f && (!open.has(f.id) ? { ...f, gone: true } : isCovered(f) ? f : undefined); };
   const [phone, email] = [of(s.phoneField), of(s.emailField)];
   const hide = (f: (FieldDef & { gone?: boolean }) | undefined, type: 'phone' | 'email', text: string) => (f && text ? (f.gone ? DOTS : String(coverValue({ ...f, type, mask: f.type === 'secret' ? 0 : f.mask }, text))) : text);
-  const name = (x: string) => {
+  const name = (raw: string) => {
+    const x = resay(raw);
     if (PHONE.test(x.replace(/[\s()-]/g, ''))) return hide(phone, 'phone', x);
     if (MAIL.test(x)) return hide(email, 'email', x);
     const seen = phone ? x.replace(PHONES, (p) => hide(phone, 'phone', p)) : x;

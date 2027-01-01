@@ -1,7 +1,7 @@
 // Удобные «Входящие»: личное «непрочитано», отбор, поиск с переходом к месту, заметка при передаче, объединение клиентов, привычки и звук.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { findReplies, type DialogCard, type DialogDetail, type InboxFilters, type InboxHabits, type InboxList, type LinkedBase } from '@crm/shared/talk';
+import { findReplies, type DialogCard, type DialogDetail, type InboxFilters, type InboxHabits, type InboxList, type LinkedBase, type Takers } from '@crm/shared/talk';
 import { ChannelError, mergeDialogs } from '../src/core/channels.ts';
 import { hear, openBus } from '../src/core/bus.ts';
 import { all, makeKey } from './api-kit.ts';
@@ -391,11 +391,22 @@ test('«Без ответа»: сначала у кого кончается с�
 test('передать можно тому, у кого есть «Входящие»: остальных в списке нет', async () => {
   const d = await client();
   const nobody = await t.user({ roles: [], name: 'Без входящих' });
-  const ids = await ok<string[]>(w.seller.get(`/inbox/${d.dialogId}/takers`));
+  const { ids, strangers } = await ok<Takers>(w.seller.get(`/inbox/${d.dialogId}/takers`));
+  assert.deepEqual(strangers, []);
   assert.ok(ids.includes(w.seller.id) && ids.includes(w.other.id) && !ids.includes(nobody.id));
   assert.equal((await nobody.get(`/inbox/${d.dialogId}/takers`)).status, 403);
   assert.equal((await w.seller.post(`/inbox/${d.dialogId}/pass`, { userId: nobody.id, teamId: null, note: '' })).status, 400);
   await ok(w.seller.post(`/inbox/${d.dialogId}/pass`, { userId: w.other.id, teamId: null, note: '' }));
+});
+
+test('номер открыт не всем: о том, кто увидит переписку впервые, сказано до передачи', async () => {
+  const shut = await connectOne(t, 'own', 'Только продажам', { roleIds: [w.sales] });
+  const d = await says(t, { channel: 'own', account: shut, address: 'takers-1', externalId: 'takers-1', name: 'Закрытый клиент' });
+  const { ids, strangers } = await ok<Takers>(w.seller.get(`/inbox/${d.dialogId}/takers`));
+  assert.ok(ids.includes(w.other.id) && strangers.includes(w.other.id) && !strangers.includes(w.seller.id));
+  assert.equal((await w.other.get(`/inbox/${d.dialogId}`)).status, 404);
+  await ok(w.seller.post(`/inbox/${d.dialogId}/pass`, { userId: w.other.id, teamId: null, note: '' }));
+  assert.equal((await w.other.get(`/inbox/${d.dialogId}`)).status, 200);
 });
 
 test('сообщение без слов: в списке, уведомлении и цитате сказано, что прислали', async () => {

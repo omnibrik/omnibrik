@@ -48,6 +48,8 @@ export async function refusal(db: Db, c: Place, how: How = {}): Promise<Refusal 
   if (banned !== null) return no(banned);
   const a = await findAccount(db, c.channel, c.account);
   if (a?.archived_at) return no(tr('Подключение «{name}» отключено, и писать через него нельзя', { name: a.name }));
+  const shut = c.id ? await channel.shut?.(db, c.id) : null;
+  if (shut) return no(shut);
   if (channel.oneByOne) {
     if (how.many) return no(tr('Рассылки через «{name}» не отправляются: за них сервис блокирует номер. Здесь пишут только по одному', { name }));
     if (how.robot) {
@@ -59,8 +61,8 @@ export async function refusal(db: Db, c: Place, how: How = {}): Promise<Refusal 
     }
   }
   const now = Date.now();
-  const shut = channel.replyHours !== undefined ? !c.until || c.until.getTime() <= now : !!c.until && c.until.getTime() <= now;
-  if (!shut || how.template === true || how.template === c.channel) return null;
+  const late = channel.replyHours !== undefined ? !c.until || c.until.getTime() <= now : !!c.until && c.until.getTime() <= now;
+  if (!late || how.template === true || how.template === c.channel) return null;
   const text = !c.last_in_at ? tr('Клиент ещё не писал сюда, а первым через «{name}» можно отправить только одобренный шаблон', { name })
     : tr('{late}. {what}', { late: channel.replyHours === undefined ? tr('Клиент давно не писал, и обычный ответ «{name}» уже не примет', { name }) : tr('После сообщения клиента прошло больше {n} {n|часа|часов|часов}, и обычный ответ «{name}» уже не примет', { n: channel.replyHours, name }),
       what: channel.templates ? tr('Отправьте одобренный шаблон или дождитесь его сообщения') : channel.lateReply ? tr(channel.lateReply) : tr('Дождитесь его сообщения') });

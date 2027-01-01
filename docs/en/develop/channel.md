@@ -11,7 +11,7 @@ A channel declares itself and does only two things: it takes messages from the s
 | `server/src/modules/talk/accounts.ts` | Routes of the **Channels** page |
 | `shared/src/talk.ts` | Types shared with the screen |
 
-Ready examples: the Telegram bot in `server/src/modules/telegram/client.ts`, the website chat in `portal/site.ts`, email in `mail/send.ts`. A channel needed by one company is better made as a [module](../modules.md): it has the same properties.
+Ready examples: the Telegram bot in `server/src/modules/telegram/client.ts`, the website chat in `portal/site.ts`, email in `mail/send.ts`. WhatsApp through a third-party program next to the CRM: `modules/messengers`, and it is installed by `modules/bridges` together with the service from `deploy`. A channel needed by one company is better made as a [module](../modules.md): it has the same properties.
 
 ## The smallest channel
 
@@ -40,12 +40,15 @@ await receive(tx, { channel: 'example', account, address: '+12025550123', name: 
 - `at` is the real time of the message. After a lost connection a late message takes its own place, not the end. If the sender sets the time, as in email, declare `senderClock: true`.
 - `label` shows the address when the address itself is an internal number: a phone or a nickname. Without `label` the employee sees only the name.
 - `confirmed` is only for what the service itself has verified. Conversations of one person with such a phone are joined without questions.
-- `out: true`: we wrote it, but outside the CRM, for example from a phone.
+- `out: true`: we wrote it, but outside the CRM, for example from a phone. With `meta: { byPhone: true }` the message is marked **From the phone**.
+- `meta: { hidden: 'phone' }`: the content can only be seen in the app on the phone, for example a view-once photo. Pass the words shown instead of it as a phrase in `meta.words` too: everyone reads them in their own language. Did the service open it later after all? Pass the real content through `receiveAct`: `kind: 'edit'`, `reveal: true` and `files`. It doesn’t count as an edit.
 - Save files first with `storeFile` from `modules/bases/files.ts`, and pass their ids in `files`.
 
 ## Sending
 
 `send` works outside a transaction. It has 90 seconds for a message without files, plus a minute for every file and the time it takes over a slow connection: `timeFor(files)`. `m.id` stays the same on a retry: if the service supports it, pass it as the idempotency key.
+
+The CRM itself drops a double click and a request repeated after a lost connection: the screen sends a press mark (`press` in `queueMessage`), and no second message with it appears.
 
 A message with files often goes out in parts. To make sure the client gets nothing twice:
 
@@ -69,6 +72,8 @@ An employee sees the text of `ChannelError`. Say what happened and what to do, w
 
 Every connection has its own queue. `alive` says whether it works now: while it does not, its messages wait without using up attempts, and the other connections keep working.
 
+The number works, but this particular client can no longer be answered from here, for example because you decided not to take their chat? Return the reason from `shut(db, contactId)`. The employee sees it instead of the reply box, and nobody can send a message there: not the screen, not a process, not an agent.
+
 ## Editing, deleting, reactions
 
 Declare in `acts` what the service can do and for how many minutes after sending (0: no limit), and write `act`.
@@ -84,6 +89,7 @@ async act(a) {
 - The buttons appear by themselves and only where this is still possible. The server checks rights and time limits.
 - Errors of `act` are the same as those of `send`. Until the service accepts an edit, the CRM keeps the old text.
 - `receiveAct` passes on the same things done by the client. `wipe: true` erases the message on our side too: for disappearing messages.
+- A person decided that this conversation does not belong here: `forgetContact` erases the address and everything written through it. The conversation stays if the client has other addresses.
 - “Typing” bypasses the queue and is lost on failure: a few seconds later nobody needs it.
 
 ## Voice messages

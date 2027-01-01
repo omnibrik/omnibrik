@@ -1,0 +1,105 @@
+# Мосты это чужие программы, через которые работает WhatsApp с обычного номера. В проекте их нет: сервер покупателя скачивает их у авторов по нашему подписанному списку.
+# Раз в неделю: цел ли список и работает ли последняя версия авторов рядом с CRM, от установки до кода на экране. Номера здесь нет, поэтому войти до конца нельзя.
+# Отдельно от check.yml намеренно: чужие серверы не должны запирать выпуск CRM. Саму программу не сохраняем ни во вложения, ни в кэш.
+name: Мосты
+on:
+  schedule:
+    - cron: '23 5 * * 3'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Какую версию авторов проверить, например 0.2612.0. Пусто: последнюю
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bridges
+  cancel-in-progress: false
+
+jobs:
+  list:
+    name: Подписанный список
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      versions: ${{ steps.list.outputs.versions }}
+      newer: ${{ steps.list.outputs.newer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --omit=dev --workspace=server --workspace=shared --ignore-scripts
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/bridges.mjs list
+
+  try:
+    name: Мост рядом с CRM
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CRM_TRIAL_KEY: ${{ github.workspace }}/../trial.pem
+      VERSIONS: ${{ inputs.version || needs.list.outputs.versions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # Настоящий ключ есть только у владельца. Пробная CRM верит одноразовому, им же подписан и пробный список.
+      - name: Пробный выпуск и список, подписанные одноразовым ключом
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm run release -- "$(grep -m1 -oE '^## \[?[0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md | grep -oE '[0-9.]+$')" --trial
+          node .github/scripts/bridges.mjs sign "$VERSIONS" "$RUNNER_TEMP/bridges.json"
+      # На машинах GitHub уже стоит своя база, на сервере хозяина её нет.
+      - run: sudo apt-get purge -yq 'postgresql*'
+      - name: Поставить CRM и мост, дойти до кода, обновить, вернуть, убрать
+        env:
+          BRIDGE_DIFF: ${{ runner.temp }}/settings.diff
+        run: sudo --preserve-env=BRIDGE_DIFF bash .github/scripts/bridges.sh releases/crm-*.trial.tar "$RUNNER_TEMP/bridges.json" "$VERSIONS"
+      - name: Текст заявки
+        if: needs.list.outputs.newer && !inputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRIDGE_DIFF: ${{ runner.temp }}/settings.diff
+          NEWER: ${{ needs.list.outputs.newer }}
+        run: |
+          node .github/scripts/bridges.mjs tell "$NEWER" "$RUNNER_TEMP/issue.md"
+          cat "$RUNNER_TEMP/issue.md" >> "$GITHUB_STEP_SUMMARY"
+          { echo 'text<<END_OF_ISSUE'; cat "$RUNNER_TEMP/issue.md"; echo 'END_OF_ISSUE'; } >> "$GITHUB_OUTPUT"
+        id: issue
+    outputs:
+      text: ${{ steps.issue.outputs.text }}
+
+  tell:
+    name: Заявка владельцу
+    needs: [list, try]
+    if: needs.try.outputs.text
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Право на заявки есть только здесь: рядом с чужой программой его быть не должно.
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Мост WhatsApp ${{ needs.list.outputs.newer }} прошёл проверку
+          TEXT: ${{ needs.try.outputs.text }}
+        run: |
+          # Об одной версии одна заявка, даже если проверка идёт каждую неделю.
+          test -z "$(gh issue list --state all --search "$TITLE in:title" --json number --jq '.[0].number')" || exit 0
+          gh issue create --title "$TITLE" --body "$TEXT"

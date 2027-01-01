@@ -25,6 +25,8 @@ export interface Box {
   backups: string;
   /** От кого работает CRM. null: от того же, кто запустил коробку. */
   user: Ids | null;
+  /** От кого работают мосты. null: образ собран раньше, чем они появились, или это не контейнер. ids пусты только в проверках. */
+  bridge: { ids: Ids | null } | null;
   /** Адрес рабочей базы. */
   base: string;
   /** Базу запускает npm run db: создать её тоже дело коробки. */
@@ -37,11 +39,11 @@ export interface Box {
 export const PROGRAM = ['package.json', 'LICENSE', 'NOTICE.md', 'CHANGELOG.md', 'CHANGELOG.ru.md', 'server/package.json', 'server/src', 'server/migrations', 'server/fonts', 'shared/package.json', 'shared/src', 'deploy'];
 
 /** Номер пользователя по имени. Пишут и сразу числами: 1000:1000. */
-export function idsFrom(name: string, passwd: string): Ids {
+export function idsFrom(name: string, passwd: string, where = 'CRM_BOX_USER'): Ids {
   const m = /^(\d+):(\d+)$/.exec(name);
   if (m) return { uid: Number(m[1]), gid: Number(m[2]) };
   const line = passwd.split('\n').find((x) => x.startsWith(`${name}:`));
-  if (!line) throw new Error(`CRM_BOX_USER: ${name}?`);
+  if (!line) throw new Error(`${where}: ${name}?`);
   const [, , uid, gid] = line.split(':');
   return { uid: Number(uid), gid: Number(gid) };
 }
@@ -49,9 +51,15 @@ export function boxOf(env: NodeJS.ProcessEnv = process.env): Box {
   const root = resolve(env.CRM_BOX_ROOT || resolve(import.meta.dirname, '../..'));
   const data = resolve(env.CRM_DATA || resolve(root, 'data'));
   const home = resolve(data, 'system');
-  const as = process.getuid?.() === 0 && env.CRM_BOX_USER ? idsFrom(env.CRM_BOX_USER, readFileSync('/etc/passwd', 'utf8')) : null;
+  const passwd = () => readFileSync('/etc/passwd', 'utf8');
+  const top = process.getuid?.() === 0;
+  const as = top && env.CRM_BOX_USER ? idsFrom(env.CRM_BOX_USER, passwd()) : null;
+  const user = as?.uid ? as : null;
+  // Отделить мост от CRM может только root, и только когда сама CRM работает не от него.
+  const name = env.CRM_BOX_BRIDGE_USER;
+  const bridge = name && top && user ? { ids: idsFrom(name, passwd(), 'CRM_BOX_BRIDGE_USER') } : name && env.CRM_BOX_WORK ? { ids: null } : null;
   return {
-    root, data, home, backups: resolve(env.CRM_BACKUPS || resolve(home, 'backups')), user: as?.uid ? as : null,
+    root, data, home, backups: resolve(env.CRM_BACKUPS || resolve(home, 'backups')), user, bridge,
     base: env.DATABASE_URL || databaseUrl(), local: env.CRM_BOX_LOCAL === '1' || !env.DATABASE_URL, host: env.CRM_HOST || '127.0.0.1', port: Number(env.CRM_PORT || 4000),
   };
 }

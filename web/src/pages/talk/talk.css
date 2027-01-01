@@ -78,8 +78,13 @@
 .chat-item .btn { margin-top: 6px; }
 .chat-status { display: inline-flex; align-items: center; gap: 4px; }
 .chat-status[data-status='failed'] { color: var(--danger); }
+.chat-status[data-status='unsure'], .chat-unsure { color: var(--warn); }
+.chat-unsure { margin-top: 4px; font-size: 13px; }
+.chat-hidden { display: flex; white-space: pre-line; align-items: flex-start; gap: 7px; color: var(--ink-2); overflow-wrap: anywhere; }
+.chat-hidden svg { flex: none; margin-top: 3px; }
 .chat-call { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }
 .chat-call[data-missed] { color: var(--danger); }
+.chat-call > small { color: var(--ink-2); }
 .chat-note { padding: 7px 10px; border-radius: calc(8px * var(--round)); background: var(--surface); color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 /* Кнопки переносятся вместе: одинокие точки на своей строке похожи на мусор. */
 .chat-acts { display: inline-flex; flex: 1 0 auto; align-items: center; gap: 8px; }
@@ -148,10 +153,10 @@
 .inbox-text mark { border-radius: 3px; background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; }
 .inbox-draft { color: var(--danger); font-weight: 500; }
 /* Одна строка у каждого диалога, чтобы список читался ровно: срок виден целиком, место уступают канал и имя. */
-.inbox-foot { display: flex; gap: 10px; min-width: 0; color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
+.inbox-foot { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
 .inbox-foot > span { display: inline-flex; flex: none; align-items: center; gap: 4px; }
-.inbox-foot > :is(.inbox-way, .inbox-whose) { flex: 0 1 auto; min-width: 0; }
-.inbox-foot > .inbox-way { flex-shrink: 1000; min-width: 52px; }
+/* Не поместилось: отметки уходят на вторую строку, а название номера остаётся целым. */
+.inbox-foot > :is(.inbox-way, .inbox-whose) { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .inbox-foot svg { flex: none; }
 .inbox-foot > :is(.inbox-way, .inbox-whose) > span { overflow: hidden; text-overflow: ellipsis; }
 .inbox-foot .inbox-wait { color: var(--warn); font-weight: 500; }

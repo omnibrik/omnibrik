@@ -8,7 +8,7 @@ services:
     environment:
       POSTGRES_DB: crm
       POSTGRES_USER: crm
-      # Наружу база не открыта: к ней ходит только CRM внутри этой сети.
+      # Наружу база не открыта: к ней ходит только CRM внутри этой сети. Но в той же сети работает и программа моста, если её поставить. Поэтому с паролем из примера мост не ставится: docs/ru/docker.md, «Сменить пароль базы».
       POSTGRES_PASSWORD: ${CRM_DB_PASSWORD:-crm-only-inside}
       # Тот же порядок букв, что при запуске без Docker: русский алфавит, правила ICU.
       POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C --locale-provider=icu --icu-locale=ru-RU
@@ -38,7 +38,7 @@ services:
       CRM_CLIENT_STARTS: ${CRM_CLIENT_STARTS:-30}
       CRM_ROBOT_STARTS: ${CRM_ROBOT_STARTS:-300}
       CRM_BOT_FORMS: ${CRM_BOT_FORMS:-300}
-      # official: только те подключения мессенджеров, которые разрешают сами сервисы. Пусто: любые.
+      # official: только те подключения мессенджеров, которые разрешают сами сервисы. off: никаких. Пусто: любые.
       CRM_MESSENGERS: ${CRM_MESSENGERS:-}
       # Язык новой системы: ru или en. Потом его меняют в «Настройках».
       CRM_LANG: ${CRM_LANG:-ru}
@@ -53,8 +53,8 @@ services:
       - data:/data
       # Резервные копии лежат на виду, рядом с этим файлом: их надо забирать на другой компьютер.
       - "${CRM_BACKUPS:-./backups}:/backups"
-    # Начатые запросы успевают закончиться.
-    stop_grace_period: 40s
+    # Сначала останавливается мост, если он стоит, потом CRM: начатые запросы успевают закончиться.
+    stop_grace_period: 60s
     restart: unless-stopped
 
 volumes:

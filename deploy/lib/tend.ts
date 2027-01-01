@@ -2,10 +2,12 @@
 import { readdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { tr } from '@crm/shared/i18n';
+import { readBridgeAsk, type BridgeAsk } from '@crm/shared/upgrade/bridges';
 import { ASK_ID, BACKUP_ID, keptBackups, VERSION, type Ask, type Job } from '@crm/shared/upgrade/system';
 import { z } from 'zod';
 import type { SystemRules } from '../../server/src/modules/system/rules.ts';
 import { adopt, dropBackups, outdated } from './backup.ts';
+import { serveBridge, tendBridges, type BridgeHands } from './bridges.ts';
 import { backup, repair, restore, tidyAfter, update } from './flow.ts';
 import { openForeign, State, type Hands } from './hands.ts';
 
@@ -14,11 +16,12 @@ const ask = z.strictObject({
   id: z.string().regex(ASK_ID), kind: z.enum(['backup', 'rehearse', 'update', 'restore', 'forget']), file: z.string().regex(/^[\w.-]{1,120}\.tar$/).optional(), version: z.string().regex(VERSION).optional(), backup: z.string().regex(BACKUP_ID).optional(),
   auto: z.boolean().optional(), by: z.string().max(200).nullable(),
 });
-async function readAsk(path: string): Promise<Ask | null> {
+async function readAsk(path: string): Promise<Ask | BridgeAsk | null> {
   try {
     const file = await openForeign(path, 10_000);
     try {
-      return ask.parse(JSON.parse((await file.readFile()).toString('utf8')));
+      const raw = JSON.parse((await file.readFile()).toString('utf8')) as unknown;
+      return readBridgeAsk(raw) ?? ask.parse(raw);
     } finally {
       await file.close();
     }
@@ -48,22 +51,29 @@ export async function forget(h: Hands, id: string | undefined): Promise<void> {
 
 export const loadRules = (h: Hands): Promise<SystemRules> => h.current().then((v) => h.run<SystemRules>(v, h.names.main, ['rules']));
 
-export async function tend(h: Hands): Promise<void> {
+export async function tend(h: Hands, bridges?: BridgeHands): Promise<void> {
   const state = new State(h);
   await state.change((s) => void (s.seenAt = new Date().toISOString()));
   const fixed = await repair(h);
   if (fixed?.result === 'broken') return;
   await tidyAfter(h).catch((e) => h.log(String((e as Error).stack ?? e)));
   await adopt(h).catch((e) => h.log(String((e as Error).stack ?? e)));
+  if (bridges) await tendBridges(h, bridges).catch((e) => h.log(String((e as Error).stack ?? e)));
   let rules = await loadRules(h);
 
   const dir = resolve(h.paths.data, 'ask');
-  for (const name of (await readdir(dir).catch(() => [])).sort()) {
-    const a = await readAsk(resolve(dir, name));
+  const found = await Promise.all((await readdir(dir).catch(() => [])).sort().map(async (name) => ({ name, a: await readAsk(resolve(dir, name)) })));
+  // Мост это минуты, и его включения человек ждёт у экрана, а копия с обновлением бывают долгими.
+  const last = (x: (typeof found)[number]) => Number(x.a?.kind !== 'bridge');
+  for (const { name, a } of found.sort((x, y) => last(x) - last(y))) {
     // Просьба убирается до работы: иначе упавшая служба выполняла бы её снова и снова.
     await rm(resolve(dir, name), { force: true, recursive: true });
-    if (!a) {
+    if (!a || (a.kind === 'bridge' && !bridges)) {
       h.log(tr('Непонятная просьба: {name}', { name: name.slice(0, 80) }));
+      continue;
+    }
+    if (a.kind === 'bridge') {
+      await serveBridge(h, bridges!, a);
       continue;
     }
     if ((await serve(h, a, rules))?.result === 'broken') return;

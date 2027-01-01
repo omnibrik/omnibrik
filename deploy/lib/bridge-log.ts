@@ -1,0 +1,60 @@
+// Журнал моста без людей. Мост пишет туда телефоны, имена и адреса чатов, поэтому наружу идёт только то, что человек написать не мог:
+// фразы из короткого списка целиком, слова из перечней и числа строгого вида. Всё остальное только считается.
+import type { BridgeSign } from '@crm/shared/upgrade/bridges';
+
+/** Фразы, по которым чинят. Остальные сотни рассказывают о ходе переписки и ремонту не помогают. */
+const PHRASES = new Set([
+  'Initializing bridge', 'Starting bridge', 'Shutting down bridge', 'Shutdown complete', 'Interrupt signal received from OS', 'Internal stop signal received', 'Configuration error',
+  'Failed to start bridge', 'Failed to run post-migration updates', 'Failed to start existing user logins', 'Failed to initialize database connection', 'Failed to initialize database', 'Downgrading the bridge is not supported',
+  'Starting unix socket HTTP listener', 'Error in HTTP listener', 'Failed to connect to homeserver, retrying in 10 seconds...', '/versions request failed with auth error', '/whoami request failed with unknown error', 'Unexpected user ID in whoami call',
+  'The homeserver is outdated (supported spec versions are below minimum required by bridge)',
+  'Starting user login', 'No user logins found', 'Failed to log out', 'Login completed with error', 'Login process timed out, deleting', 'QR code scanned without multidevice enabled', 'Timed out waiting for first QR', 'Timed out waiting for connection',
+  'Sending delayed transient disconnect notice', 'Keepalive restored after timeouts, sending connected event', 'Not reconnecting as the maximum number of unknown error reconnects has been reached',
+  'Request failed', 'Access', 'Handling event in appservice transaction channel is taking long',
+]);
+const LEVELS = new Set(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic']);
+const PARTS = new Set(['analytics', 'backfill queue', 'crypto', 'debug api', 'disappear loop', 'main', 'matrix_state', 'provisioning', 'typing updater', 'whatsapp', 'whatsmeow']);
+/** Вид ошибки. В её тексте бывает что угодно, поэтому из него берётся только узнанное. */
+const ERRORS = [
+  /\bHTTP [1-5]\d\d\b/, /\bM_(?:BAD_JSON|EXCLUSIVE|FORBIDDEN|INVALID_PARAM|LIMIT_EXCEEDED|MISSING_TOKEN|NOT_FOUND|NOT_JSON|ROOM_IN_USE|TOO_LARGE|UNKNOWN|UNKNOWN_TOKEN|UNRECOGNIZED|USER_IN_USE)\b/, /rate-?overlimit/, /\binfo query returned status [1-5]\d\d\b/, /\bstatus code [1-5]\d\d\b/,
+  /\bconnection (?:refused|reset)\b/, /\bno such (?:file|host)\b/, /\bcontext (?:canceled|deadline exceeded)\b/, /\btimed? ?out\b/, /\bEOF\b/, /\bnot-authorized\b/, /\bitem-not-found\b/, /\bdatabase is locked\b/, /\bdisk I\/O error\b/, /\bno space left on device\b/, /\bunsupported database schema version\b/,
+];
+const LIMITED = /rate-?overlimit|\bstatus(?: code)? 429\b/;
+
+export interface LogLine {
+  /** null: личного или лишнего в ней столько, что показывать нечего. */
+  text: string | null;
+  sign: BridgeSign | null;
+}
+/** Одна строка журнала. О человеке из неё не узнать ничего, кроме длины. */
+export function cleanLine(line: string): LogLine {
+  let x: Record<string, unknown>;
+  try {
+    const raw = JSON.parse(line) as unknown;
+    if (typeof raw !== 'object' || raw === null) throw new Error();
+    x = raw as Record<string, unknown>;
+  } catch {
+    // Программа упала: первое слово её рассказа говорит об этом, остальное могло попасть туда из переписки.
+    const word = /^(panic|fatal error|SIG[A-Z]{3,5}):/.exec(line)?.[1];
+    return { text: word ? `panic ${word}` : null, sign: null };
+  }
+  const message = typeof x.message === 'string' ? x.message : '';
+  const error = typeof x.error === 'string' ? x.error : '';
+  const sign: BridgeSign | null = message === 'Failed to log out' ? 'logout' : LIMITED.test(message) || LIMITED.test(error) ? 'limited' : null;
+  const level = typeof x.level === 'string' && LEVELS.has(x.level) ? x.level : '-';
+  const loud = ['warn', 'error', 'fatal', 'panic'].includes(level);
+  const status = Number.isInteger(x.status_code) && (x.status_code as number) >= 100 && (x.status_code as number) < 600 ? (x.status_code as number) : null;
+  const known = PHRASES.has(message);
+  // Об удачных запросах журнал только засоряется: одним из них присмотр сам спрашивает о здоровье.
+  if (!loud && !sign && (!known || (message === 'Access' && status !== null && status < 400))) return { text: null, sign };
+  const kinds = error ? ERRORS.map((k) => k.exec(error)?.[0]).filter(Boolean).join('; ') || `${error.length} chars` : '';
+  const facts = [
+    ...[x.component, x.db_section].flatMap((p) => (typeof p === 'string' && PARTS.has(p) ? [p] : [])),
+    ...(typeof x.method === 'string' && /^(GET|POST|PUT|DELETE)$/.test(x.method) ? [x.method] : []),
+    ...(status === null ? [] : [String(status)]),
+    ...(typeof x.duration === 'number' && x.duration >= 0 && x.duration < 1e7 ? [`${Math.round(x.duration)} ms`] : []),
+    ...(typeof x.version === 'string' && /^v\d{1,2}(\.\d{1,4}){1,2}$/.test(x.version) ? [x.version] : []),
+    ...(kinds ? [`error: ${kinds}`] : []),
+  ];
+  return { text: `${level} ${known ? message : `other, ${message.length} chars`}${facts.length ? ` | ${facts.join(', ')}` : ''}`, sign };
+}

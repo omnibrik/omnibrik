@@ -56,6 +56,38 @@
 .channel-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: calc(10px * var(--round)); }
 .channel-copy > span { grid-column: 1 / -1; color: var(--ink-2); font-size: 13px; }
 .channel-copy code { overflow-wrap: anywhere; font-size: 13px; }
+
+/* Номер через мост: предупреждение, ход работы службы и код на экране. */
+.channel-step { margin: 0; font-size: 15px; font-weight: 600; outline: none; }
+.channel-step small { display: block; color: var(--ink-2); font-size: 13px; font-weight: 400; }
+.channel-risk { display: grid; gap: 8px; padding: 14px 16px; border-radius: calc(12px * var(--round)); background: var(--warn-soft); }
+.channel-risk p { margin: 0; }
+.channel-risk p svg { margin-right: 4px; color: var(--warn); vertical-align: -3px; }
+.channel-risk ul { display: grid; gap: 6px; margin: 0; padding: 0 0 0 18px; list-style: disc; font-size: 14px; }
+.dialog form > .toggle:has(+ .dialog-actions) { align-items: flex-start; font-weight: 500; }
+.channel-about { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.channel-about p { margin: 0; }
+.channel-about .link { display: inline-flex; align-items: center; gap: 4px; margin-right: 16px; font-size: 13px; }
+.channel-parts { gap: 14px; }
+.channel-parts p { margin: 0; overflow-wrap: anywhere; }
+.channel-job.sys-going { padding: 0; }
+.channel-job > p { margin: 0 0 10px; }
+.channel-job ol { margin: 0; padding: 0; list-style: none; }
+.channel-good { display: flex; gap: 8px; padding: 12px 14px; border-radius: calc(10px * var(--round)); background: var(--ok-soft); }
+.channel-good svg { flex: none; margin-top: 2px; color: var(--ok); }
+.channel-code { display: grid; justify-items: center; gap: 10px; }
+/* Код снимают камерой: он тёмный на белом в любой теме. */
+.channel-qr { display: grid; place-items: center; width: min(264px, 100%); aspect-ratio: 1; padding: 14px; border: 1px solid var(--line); border-radius: calc(14px * var(--round)); background: #fff; }
+.channel-qr img { display: block; width: 100%; height: 100%; }
+.channel-left { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 8px; margin: 0; font-size: 14px; }
+.channel-left b { font-weight: 600; }
+.channel-left span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.channel-personal { gap: 16px; }
+.channel-personal h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.channel-personal .mail-list { max-height: 44dvh; overflow: auto; }
+.channel-personal .mail-list .btn { flex: none; }
+.dialog .channel-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.channel-line > .input-field { flex: 1 1 200px; }
 @media (max-width: 480px) {
   .channel-steps > li { padding-left: 0; }
   .channel-steps > li::before { position: static; }

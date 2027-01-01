@@ -161,7 +161,11 @@ export async function narrow(db: Db, user: SessionUser, rights: KeyRights, inSco
   for (const id of o.bases) {
     const level = levelOf(rights, 'bases', id);
     const g = baseGrant(access, id);
-    if (level === 'none') continue;
+    // Базы ключ не видит, но закрытое от человека закрыто и здесь: по этому списку прячется телефон во «Входящих».
+    if (level === 'none') {
+      if (g.hidden.length) role.bases[id] = { ...NO_BASE, hidden: g.hidden };
+      continue;
+    }
     const [write, remove] = [reaches(level, 'write'), reaches(level, 'remove')];
     role.bases[id] = { ...NO_BASE, view: g.view, create: write && g.create, edit: write ? g.edit : 'none', remove: remove ? g.remove : 'none', hidden: g.hidden, readonly: g.readonly, ...(hasExtra(rights, 'secrets') ? { reveal: g.reveal } : {}), ...(g.limits ? { limits: g.limits } : {}) };
   }

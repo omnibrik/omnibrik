@@ -173,6 +173,8 @@ function onLive(topic: string) {
   if (name === 'client') ringClient(id);
   if (name === 'typing') showTyping(id);
   if (name === 'channels') void refresh('/channels', '/inbox');
+  // Шаг входа, связь номера, список «Личное», работа службы мостов.
+  if (name === 'messengers') void refresh('/messengers', '/bridges', '/channels');
   if (name === 'telegram') void refresh('/telegram', '/signin');
   if (name === 'call') {
     showCall(id);

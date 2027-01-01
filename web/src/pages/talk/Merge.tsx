@@ -25,7 +25,7 @@ export function Merge({ d, with: known, onClose }: { d: DialogDetail; with?: str
   const twoCards = !!d.row && !!second?.row && d.row.id !== second.row.id;
   const mayCards = !!grant && grant.edit !== 'none' && grant.remove !== 'none';
   const list = (found.data?.items ?? []).filter((x) => x.id !== d.id);
-  const options = [...(second && !list.some((x) => x.id === second.id) ? [second] : []), ...list].map((x) => ({ value: x.id, label: x.name, hint: x.channels.map(channels.name).join(', ') }));
+  const options = [...(second && !list.some((x) => x.id === second.id) ? [second] : []), ...list].map((x) => ({ value: x.id, label: x.name, hint: channels.ways(x).map((w) => w.title).join(', ') }));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={tr('Это тот же человек')} about={tr('Выберите другой диалог этого клиента. Переписка станет общей, адреса потом можно разделить.')}>
       <form data-kept onSubmit={(e: FormEvent) => { e.preventDefault(); if (other && !merge.isPending) merge.mutate(twoCards && mayCards && cards); }}>

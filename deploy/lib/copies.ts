@@ -13,14 +13,16 @@ import { BACKUP_ID, compareVersions, type Job } from '@crm/shared/upgrade/system
 import { bad, conflict } from '../../server/src/core/errors.ts';
 import { readTar, TAR_END, tarHeader, tarPad } from '../../server/src/modules/system/tar.ts';
 import { makeBackup, metaOf, type Meta } from './backup.ts';
+import { bridgeHands, keepBridges, purgeBridges } from './bridge-linux.ts';
+import { tendBridges } from './bridges.ts';
 import { caddyWhy } from './check.ts';
 import { basesOf, BACKUPS, CADDY, caddyFile, CLOSED, envFile, ETC, hbaFile, HBA, limitsFile, RELEASES, SITE, SITES, TOOL, userOf, VAR, type Site } from './files.ts';
 import { restore } from './flow.ts';
 import { put, State } from './hands.ts';
-import { answers, baseExists, createBase, folder, handsOf, idsOf, isActive, isThere, listSites, loadSite, locked, psql, quiet, releasesHere, relink, saveSite, sh, systemctl, unit, versionOf } from './linux.ts';
+import { answers, baseExists, createBase, folder, handsOf, idsOf, isActive, isThere, listSites, loadSite, locked, psql, quiet, releasesHere, relink, saveSite, sh, startBridges, stopBridges, systemctl, unit, versionOf } from './linux.ts';
 
 const HBA_DIR = `/etc/postgresql/18/main/${HBA}`;
-const UNITS = ['crm@.service', 'crm-tend@.service', 'crm-tend@.path', 'crm-tend@.timer'];
+const UNITS = ['crm@.service', 'crm-tend@.service', 'crm-tend@.path', 'crm-tend@.timer', 'crm-bridge@.service'];
 
 /** Файлы systemd и Caddy из этой версии программы. Зовётся при установке и после каждого обновления: они тоже меняются. */
 export async function placeUnits(): Promise<void> {
@@ -96,9 +98,19 @@ export async function launch(site: Site): Promise<void> {
   await rm(`${CLOSED}/${site.name}`, { force: true });
   await systemctl('enable', '--now', unit(site.name), `crm-tend@${site.name}.path`, `crm-tend@${site.name}.timer`);
   if (!(await answers(site, 120))) throw bad(tr('CRM не ответила. Посмотрите её журнал: crm logs {name}', { name: site.name }));
+  await keepBridges(site.name, true);
+  await startBridges(site.name);
 }
 export async function halt(site: string): Promise<void> {
+  await stopBridges(site);
+  await keepBridges(site, false);
   await systemctl('disable', '--now', `crm-tend@${site}.path`, `crm-tend@${site}.timer`, unit(site));
+}
+/** Перезапуск по просьбе человека. Упавшую CRM systemd поднимает сам, и мост в это время не трогают. */
+export async function restartSite(site: Site): Promise<void> {
+  await stopBridges(site.name);
+  await systemctl('restart', unit(site.name));
+  await startBridges(site.name);
 }
 /** Меняет настройки. Перезапуск нужен, только когда поменялось то, что читает сама CRM: место для копий работающих людей не касается. */
 export async function changeSite(name: string, change: Partial<Site>): Promise<Site> {
@@ -108,7 +120,12 @@ export async function changeSite(name: string, change: Partial<Site>): Promise<S
   await apply(site);
   await reloadCaddy();
   const own = (x: Site) => envFile(x) + limitsFile(x);
-  if (own(before) !== own(site) && (await isActive(name))) await systemctl('restart', unit(name));
+  if (own(before) !== own(site) && (await isActive(name))) {
+    await stopBridges(name);
+    await systemctl('restart', unit(name));
+    // Мессенджеры могли разрешить или запретить, поэтому поднимать ли мост, решает обход, а не прежняя запись.
+    await tendBridges(await handsOf(site), bridgeHands(site));
+  }
   return site;
 }
 
@@ -137,6 +154,7 @@ export async function purge(s: Site): Promise<void> {
   const { name } = s;
   const user = userOf(name);
   await halt(name).catch(() => {});
+  await purgeBridges(s).catch((e) => console.error(String(e)));
   for (const b of Object.values(basesOf(name))) await psql(`drop database if exists "${b}" with (force)`);
   await psql(`drop role if exists "${user}"`);
   for (const path of [`${HBA_DIR}/${user}.conf`, `${CADDY}/${name}.caddy`, `${CLOSED}/${name}`, `/etc/systemd/system/${unit(name)}.d`, `${SITES}/${name}`, `${VAR}/${name}`, `${BACKUPS}/${name}`, `${ETC}/${name}.env`, `${ETC}/${name}.json`]) await rm(path, { recursive: true, force: true });

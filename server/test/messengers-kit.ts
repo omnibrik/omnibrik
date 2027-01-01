@@ -1,0 +1,331 @@
+// Поддельный мост: говорит с CRM теми же запросами и в том же порядке, что и настоящий, но к WhatsApp не обращается. Сделан из поддельного моста пробы на живом номере.
+// Служба тоже поддельная: файл входа и пульс кладёт он сам.
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { NumberView } from '@crm/shared/messengers';
+import type { BridgeDoor, BridgeNeeds } from '@crm/shared/upgrade/bridges';
+import { config } from '../src/config.ts';
+import type { TestApp } from './helpers.ts';
+import { ok, settle } from './channels-kit.ts';
+
+type Wire = Record<string, any>;
+export const BOT = '@whatsappbot:crm.local';
+const ADMIN = '@admin:crm.local';
+export const userOf = (id: string) => `@n${id.replaceAll('-', '')}:crm.local`;
+export const ghostOf = (chat: string) => { const [id, server] = chat.split('@'); return `@whatsapp_${server === 's.whatsapp.net' ? '' : `${server.replace(/[^a-z]/g, '')}-`}${id}:crm.local`; };
+export const roomOf = (chat: string, own: string) => `!${chat}.${own}:crm.local`;
+/** Голосовое: одна страница Ogg с Opus длиной seconds. */
+export const opus = (seconds: number): Buffer => { const page = (n: bigint) => { const b = Buffer.alloc(27); b.write('OggS', 0, 'latin1'); b.writeBigInt64LE(n, 6); return b; }; return Buffer.concat([page(0n), Buffer.from('OpusHead'), page(BigInt(seconds * 48_000))]); };
+
+export interface Answer { status: number; body: Wire }
+export interface News {
+  chat: string;
+  /** Телефон собеседника, если сервис его назвал. */
+  phone?: string;
+  name?: string;
+  /** С телефона компании. */
+  me?: boolean;
+  text?: string;
+  content?: Wire;
+  type?: string;
+  file?: { name: string; mime: string; data: Buffer; caption?: string; voice?: boolean };
+  ts?: number;
+  /** Удаление: какое событие. by: кто удаляет. */
+  redact?: string;
+  by?: string;
+  reason?: string;
+  group?: string;
+  admins?: string[];
+  txn?: string;
+}
+
+export class FakeBridge {
+  readonly door: BridgeDoor;
+  readonly dir: string;
+  private server: Server | null = null;
+  private beat: NodeJS.Timeout | null = null;
+  /** Пользователь CRM → его номер. */
+  logins = new Map<string, { phone: string; state: string; error?: string }>();
+  filter = new Set<string>();
+  rooms = new Set<string>();
+  /** Люди, о которых CRM уже знает: второй раз настоящий мост не рассказывает. */
+  told = new Map<string, string>();
+  /** События от CRM, по порядку. */
+  got: Wire[] = [];
+  passing: Wire[] = [];
+  commands: string[] = [];
+  asked: string[] = [];
+  /** Что дошло до «WhatsApp»: номера сообщений. */
+  reached: string[] = [];
+  /** Сколько раз спросили о группе: столько раз обратились бы к WhatsApp. */
+  groups = 0;
+  /** Кого «нет в WhatsApp». */
+  missing = new Set<string>();
+  /** Чем кончается отправка. */
+  fate: 'ok' | 'sent' | 'silent' | { info: string; status?: string } = 'ok';
+  signs: Record<string, string> = {};
+  /** Выйти из номера не получается. */
+  stuck = false;
+  /** Вход удался, мост уже отдаёт накопленное, а его ответ на вход до CRM ещё не дошёл. */
+  early: (() => Promise<unknown>) | null = null;
+  private seen = new Set<string>();
+  private queues = new Map<string, Promise<unknown>>();
+  private scanned: ((phone: string | null) => void) | null = null;
+  private starts = Date.now();
+  private readonly given: boolean;
+
+  /** given: вход, который сделала настоящая служба. Тогда мост работает отдельной программой (bridges-program.ts), а пульс пишет присмотр. */
+  constructor(given?: BridgeDoor) {
+    this.given = !!given;
+    this.dir = mkdtempSync(join(tmpdir(), 'crm-bridge-'));
+    const name = randomBytes(6).toString('hex');
+    const at = (x: string) => (process.platform === 'win32' ? `\\\\.\\pipe\\crm-test-${name}-${x}` : join(this.dir, `${x}.sock`));
+    const key = () => randomBytes(24).toString('hex');
+    this.door = given ?? { net: 'wa', bridge: at('bridge'), crm: at('crm'), pulse: join(this.dir, 'pulse.json'), needs: join(this.dir, 'needs.json'), asToken: key(), hsToken: key(), shared: key(), prefix: `!${key()}` };
+  }
+  /** Служба поставила мост: CRM узнаёт о нём из файла входа. */
+  install(): void {
+    mkdirSync(join(this.dir, 'state'), { recursive: true });
+    writeFileSync(join(this.dir, 'state', 'bridge-wa.json'), JSON.stringify(this.door));
+    config.systemDir = join(this.dir, 'state');
+  }
+  async start(): Promise<void> {
+    this.starts = Date.now();
+    const server = createServer((req, res) => {
+      const parts: Buffer[] = [];
+      req.on('data', (x: Buffer) => parts.push(x));
+      req.on('end', () => void this.serve(req.method!, new URL(req.url!, 'http://b'), String(req.headers.authorization ?? ''), JSON.parse(Buffer.concat(parts).toString() || '{}') as Wire).then(([code, x]) => { if (!res.destroyed) res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(x)); }));
+    });
+    await new Promise<void>((done) => server.listen(this.door.bridge, done));
+    this.server = server;
+    if (this.given) return;
+    const beat = () => writeFileSync(this.door.pulse, JSON.stringify({ at: new Date().toISOString(), startedAt: new Date(this.starts).toISOString(), version: '0.2612.0', memory: 50, signs: this.signs }));
+    beat();
+    this.beat = setInterval(beat, 200);
+  }
+  /** Программа остановилась: файла пульса нет. */
+  async stop(): Promise<void> {
+    if (this.beat) clearInterval(this.beat);
+    this.beat = null;
+    this.scanned?.(null);
+    rmSync(this.door.pulse, { force: true });
+    const { server } = this;
+    this.server = null;
+    if (server) await new Promise<void>((done) => { server.close(() => done()); server.closeAllConnections(); });
+  }
+  async remove(): Promise<void> {
+    await this.stop();
+    config.systemDir = '';
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+  needs = (): BridgeNeeds => JSON.parse(readFileSync(this.door.needs, 'utf8')) as BridgeNeeds;
+
+  // ——— Запросы к CRM ———
+
+  /** Повторяет, как настоящий: при сбое и обрыве пауза удваивается. tries: сколько раз повторить. */
+  async ask(method: string, path: string, body?: unknown, user = BOT, o: { raw?: Buffer; type?: string; token?: string; tries?: number } = {}): Promise<Answer> {
+    for (let pause = 40, left = o.tries ?? 8; ; pause *= 2, left--) {
+      const r = await new Promise<Answer>((done) => {
+        const data = o.raw ?? (body === undefined ? null : Buffer.from(JSON.stringify(body)));
+        const q = request({ socketPath: this.door.crm, method, path: path.startsWith('/_crm') ? path : `${path}${path.includes('?') ? '&' : '?'}user_id=${encodeURIComponent(user)}`, headers: { authorization: `Bearer ${o.token ?? this.door.asToken}`, ...(data ? { 'content-length': data.length, 'content-type': o.type ?? 'application/json' } : {}) } }, (x) => {
+          const parts: Buffer[] = [];
+          x.on('data', (b: Buffer) => parts.push(b));
+          x.on('error', () => done({ status: 0, body: {} }));
+          x.on('end', () => { const raw = Buffer.concat(parts); let b: Wire = {}; try { b = JSON.parse(raw.toString()) as Wire; } catch { b = { raw }; } done({ status: x.statusCode!, body: b }); });
+        });
+        q.on('error', () => done({ status: 0, body: {} }));
+        q.end(data);
+      });
+      if ((r.status >= 200 && r.status < 500) || !left) return r;
+      await sleep(pause);
+    }
+  }
+  at = (chat: string, own: string) => `/_matrix/client/v3/rooms/${encodeURIComponent(roomOf(chat, own))}`;
+  /** Связь номера: пользователь и сам номер есть в каждом таком рассказе. */
+  async tell(user: string, event: string, more: Wire = {}): Promise<void> {
+    const l = this.logins.get(user);
+    if (l && event !== 'LOGGED_OUT') Object.assign(l, { state: event, error: more.error });
+    await this.ask('POST', '/_crm/state', { state_event: event, user_id: user, remote_id: l?.phone ?? more.remote_id, ...more });
+  }
+  check = (e: Wire, step: string, status: string, info?: string) => this.ask('POST', '/_crm/sent', { checkpoints: [{ event_id: e.event_id, room_id: e.room_id, step, status, event_type: e.type, ...(info ? { info } : {}) }] });
+
+  /** Рассказ о человеке: имя и телефон, каждое своим запросом, вместе с тем, что CRM не нужно. */
+  async person(chat: string, x: { name?: string; phone?: string; photo?: Buffer }): Promise<void> {
+    const ghost = ghostOf(chat);
+    const say = [x.name, x.phone].join('|');
+    if (this.told.get(ghost) === say) return;
+    this.told.set(ghost, say);
+    const at = `/_matrix/client/v3/profile/${encodeURIComponent(ghost)}`;
+    await this.ask('POST', '/_matrix/client/v3/register', { type: 'm.login.application_service', username: ghost.slice(1).split(':')[0] });
+    await this.ask('GET', `${at}/displayname`, undefined, ghost);
+    await this.ask('PUT', `${at}/displayname`, { displayname: x.name ?? '-' }, ghost);
+    if (x.phone) await this.ask('PUT', `${at}/com.beeper.bridge.identifiers`, { 'com.beeper.bridge.identifiers': [`tel:+${x.phone}`] }, ghost);
+    for (const key of ['com.beeper.bridge.remote_id', 'com.beeper.bridge.service']) await this.ask('PUT', `${at}/${key}`, { [key]: 'whatsapp' }, ghost);
+    if (x.photo) {
+      const { body } = await this.ask('POST', '/_matrix/media/v3/upload?filename=avatar.jpg', undefined, ghost, { raw: x.photo, type: 'image/jpeg' });
+      const got = await this.ask('GET', `/_matrix/client/v1/media/download/${String(body.content_uri).slice(6)}`, undefined, ghost);
+      assert.equal(got.status, 200);
+      await this.ask('PUT', `${at}/avatar_url`, { avatar_url: body.content_uri }, ghost);
+    }
+  }
+  /** Чат создаётся так же, как в настоящем мосте: сначала люди, потом комната. */
+  async open(chat: string, own: string, x: Pick<News, 'name' | 'phone' | 'group' | 'admins'> = {}): Promise<Answer> {
+    const group = chat.endsWith('@g.us');
+    if (group) {
+      this.groups++;
+      for (const a of x.admins ?? []) await this.person(a, { name: 'Администратор группы', phone: a.split('@')[0] });
+    } else await this.person(chat, x);
+    const photo = group ? String((await this.ask('POST', '/_matrix/media/v3/upload?filename=avatar.jpg', undefined, BOT, { raw: Buffer.from('снимок группы'), type: 'image/jpeg' })).body.content_uri) : '';
+    const invite = group ? (x.admins ?? []).map(ghostOf) : [ghostOf(chat)];
+    const r = await this.ask('POST', '/_matrix/client/v3/createRoom', {
+      is_direct: !group, invite, 'com.beeper.local_room_id': roomOf(chat, own), power_level_content_override: { users: { [BOT]: 9001 } },
+      initial_state: [{ type: 'm.bridge', state_key: 'fi.mau.whatsapp', content: { channel: { id: chat, 'fi.mau.receiver': own } } }, { type: 'm.room.topic', state_key: '', content: { topic: 'описание' } }, ...(group ? [{ type: 'm.room.avatar', state_key: '', content: { url: photo } }, { type: 'm.room.name', state_key: '', content: { name: x.group ?? 'Группа' } }] : [])],
+    });
+    if (r.status === 200) {
+      this.rooms.add(roomOf(chat, own));
+      await this.ask('POST', `/_matrix/client/v3/join/${encodeURIComponent(roomOf(chat, own))}`, {}, ghostOf(chat));
+    }
+    return r;
+  }
+  /** Событие из «WhatsApp». События одного чата идут по очереди. Возвращает ответ CRM. */
+  happen(own: string, x: News): Promise<Answer> {
+    const key = `${x.chat} ${own}`;
+    const mine = [...this.logins].find(([, l]) => l.phone === own)?.[0] ?? '';
+    const next = (this.queues.get(key) ?? Promise.resolve()).then(async (): Promise<Answer> => {
+      const who = x.by ?? (x.me ? mine : ghostOf(x.chat));
+      if (!this.rooms.has(roomOf(x.chat, own))) {
+        if (this.filter.has(key)) return { status: 0, body: {} };
+        const made = await this.open(x.chat, own, x);
+        if (made.status !== 200) return made;
+      } else if (x.name !== undefined) await this.person(x.chat, x);
+      let content: Wire = x.content ?? { msgtype: 'm.text', body: x.text ?? '' };
+      if (x.file) {
+        const up = await this.ask('POST', `/_matrix/media/v3/upload?filename=${encodeURIComponent(x.file.name)}`, undefined, who, { raw: x.file.data, type: x.file.mime });
+        if (up.status !== 200) return up;
+        content = { msgtype: x.file.mime.startsWith('image/') ? 'm.image' : x.file.mime.startsWith('audio/') ? 'm.audio' : x.file.mime.startsWith('video/') ? 'm.video' : 'm.file', body: x.file.caption ?? x.file.name, filename: x.file.name, url: up.body.content_uri, info: { mimetype: x.file.mime }, ...(x.file.voice ? { 'org.matrix.msc3245.voice': {} } : {}), ...x.content };
+      }
+      const txn = encodeURIComponent(x.txn ?? `go${randomBytes(6).toString('hex')}`);
+      const ts = x.ts ?? Date.now();
+      return x.redact ? this.ask('PUT', `${this.at(x.chat, own)}/redact/${encodeURIComponent(x.redact)}/${txn}?ts=${ts}`, x.reason ? { reason: x.reason } : {}, who)
+        : this.ask('PUT', `${this.at(x.chat, own)}/send/${x.type ?? 'm.room.message'}/${txn}?ts=${ts}`, content, who);
+    });
+    this.queues.set(key, next.catch(() => {}));
+    return next;
+  }
+  /** То же, но сразу id события. */
+  says = async (own: string, x: News): Promise<string> => { const r = await this.happen(own, x); assert.equal(r.status, 200, JSON.stringify(r.body)); return String(r.body.event_id); };
+  /** Собеседник прочитал. */
+  reads = (own: string, chat: string, event: string, who = ghostOf(chat)) => this.ask('POST', `${this.at(chat, own)}/read_markers`, { 'm.read': event, 'm.fully_read': event }, who);
+
+  // ——— Запросы от CRM ———
+
+  /** Человек навёл камеру. null: код кончился. */
+  scan = (phone: string | null): void => { const go = this.scanned; assert.ok(go, 'код никто не показывает'); this.scanned = null; go(phone); };
+  waiting = (): boolean => this.scanned !== null;
+  private async serve(method: string, url: URL, token: string, body: Wire): Promise<[number, unknown]> {
+    const path = url.pathname;
+    const user = url.searchParams.get('user_id') ?? '';
+    const provision = path.startsWith('/_matrix/provision/');
+    this.asked.push(`${method} ${path}`);
+    // Готов ли мост, можно спросить и без ключа: так о нём узнаёт служба.
+    if (path.endsWith('/mau/ready')) return [200, {}];
+    if (token !== `Bearer ${provision ? this.door.shared : this.door.hsToken}`) return [401, { errcode: 'M_UNKNOWN_TOKEN' }];
+    if (path.includes('/transactions/')) {
+      // Посылку с тем же номером настоящий мост второй раз не разбирает.
+      if (!this.seen.has(path)) {
+        this.seen.add(path);
+        for (const e of (body.events ?? []) as Wire[]) void this.outgoing(e);
+        this.passing.push(...((body.ephemeral ?? []) as Wire[]));
+      }
+      return [200, {}];
+    }
+    if (path.endsWith('/whoami')) { const l = this.logins.get(user); return [200, { logins: l ? [{ id: l.phone, state: { state_event: l.state, error: l.error } }] : [] }]; }
+    const qr = { login_id: 'L1', type: 'display_and_wait', step_id: 'fi.mau.whatsapp.login.qr', display_and_wait: { type: 'qr', data: `2@${randomBytes(60).toString('base64')}` } };
+    if (path.includes('/login/start/')) return [200, qr];
+    if (path.includes('/login/step/')) {
+      const phone = await new Promise<string | null>((done) => { this.scanned = done; });
+      if (phone === 'passkey') return [200, { login_id: 'L1', type: 'webauthn', step_id: 'passkey' }];
+      if (phone === 'next') return [200, qr];
+      if (phone === null) return [400, { errcode: 'FI.MAU.BRIDGE.LOGIN_TIMED_OUT', error: 'timed out' }];
+      // Тот же номер под другим пользователем настоящий мост убирает сам.
+      for (const [other, l] of [...this.logins]) if (l.phone === phone && other !== user) { await this.tell(other, 'LOGGED_OUT', { reason: 'LOGIN_OVERRIDDEN_ANOTHER_USER' }); this.logins.delete(other); }
+      this.logins.set(user, { phone, state: 'CONNECTED' });
+      void this.tell(user, 'CONNECTED');
+      await this.early?.();
+      return [200, { login_id: 'L1', type: 'complete', step_id: 'fi.mau.whatsapp.login.complete', complete: { user_login_id: phone } }];
+    }
+    if (path.includes('/login/cancel/')) { this.scanned?.(null); this.scanned = null; return [200, {}]; }
+    if (path.includes('/logout/')) {
+      const l = this.logins.get(user);
+      if (l && (path.endsWith('/all') || path.endsWith(`/${l.phone}`))) {
+        if (this.stuck) this.signs = { logout: new Date().toISOString() };
+        await this.tell(user, 'LOGGED_OUT');
+        this.logins.delete(user);
+      }
+      return [200, {}];
+    }
+    const dm = /\/create_dm\/(.+)$/.exec(path);
+    if (dm) {
+      const whom = decodeURIComponent(dm[1]);
+      const own = this.logins.get(user)?.phone;
+      if (!own) return [400, { errcode: 'FI.MAU.NOT_LOGGED_IN' }];
+      if (this.missing.has(whom)) return [404, { errcode: 'M_NOT_FOUND' }];
+      const chat = whom.startsWith('+') ? `${whom.slice(1)}@s.whatsapp.net` : whom;
+      const made = this.rooms.has(roomOf(chat, own)) ? { status: 200 } : await this.open(chat, own, { name: 'Найден по номеру' });
+      return made.status === 200 ? [200, { id: chat, dm_room_mxid: roomOf(chat, own) }] : [403, { errcode: 'M_FORBIDDEN' }];
+    }
+    return [404, { errcode: 'M_UNRECOGNIZED' }];
+  }
+  private async outgoing(e: Wire): Promise<void> {
+    if (e.sender === ADMIN) {
+      const text = String(e.content.body);
+      assert.ok(text.startsWith(`${this.door.prefix} `));
+      const [, word, chat, own] = text.slice(this.door.prefix.length + 1).split(' ');
+      this.commands.push(`${word} ${chat} ${own}`);
+      if (word === 'deny') this.filter.add(`${chat} ${own}`);
+      else this.filter.delete(`${chat} ${own}`);
+      return void this.ask('PUT', `/_matrix/client/v3/rooms/${encodeURIComponent(e.room_id)}/send/m.room.message/go${randomBytes(6).toString('hex')}`, { msgtype: 'm.notice', body: 'ok' });
+    }
+    this.got.push(e);
+    if (!this.rooms.has(e.room_id)) return void this.check(e, 'BRIDGE', 'PERM_FAILURE', 'room is not a portal');
+    if (this.fate === 'silent') return;
+    await this.check(e, 'BRIDGE', 'SUCCESS');
+    if (typeof this.fate === 'object') return void this.check(e, 'REMOTE', this.fate.status ?? 'PERM_FAILURE', this.fate.info);
+    if (e.content?.url) {
+      const file = await this.ask('GET', `/_matrix/client/v1/media/download/${String(e.content.url).slice(6)}`, undefined, BOT);
+      if (file.status !== 200) return void this.check(e, 'REMOTE', 'PERM_FAILURE', 'failed to download media');
+    }
+    // Тот же номер второй раз у собеседника не появится.
+    if (!this.reached.includes(e.event_id)) this.reached.push(e.event_id);
+    await this.check(e, 'REMOTE', 'SUCCESS');
+    if (this.fate === 'ok') await this.check(e, 'REMOTE', 'DELIVERED');
+  }
+}
+
+/** Ждёт, пока в CRM станет так. */
+export async function until<T>(t: TestApp, what: () => Promise<T>, ms = 10_000): Promise<Exclude<T, '' | 0 | false | null | undefined>> {
+  for (const end = Date.now() + ms; ; await sleep(25)) {
+    await settle(t);
+    const x = await what();
+    if (x) return x as Exclude<T, '' | 0 | false | null | undefined>;
+    if (Date.now() > end) throw new Error(`Не дождались: ${what.toString().slice(0, 200)}`);
+  }
+}
+export const numberView = (t: TestApp, id: string): Promise<NumberView> => ok(t.admin.get(`/messengers/${id}`));
+/** Подключение с входом по QR, как это делает человек. */
+export async function connectNumber(t: TestApp, b: FakeBridge, name: string, phone: string, more: Record<string, unknown> = {}): Promise<string> {
+  const { id } = await ok<{ id: string }>(t.admin.post('/channels/accounts', { channel: 'whatsapp_bridge', name, data: { vanish: 'wipe', calls: 'wait' }, ...more }));
+  await enter(t, b, id, phone);
+  return id;
+}
+export async function enter(t: TestApp, b: FakeBridge, id: string, phone: string, personal?: string[]): Promise<NumberView> {
+  await ok(t.admin.post(`/messengers/${id}/login`, { agree: 1, ...(personal ? { personal } : {}) }));
+  await until(t, async () => (await numberView(t, id)).login?.qr && b.waiting());
+  b.scan(phone);
+  return until(t, async () => { const n = await numberView(t, id); return n.login && !['starting', 'qr'].includes(n.login.step) && n; });
+}

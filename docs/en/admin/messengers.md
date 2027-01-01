@@ -2,18 +2,18 @@
 
 A client writes to the company’s regular number or account, and employees reply right in CRM. Everything is connected on one page: **Settings**, **Channels**. For each messenger it shows the ways to connect it and how they differ.
 
-The ways through a bridge aren’t ready yet: they will appear in future versions.
+A WhatsApp number can also be connected unofficially, with a code on the screen, like WhatsApp on a computer: [WhatsApp from a regular number](whatsapp.md). It’s free, and the phone keeps working, but the number may be blocked forever. The same kind of connection for Telegram, Instagram and X isn’t ready yet.
 
 ## What to choose
 
-| | WhatsApp, official | Instagram, official | Telegram, own account |
-|---|---|---|---|
-| Who allowed it | Meta | Meta | Telegram |
-| Price | The first 1,000 replies a month from a number are free; after that, and for templates, Meta charges | Meta names no charge for messages | Free, no Premium needed |
-| How long you can reply | 24 hours after the client’s words, then with a template | 24 hours | 24 hours, later from the phone |
-| Writing first | With an approved template | Not possible | From the phone |
-| Does the phone keep working | No: the number leaves the app | Yes | Yes |
-| What to prepare | A Meta app, a number, CRM over https | A Meta app and its review, CRM over https | Your own bot |
+| | WhatsApp, official | WhatsApp, [regular number](whatsapp.md) | Instagram, official | Telegram, own account |
+|---|---|---|---|---|
+| Who allowed it | Meta | Nobody: the number may be blocked | Meta | Telegram |
+| Price | The first 1,000 replies a month from a number are free; after that, and for templates, Meta charges | Free | Meta names no charge for messages | Free, no Premium needed |
+| How long you can reply | 24 hours after the client’s words, then with a template | No limit | 24 hours | 24 hours, later from the phone |
+| Writing first | With an approved template | If you allow it, up to a daily limit | Not possible | From the phone |
+| Does the phone keep working | No: the number leaves the app | Yes | Yes | Yes |
+| What to prepare | A Meta app, a number, CRM over https | The phone with the number, an Ubuntu server or Docker | A Meta app and its review, CRM over https | Your own bot |
 
 CRM charges nothing for this and puts no intermediary in between: the keys are yours and are stored only on your server, encrypted.
 
@@ -96,7 +96,9 @@ Connecting the same number or account as a new one? CRM recognizes it and contin
 
 ## Keep only the official ways
 
-The server owner can forbid connections that the messengers themselves don’t allow: `CRM_MESSENGERS=official` in the [server settings](../server.md). Then an unofficial connection can’t be created on the screen, by a configuration file or by an AI agent. The ones that already worked, including module channels that write from an ordinary account, stop receiving and sending messages. The conversations stay.
+The server owner can forbid connections that the messengers themselves don’t allow: `CRM_MESSENGERS=official` in the [server settings](../server.md). Then an unofficial connection can’t be created on the screen, by a configuration file or by an AI agent. The ones that already worked, including module channels that write from an ordinary account, stop receiving and sending messages, and the bridge program stops. The conversations stay.
+
+`CRM_MESSENGERS=off` closes the official connections too. Mail, Telegram bots, the website chat and the client portal work with any value.
 
 ## Configuration file and AI agent
 

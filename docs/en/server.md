@@ -116,6 +116,7 @@ You can name the old second place on the new server too: the old backups stay th
 | `crm logs main --follow` | The server log |
 | `crm backup main` | Make a backup now |
 | `crm set main --memory 4G` | The memory limit. In the same way `--processes 3`, `--url …`, `--env CRM_OFFICE=/usr/bin/soffice` |
+| `crm bridge main wa` | The WhatsApp bridge: whether it is installed and running. More [below](#the-whatsapp-bridge) |
 | `crm admin reset main` | A one-time password if the administrator cannot sign in |
 | `crm remove main` | Stop and delete in 30 days. Changed your mind: `crm keep main` |
 
@@ -134,6 +135,23 @@ sudo crm new main crm.example.com --from /root/main.tar.gz   # on the new one
 
 Then stop the old system, otherwise both will write to your clients. The file holds the whole company together with the key: pass it privately and erase it.
 
+## The WhatsApp bridge
+
+[WhatsApp from a regular number](admin/whatsapp.md) works through a bridge. It is a separate third-party program: it is not part of the CRM, and the server downloads it from its authors when an administrator presses **Install** on the **Channels** page. Usually you do not need the commands.
+
+```sh
+sudo crm bridge main wa            # what is installed and whether it runs
+sudo crm bridge main wa install    # install
+sudo crm bridge main wa update     # update: if the new one does not work, the previous one comes back
+sudo crm bridge main wa restart    # restart
+sudo crm bridge main wa remove     # remove together with the keys of the numbers
+sudo crm logs main wa              # the log: no phone numbers, names or texts in it
+```
+
+The server cannot reach GitHub? Download the file `mautrix-whatsapp-amd64` from the authors’ page and name it: `sudo crm bridge main wa install --file mautrix-whatsapp-amd64`. The server still checks it against the signed list and will not install a different one.
+
+The bridge has its own user, a memory limit of 400 MB and no open ports. The company’s files, the database and the internal network are closed to it. If the CRM goes down, the bridge waits for it and passes on the messages it has received. The keys of the numbers are in `/var/lib/crm-bridge/main-wa` and are not included in a backup: after a move you sign in to the number again.
+
 ## Server settings
 
 Almost everything is set up in the CRM itself. The environment only holds what belongs to the machine. On your own server these variables are changed with `crm set`, in [Docker](docker.md) they go into the file `.env`.
@@ -151,7 +169,7 @@ Almost everything is set up in the CRM itself. The environment only holds what b
 | `CRM_INNER_HOSTS` | Addresses on your own network that processes and AI may reach |
 | `CRM_OFFICE` | The path to LibreOffice: PDF from your own Word templates |
 | `CRM_TELEGRAM_API` | Your own Bot API server if Telegram cannot be reached |
-| `CRM_MESSENGERS` | `official` to allow only [official messenger connections](admin/messengers.md) |
+| `CRM_MESSENGERS` | `official` to allow only [official messenger connections](admin/messengers.md#keep-only-the-official-ways). `off`: none at all. A typo means `official` |
 | `CRM_CLIENT_STARTS`, `CRM_ROBOT_STARTS`, `CRM_BOT_FORMS` | How many requests per hour the system creates by itself: protection against other people’s robots |
 
 ## How to tell that everything is fine

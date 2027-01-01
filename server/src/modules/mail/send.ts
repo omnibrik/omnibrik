@@ -160,6 +160,6 @@ export const openChannel = (sql: Sql): void => registerChannel({
   async state(db) {
     const [x] = await db<{ n: number; bad: number; error: string | null }[]>`select count(*) as n, count(*) filter (where status = 'error') as bad, max(error) filter (where status = 'error') as error from mailboxes where archived_at is null`;
     if (!x.n) return { tone: 'off', text: tr('Не подключена') };
-    return x.bad ? { tone: 'bad', text: x.error ?? tr('Не работает') } : { tone: 'ok', text: tr('Подключено: {n} {n|ящик|ящика|ящиков}', { n: x.n }) };
+    return x.bad ? { tone: 'bad', text: x.error ?? tr('Не работает⟨подключение⟩') } : { tone: 'ok', text: tr('Подключено: {n} {n|ящик|ящика|ящиков}', { n: x.n }) };
   },
 });

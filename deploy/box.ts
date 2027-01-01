@@ -10,6 +10,8 @@ import { createServer, type Server } from 'node:http';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { tr } from '@crm/shared/i18n';
+import type { BridgeNet, BridgesFile } from '@crm/shared/upgrade/bridges';
+import { FINAL } from './lib/bridge-files.ts';
 import { boxOf, crmEnv, findTools, nodeOf, programNow, readMark, speak, toolOf, type Box } from './lib/box.ts';
 
 const b: Box = (() => {
@@ -29,7 +31,8 @@ const PATIENCE = 35_000;
 const ROUND = 15 * 60_000;
 
 let crm: ChildProcess | null = null;
-let work: ChildProcess | null = null;
+/** Помощники. Обычно один, а настройку упавшему мосту собирает ещё один, короткий. */
+const works = new Set<ChildProcess>();
 let door: Server | null = null;
 /** Идёт переход: вместо CRM отвечает страница «Обновляемся». */
 let closed = true;
@@ -75,7 +78,10 @@ async function start(limit = Infinity): Promise<void> {
   await hide();
   const at = await programNow(b);
   startedAt = Date.now();
+  // В контейнере с мостом файлы CRM видит только она сама.
+  const usual = b.bridge ? process.umask(0o077) : null;
   const child = spawn(nodeOf(at), [resolve(at, 'server/src/main.ts')], { ...(b.user ?? {}), cwd: at, env: crmEnv(b, off), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
+  if (usual !== null) process.umask(usual);
   crm = child;
   child.on('error', (e) => console.error(e));
   // Событие close приходит и тогда, когда программу не удалось даже запустить.
@@ -85,6 +91,7 @@ async function start(limit = Infinity): Promise<void> {
     if (crm !== child) throw new Error(tr('CRM остановилась, не успев запуститься. Причина в её журнале'));
     if (!(await healthy())) continue;
     worked = true;
+    bridgesUp();
     return;
   }
   throw new Error(tr('CRM запустилась, но не отвечает. Причина в её журнале'));
@@ -106,19 +113,68 @@ function fell(child: ChildProcess, why: string | number | null): void {
   console.error(tr('CRM остановилась ({why}). Запускаем её снова через {value} с', { why: why ?? '', value: pause / 1000 }));
   setTimeout(() => void (stopping || crm || closed || start().catch((e: Error) => console.error(e.message))), pause);
 }
-/** Начатые действия доходят до конца. */
+async function end(child: ChildProcess | null): Promise<void> {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const gone = new Promise<void>((done) => child.once('close', () => done()));
+  if (child.connected) child.send('stop');
+  else child.kill('SIGTERM');
+  const hard = setTimeout(() => child.kill('SIGKILL'), PATIENCE);
+  await gone;
+  clearTimeout(hard);
+}
+/** Начатые действия доходят до конца. Сначала мосты: пока CRM закрывается, принимать сообщения уже некому. */
 async function halt(): Promise<void> {
+  await Promise.all([...bridges.keys()].map(bridgeStop));
   const child = crm;
   crm = null;
-  if (child && child.exitCode === null && child.signalCode === null) {
-    const gone = new Promise<void>((done) => child.once('close', () => done()));
-    if (child.connected) child.send('stop');
-    else child.kill('SIGTERM');
-    const hard = setTimeout(() => child.kill('SIGKILL'), PATIENCE);
-    await gone;
-    clearTimeout(hard);
-  }
+  await end(child);
   if (closed) await show();
+}
+
+// ——— Мосты: чужие программы под присмотром bridge-run.ts ———
+
+const bridges = new Map<BridgeNet, ChildProcess>();
+const bridgeFails = new Map<BridgeNet, number>();
+async function bridgeStart(net: BridgeNet): Promise<void> {
+  if (!b.bridge || bridges.has(net) || stopping) return;
+  const program = await toolOf(b);
+  if (bridges.has(net)) return;
+  const startedAt = Date.now();
+  const child = spawn(nodeOf(program), ['--max-old-space-size=48', resolve(program, 'deploy/bridge-run.ts'), resolve(b.home, 'bridge-data', net, 'run.json')], {
+    // Своё окружение пустое: в нашем лежит пароль базы.
+    ...(b.bridge.ids ?? {}), cwd: '/', env: { PATH: process.env.PATH, LANG: 'C.UTF-8' }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true,
+  });
+  bridges.set(net, child);
+  child.on('error', (e) => console.error(e.message)).on('close', (code) => {
+    if (bridges.get(net) !== child) return;
+    bridges.delete(net);
+    if (stopping || FINAL.includes(code ?? 0)) return;
+    const fails = Date.now() - startedAt > 10 * 60_000 ? 0 : (bridgeFails.get(net) ?? 0) + 1;
+    bridgeFails.set(net, fails);
+    // За это время служба могла его остановить или заняться им сама: решает то, что записано к этой минуте.
+    setTimeout(() => bridgesUp(net), Math.min(300_000, 2500 * 2 ** fails)).unref();
+  });
+}
+async function bridgeStop(net: BridgeNet): Promise<void> {
+  const child = bridges.get(net) ?? null;
+  bridges.delete(net);
+  await end(child);
+}
+/** Поднимает включённые. CRM не ждёт их и от их поломки не зависит. */
+function bridgesUp(only?: BridgeNet): void {
+  if (!b.bridge || off || stopping) return;
+  let s: BridgesFile;
+  try {
+    s = JSON.parse(readFileSync(resolve(b.home, 'state/bridges.json'), 'utf8')) as BridgesFile;
+  } catch {
+    // Мостов здесь ещё не ставили.
+    return;
+  }
+  // Прерванную работу сначала отменит помощник, он же мост и запустит.
+  for (const net of s.off ? [] : (Object.keys(s.nets) as BridgeNet[])) {
+    if (!s.nets[net]!.on || s.job?.net === net || bridges.has(net) || (only && only !== net)) continue;
+    void toolOf(b).then((tool) => help(tool, 'bridge-ready', net)).then((code) => (code === 0 ? bridgeStart(net) : undefined)).catch((e: Error) => console.error(e.message));
+  }
 }
 
 // ——— Помощник ———
@@ -129,26 +185,33 @@ const WORDS: Record<string, () => Promise<void>> = {
   start: () => start(120),
   open: async () => void (closed = false),
 };
-/** Одна работа за раз. Возвращает код, с которым помощник закончил. */
+/** bridge-start:wa, bridge-stop:wa. */
+function wordOf(text: string): () => Promise<void> {
+  const m = /^bridge-(start|stop):([a-z]{1,10})$/.exec(text);
+  const net = m?.[2] as BridgeNet;
+  if (m && b.bridge) return m[1] === 'start' ? () => bridgeStart(net) : () => bridgeStop(net);
+  return WORDS[text] ?? (() => Promise.reject(new Error(`box: ${text}?`)));
+}
+/** Возвращает код, с которым помощник закончил. */
 async function help(program: string, ...args: string[]): Promise<number> {
   const child = spawn(nodeOf(program), [helper ?? resolve(program, 'deploy/box-work.ts'), ...args], {
     cwd: program, stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true,
     env: { ...process.env, CRM_BOX_ROOT: b.root, CRM_BOX_BOOT: boot, CRM_DATA: b.data, CRM_BACKUPS: b.backups, DATABASE_URL: b.base, ...(b.local ? { CRM_BOX_LOCAL: '1' } : {}) },
   });
-  work = child;
+  works.add(child);
   child.on('message', (m: { id: number; do: string }) => {
     const say = (error?: string) => void (child.connected && child.send({ id: m.id, error }));
-    void (WORDS[m.do] ?? (() => Promise.reject(new Error(`box: ${m.do}?`))))().then(() => say(), (e: Error) => say(e.message));
+    void wordOf(m.do)().then(() => say(), (e: Error) => say(e.message));
   });
   const code = await new Promise<number>((done) => child.on('error', (e) => console.error(e)).on('close', (x) => done(x ?? 1)));
-  work = null;
+  works.delete(child);
   return code;
 }
 
 async function leave(code: number): Promise<never> {
   stopping = true;
   // Переход, который прервался здесь, при следующем запуске отменится: данные вернутся на место.
-  work?.kill('SIGTERM');
+  for (const x of works) x.kill('SIGTERM');
   await Promise.all([halt(), hide()]);
   process.exit(code);
 }

@@ -86,6 +86,17 @@ The logo, the picture of the organization on GitHub and the picture for links ar
 
 A snapshot is a made-up company that uses every feature of the version, with requests that have stopped at each step. Later releases use it to check that an update has lost nothing. Until the version is out, the snapshot is a draft, and the test takes it again when migrations change. The final one is made by the release command.
 
+## The list of bridges
+
+[WhatsApp from a regular number](../admin/whatsapp.md) works through a third-party program. Its new versions come out about once a month, sometimes urgently, and without your signature no CRM installs them. So once a month:
+
+1. Every week GitHub itself installs the authors’ latest version next to the CRM and goes as far as the code on the screen. If all is well, an issue appears with a ready entry for the list.
+2. Check this version on a trial server with a real number.
+3. Add the entry to the top of `LIST` in `server/scripts/release/bridges.ts` and raise `no`.
+4. `node server/scripts/release/bridges.ts --send`. The command compares the checksum with GitHub, signs the list with the release key and publishes it. This needs no new CRM release, working systems see it by themselves.
+
+A version turned out to have a problem: `mark: 'stop'`, the reason in `why`, and a bigger `no`. Administrators get a warning. Do not remove lines from the list. Do not publish the program itself anywhere: we do not distribute it.
+
 ## Checks on GitHub
 
 | Check | What it does |
@@ -98,5 +109,6 @@ A snapshot is a made-up company that uses every feature of the version, with req
 | Secrets | Looks for keys and passwords in the changes |
 | Dependencies | Known vulnerabilities and licenses: free ones only |
 | Sign-off | Every commit has a `Signed-off-by` line |
+| Bridges | Every week and with the button: whether the signed list is intact, whether the bridge installs on a clean Ubuntu, whether everything it does not need is closed to it, whether the sign-in gets as far as the code. Does not hold up a CRM release |
 
 In a public repository they run on every push. A private one has few free minutes, so the tests, Docker, the button and the installation run only on a release tag and with the “Run workflow” button on the “Actions” page, the others as usual. The button asks what to run: everything or one part.

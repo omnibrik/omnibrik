@@ -74,6 +74,27 @@ To move a company to another server: `crm export main /root/main.tar.gz`, and th
 
 All the commands: `sudo crm`.
 
+## Bridge: WhatsApp with an ordinary number
+
+The bridge is a separate program by other authors, `mautrix-whatsapp`, under the AGPL-3.0 license. It is not part of the CRM: the server downloads it from the authors' page when you press “Turn on” on the “Channels” page. The connection is unofficial, and the number may be restricted.
+
+The version installed is not the newest one but a checked one: a signed list names it together with the size and the checksum of the file. If anything does not match, the program is not installed. The bridge has its own user, its own folder and a memory limit, it cannot see the company files or the database. It opens no ports.
+
+```sh
+sudo crm bridge main wa                        what is installed and is it working
+sudo crm bridge main wa install                install
+sudo crm bridge main wa update                 update: if the new version does not work, the previous one comes back
+sudo crm bridge main wa stop                   turn off, the program and the number keys stay
+sudo crm bridge main wa remove                 remove together with the number keys
+sudo crm logs main wa                          the log: no names, numbers or texts in it
+```
+
+- The server cannot reach GitHub: download the file from the authors' page yourself and name it, `crm bridge main wa install --file mautrix-whatsapp-amd64`. The checksum is verified anyway. The list of checked versions comes with the CRM, a newer one can be named the same way: `--list bridges.json`.
+- The CRM crashed: the bridge is not restarted, it holds messages that are not delivered yet. If the CRM stays silent for more than 15 minutes, the bridge stops by itself and waits for it.
+- Backups do not include the number keys. After moving to another server the number is connected again.
+- To allow official connections only: `crm set main --env CRM_MESSENGERS=official`. None at all: `off`. The bridge stops, its data stays.
+- In Docker the bridge needs an image built with this version or later: `docker compose build --pull`, then `docker compose up -d`. It cannot be installed when the CRM runs from a folder: there is nothing there to separate somebody else's program from the CRM.
+
 ## The administrator cannot sign in
 
 `sudo crm admin reset main`. The command prints a one-time password, removes the second step and closes the earlier sessions. The other administrators get a notification, and a line stays in the log.
@@ -88,6 +109,8 @@ All the commands: `sudo crm`.
 | `/var/lib/crm/main/data` | The company’s files and the encryption key |
 | `/var/lib/crm/main/state` | The state of the update service. The CRM only reads it |
 | `/var/backups/crm/main` | Backups |
+| `/opt/crm/bridges/wa` | Bridge programs by version, with the license and a link to the source |
+| `/var/lib/crm-bridge/main-wa` | Number keys and bridge settings. Only the bridge can read them |
 
 The CRM has no right to install programs. It puts a request into a folder, and a separate service, `crm-tend@main`, running as root, checks the signature itself and does the work. So breaking into the CRM does not let anyone replace its program or delete the three latest backups.
 
@@ -104,6 +127,10 @@ For the owner of the project.
 The version number stands only at the top of `CHANGELOG.md`; do not change it in `package.json`. All the steps in order: [Releasing a version](../docs/en/develop/release.md).
 
 `npm run release -- 1.3.0 --trial` builds the same without tests and with a one-time key. Such a file can only be installed on a clean server, a working CRM does not accept it.
+
+### The list of bridges
+
+Once a month, sometimes urgently. Check the new bridge version on a test server, add it at the top of `LIST` in `server/scripts/release/bridges.ts` and raise `no`. Then `node server/scripts/release/bridges.ts --send`: the command compares the size and the checksum with GitHub, signs the list with the same key and publishes it as a separate release named `bridges`. No new CRM release is needed. Commit `deploy/files/bridges.json`: it also ships with the CRM itself. Found a fault in a published version: give it `mark: 'stop'` and explain it in `why`.
 
 ### What must not change after a release
 

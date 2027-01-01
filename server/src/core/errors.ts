@@ -17,6 +17,12 @@ export class AppError extends Error {
     this.phrase = typeof said === 'string' ? { text: said } : said;
   }
 }
+/** Сбой одной строкой для журнала: код и место. Самого сообщения здесь нет: база вписывает в него значения, а это телефоны, имена и слова людей. */
+export const faultOf = (e: unknown): string => {
+  const { code, name, stack, cause } = e as Error & { code?: unknown };
+  const deep = (cause as { code?: unknown } | undefined)?.code;
+  return [typeof code === 'string' ? code : name, typeof deep === 'string' && deep, /([\w-]+\.ts:\d+)/.exec(stack ?? '')?.[1]].filter(Boolean).join(', ');
+};
 export const bad = (message: string, fields?: Record<string, string>) => new AppError(400, 'bad', message, fields);
 /** Отправить некуда или нечем. У процесса для такого случая бывает своя ветка, остальные ошибки его останавливают. Снаружи это обычная ошибка: код у неё прежний. */
 export class Nowhere extends AppError {}

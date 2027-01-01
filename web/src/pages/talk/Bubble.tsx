@@ -1,5 +1,5 @@
 // Одно сообщение переписки с клиентом: текст, файлы, судьба отправки, отклики и то, что с ним можно сделать.
-import { Check, CheckCheck, Clock, MoreHorizontal, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, TriangleAlert } from 'lucide-react';
+import { Check, CheckCheck, CircleHelp, Clock, MoreHorizontal, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, Smartphone, TriangleAlert } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { useEffect, useRef, useState } from 'react';
 import { mark, tr } from '@crm/shared/i18n';
@@ -71,30 +71,34 @@ function Actions({ m, emojis, onEdit }: { m: ClientMessage; emojis: string[]; on
   );
 }
 
-export function Bubble({ m, many, onReply, onFind }: { m: ClientMessage; /** Каналов несколько: подписываем каждое сообщение. */ many: boolean; onReply?: () => void; /** Перейти к сообщению, на которое отвечали. */ onFind?: (id: string) => void }) {
+export function Bubble({ m, way, onReply, onFind }: { m: ClientMessage; /** Каналов или номеров несколько: подписываем каждое сообщение. */ way?: string; onReply?: () => void; /** Перейти к сообщению, на которое отвечали. */ onFind?: (id: string) => void }) {
   const d = useDirectory();
   const channels = useChannels();
   const [editing, setEditing] = useState(false);
   const again = useSend(() => api.post(`/inbox/messages/${m.id}/retry`), REFRESH);
-  const I = STATUS_ICON[m.status];
   const { call } = m;
+  const channel = channels.find(m.channel);
   const CallIcon = call?.missed ? PhoneMissed : m.incoming ? PhoneIncoming : PhoneOutgoing;
   const failed = m.status === 'failed' && !m.removed;
+  // Могло и дойти: повторить решает человек, а «Не отправлять» обещало бы лишнее.
+  const unsure = failed && !!m.unsure;
+  const I = unsure ? CircleHelp : STATUS_ICON[m.status];
   const answers = !!onReply && !call && !m.removed;
-  const acts = m.may.length > 0 && !editing;
+  const acts = m.may.length > 0 && !editing && !unsure;
   return (
-    <article className="chat-item" id={`c-${m.id}`} data-out={!m.incoming || undefined} data-failed={failed || undefined} data-removed={m.removed || undefined}>
+    <article className="chat-item" id={`c-${m.id}`} data-out={!m.incoming || undefined} data-failed={(failed && !unsure) || undefined} data-removed={m.removed || undefined}>
       {m.replyTo && <blockquote>{onFind ? <button type="button" title={tr('Перейти к этому сообщению')} onClick={() => onFind(m.replyTo!.id)}>{m.replyTo.text || tr('Сообщение без текста')}</button> : <span>{m.replyTo.text || tr('Сообщение без текста')}</span>}</blockquote>}
       {call && (
         <p className="chat-call" data-missed={call.missed || undefined}>
           <CallIcon size={16} /> {call.missed ? tr('Пропущенный звонок') : m.incoming ? tr('Входящий звонок') : tr('Исходящий звонок')}{call.seconds > 0 && `, ${seconds(call.seconds)}`}
           {call.userIds.length > 0 && <small>{call.userIds.map((id) => d.user(id)?.name).filter(Boolean).join(', ')}</small>}
+          {channel?.oneByOne && m.incoming && <small>{tr('Звонили в {name}. Ответить на такой звонок можно только в телефоне', { name: channel.name })}</small>}
         </p>
       )}
       {call?.recording && <audio controls preload="metadata" src={`/api/files/${call.recording}`} aria-label={tr('Запись разговора')} />}
-      {m.removed && <p className="chat-removed">{m.incoming ? tr('Сообщение удалено') : m.status === 'failed' ? tr('Не отправлено: отправку отменили') : tr('Удалено у клиента')}</p>}
+      {m.removed && <p className="chat-removed">{m.hidden === 'timer' ? tr('Сообщение исчезло: срок для него выбрали в мессенджере') : m.incoming ? tr('Сообщение удалено') : m.status === 'failed' ? tr('Не отправлено: отправку отменили') : tr('Удалено у клиента')}</p>}
       {m.mail && <LetterHead mail={m.mail} />}
-      {editing ? <Edit m={m} onClose={() => setEditing(false)} /> : m.text && <MessageText text={m.text} />}
+      {editing ? <Edit m={m} onClose={() => setEditing(false)} /> : m.hidden === 'phone' ? <p className="chat-hidden"><Smartphone size={15} aria-hidden="true" /> {m.text || tr('Сообщение, которое видно только в телефоне')}</p> : m.text && <MessageText text={m.text} />}
       <FileList files={m.files} />
       {m.mail?.full && <LetterButton id={m.id} />}
       {(m.reactions.client || m.reactions.ours) && (
@@ -104,18 +108,19 @@ export function Bubble({ m, many, onReply, onFind }: { m: ClientMessage; /** К�
         </p>
       )}
       <footer>
-        {many && <span className="chat-way"><Brand channel={m.channel} icon={channels.icon(m.channel)} size={14} /> {channels.name(m.channel)}</span>}
-        {!m.incoming && <span>{m.userId ? d.user(m.userId)?.name : call ? '' : tr('Процесс')}</span>}
+        {way && <span className="chat-way"><Brand channel={m.channel} icon={channels.icon(m.channel)} size={14} /> {way}</span>}
+        {!m.incoming && <span>{m.userId ? d.user(m.userId)?.name : call ? '' : m.byPhone ? tr('С телефона') : tr('Процесс')}</span>}
         <time dateTime={m.at} title={clock(m.at)}>{hour(m.at)}</time>
         {m.editedAt && !m.removed && <small title={clock(m.editedAt)}>{tr('изменено')}</small>}
-        {I && !call && !m.removed && <span className="chat-status" data-status={m.status}><I size={14} aria-hidden="true" /> {tr(CLIENT_STATUS[m.status])}</span>}
+        {I && !call && !m.removed && <span className="chat-status" data-status={unsure ? 'unsure' : m.status}><I size={14} aria-hidden="true" /> {unsure ? tr('Не подтверждено⟨сообщение⟩') : tr(CLIENT_STATUS[m.status])}</span>}
         {(answers || acts) && <span className="chat-acts">
           {answers && <button type="button" className="link" onClick={onReply}>{tr('Ответить')}</button>}
           {acts && <span className="chat-more"><Actions m={m} emojis={channels.find(m.channel)?.reactions ?? USUAL_REACTIONS} onEdit={() => setEditing(true)} /></span>}
         </span>}
       </footer>
       {m.act && (m.act.error === null ? <p className="hint" role="status">{tr(WAITS[m.act.kind])}</p> : <p className="form-error" role="alert">{tr(FAILED[m.act.kind], { error: m.act.error })}</p>)}
-      {m.error && !m.removed && <p className="form-error" role={failed ? 'alert' : undefined}>{failed ? m.error : tr('{error}. Сообщение уйдёт само, как только получится', { error: m.error })}</p>}
+      {unsure && <p className="chat-unsure" role="alert">{m.error ?? tr('Неизвестно, дошло ли сообщение.')}</p>}
+      {m.error && !m.removed && !unsure && <p className="form-error" role={failed ? 'alert' : undefined}>{failed ? m.error : tr('{error}. Сообщение уйдёт само, как только получится', { error: m.error })}</p>}
       {failed && <button type="button" className="btn small" disabled={again.isPending} onClick={() => again.mutate()}><RotateCcw size={14} /> {tr('Повторить')}</button>}
     </article>
   );

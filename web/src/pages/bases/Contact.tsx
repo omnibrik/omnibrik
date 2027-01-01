@@ -18,7 +18,7 @@ export function Contact({ rowId, title, other }: { rowId: string; title: string;
   const [open, setOpen] = useState(false);
   const [way, setWay] = useState<string | null>(null);
   const [text, setText] = useState('');
-  const send = useSend((body: { text?: string; template?: PickedTemplate; channel: string; account: string }) => api.post<{ dialogId: string }>(url, body), { refresh: ['/inbox', url], done: tr('Сообщение отправлено'), onDone: (r) => { setOpen(false); setText(''); go(`/inbox/${r.dialogId}`); } });
+  const send = useSend((body: { text?: string; template?: PickedTemplate; channel: string; account: string }) => api.post<{ dialogId: string }>(url, body), { refresh: ['/inbox', url], onDone: (r) => { setOpen(false); setText(''); go(`/inbox/${r.dialogId}`); } });
   if (!data || (other ? !data.channels.length : !data.dialogId && !data.channels.length)) return null;
   const key = (c: RowContact['channels'][number]) => `${c.id}|${c.account}`;
   const options = data.channels.map((c) => ({ value: key(c), label: channels.place(c.id, c.accountName) }));

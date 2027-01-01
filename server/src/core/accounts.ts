@@ -17,6 +17,8 @@ export interface Door {
 /** Оба списка пустые: открыто всем, у кого есть «Входящие». */
 export const isOpen = (d: Door): boolean => !d.role_ids.length && !d.team_ids.length;
 export const isClosed = (d: Door): boolean => !isOpen(d);
+const sameSet = (a: string[], b: string[]): boolean => new Set(a).size === new Set(b).size && a.every((x) => b.includes(x));
+export const sameDoor = (a: Door, b: Door): boolean => sameSet(a.role_ids, b.role_ids) && sameSet(a.team_ids, b.team_ids);
 /** Открыто всем или отдано роли либо команде этого человека. Руководителю видно и то, что отдали его командам. */
 export const opensTo = (d: Door, a: Access): boolean => {
   const teams = [...upOf(a), ...reachOf(a)];
@@ -131,11 +133,11 @@ export const lostKeys = (a: Pick<Account, 'secret'>): boolean => !!a.secret && !
 /** Ключи подключения. Отдавать их можно только самому сервису: ни в ответ, ни в журнал, ни в текст ошибки. То, что не прочитать, считается невписанным. */
 export const secretsOf = (a: Pick<Account, 'secret'>): Record<string, string> => (a.secret && readable(a.secret) ? (JSON.parse(openSecret(a.secret)) as Record<string, string>) : {});
 
-/** Тот же аккаунт подключили заново, и узнали об этом уже при проверке: переписка прежнего, отключённого подключения переходит к новому. */
+/** Тот же аккаунт подключили заново, и узнали об этом уже при проверке: переписка прежнего, отключённого подключения переходит к новому. Кому открыть подключение, выбирали до этого, не зная о ней. */
 export async function takeOver(tx: Db, into: Account, from: Account): Promise<void> {
   await tx`update contacts c set account = ${into.account} where channel = ${from.channel} and account = ${from.account} and not exists (select 1 from contacts x where x.channel = c.channel and x.account = ${into.account} and x.address = c.address)`;
-  // Прежняя переписка была открыта не всем: новое подключение само её не открывает.
-  if (isClosed(from)) await tx`update channel_accounts set role_ids = ${from.role_ids}, team_ids = ${from.team_ids} where id = ${into.id} and role_ids = '{}' and team_ids = '{}'`;
+  // Прежняя переписка была открыта не всем: новое подключение само её никому другому не открывает, даже если в нём выбрали других. Открыть её может только человек, глядя на подключение.
+  if (isClosed(from)) await tx`update channel_accounts set role_ids = ${from.role_ids}, team_ids = ${from.team_ids} where id = ${into.id}`;
   if (!(await tx`select 1 from contacts where channel = ${from.channel} and account = ${from.account} limit 1`).length) await tx`delete from channel_accounts where id = ${from.id} and archived_at is not null`;
 }
 

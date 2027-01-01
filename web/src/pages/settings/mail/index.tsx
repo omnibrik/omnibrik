@@ -20,7 +20,7 @@ function Result({ title, r }: { title: string; r: { ok: boolean; text: string } 
 function Box({ box, check, onEdit }: { box: MailboxView; check: { busy: boolean; result?: MailCheck; error?: string; run: () => void }; onEdit: () => void }) {
   const d = useDirectory();
   const open = [...box.roleIds.map((id) => d.role(id)?.name), ...box.teamIds.map((id) => d.team(id)?.name)].filter(Boolean).join(', ');
-  const state = !box.hasPassword ? { color: 'amber', text: tr('Нужен пароль') } : box.status === 'error' ? { color: 'red', text: tr('Не работает') } : box.status === 'ok' ? { color: 'green', text: tr('Работает') } : { color: 'slate', text: tr('Не проверен') };
+  const state = !box.hasPassword ? { color: 'orange', text: tr('Нужен пароль') } : box.status === 'error' ? { color: 'red', text: tr('Не работает⟨подключение⟩') } : box.status === 'ok' ? { color: 'green', text: tr('Работает') } : { color: 'slate', text: tr('Не проверен') };
   return (
     <li className="mail-box">
       <div className="mail-box-top">

@@ -222,7 +222,7 @@ export function openChannel(sql: Sql): void {
     async state(db) {
       const [x] = await db<{ n: number; bad: number; error: string | null }[]>`select count(*) as n, count(*) filter (where status = 'error') as bad, max(error) filter (where status = 'error') as error from telegram_bots where archived_at is null and kind = 'client'`;
       if (!x.n) return { tone: 'off', text: tr('Бота для клиентов ещё нет') };
-      return x.bad ? { tone: 'bad', text: x.error ?? tr('Не работает') } : { tone: 'ok', text: tr('Подключено: {n} {n|бот|бота|ботов}', { n: x.n }) };
+      return x.bad ? { tone: 'bad', text: x.error ?? tr('Не работает⟨подключение⟩') } : { tone: 'ok', text: tr('Подключено: {n} {n|бот|бота|ботов}', { n: x.n }) };
     },
     async send(m): Promise<Sent> {
       const bot = await findBot(sql, /^[0-9a-f-]{36}$/.test(m.account) ? m.account : null);

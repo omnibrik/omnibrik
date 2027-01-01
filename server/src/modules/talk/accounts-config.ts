@@ -1,6 +1,7 @@
 // Подключения каналов в документе настройки. Ключей в нём нет: их вписывает человек в каждой системе сам.
 import { z } from 'zod';
 import { mark, tr } from '@crm/shared/i18n';
+import { netOf } from '@crm/shared/upgrade/bridges';
 import type { Account } from '../../core/accounts.ts';
 import { getChannel } from '../../core/channels.ts';
 import { bad } from '../../core/errors.ts';
@@ -27,7 +28,7 @@ registerConfigPart(
   collection<Item>({
     // Состояние связи в этой же таблице меняется само, поэтому под общий замок она не ставится.
     tables: [], key: 'channels', title: mark('Каналы'), one: mark('Подключение'), cap: 'settings', outside: true, needs: ['roles', 'teams', 'modules'], watch: ['/channels'], whole: ['data'],
-    about: mark('Номера и аккаунты компании в мессенджерах: кому открыты и как через них пишут. Ключей в документе нет: после переноса человек вписывает их в «Настройках», «Каналы» и нажимает «Проверить». Почтовые ящики лежат в разделе mailboxes, боты Телеграма в разделе telegramBots.'),
+    about: mark('Номера и аккаунты компании в мессенджерах: кому открыты и как через них пишут. Ключей в документе нет: после переноса человек вписывает их в «Настройках», «Каналы» и нажимает «Проверить». Номер WhatsApp через мост (канал whatsapp_bridge) после переноса входит заново: человек показывает телефону код там же. Почтовые ящики лежат в разделе mailboxes, боты Телеграма в разделе telegramBots.'),
     item: account,
     objects: async (db) => (await db`select id, name, archived_at from channel_accounts order by created_at, name`).map((a) => ({ id: a.id, name: a.name, archived: !!a.archived_at })),
     async read({ db, ref }) {
@@ -45,6 +46,7 @@ registerConfigPart(
       const wait = early({ ...b, roles, teams });
       if (wait) ctx.warn('note', wait);
       if (getChannel(b.channel)?.connect?.fields.some((f) => f.secret)) ctx.warn('note', tr('Подключение «{name}»: впишите ключи и нажмите «Проверить» в «Настройках», «Каналы»', { name: b.name }));
+      if (netOf(b.channel)) ctx.warn('note', tr('Подключение «{name}»: номер ещё не вошёл. Покажите телефону код в «Настройках», «Каналы»', { name: b.name }));
       return id;
     },
     async update(ctx, id, { roles, teams, channel, account: _own, data, ...b }) {

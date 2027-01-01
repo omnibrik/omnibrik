@@ -8,11 +8,11 @@ import { textRefs } from '@crm/shared/process';
 import { can, inboxScope } from '@crm/shared/rights';
 import type { StartReply } from '@crm/shared/runtime';
 import { phoneFrom } from '@crm/shared/phones';
-import { emptyInbox, type DialogDetail, type InboxFilters, type InboxList, type InboxSettings, type LinkedBase, type ReplyTemplate, type RequestClient, type RowContact } from '@crm/shared/talk';
+import { emptyInbox, type DialogDetail, type InboxFilters, type InboxList, type InboxSettings, type LinkedBase, type ReplyTemplate, type RequestClient, type RowContact, type Takers } from '@crm/shared/talk';
 import { startBaseId } from '@crm/shared/tree';
 import { read } from '../../core/read.ts';
 import { loadUser, me, need, needInbox, type SessionUser } from '../../core/access.ts';
-import { openAccounts } from '../../core/accounts.ts';
+import { doorPeople, openAccounts } from '../../core/accounts.ts';
 import { listChannels, loadInbox, mergeDialogs, queueMessage, replyContact, retryMessage } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { bad, conflict, forbidden, missing } from '../../core/errors.ts';
@@ -30,7 +30,7 @@ import { requestSight, seesSql } from '../engine/read.ts';
 import { atomic } from '../engine/run.ts';
 import { startRequest } from '../engine/start.ts';
 import { addressCover, HIDDEN_NAME, namesFor } from '../guard/address.ts';
-import { contactsOf, dialogForRequest, dialogsSql, fillTemplate, firstFor, messagesOf, newRow, openAddress, openDialog, PAGE, rowOf, seesMessage, similarRows, titleSql, titlesOf, toCard, type DialogRow } from './dialogs.ts';
+import { contactsOf, dialogForRequest, dialogsSql, doorNames, fillTemplate, firstFor, messagesOf, newRow, openAddress, openDialog, PAGE, rowOf, seesMessage, similarRows, titleSql, titlesOf, toCard, waysOf, waysSql, type DialogRow } from './dialogs.ts';
 import { clientValues, teamCrowd } from './events.ts';
 import { addNote, linkedOf, notesOf, twinsOf } from './notes.ts';
 import { extrasOf, freshSql, markSeen, NOTHING, seenAll } from './unread.ts';
@@ -43,6 +43,8 @@ const outgoing = z.object({
   subject: z.string().max(300).nullish(),
   /** Одобренный сервисом шаблон вместо текста: GET /inbox/templates. */
   template: z.object({ id: z.string().min(1).max(200), values: z.array(z.string().max(1000)).max(30).default([]) }).nullish(),
+  /** Метка нажатия: с той же меткой второе сообщение не появится. */
+  press: z.string().regex(/^[\w-]{8,64}$/).optional(),
 });
 const values = z.record(z.string().max(60), z.json());
 const rule = z.object({
@@ -77,8 +79,9 @@ export default async function inbox(app: FastifyInstance) {
     // Заявки клиента, а не только те, что начались из этой переписки.
     const requests = await db`select r.id, r.no, r.title, r.status from requests r where (r.dialog_id = ${d.id} or r.row_id = ${d.row_id}) and ${(await seesSql(db, u)).where} order by r.created_at desc limit 50`;
     const { newFrom, ...extra } = (await extrasOf(db, u, [d.id])).get(d.id) ?? NOTHING;
+    const doors = [...new Map(contacts.filter((c) => c.several).map((c) => [`${c.channel} ${c.account}`, { channel: c.channel, name: c.account }])).values()];
     return {
-      ...toCard(d, [...new Set(contacts.map((c) => c.channel))], cover, (await titlesOf(db, u, [d.row_id])).get(d.row_id ?? '')), ...extra, newFrom, notes: await notesOf(db, d.id), twins: await twinsOf(db, u, d, cover), contacts: contacts.map(cover.contact), ...(await messagesOf(db, u, d.id)), row, similar: row ? [] : await similarRows(db, u, contacts),
+      ...toCard(d, { channels: [...new Set(contacts.map((c) => c.channel))], ...(doors.length ? { doors } : {}) }, cover, (await titlesOf(db, u, [d.row_id])).get(d.row_id ?? '')), ...extra, newFrom, notes: await notesOf(db, d.id), twins: await twinsOf(db, u, d, cover), contacts: contacts.map(cover.contact), ...(await messagesOf(db, u, d.id)), row, similar: row ? [] : await similarRows(db, u, contacts),
       requests: requests.map((r) => ({ id: r.id, no: r.no, title: r.title, status: r.status })), replyVia: await replyContact(db, d.id, null, how), newRow: fresh && { ...fresh, data: coverData(await loadFields(db, fresh.baseId), fresh.data) },
     };
   }
@@ -86,7 +89,7 @@ export default async function inbox(app: FastifyInstance) {
   async function send(tx: Db, u: SessionUser, d: DialogRow, b: z.infer<typeof outgoing>, requestId: string | null) {
     let { text } = b;
     // Текст шаблона собирает сама очередь: другого текста вместе с ним сервис не примет.
-    if (b.template) return queueMessage(tx, { dialogId: d.id, contactId: b.contactId, text: '', userId: u.id, robot: !!u.key, requestId, template: b.template });
+    if (b.template) return queueMessage(tx, { dialogId: d.id, contactId: b.contactId, text: '', userId: u.id, robot: !!u.key, requestId, template: b.template, press: b.press });
     if (b.templateId) {
       const [t] = await tx<{ text: string }[]>`select text from reply_templates where id = ${b.templateId} and archived_at is null`;
       if (!t) throw missing('Такой заготовки больше нет');
@@ -94,7 +97,7 @@ export default async function inbox(app: FastifyInstance) {
     } else if (textRefs(text).length) throw bad('В тексте осталась незаполненная подстановка в фигурных скобках. Замените её словами');
     if (b.files.length && (await mayUseFiles(tx, u, b.files)) < new Set(b.files).size) throw bad('Один из файлов вам недоступен, загрузите его заново');
     const subject = oneLine(b.subject ?? '');
-    return queueMessage(tx, { dialogId: d.id, contactId: b.contactId, text, files: b.files, replyTo: b.replyTo, userId: u.id, robot: !!u.key, requestId, ...(subject ? { meta: { mail: { subject } } } : {}) });
+    return queueMessage(tx, { dialogId: d.id, contactId: b.contactId, text, files: b.files, replyTo: b.replyTo, userId: u.id, robot: !!u.key, requestId, press: b.press, ...(subject ? { meta: { mail: { subject } } } : {}) });
   }
 
   // ——— Список и диалог ———
@@ -117,7 +120,7 @@ export default async function inbox(app: FastifyInstance) {
     const { join, fresh } = freshSql(sql, u);
     // «Без ответа»: сверху те, у кого срок ответа ближе. У почты срока нет, но и ей пора ответить за сутки. Кому обычный ответ уже не отправить, те внизу.
     const order = q.tab === 'waiting' ? sql`coalesce(w.until <= now(), false), coalesce(w.until, d.waiting_since + interval '1 day'), d.waiting_since` : sql`d.last_at desc`;
-    const list = await sql<(DialogRow & { channels: string[] })[]>`select d.*, array(select distinct c.channel from contacts c where c.dialog_id = d.id) as channels from dialogs d ${join} ${q.tab === 'waiting' ? sql`left join lateral (select c.until from contacts c where c.dialog_id = d.id order by c.last_in_at desc nulls last limit 1) w on true` : sql``} where ${where}
+    const list = await sql<(DialogRow & { ways: { channel: string; account: string }[] })[]>`select d.*, ${waysSql(sql).column} from dialogs d ${join} ${q.tab === 'waiting' ? sql`left join lateral (select c.until from contacts c where c.dialog_id = d.id order by c.last_in_at desc nulls last limit 1) w on true` : sql``} where ${where}
       ${q.tab === 'waiting' ? sql`and d.status = 'open' and d.waiting_since is not null` : q.tab === 'mine' ? sql`and d.assignee_id = ${u.id} and d.status = 'open'` : q.tab === 'closed' ? sql`and d.status = 'closed'` : q.tab === 'any' ? sql`` : sql`and d.status = 'open'`}
       ${q.channel ? sql`and exists (select 1 from contacts c where c.dialog_id = d.id and c.channel = ${q.channel} ${q.account === undefined ? sql`` : sql`and c.account = ${q.account}`})` : sql``}
       ${q.assignee === 'none' ? sql`and d.assignee_id is null` : q.assignee ? sql`and d.assignee_id = ${q.assignee}` : sql``} ${q.unread ? sql`and ${fresh}` : sql``}
@@ -128,6 +131,7 @@ export default async function inbox(app: FastifyInstance) {
     const page = list.slice(0, PAGE);
     const extras = await extrasOf(sql, u, page.map((d) => d.id));
     const titles = await titlesOf(sql, u, page.map((d) => d.row_id));
+    const names = await doorNames(sql);
     // Слово нашлось в самой переписке: показываем, где, и открываем диалог сразу на этом месте.
     const hits = q.search ? await sql<{ dialog_id: string; id: string; text: string }[]>`select distinct on (dialog_id) dialog_id, id, text from client_messages where dialog_id = any(${page.map((d) => d.id)}::uuid[]) and removed_at is null and text ilike ${like} order by dialog_id, at desc, id desc` : [];
     const hit = new Map(hits.map((h) => [h.dialog_id, { id: h.id, text: around(h.text, q.search) }]));
@@ -135,7 +139,7 @@ export default async function inbox(app: FastifyInstance) {
       waiting, more: list.length > PAGE,
       items: page.map((d) => {
         const { newFrom: _, ...extra } = extras.get(d.id) ?? NOTHING;
-        return { ...toCard(d, d.channels, cover, titles.get(d.row_id ?? '')), ...extra, ...(q.search ? { hit: hit.get(d.id) ?? null } : {}) };
+        return { ...toCard(d, waysOf(d.ways, names), cover, titles.get(d.row_id ?? '')), ...extra, ...(q.search ? { hit: hit.get(d.id) ?? null } : {}) };
       }),
     };
   });
@@ -170,11 +174,14 @@ export default async function inbox(app: FastifyInstance) {
     return messagesOf(sql, u, d.id, q);
   });
   /** Кому этот диалог можно передать: у кого есть «Входящие». Остальных в списке нет, чтобы не узнавать об этом после нажатия. */
-  app.get('/inbox/:id/takers', async (req): Promise<string[]> => {
+  app.get('/inbox/:id/takers', async (req): Promise<Takers> => {
     const u = needInbox(req);
-    await openDialog(sql, u, read(one, req.params).id);
-    return (await sql<{ id: string }[]>`select distinct u.id from users u join user_roles ur on ur.user_id = u.id join roles r on r.id = ur.role_id left join grants g on g.role_id = r.id and g.object = 'inbox'
-      where u.status = 'active' and (r.is_admin or coalesce(g.rights ->> 'scope', 'none') <> 'none')`).map((x) => x.id);
+    const d = await openDialog(sql, u, read(one, req.params).id);
+    const list = await sql<{ id: string; admin: boolean }[]>`select u.id, bool_or(r.is_admin) as admin from users u join user_roles ur on ur.user_id = u.id join roles r on r.id = ur.role_id left join grants g on g.role_id = r.id and g.object = 'inbox'
+      where u.status = 'active' and (r.is_admin or coalesce(g.rights ->> 'scope', 'none') <> 'none') group by u.id`;
+    const doors = await sql<{ channel: string; account: string }[]>`select distinct channel, account from contacts where dialog_id = ${d.id}`;
+    const open = await Promise.all(doors.map((x) => doorPeople(sql, x.channel, x.account)));
+    return { ids: list.map((x) => x.id), strangers: list.filter((x) => !x.admin && open.some((who) => who && !who.has(x.id))).map((x) => x.id) };
   });
   app.get('/inbox/:id/linked', async (req): Promise<LinkedBase[]> => {
     const u = needInbox(req);

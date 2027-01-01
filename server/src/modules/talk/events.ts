@@ -7,7 +7,7 @@ import { hasWord, type AssignRule, type Call } from '@crm/shared/talk';
 import { loadUser } from '../../core/access.ts';
 import { doorPeople } from '../../core/accounts.ts';
 import { config } from '../../config.ts';
-import { answeredBy, getChannel, loadInbox, stillWaits, type CardsEvent, type ClientEvent } from '../../core/channels.ts';
+import { answeredBy, getChannel, isUnsure, loadInbox, stillWaits, type CardsEvent, type ClientEvent } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { emit, notify, on } from '../../core/events.ts';
 import type { Db, Fragment, Sql } from '../../db.ts';
@@ -279,6 +279,6 @@ on('client_failed', async (tx, e: { messageId: string }) => {
   for (const id of to ? [to] : await pool(tx, m.team_id, await doorOf(tx, m as never))) {
     const user = await loadUser(tx, id);
     // Ответ мог уйти из заявки, а «Входящие» сотруднику закрыты: ведём туда, где он сможет повторить.
-    if (user) await notify(tx, [user.id], phrase('Сообщение клиенту не дошло: {name}. {error}', { name: (await addressCover(tx, user)).dialog(m as unknown as { name: string; no: number }), error: m.why ?? m.error }), inboxScope(user.access) !== 'none' || !m.request_id ? `/inbox/${m.dialog_id}` : `/requests/${m.request_id}?tab=client`, 'error');
+    if (user) await notify(tx, [user.id], phrase(isUnsure(m as never) ? 'Неизвестно, дошло ли сообщение: {name}. {error}' : 'Сообщение клиенту не дошло: {name}. {error}', { name: (await addressCover(tx, user)).dialog(m as unknown as { name: string; no: number }), error: m.why ?? m.error }), inboxScope(user.access) !== 'none' || !m.request_id ? `/inbox/${m.dialog_id}` : `/requests/${m.request_id}?tab=client`, 'error');
   }
 });

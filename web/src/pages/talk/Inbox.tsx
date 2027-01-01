@@ -1,12 +1,13 @@
 // «Входящие»: все диалоги с клиентами из всех каналов.
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowLeft, ArrowRightLeft, BellRing, CheckCheck, Info, MailOpen, MessageCircle, MessageCircleOff, MoreHorizontal, Search, Settings2, TriangleAlert, UserCheck, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRightLeft, Ban, BellRing, CheckCheck, CircleHelp, Info, MailOpen, MessageCircle, MessageCircleOff, MoreHorizontal, Search, Settings2, TriangleAlert, UserCheck, X } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import { tr } from '@crm/shared/i18n';
 import type { ClientMessage, DialogCard, DialogDetail, InboxList, InboxTab } from '@crm/shared/talk';
-import { api, queryClient, steady, useGet, useSend, type ApiFail } from '../../app/api';
+import { netOf } from '@crm/shared/upgrade/bridges';
+import { api, queryClient, refresh, steady, useGet, useSend, type ApiFail } from '../../app/api';
 import { useCan, useDirectory, useMe } from '../../app/session';
 import { Dialog, Empty, IconButton, Loading, Segmented } from '../../ui/kit';
 import { useMedia, usePhone } from '../../ui/media';
@@ -18,6 +19,7 @@ import { ClientChat } from './ClientChat';
 import { ClientSide } from './ClientSide';
 import { useDraftText } from './drafts';
 import { FilterButton, FilterLine, isSifted, siftQuery, type Sift } from './Filters';
+import { Forget } from './Forget';
 import { HabitsDialog } from './HabitsDialog';
 import { Pass } from './Pass';
 import { clock, when } from './parts';
@@ -47,10 +49,10 @@ function Item({ d, open, search }: { d: DialogCard; open: boolean; search: strin
       <span className="inbox-top"><b>{d.name}</b><time dateTime={d.lastAt} title={clock(d.lastAt)}>{when(d.lastAt)}</time></span>
       <span className="inbox-text"><span>{said}</span>{(d.unread > 0 || d.marked) && <b className="nav-count" aria-label={d.unread ? tr('Новых сообщений: {n}', { n: d.unread }) : tr('Не прочитано')}>{d.unread ? (d.unread > 99 ? '99+' : d.unread) : ''}</b>}</span>
       <span className="inbox-foot">
-        {d.channels.map((c) => <span key={c} className="inbox-way"><BrandPill channel={c} icon={channels.icon(c)} name={channels.name(c).split(',')[0]} title={channels.name(c)} /></span>)}
+        {channels.ways(d).map((w) => <span key={w.key} className="inbox-way"><BrandPill channel={w.channel} icon={channels.icon(w.channel)} name={w.name} title={w.title} /></span>)}
         <span className="inbox-whose"><span>{d.assigneeId ? (d.assigneeId === me.id ? tr('Ваш') : dir.user(d.assigneeId)?.name) : tr('Никто не взял')}</span></span>
         {d.waitingSince && !d.closed && <span className={left !== null && left <= 0 ? 'inbox-failed' : 'inbox-wait'}>{left !== null && left <= 0 ? tr('Срок ответа вышел') : left !== null && left < HURRY ? tr('Ответить до {at}', { at: clock(d.until!) }) : tr('Ждёт ответа')}</span>}
-        {d.failed && <span className="inbox-failed"><TriangleAlert size={13} /> {tr('Не ушло')}</span>}
+        {d.failed && (d.unsure ? <span className="inbox-wait"><CircleHelp size={13} /> {tr('Не подтверждено⟨сообщение⟩')}</span> : <span className="inbox-failed"><TriangleAlert size={13} /> {tr('Не ушло')}</span>)}
         {d.closed && <span>{tr('Закрыт')}</span>}
       </span>
     </Link>
@@ -119,11 +121,15 @@ function DialogView({ id }: { id: string }) {
   const [old, setOld] = useState<{ list: ClientMessage[]; more: boolean } | null>(null);
   const [side, setSide] = useState(false);
   const [passing, setPassing] = useState(false);
+  const [forgetting, setForgetting] = useState(false);
   const phone = usePhone();
   const refreshAll = { refresh: ['/inbox'] };
   const take = useSend(() => api.post(`/inbox/${id}/take`), { ...refreshAll, done: tr('Диалог ваш') });
   const close = useSend((path: 'close' | 'reopen') => api.post(`/inbox/${id}/${path}`), refreshAll);
   const channels = useChannels();
+  // «Личное» бывает только у номера через мост, и список этот ведёт администратор.
+  const forgets = useCan('settings') && !!data?.contacts.some((c) => netOf(c.channel));
+  const forgo = useSend((wipe: boolean) => api.post('/messengers/personal', { dialogId: id, wipe }), { done: tr('Больше не берём'), onDone: () => { setForgetting(false); go('/inbox'); void refresh('/inbox', '/messengers'); } });
   // Клиент узнаёт, что его прочитали, только если это разрешено подключению и диалог действительно на экране.
   const news = data?.messages.findLast((m) => m.incoming)?.id;
   const reads = !!data?.contacts.some((c) => channels.find(c.channel)?.acts.read !== undefined);
@@ -187,7 +193,7 @@ function DialogView({ id }: { id: string }) {
       <section className="inbox-chat" aria-label={data.name}>
         <header>
           <span className="inbox-back"><IconButton label={tr('Ко всем диалогам')} onClick={() => go('/inbox')}><ArrowLeft size={18} /></IconButton></span>
-          <div><h2 title={data.name}>{data.name}</h2><small className="hint inbox-from">{[...new Set(data.contacts.map((c) => c.channel))].map((c) => <BrandPill key={c} channel={c} icon={channels.icon(c)} name={channels.name(c)} />)}<span>{data.closed ? tr('Диалог закрыт') : who}</span></small></div>
+          <div><h2 title={data.name}>{data.name}</h2><small className="hint inbox-from">{channels.ways(data).map((w) => <BrandPill key={w.key} channel={w.channel} icon={channels.icon(w.channel)} name={w.title} />)}<span>{data.closed ? tr('Диалог закрыт') : who}</span></small></div>
           {!phone && <span className="inbox-acts">
             {!data.assigneeId && !data.closed && <button type="button" className="btn" disabled={take.isPending} onClick={() => take.mutate()}>{tr('Взять себе')}</button>}
             <button type="button" className="btn" disabled={close.isPending} onClick={() => close.mutate(data.closed ? 'reopen' : 'close')}>{data.closed ? tr('Открыть снова') : tr('Закрыть')}</button>
@@ -201,6 +207,7 @@ function DialogView({ id }: { id: string }) {
                 <DropdownMenu.Item className="menu-item" onSelect={() => setPassing(true)}><ArrowRightLeft size={16} /> {tr('Передать коллеге')}</DropdownMenu.Item>
                 <DropdownMenu.Item className="menu-item" onSelect={() => later.mutate()}><MailOpen size={16} /> {tr('Отметить непрочитанным')}</DropdownMenu.Item>
                 {reads && data.waitingSince && !data.closed && <DropdownMenu.Item className="menu-item" disabled={seen.isPending} onSelect={() => seen.mutate()}><CheckCheck size={16} /> {tr('Показать клиенту, что прочитано')}</DropdownMenu.Item>}
+                {forgets && <DropdownMenu.Item className="menu-item" onSelect={() => setForgetting(true)}><Ban size={16} /> {tr('Убрать из CRM и больше не брать')}</DropdownMenu.Item>}
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -218,6 +225,7 @@ function DialogView({ id }: { id: string }) {
       <aside className="inbox-side"><ClientSide d={data} /></aside>
       <Dialog side open={side} onOpenChange={setSide} title={tr('О клиенте')}><ClientSide d={data} /></Dialog>
       {passing && <Pass d={data} onClose={() => setPassing(false)} />}
+      {forgetting && <Forget name={data.name} busy={forgo.isPending} onYes={(wipe) => forgo.mutate(wipe)} onClose={() => setForgetting(false)} />}
     </>
   );
 }
@@ -270,7 +278,7 @@ export function Inbox({ id }: { id?: string }) {
             options={[{ value: 'waiting', label: waiting ? tr('Без ответа, {n}', { n: waiting }) : tr('Без ответа') }, { value: 'mine', label: tr('Мои') }, { value: 'all', label: tr('Все') }, { value: 'closed', label: tr('Закрытые') }]} />
         )}
         <FilterLine value={sift} onChange={setSift} />
-        {!everywhere && tab === 'waiting' && items.length > 1 && <p className="hint inbox-where">{tr('Сверху те, у кого скоро выйдет срок ответа.')}</p>}
+        {!everywhere && tab === 'waiting' && items.length > 1 && <p className="hint inbox-where">{items.some((d) => d.until) ? tr('Сверху те, кто ждёт дольше и у кого раньше выйдет срок ответа.') : tr('Сверху те, кто ждёт дольше.')}</p>}
         <NewsLine open={id} list={rows} />
         <div className="inbox-items" ref={rows} onKeyDown={(e) => walk(e, rows.current)}>
           {error && <p className="hint pad">{error.message}</p>}

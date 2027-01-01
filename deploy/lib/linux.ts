@@ -7,12 +7,15 @@ import { basename } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { tr } from '@crm/shared/i18n';
+import type { BridgesFile } from '@crm/shared/upgrade/bridges';
 import { RELEASE_KEYS } from '@crm/shared/upgrade/keys';
 import { BACKUP_ID } from '@crm/shared/upgrade/system';
 import { bad, conflict } from '../../server/src/core/errors.ts';
 import { PLATFORM } from '../../server/src/modules/system/release.ts';
+import { bridgeUnit } from './bridge-files.ts';
+import { bridgesOn } from './bridges.ts';
 import { awayCalls, awayList, basesOf, BACKUPS, CLOSED, envOf, ETC, isFar, RELEASES, SITE, siteSchema, SITES, userOf, VAR, type Site } from './files.ts';
-import { put, type Hands } from './hands.ts';
+import { get, put, type Hands } from './hands.ts';
 import { holdInner, runInner, type InnerCall } from './inner.ts';
 
 export const cores = (): number => availableParallelism();
@@ -33,6 +36,8 @@ export async function idsOf(user: string): Promise<Ids> {
   known.set(user, ids);
   return ids;
 }
+/** Пользователя удалили: следующий с таким именем получит другой номер. */
+export const forgetIds = (user: string): void => void known.delete(user);
 const PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 interface Call {
   as?: string;
@@ -108,6 +113,16 @@ export async function answers(site: Site, seconds: number): Promise<boolean> {
   return false;
 }
 
+// ——— Мосты вместе с CRM ———
+
+export const bridgesFile = (site: string): Promise<BridgesFile | null> => get<BridgesFile>(`${VAR}/${site}/state/bridges.json`);
+/** Сначала мост, потом CRM: пока она закрывается, принимать сообщения уже некому. */
+export const stopBridges = async (site: string): Promise<void> => void (await quiet('/usr/bin/systemctl', ['stop', bridgeUnit(site, '*')]));
+/** Не поднялся мост: это не повод считать, что не поднялась CRM. Его покажет страница «Каналы». */
+export async function startBridges(site: string): Promise<void> {
+  for (const net of bridgesOn(await bridgesFile(site))) await quiet('/usr/bin/systemctl', ['start', '--no-block', bridgeUnit(site, net)]);
+}
+
 /** Чем зовут команду программы от пользователя копии. */
 async function innerCall(s: Site, version: string, base: string, data?: string): Promise<Omit<InnerCall, 'args'>> {
   const program = `${RELEASES}/${version}`;
@@ -176,12 +191,13 @@ export async function handsOf(s: Site): Promise<Hands> {
       },
     },
     async stop() {
+      await stopBridges(s.name);
       await systemctl('stop', unit(s.name));
     },
     async start() {
       await quiet('/usr/bin/systemctl', ['reset-failed', unit(s.name)]);
       await systemctl('start', unit(s.name));
-      if (await answers(s, 120)) return;
+      if (await answers(s, 120)) return startBridges(s.name);
       const why = await quiet('/usr/bin/journalctl', ['-u', unit(s.name), '-n', '20', '--no-pager', '-o', 'cat']);
       console.error(why ?? '');
       throw conflict('CRM запустилась, но не отвечает. Последние строки её журнала записаны в журнале службы');

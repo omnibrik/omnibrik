@@ -1,13 +1,12 @@
 // Что ход обновления умеет делать с сервером. Сам ход (flow.ts, backup.ts) о systemd и PostgreSQL не знает: на Ubuntu эти руки даёт linux.ts,
 // в проверках их заменяют местной базой и обычными процессами.
-import { randomUUID } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
-import { lstat, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, open, readFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Phrase } from '@crm/shared/i18n';
 import type { Backup, Job, SystemFile } from '@crm/shared/upgrade/system';
-import { swap } from '../../server/src/core/swap.ts';
+import { putFile as put } from '../../server/src/core/swap.ts';
 import type { Measure } from '../../server/src/modules/system/measure.ts';
 
 export interface Held {
@@ -85,18 +84,7 @@ export interface Hands {
 
 // ——— Файлы службы ———
 
-/** Файл появляется целиком или не появляется. Имя случайное и новое: в чужой папке по нему нельзя заранее подложить ссылку. */
-export async function put(path: string, text: string | Buffer, mode = 0o640, own?: (temp: string) => Promise<void>): Promise<void> {
-  const temp = `${path}.${randomUUID().slice(0, 8)}`;
-  try {
-    await writeFile(temp, text, { flag: 'wx', mode });
-    await own?.(temp);
-    await swap(temp, path);
-  } catch (e) {
-    await rm(temp, { force: true });
-    throw e;
-  }
-}
+export { put };
 export async function get<T>(path: string): Promise<T | null> {
   const text = await readFile(path, 'utf8').catch(() => null);
   if (text === null) return null;

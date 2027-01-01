@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { tr } from '@crm/shared/i18n';
 import { PROJECT_REPO } from '@crm/shared/project';
+import { BRIDGES_FILE, BRIDGES_TAG } from '@crm/shared/upgrade/bridges';
 import { AppError, bad } from '../../core/errors.ts';
 import { openSecret, readable, sealSecret } from '../../core/security.ts';
 import type { Db } from '../../db.ts';
@@ -100,3 +101,11 @@ export const askFeed = async (p: Place, token: string | null): Promise<string> =
 /** Сам файл выпуска. */
 export const askFile = (p: Place, token: string | null, r: { version: string; file: string }, max: number): Promise<Response> =>
   either(p, token, (key) => fromHub(p, key, `tags/v${r.version}`, r.file.split('/').at(-1)!, max), () => follow(fileUrl(p, r), { max }));
+
+// ——— Мосты ———
+
+/** Подписанный список проверенных мостов. На GitHub он лежит отдельным выпуском, последним тот не помечен. Своё место выпусков: файл рядом с versions.json. */
+export const askBridges = async (p: Place, token: string | null): Promise<string> =>
+  (await either(p, token, (key) => fromHub(p, key, `tags/${BRIDGES_TAG}`, BRIDGES_FILE), () => follow(p.repo ? `${hub.web}/${p.repo}/releases/download/${BRIDGES_TAG}/${BRIDGES_FILE}` : new URL(BRIDGES_FILE, p.feed).href))).text();
+/** Сама программа со страницы её авторов: адрес взят из подписанного списка. Ключ доступа к нашему хранилищу авторам не уходит. */
+export const askProgram = (url: string, max: number): Promise<Response> => follow(url.replace(/^https:\/\/github\.com(?=\/)/, hub.web), { max });
