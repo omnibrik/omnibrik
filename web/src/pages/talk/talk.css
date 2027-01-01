@@ -156,6 +156,8 @@
 .inbox-foot > :is(.inbox-way, .inbox-whose) > span { overflow: hidden; text-overflow: ellipsis; }
 .inbox-foot .inbox-wait { color: var(--warn); font-weight: 500; }
 .inbox-foot .inbox-failed { color: var(--danger); font-weight: 500; }
+.inbox-from { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 3px; }
+.chat-way { display: inline-flex; align-items: center; gap: 5px; }
 .inbox-none { background: var(--bg); }
 .inbox-chat { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
 .inbox-chat > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
@@ -174,7 +176,7 @@
 .client-side ul { display: grid; gap: 8px; }
 .client-side li { display: flex; align-items: flex-start; gap: 8px; }
 .client-side li > svg { flex: none; margin-top: 2px; color: var(--ink-2); }
-.client-side li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.client-side li > span:not(.brand-mark) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .client-side li small, .client-twin small { display: block; color: var(--ink-2); }
 .client-side li > .pill { flex: none; max-width: 50%; }
 .client-open { flex: 1; min-width: 0; padding: 0; border: 0; background: none; text-align: left; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; overflow-wrap: anywhere; }

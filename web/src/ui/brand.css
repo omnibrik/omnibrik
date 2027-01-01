@@ -1,0 +1,16 @@
+/* Цвета сервисов одинаковы во всех темах: по ним узнают, откуда пишет клиент. */
+.brand-mark, .brand-pill { --brand: var(--ink-3); }
+[data-brand='whatsapp'] { --brand: #1fbd5a; }
+[data-brand='telegram'] { --brand: #2aa1e0; }
+[data-brand='instagram'] { --brand: #d92e7f; }
+[data-brand='twitter'] { --brand: #16181c; }
+.brand-mark { display: inline-grid; place-items: center; flex: none; width: var(--mark); height: var(--mark); border-radius: 28%; background: var(--sunken); color: var(--ink-2); }
+.brand-mark[data-brand] { background: var(--brand); color: #fff; }
+.brand-mark[data-brand='instagram'] { background: radial-gradient(circle at 28% 108%, #fdd66b 0 8%, #f9633f 42%, #d62976 66%, #7a3bd0 100%); }
+.brand-mark[data-brand='twitter'] { box-shadow: 0 0 0 1px color-mix(in srgb, #fff 24%, transparent); }
+.brand-mark > svg { display: block; }
+.brand-mark[data-brand] > svg { width: 68%; height: 68%; fill: currentColor; }
+.brand-mark[data-brand='telegram'] > svg { width: 100%; height: 100%; }
+.brand-pill { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 8px 2px 3px; border-radius: 99px; background: color-mix(in srgb, var(--brand) 16%, transparent); color: var(--ink); font-size: 12.5px; line-height: 16px; white-space: nowrap; }
+.brand-pill > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+@media (forced-colors: active) { .brand-mark[data-brand] { background: Canvas; color: CanvasText; } .brand-pill { outline: 1px solid; } }

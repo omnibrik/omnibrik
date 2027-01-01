@@ -9,9 +9,10 @@ import { api, useGet, useSend } from '../../app/api';
 import { useDirectory } from '../../app/session';
 import { FieldsForm, FieldValue } from '../../ui/fields';
 import { PickFrom, toSend, useInitial } from '../../ui/picks';
-import { Dialog, Icon, IconButton, Picker } from '../../ui/kit';
+import { Dialog, IconButton, Picker } from '../../ui/kit';
 import { Contact } from '../bases/Contact';
 import { StartDialog } from '../tasks/StartDialog';
+import { Brand } from '../../ui/Brand';
 import { useChannels } from './channels';
 import { Linked, RowOver } from './Linked';
 import { Merge } from './Merge';
@@ -101,7 +102,7 @@ export function ClientSide({ d }: { d: DialogDetail }) {
         <ul>
           {d.contacts.map((c) => (
             <li key={c.id}>
-              <Icon name={channels.icon(c.channel)} size={16} />
+              <Brand channel={c.channel} icon={channels.icon(c.channel)} size={20} />
               <span>{channels.who(c) || channels.name(c.channel)}<small>{[channels.place(c.channel, c.account), c.name !== channels.who(c) && c.name, c.phone && !channels.who(c).includes(c.phone) && c.phone].filter(Boolean).join(', ')}</small></span>
               {d.contacts.length > 1 && <button type="button" className="link" disabled={split.isPending} onClick={() => split.mutate(c.id)}>{tr('Отделить')}</button>}
             </li>

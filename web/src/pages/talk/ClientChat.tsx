@@ -8,10 +8,11 @@ import { textRefs } from '@crm/shared/process';
 import { cutText, fileWords, replyLook, type ClientMessage, type ContactView, type DialogNote, type FirstWay, type ReplyTemplate } from '@crm/shared/talk';
 import { api, refresh, useGet, useSend } from '../../app/api';
 import { useDirectory } from '../../app/session';
-import { Icon, IconButton, Select } from '../../ui/kit';
+import { IconButton, Select } from '../../ui/kit';
 import { isTouch, usePhone } from '../../ui/media';
 import { say } from '../../ui/toast';
 import { Bubble } from './Bubble';
+import { Brand } from '../../ui/Brand';
 import { useChannels } from './channels';
 import { Composer, type ComposerHandle } from './Composer';
 import { useReply } from './drafts';
@@ -196,7 +197,8 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
     <>
       <p className="chat-seen">
         <Eye size={15} /> <b>{tr('Увидит клиент')}</b>
-        {options.length > 1 ? <Select label={tr('Куда ответить')} value={contact?.id ?? (start ? wayKey(start) : null)} options={options} onChange={(v) => { setVia(v); set({ reply: null }); }} /> : <span><Icon name={channel.icon} size={14} /> {contact && channel.address === 'id' ? channels.place(contact.channel, ours(contact)) : options[0]?.label}</span>}
+        <Brand channel={channel.id} icon={channel.icon} size={20} />
+        {options.length > 1 ? <Select label={tr('Куда ответить')} value={contact?.id ?? (start ? wayKey(start) : null)} options={options} onChange={(v) => { setVia(v); set({ reply: null }); }} /> : <span>{contact && channel.address === 'id' ? channels.place(contact.channel, ours(contact)) : options[0]?.label}</span>}
         {contact?.until && !contact.closed && <small title={tr('Обычным сообщением можно ответить до {at}', { at: clock(contact.until) })}>{phone ? (isNextDay(contact.until) ? tr('до завтра, {time}', { time: hour(contact.until) }) : tr('до {time}', { time: clock(contact.until) })) : tr('Ответить до {at}', { at: clock(contact.until) })}</small>}
       </p>
       {contact?.closed && <p className="chat-note" role="status">{contact.closed}</p>}

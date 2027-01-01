@@ -8,10 +8,11 @@ import { tr } from '@crm/shared/i18n';
 import type { ClientMessage, DialogCard, DialogDetail, InboxList, InboxTab } from '@crm/shared/talk';
 import { api, queryClient, steady, useGet, useSend, type ApiFail } from '../../app/api';
 import { useCan, useDirectory, useMe } from '../../app/session';
-import { Dialog, Empty, Icon, IconButton, Loading, Segmented } from '../../ui/kit';
+import { Dialog, Empty, IconButton, Loading, Segmented } from '../../ui/kit';
 import { useMedia, usePhone } from '../../ui/media';
 import { say } from '../../ui/toast';
 import { dropNews, useNews } from './bell';
+import { BrandPill } from '../../ui/Brand';
 import { useChannels } from './channels';
 import { ClientChat } from './ClientChat';
 import { ClientSide } from './ClientSide';
@@ -46,7 +47,7 @@ function Item({ d, open, search }: { d: DialogCard; open: boolean; search: strin
       <span className="inbox-top"><b>{d.name}</b><time dateTime={d.lastAt} title={clock(d.lastAt)}>{when(d.lastAt)}</time></span>
       <span className="inbox-text"><span>{said}</span>{(d.unread > 0 || d.marked) && <b className="nav-count" aria-label={d.unread ? tr('Новых сообщений: {n}', { n: d.unread }) : tr('Не прочитано')}>{d.unread ? (d.unread > 99 ? '99+' : d.unread) : ''}</b>}</span>
       <span className="inbox-foot">
-        {d.channels.map((c) => <span key={c} className="inbox-way" title={channels.name(c)}><Icon name={channels.icon(c)} size={14} /><span>{channels.name(c)}</span></span>)}
+        {d.channels.map((c) => <span key={c} className="inbox-way"><BrandPill channel={c} icon={channels.icon(c)} name={channels.name(c)} /></span>)}
         <span className="inbox-whose"><span>{d.assigneeId ? (d.assigneeId === me.id ? tr('Ваш') : dir.user(d.assigneeId)?.name) : tr('Никто не взял')}</span></span>
         {d.waitingSince && !d.closed && <span className={left !== null && left <= 0 ? 'inbox-failed' : 'inbox-wait'}>{left !== null && left <= 0 ? tr('Срок ответа вышел') : left !== null && left < HURRY ? tr('Ответить до {at}', { at: clock(d.until!) }) : tr('Ждёт ответа')}</span>}
         {d.failed && <span className="inbox-failed"><TriangleAlert size={13} /> {tr('Не ушло')}</span>}
@@ -186,7 +187,7 @@ function DialogView({ id }: { id: string }) {
       <section className="inbox-chat" aria-label={data.name}>
         <header>
           <span className="inbox-back"><IconButton label={tr('Ко всем диалогам')} onClick={() => go('/inbox')}><ArrowLeft size={18} /></IconButton></span>
-          <div><h2 title={data.name}>{data.name}</h2><small className="hint">{data.closed ? tr('Диалог закрыт') : who}</small></div>
+          <div><h2 title={data.name}>{data.name}</h2><small className="hint inbox-from">{[...new Set(data.contacts.map((c) => c.channel))].map((c) => <BrandPill key={c} channel={c} icon={channels.icon(c)} name={channels.name(c)} />)}<span>{data.closed ? tr('Диалог закрыт') : who}</span></small></div>
           {!phone && <span className="inbox-acts">
             {!data.assigneeId && !data.closed && <button type="button" className="btn" disabled={take.isPending} onClick={() => take.mutate()}>{tr('Взять себе')}</button>}
             <button type="button" className="btn" disabled={close.isPending} onClick={() => close.mutate(data.closed ? 'reopen' : 'close')}>{data.closed ? tr('Открыть снова') : tr('Закрыть')}</button>

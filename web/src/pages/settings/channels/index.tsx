@@ -8,7 +8,8 @@ import { dateText, tr } from '@crm/shared/i18n';
 import type { AccountAsk, AccountView, ChannelsPage, ChannelState, GoneAccount, MessengerView } from '@crm/shared/talk';
 import { api, useGet, useSend } from '../../../app/api';
 import { useDirectory } from '../../../app/session';
-import { ConfirmButton, Empty, Icon, Loading, Pill } from '../../../ui/kit';
+import { Brand } from '../../../ui/Brand';
+import { ConfirmButton, Empty, Loading, Pill } from '../../../ui/kit';
 import { ChoiceGroupList } from '../Choices';
 import { AccountDialog } from './AccountDialog';
 
@@ -27,7 +28,7 @@ function Account({ a, c, busy, onCheck, onEdit }: { a: AccountView; c: Kind; bus
   return (
     <li className="mail-box" id={`account-${keyOf(a)}`}>
       <div className="mail-box-top">
-        <div className="channel-name"><Icon name={c.icon} size={20} /><div><b>{a.name}</b><small>{titleOf(c)}</small></div></div>
+        <div className="channel-name"><Brand channel={c.id} icon={c.icon} size={26} /><div><b>{a.name}</b><small>{titleOf(c)}</small></div></div>
         <Pill color={state.color}>{state.text}</Pill>
       </div>
       <dl className="mail-facts">
@@ -55,7 +56,7 @@ function Gone({ g, c, onBack }: { g: GoneAccount; c: Kind; onBack: (id: string) 
   const back = useSend(() => api.post(`/channels/accounts/${g.id}/restore`), { refresh: PAGE, onDone: () => onBack(g.id) });
   return (
     <li className="channel-gone">
-      <Icon name={c.icon} size={20} />
+      <Brand channel={c.id} icon={c.icon} size={26} />
       <div><b>{g.name}</b><small>{tr('{name}, отключено {date}', { name: titleOf(c), date: dateText(g.at, { day: 'numeric', month: 'long', year: 'numeric' }) })}</small></div>
       <button type="button" className="btn" disabled={back.isPending} onClick={() => back.mutate()}>{tr('Вернуть')}</button>
     </li>
@@ -81,7 +82,7 @@ function Messenger({ m, accounts, kind, onAdd }: { m: MessengerView; accounts: A
   const both = m.ways.some((w) => !w.official);
   return (
     <li className="mail-box">
-      <div className="channel-name"><Icon name={m.icon} size={20} /><h3>{m.name}</h3></div>
+      <div className="channel-name"><Brand channel={m.id} icon={m.icon} size={28} /><h3>{m.name}</h3></div>
       <ul className="channel-ways">
         {m.ways.map((w) => {
           const mine = accounts.filter((a) => a.channel === w.channel);
@@ -161,7 +162,7 @@ export default function Channels() {
           <div className="channel-adds">
             {adds.map((c) => (
               <button key={c.id} type="button" className="channel-add" onClick={() => setEdit({ channel: c.id, key: null })}>
-                <Icon name={c.icon} size={20} /><span><b>{c.name}</b><small>{c.oneByOne ? tr('Обычный аккаунт. Только личные сообщения, без рассылок') : c.replyHours ? tr('Официальный номер. Отвечать можно {n} {n|час|часа|часов} после сообщения клиента, дальше шаблоном', { n: c.replyHours }) : tr('Подключить номер или аккаунт')}</small></span><Plus size={18} />
+                <Brand channel={c.id} icon={c.icon} size={26} /><span><b>{c.name}</b><small>{c.oneByOne ? tr('Обычный аккаунт. Только личные сообщения, без рассылок') : c.replyHours ? tr('Официальный номер. Отвечать можно {n} {n|час|часа|часов} после сообщения клиента, дальше шаблоном', { n: c.replyHours }) : tr('Подключить номер или аккаунт')}</small></span><Plus size={18} />
               </button>
             ))}
           </div>

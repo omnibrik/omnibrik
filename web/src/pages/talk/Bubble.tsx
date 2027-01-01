@@ -8,6 +8,7 @@ import { api, useSend } from '../../app/api';
 import { useDirectory } from '../../app/session';
 import { Dialog } from '../../ui/kit';
 import { LetterButton, LetterHead } from '../settings/mail/Letter';
+import { Brand } from '../../ui/Brand';
 import { useChannels } from './channels';
 import { clock, FileList, hour, MessageText, seconds } from './parts';
 
@@ -103,7 +104,7 @@ export function Bubble({ m, many, onReply, onFind }: { m: ClientMessage; /** К�
         </p>
       )}
       <footer>
-        {many && <span>{channels.name(m.channel)}</span>}
+        {many && <span className="chat-way"><Brand channel={m.channel} icon={channels.icon(m.channel)} size={14} /> {channels.name(m.channel)}</span>}
         {!m.incoming && <span>{m.userId ? d.user(m.userId)?.name : call ? '' : tr('Процесс')}</span>}
         <time dateTime={m.at} title={clock(m.at)}>{hour(m.at)}</time>
         {m.editedAt && !m.removed && <small title={clock(m.editedAt)}>{tr('изменено')}</small>}
