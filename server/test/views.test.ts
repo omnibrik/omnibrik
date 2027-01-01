@@ -5,6 +5,7 @@ import { addDays } from '@crm/shared/report';
 import { ourToday } from '@crm/shared/zone';
 import ExcelJS from 'exceljs';
 import { emptyReport, type ReportConfig, type ReportResult } from '@crm/shared/report';
+import { refreshLang } from '../src/core/lang.ts';
 import { runTicks } from '../src/core/events.ts';
 import { ratesChanged } from '../src/core/rates.ts';
 import { testApp, type Client, type TestApp } from './helpers.ts';
@@ -38,6 +39,8 @@ before(async () => {
   t = await testApp();
   await t.sql`insert into settings (key, value) values ('currency', '"USD"')`;
   await t.sql`insert into settings (key, value) values ('workdays', ${t.sql.json({ timezone: 'UTC' })})`;
+  // Пояс записан мимо программы: без этого «сегодня» здесь считалось бы по часам компьютера, и ночью дни разошлись бы.
+  await refreshLang(t.sql);
   const [{ id: set }] = await t.sql`select id from rate_sets where key = 'main'`;
   await t.sql`insert into rates (set_id, code, rate, at) values (${set}, 'EUR', 2, now() - interval '1 day')`;
   await t.sql.begin((tx) => ratesChanged(tx));

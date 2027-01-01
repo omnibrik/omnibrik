@@ -7,6 +7,7 @@ import type { Plan } from '@crm/shared/config/doc';
 import { toMinor } from '@crm/shared/money';
 import { emptyCommission, type Growth, type PeopleReply } from '@crm/shared/motivation';
 import { leadMay, type LeadGrant } from '@crm/shared/rights';
+import { refreshLang } from '../src/core/lang.ts';
 import { loadUser } from '../src/core/access.ts';
 import { narrow } from '../src/core/operations.ts';
 import { createRow } from '../src/core/rows.ts';
@@ -29,6 +30,8 @@ const card = async () => ok(await lead.get(`/finance/payrolls/${sheetId}/people/
 before(async () => {
   t = await testApp();
   await t.sql`insert into settings (key, value) values ('workdays', ${t.sql.json({ days: [1, 2, 3, 4, 5, 6, 7], from: '09:00', to: '18:00', holidays: [], timezone: 'UTC' })})`;
+  // Пояс записан мимо программы: без этого «сегодня» здесь считалось бы по часам компьютера, и ночью дни разошлись бы.
+  await refreshLang(t.sql);
   lead = await t.user({ roles: ['lead'], team: 'Команда 1', name: 'Тимлид' });
   await t.sql`update teams set lead_id = ${lead.id} where name = 'Команда 1'`;
   ann = await t.user({ roles: ['sales'], team: 'Команда 1', name: 'Анна' });
