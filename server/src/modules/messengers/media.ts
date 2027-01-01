@@ -9,7 +9,8 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Db, Sql } from '../../db.ts';
 import { filesDir, storeFile } from '../bases/files.ts';
-import { absent, CHANNEL, DOMAIN, MAX_FILE, WireError } from './kit.ts';
+import { absent, DOMAIN, MAX_FILE, WireError } from './kit.ts';
+import type { Net } from './nets/index.ts';
 
 const big = () => new WireError(413, 'M_TOO_LARGE');
 export async function upload(sql: Sql, req: IncomingMessage, name: string): Promise<string> {
@@ -30,9 +31,9 @@ const idIn = (url: unknown): string | null => { const id = /^mxc:\/\/crm\.local\
 export const fileUrl = (id: string): string => `mxc://${DOMAIN}/f${id}`;
 
 /** Мосту отдаём только то, что он прислал сам, и то, что приложено к нашим сообщениям этого канала. */
-export async function download(sql: Sql, id: string, res: ServerResponse): Promise<void> {
+export async function download(sql: Sql, net: Net, id: string, res: ServerResponse): Promise<void> {
   const own = id.startsWith('f') && UUID.test(id.slice(1)) ? id.slice(1) : null;
-  const [f] = own ? await sql<{ path: string; mime: string }[]>`select f.path, f.mime from files f where f.id = ${own} and exists (select 1 from client_files x join client_messages m on m.id = x.message_id and not m.incoming join contacts c on c.id = m.contact_id where x.file_id = f.id and c.channel = ${CHANNEL})`
+  const [f] = own ? await sql<{ path: string; mime: string }[]>`select f.path, f.mime from files f where f.id = ${own} and exists (select 1 from client_files x join client_messages m on m.id = x.message_id and not m.incoming join contacts c on c.id = m.contact_id where x.file_id = f.id and c.channel = ${net.channel})`
     : UUID.test(id) ? await sql<{ path: string; mime: string }[]>`select f.path, f.mime from files f join messenger_media m on m.id = f.id where f.id = ${id}` : [];
   const full = f && resolve(filesDir(), f.path);
   const at = full && (await stat(full).catch(() => null));

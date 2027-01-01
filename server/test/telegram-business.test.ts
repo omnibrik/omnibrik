@@ -260,6 +260,33 @@ test('владелец сервера оставил только официал
   }
 });
 
+test('аккаунт уже вошёл по QR: официально он второй раз не подключается, каким бы путём ни пришёл', async () => {
+  const two = { id: 7055, is_bot: false, first_name: 'Склад', username: 'our_store' };
+  const [{ id: qr }] = await t.sql`insert into channel_accounts (channel, account, name) values ('telegram_bridge', 'qr-1', 'Склад по QR') returning id`;
+  await t.sql`insert into messenger_accounts (account_id, net, own, state) values (${qr}, 'tg', ${String(two.id)}, 'on')`;
+  joins(link('c-q', two));
+  await wait();
+  const [ask] = (await page()).asks;
+  const no = await t.admin.post(`/channels/asks/telegram_business/${ask.id}/accept`);
+  assert.deepEqual([no.status, /«Склад по QR».*дважды/.test(JSON.stringify(no.body))], [409, true]);
+  // Назвали этот аккаунт сами: причина стоит на карточке, и сообщения отсюда не записываются.
+  const { id } = await ok<{ id: string }>(t.admin.post('/channels/accounts', { channel: 'telegram_business', name: 'Склад', data: { bot: '@desk_bot', user: '@our_store' } }));
+  await t.admin.post(`/channels/accounts/${id}/check`);
+  assert.match((await own(id)).error ?? '', /подключён по QR/);
+  joins(link('c-q2', two));
+  says('c-q2', { text: 'Дважды не надо' });
+  await wait();
+  assert.match((await own(id)).error ?? '', /подключён по QR/);
+  assert.equal((await t.sql`select 1 from client_messages where text = 'Дважды не надо'`).length, 0);
+  // Из входа по QR вышли: официальное подключение проходит.
+  await t.sql`update messenger_accounts set state = 'new' where account_id = ${qr}`;
+  joins(link('c-q3', two));
+  await wait();
+  assert.equal((await own(id)).status, 'ok');
+  await ok(t.admin.del(`/channels/accounts/${id}`));
+  await t.sql`delete from channel_accounts where id = ${qr}`;
+});
+
 test('веб-хук старой настройки обновляется сам и приносит бизнес-сообщения', async () => {
   const was = config.publicUrl;
   config.publicUrl = 'https://crm.example.com';

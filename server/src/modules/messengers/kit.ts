@@ -1,14 +1,12 @@
 // Общие слова протокола, на котором говорит мост (открытый протокол чатов Matrix). За пределы этой папки они не выходят.
 import { mark, tr } from '@crm/shared/i18n';
-import type { BridgeDoor, BridgeNet } from '@crm/shared/upgrade/bridges';
+import type { BridgeDoor } from '@crm/shared/upgrade/bridges';
 import { ChannelError } from '../../core/channels.ts';
 import { faultOf } from '../../core/errors.ts';
 import { doorOf } from '../bridges/state.ts';
+import type { Net } from './nets/index.ts';
 
-export const NET: BridgeNet = 'wa';
-export const CHANNEL = 'whatsapp_bridge';
 export const DOMAIN = 'crm.local';
-export const BOT = `@whatsappbot:${DOMAIN}`;
 /** От его имени CRM отдаёт мосту команды: право на них в настройке моста есть только у него. */
 export const ADMIN = `@admin:${DOMAIN}`;
 /** Служебная комната: сюда уходят команды, сюда же приходят ответы бота. */
@@ -42,23 +40,17 @@ export const accountOf = (user: string): string | null => {
   const m = /^@n([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12}):crm\.local$/.exec(user);
   return m ? m.slice(1).join('-') : null;
 };
-export const isPerson = (user: string): boolean => user.startsWith('@whatsapp_');
-/** Как мост называет собеседника: у телефона это просто цифры, у скрытого номера «lid-цифры». */
-export const peerOf = (chat: string): string => {
-  const [id, server = ''] = chat.split('@');
-  return `@whatsapp_${server === 's.whatsapp.net' ? id : `${server.replace(/[^a-z]/g, '')}-${id}`}:${DOMAIN}`;
-};
-export const chatOfPhone = (digits: string): string => `${digits}@s.whatsapp.net`;
-export const phoneOfChat = (chat: string): string => /^(\d{5,20})@s\.whatsapp\.net$/.exec(chat)?.[1] ?? '';
+/** Это собеседник, а не мы и не сам мост. */
+export const isPerson = (net: Net, user: string): boolean => net.ghost.test(user);
 
-/** Больше о чате и человеке в журнал не пишется. */
-export const tail = (id: string): string => id.slice(1).replace(/[@:].*$/, '').replace(/\D/g, '').slice(-2) || '--';
-export const grumble = (what: string, e: unknown): void => console.error(tr('Мост {net}: {what}', { net: NET, what }), faultOf(e));
+/** Конец телефона или внутреннего номера. Больше о чате и человеке в журнал не пишется. */
+export const tail = (id: string): string => id.replace(/:crm\.local$/, '').replace(/@[a-z.]+$/, '').replace(/\D/g, '').slice(-2) || '--';
+export const grumble = (net: Net, what: string, e: unknown): void => console.error(tr('Мост {net}: {what}', { net: net.id, what }), faultOf(e));
 
 export const NO_BRIDGE = mark('Программа моста не отвечает');
 /** Вход к мосту для того, кто собирается им воспользоваться. */
-export async function needDoor(): Promise<BridgeDoor> {
-  const door = await doorOf(NET);
+export async function needDoor(net: Net): Promise<BridgeDoor> {
+  const door = await doorOf(net.id);
   if (!door) throw new ChannelError(tr(NO_BRIDGE));
   return door;
 }

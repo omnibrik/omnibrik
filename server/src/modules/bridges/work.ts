@@ -5,7 +5,6 @@ import { beats, BRIDGE_LICENSE, BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefu
 import { tellAdmins } from '../../core/accounts.ts';
 import { ifFree } from '../../core/bus.ts';
 import { choiceOf } from '../../core/choices.ts';
-import { getChannel } from '../../core/channels.ts';
 import { AppError, bad, conflict } from '../../core/errors.ts';
 import { audit, emit, notify, push } from '../../core/events.ts';
 import type { Db, Sql } from '../../db.ts';
@@ -22,7 +21,9 @@ const MINUTE = 60_000;
 export const patience = { down: 5 * MINUTE, service: 2 * 60 * MINUTE };
 const nets = (): BridgeNet[] => [...numbersIn.keys()];
 /** Название мессенджера для людей. */
-const nameOf = (net: BridgeNet): string => getChannel(BRIDGES[net].channel)?.name ?? net;
+const nameOf = (net: BridgeNet): Phrase => phrase(BRIDGES[net].name);
+/** Когда мостов несколько, о каждой работе говорим, чей он. */
+const about = (net: BridgeNet, text: Phrase): Phrase => (nets().length > 1 ? phrase('{name}. {text}', { name: nameOf(net), text }) : text);
 const changed = (db: Db) => emit(db, 'push', { userIds: 'all', topic: 'messengers' });
 const open = (w: Wish | undefined): w is Wish => !!w && w.stage !== 'failed';
 
@@ -60,7 +61,7 @@ export async function askBridge(tx: Db, o: { net: BridgeNet; do: BridgeDo; versi
     if (Object.values(k.nets).some((x) => open(x?.wish))) throw conflict('Служба ещё занята прошлой просьбой о мосте. Дождитесь её');
     k.nets[o.net] = { ...k.nets[o.net], wish };
   });
-  await audit(tx, { userId: o.by?.id ?? null, action: 'ask_service', entity: 'system', entityId: wish.id, title: TITLES[o.do](), data: { net: o.net, version } });
+  await audit(tx, { userId: o.by?.id ?? null, action: 'ask_service', entity: 'system', entityId: wish.id, title: about(o.net, TITLES[o.do]()), data: { net: o.net, version } });
   await changed(tx);
   return { id: wish.id, version };
 }
@@ -71,7 +72,7 @@ const setWish = (sql: Sql, net: BridgeNet, id: string, change: (w: Wish) => void
 async function fail(sql: Sql, net: BridgeNet, w: Wish, why: Phrase): Promise<void> {
   await setWish(sql, net, w.id, (x) => void Object.assign(x, { stage: 'failed', error: why }));
   // Окно мастера могли уже закрыть.
-  await notify(sql, w.by ? [w.by.id] : await tellWhom(sql), phrase('{what}: не вышло. {why}', { what: TITLES[w.do](), why }), PAGE, 'system');
+  await notify(sql, w.by ? [w.by.id] : await tellWhom(sql), phrase('{what}: не вышло. {why}', { what: about(net, TITLES[w.do]()), why }), PAGE, 'system');
 }
 async function send(sql: Sql, net: BridgeNet, w: Wish): Promise<void> {
   try {
@@ -107,9 +108,10 @@ async function hear(sql: Sql): Promise<void> {
       });
       // Сервер восстановили из копии: о прежних работах эта база не слышала, но рассказывать о них поздно.
       if (!was || Date.now() - Date.parse(j.finishedAt ?? j.startedAt) > 24 * 60 * MINUTE) return;
-      await audit(tx, { userId: null, action: 'bridge', entity: 'system', title: TITLES[j.do](), data: { net, ...(j.to || j.do === 'remove' ? { before: { version: j.from }, after: { version: j.to } } : { version: j.from }), result: j.result, by: j.by, ...(j.error ? { error: told(j.error) } : {}) } });
-      const text = j.result === 'ok' ? DONE[j.do]?.(j) : phrase('{what}: не вышло. {why}', { what: TITLES[j.do](), why: j.error ?? '' });
-      if (!text) return;
+      await audit(tx, { userId: null, action: 'bridge', entity: 'system', title: about(net, TITLES[j.do]()), data: { net, ...(j.to || j.do === 'remove' ? { before: { version: j.from }, after: { version: j.to } } : { version: j.from }), result: j.result, by: j.by, ...(j.error ? { error: told(j.error) } : {}) } });
+      const done = j.result === 'ok' ? DONE[j.do]?.(j) : phrase('{what}: не вышло. {why}', { what: TITLES[j.do](), why: j.error ?? '' });
+      if (!done) return;
+      const text = about(net, done);
       if (j.result !== 'ok') return void (await tellAdmins(tx, text));
       await notify(tx, was.wish?.by ? [was.wish.by.id] : await tellWhom(tx), text, PAGE, 'system');
     });

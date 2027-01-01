@@ -168,7 +168,7 @@ export default function Channels() {
       </section>
       <ChoiceGroupList group="clients" only={(id) => id === 'coldDays' || id === 'clientGone' || id === 'holdHours' || (id === 'bridgeUpdates' && programs.length > 0)} title={tr('Правила переписки')} />
       {enter && <NumberWizard channel={kind(enter.channel)} id={enter.id} name={data.accounts.find((a) => a.id === enter.id)?.name} taken={data.accounts.map((a) => a.name)} onMade={(id) => setEnter({ ...enter, id })} onClose={() => { setEnter(null); if (enter.id) see(`account-${enter.id}`); }} onOfficial={official ? () => { setEnter(null); add(official); } : undefined} />}
-      {personal && <PersonalDialog id={personal.id!} name={personal.name} onClose={() => setPersonal(null)} />}
+      {personal && <PersonalDialog id={personal.id!} channel={personal.channel} name={personal.name} onClose={() => setPersonal(null)} />}
       {left && <LeftDialog left={left} onClose={() => setLeft(null)} />}
       {edit && channel && <AccountDialog channel={kind(channel)} account={shown} asks={data.asks.filter((a) => a.channel === channel)} onClose={close} onMade={(id) => setEdit({ channel, key: id })} />}
     </div>

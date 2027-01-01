@@ -1,4 +1,4 @@
-# Мосты это чужие программы, через которые работает WhatsApp с обычного номера. В проекте их нет: сервер покупателя скачивает их у авторов по нашему подписанному списку.
+# Мосты это чужие программы, через которые работают WhatsApp и другие мессенджеры с обычного номера. В проекте их нет: сервер покупателя скачивает их у авторов по нашему подписанному списку.
 # Раз в неделю: цел ли список и работает ли последняя версия авторов рядом с CRM, от установки до кода на экране. Номера здесь нет, поэтому войти до конца нельзя.
 # Отдельно от check.yml намеренно: чужие серверы не должны запирать выпуск CRM. Саму программу не сохраняем ни во вложения, ни в кэш.
 name: Мосты
@@ -8,8 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Какую версию авторов проверить, например 0.2612.0. Пусто: последнюю'
+        description: 'Какую версию авторов проверить, например 0.2612.0. Пусто: последние версии всех мостов'
         type: string
+      net:
+        description: 'Чей это мост, если версия названа'
+        type: choice
+        options: [wa, tg]
+        default: wa
 
 permissions:
   contents: read
@@ -24,8 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      versions: ${{ steps.list.outputs.versions }}
-      newer: ${{ steps.list.outputs.newer }}
+      nets: ${{ steps.list.outputs.nets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,16 +42,24 @@ jobs:
       - id: list
         env:
           GH_TOKEN: ${{ github.token }}
+          ONLY_VERSION: ${{ inputs.version }}
+          ONLY_NET: ${{ inputs.net }}
         run: node .github/scripts/bridges.mjs list
 
   try:
-    name: Мост рядом с CRM
+    name: Мост ${{ matrix.name }} рядом с CRM
     needs: list
+    strategy:
+      # Сломался один мост, а об остальных всё равно узнаем.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.nets) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       CRM_TRIAL_KEY: ${{ github.workspace }}/../trial.pem
-      VERSIONS: ${{ inputs.version || needs.list.outputs.versions }}
+      NET: ${{ matrix.net }}
+      VERSIONS: ${{ matrix.versions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,42 +75,48 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           npm run release -- "$(grep -m1 -oE '^## \[?[0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md | grep -oE '[0-9.]+$')" --trial
-          node .github/scripts/bridges.mjs sign "$VERSIONS" "$RUNNER_TEMP/bridges.json"
+          node .github/scripts/bridges.mjs sign "$NET" "$VERSIONS" "$RUNNER_TEMP/bridges.json"
       # На машинах GitHub уже стоит своя база, на сервере хозяина её нет.
       - run: sudo apt-get purge -yq 'postgresql*'
       - name: Поставить CRM и мост, дойти до кода, обновить, вернуть, убрать
         env:
           BRIDGE_DIFF: ${{ runner.temp }}/settings.diff
-        run: sudo --preserve-env=BRIDGE_DIFF bash .github/scripts/bridges.sh releases/crm-*.trial.tar "$RUNNER_TEMP/bridges.json" "$VERSIONS"
+        run: sudo --preserve-env=BRIDGE_DIFF bash .github/scripts/bridges.sh releases/crm-*.trial.tar "$RUNNER_TEMP/bridges.json" "$NET" "$VERSIONS"
       - name: Текст заявки
-        if: needs.list.outputs.newer && !inputs.version
+        if: matrix.newer
         env:
           GH_TOKEN: ${{ github.token }}
           BRIDGE_DIFF: ${{ runner.temp }}/settings.diff
-          NEWER: ${{ needs.list.outputs.newer }}
+          NEWER: ${{ matrix.newer }}
         run: |
-          node .github/scripts/bridges.mjs tell "$NEWER" "$RUNNER_TEMP/issue.md"
+          node .github/scripts/bridges.mjs tell "$NET" "$NEWER" "$RUNNER_TEMP/issue.md"
           cat "$RUNNER_TEMP/issue.md" >> "$GITHUB_STEP_SUMMARY"
-          { echo 'text<<END_OF_ISSUE'; cat "$RUNNER_TEMP/issue.md"; echo 'END_OF_ISSUE'; } >> "$GITHUB_OUTPUT"
+          { echo "$NET<<END_OF_ISSUE"; cat "$RUNNER_TEMP/issue.md"; echo 'END_OF_ISSUE'; } >> "$GITHUB_OUTPUT"
         id: issue
+    # У каждого моста своё имя: одно на всех затёр бы тот, кто закончил последним.
     outputs:
-      text: ${{ steps.issue.outputs.text }}
+      wa: ${{ steps.issue.outputs.wa }}
+      tg: ${{ steps.issue.outputs.tg }}
 
   tell:
     name: Заявка владельцу
     needs: [list, try]
-    if: needs.try.outputs.text
+    if: always() && needs.list.result == 'success' && (needs.try.outputs.wa || needs.try.outputs.tg)
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.list.outputs.nets) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # Право на заявки есть только здесь: рядом с чужой программой его быть не должно.
     permissions:
       issues: write
     steps:
-      - env:
+      - if: needs.try.outputs[matrix.net]
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TITLE: Мост WhatsApp ${{ needs.list.outputs.newer }} прошёл проверку
-          TEXT: ${{ needs.try.outputs.text }}
+          TITLE: Мост ${{ matrix.name }} ${{ matrix.newer }} прошёл проверку
+          TEXT: ${{ needs.try.outputs[matrix.net] }}
         run: |
           # Об одной версии одна заявка, даже если проверка идёт каждую неделю.
           test -z "$(gh issue list --state all --search "$TITLE in:title" --json number --jq '.[0].number')" || exit 0

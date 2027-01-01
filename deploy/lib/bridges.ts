@@ -9,13 +9,13 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mark, phrase, tr, type Phrase } from '@crm/shared/i18n';
 import {
-  BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, BRIDGES_FILE, readBridgeList, readBridgeNeeds,
+  BRIDGE_NEVER, BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, BRIDGES_FILE, readBridgeList, readBridgeNeeds,
   type BridgeArch, type BridgeAsk, type BridgeDoor, type BridgeJob, type BridgeList, type BridgeNeeds, type BridgeNet, type BridgeRelease, type BridgesFile, type BridgeStage,
 } from '@crm/shared/upgrade/bridges';
 import { compareVersions, VERSION } from '@crm/shared/upgrade/system';
 import { AppError, bad } from '../../server/src/core/errors.ts';
 import { swap } from '../../server/src/core/swap.ts';
-import { BASE_CODES, bridgeConfig, FINAL, NEVER, READY_NETS, sourceText, type BridgeRun, type Fall } from './bridge-files.ts';
+import { BASE_CODES, bridgeConfig, FINAL, READY_NETS, sourceText, type BridgeRun, type Fall } from './bridge-files.ts';
 import { copyForeign, get, openForeign, put, wordsOf, type Hands } from './hands.ts';
 import { crmHears, knock, READY } from './knock.ts';
 
@@ -151,7 +151,7 @@ async function listFor(w: Work, given?: string): Promise<BridgeList> {
   const texts = given ? [await readFile(given, 'utf8').catch(() => { throw bad(tr('Файла {path} нет', { path: given })); })] : await Promise.all([foreignText(resolve(w.h.paths.data, 'bridges', BRIDGES_FILE), MB), readFile(w.b.list, 'utf8').catch(() => null)]);
   const read = await Promise.all(texts.flatMap((x) => (x === null ? [] : [readBridgeList(x, w.h.keys)])));
   const list = read.flatMap((r) => r.list ?? []).sort((a, b) => b.no - a.no)[0];
-  if (!list) throw says(read.find((r) => r.wrong)?.wrong ?? phrase('Списка проверенных мостов на сервере ещё нет. Проверьте новые версии на странице «Каналы» или принесите файл сами: sudo crm bridge wa install --list bridges.json'));
+  if (!list) throw says(read.find((r) => r.wrong)?.wrong ?? phrase('Списка проверенных мостов на сервере ещё нет. Проверьте новые версии на странице «Каналы» или принесите файл сами: sudo crm bridge {net} install --list bridges.json', { net: w.job.net }));
   const { listNo } = await w.state.load();
   if (list.no < listNo) throw bad(tr('Это старый список мостов, номер {no}. Служба уже видела номер {seen}: в старом могла остаться версия, которую потом отозвали', { no: String(list.no), seen: String(listNo) }));
   if (list.no > listNo) await w.state.change((s) => void (s.listNo = list.no));
@@ -182,7 +182,7 @@ async function needRoom(w: Work, file: number): Promise<void> {
   if (free < need) throw bad(tr('На диске мало места: свободно {free} МБ, а для моста нужно {need} МБ', { free: Math.floor(free / MB), need: Math.ceil(need / MB) }));
 }
 async function download(w: Work, url: string, size: number, to: string): Promise<void> {
-  const lost = tr('Скачать программу моста не вышло: связь с GitHub прервалась. Повторите. Если сервер не выходит на GitHub, принесите файл сами: как это сделать, написано в справке, страница «WhatsApp с обычного номера»');
+  const lost = tr('Скачать программу моста не вышло: связь с GitHub прервалась. Повторите. Если сервер не выходит на GitHub, принесите файл сами: как это сделать, написано в справке, страница «{page}»', { page: tr(BRIDGES[w.job.net].page) });
   const res = await (w.b.fetch ?? fetch)(url, { headers: { 'user-agent': 'CRM' }, signal: AbortSignal.timeout(20 * 60_000) }).catch(() => null);
   if (!res) throw bad(lost);
   if (!res.ok || !res.body) throw bad(tr('Страница авторов моста ответила ошибкой {status}', { status: res.status }));
@@ -258,10 +258,10 @@ const needsOf = async (b: BridgeHands, net: BridgeNet): Promise<BridgeNeeds | nu
   }
 };
 /** Запреты из прежней настройки моста. Они нужны, когда файл от CRM не читается: свет погас посреди записи. Без них мост взял бы и группы, и «Личное». */
-async function deniedBefore(config: string): Promise<BridgeNeeds | null> {
+async function deniedBefore(net: BridgeNet, config: string): Promise<BridgeNeeds | null> {
   try {
     const list = (JSON.parse((await foreignText(config, 10 * MB)) ?? 'null') as { bridge: { portal_create_filter: { list: (string | { id: string; receiver: string })[] } } } | null)?.bridge.portal_create_filter.list ?? [];
-    return readBridgeNeeds({ at: '', numbers: 0, online: 0, deny: list.filter((x) => typeof x !== 'string' || !NEVER.includes(x)).map((x) => (typeof x === 'string' ? { chat: x, receiver: null } : { chat: x.id, receiver: x.receiver })) });
+    return readBridgeNeeds({ at: '', numbers: 0, online: 0, deny: list.filter((x) => typeof x !== 'string' || !BRIDGE_NEVER[net]?.includes(x)).map((x) => (typeof x === 'string' ? { chat: x, receiver: null } : { chat: x.id, receiver: x.receiver })) });
   } catch {
     return null;
   }
@@ -280,7 +280,7 @@ export async function readyBridge(h: Hands, b: BridgeHands, net: BridgeNet): Pro
   const config = resolve(at.data, 'config.json');
   const program = resolve(at.programs, now.version, BRIDGES[net].program);
   const run: BridgeRun = { version: now.version, program: b.open?.(program) ?? [program], config, data: at.data, bridge: door.bridge, crm: at.seen, pulse: door.pulse, patience: BRIDGE_PATIENCE * 60_000, every: 15_000, ...b.run };
-  await put(config, JSON.stringify(bridgeConfig(door, (await needsOf(b, net)) ?? (await deniedBefore(config)), { data: at.data, crm: at.seen }), null, 1), 0o600, own);
+  await put(config, JSON.stringify(bridgeConfig(door, (await needsOf(b, net)) ?? (await deniedBefore(net, config)), { data: at.data, crm: at.seen }), null, 1), 0o600, own);
   await put(resolve(at.data, 'run.json'), JSON.stringify(run), 0o600, own);
   return run;
 }

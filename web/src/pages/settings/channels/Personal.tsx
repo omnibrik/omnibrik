@@ -6,10 +6,11 @@ import { api, useGet, useSend } from '../../../app/api';
 import { Dialog, Loading } from '../../../ui/kit';
 import { say } from '../../../ui/toast';
 import { Forget } from '../../talk/Forget';
+import { netWords } from './nets';
 
 /** Одна буква подошла бы половине телефонной книги. */
 const LETTERS = 2;
-export function PersonalDialog({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
+export function PersonalDialog({ id, channel, name, onClose }: { id: string; channel: string; name: string; onClose: () => void }) {
   const url = `/messengers/${id}`;
   const list = useGet<PersonalChat[]>(`${url}/personal`);
   const [text, setText] = useState('');
@@ -48,7 +49,7 @@ export function PersonalDialog({ id, name, onClose }: { id: string; name: string
           <label className="input-field"><span>{tr('Или впишите номер')}</span><input className="input" type="tel" autoComplete="off" placeholder="+1 202 555 0123" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
           <button type="submit" className="btn" disabled={!phone.trim() || add.isPending}>{tr('Добавить')}</button>
         </form>
-        <p className="hint">{tr('WhatsApp не всегда называет номер собеседника. Тогда чат появится, и его можно убрать кнопкой в самом диалоге.')}</p>
+        <p className="hint">{netWords(channel).personalHint}</p>
         {add.error?.fields.phones && <p className="form-error" role="alert">{add.error.fields.phones}</p>}
         <section>
           <h3>{tr('В списке')}</h3>

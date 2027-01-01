@@ -46,7 +46,8 @@ registerConfigPart(
       const wait = early({ ...b, roles, teams });
       if (wait) ctx.warn('note', wait);
       if (getChannel(b.channel)?.connect?.fields.some((f) => f.secret)) ctx.warn('note', tr('Подключение «{name}»: впишите ключи и нажмите «Проверить» в «Настройках», «Каналы»', { name: b.name }));
-      if (netOf(b.channel)) ctx.warn('note', tr('Подключение «{name}»: номер ещё не вошёл. Покажите телефону код в «Настройках», «Каналы»', { name: b.name }));
+      const net = netOf(b.channel);
+      if (net) ctx.warn('note', net === 'wa' ? tr('Подключение «{name}»: номер ещё не вошёл. Покажите телефону код в «Настройках», «Каналы»', { name: b.name }) : tr('Подключение «{name}»: аккаунт ещё не вошёл. Войдите в него в «Настройках», «Каналы»', { name: b.name }));
       return id;
     },
     async update(ctx, id, { roles, teams, channel, account: _own, data, ...b }) {

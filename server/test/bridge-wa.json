@@ -1,0 +1,112 @@
+{
+ "network": {
+  "os_name": "Omnibrik CRM",
+  "browser_name": "unknown",
+  "displayname_template": "{{or .FullName .BusinessName .PushName .RedactedPhone \"-\"}}",
+  "call_start_notices": true,
+  "identity_change_notices": false,
+  "send_presence_on_typing": false,
+  "enable_status_broadcast": false,
+  "disable_status_broadcast_send": true,
+  "url_previews": false,
+  "disable_view_once": true,
+  "max_member_sync": 0,
+  "initial_auto_reconnect": true,
+  "reset_unrecoverable_app_state": false,
+  "animated_sticker": {
+   "target": "disable"
+  },
+  "history_sync": {
+   "max_initial_conversations": 0,
+   "request_full_sync": false,
+   "media_requests": {
+    "auto_request_media": false
+   },
+   "backwards_on_demand": false
+  }
+ },
+ "homeserver": {
+  "address": "unix:/run/crm-hs/crm.sock",
+  "domain": "crm.local",
+  "software": "standard",
+  "retry_limit": 8,
+  "status_endpoint": "http://crm/_crm/state",
+  "message_send_checkpoint_endpoint": "http://crm/_crm/sent"
+ },
+ "appservice": {
+  "hostname": "/run/crm-bridge/main-wa/bridge.sock",
+  "as_token": "AS",
+  "hs_token": "HS",
+  "bot": {
+   "username": "whatsappbot",
+   "displayname": "",
+   "avatar": ""
+  }
+ },
+ "database": {
+  "type": "sqlite3-fk-wal",
+  "uri": "file:/var/lib/crm-bridge/main-wa/bridge.db?_txlock=immediate"
+ },
+ "bridge": {
+  "command_prefix": "cmd-1",
+  "personal_filtering_spaces": false,
+  "split_portals": true,
+  "deduplicate_matrix_messages": true,
+  "portal_event_buffer": 64,
+  "send_reconnect_wait": "30s",
+  "unknown_error_auto_reconnect": "1m",
+  "bridge_status_notices": "none",
+  "bridge_mute": false,
+  "phone_numbers_in_profile": true,
+  "portal_create_filter": {
+   "mode": "deny",
+   "list": [
+    "status@broadcast",
+    "0@s.whatsapp.net",
+    "16505361212@s.whatsapp.net",
+    "13135550002@s.whatsapp.net",
+    "867051314767696@bot",
+    "120363000000000001@g.us",
+    {
+     "id": "12025550124@s.whatsapp.net",
+     "receiver": "12025550123"
+    }
+   ]
+  },
+  "permissions": {
+   "crm.local": "user",
+   "@admin:crm.local": "admin"
+  }
+ },
+ "matrix": {
+  "message_status_events": false,
+  "message_error_notices": false,
+  "federate_rooms": false,
+  "ghost_extra_profile_info": true,
+  "sync_direct_chat_list": false
+ },
+ "provisioning": {
+  "shared_secret": "SH",
+  "allow_matrix_auth": false
+ },
+ "double_puppet": {
+  "secrets": {
+   "crm.local": "as_token:AS"
+  }
+ },
+ "backfill": {
+  "enabled": false
+ },
+ "encryption": {
+  "allow": false
+ },
+ "logging": {
+  "min_level": "info",
+  "writers": [
+   {
+    "type": "stdout",
+    "format": "json"
+   }
+  ]
+ }
+}

@@ -303,14 +303,14 @@ test('ИИ-агент: видит мост и номера, ставит и пе
   assert.deepEqual([s.obstacle, s.bridges[0].state, s.bridges[0].new_version, s.bridges[0].program], [null, 'none', '0.2613.0', 'mautrix-whatsapp']);
   for (const op of ['bridges.look', 'bridges.install', 'bridges.update', 'bridges.back', 'bridges.remove']) assert.equal((await reader.call(op, {})).status, 403, op);
   assert.equal((await boss.ok('bridges.look')).bridges[0].new_version, '0.2613.0');
-  const { id } = await boss.ok('bridges.install', { version: '0.2612.0' });
+  const { id } = await boss.ok('bridges.install', { net: 'wa', version: '0.2612.0' });
   await tick();
   assert.deepEqual(asks().map((a) => [a.id, a.version]), [[id, '0.2612.0']]);
   assert.equal((await reader.ok('bridges.state')).bridges[0].working.do, 'install');
   assert.equal((await boss.call('bridges.install', { net: 'zz' })).status, 400);
   await t.sql`delete from settings where key = 'bridges'`;
   stands('0.2612.0', '0.2611.0');
-  assert.ok((await boss.ok('bridges.run', { do: 'restart' })).id);
+  assert.ok((await boss.ok('bridges.run', { net: 'wa', do: 'restart' })).id);
   // Номер заводят настройкой, а войти в него может только человек.
   const doc = { version: (await ok(t.admin.post('/config/export', {}))).version, parts: { channels: { whatsapp: { channel: 'whatsapp_bridge', name: 'Продажи', data: { vanish: 'keep', calls: 'note' } } } } };
   const plan = await ok(t.admin.post('/config/plan', { doc }));

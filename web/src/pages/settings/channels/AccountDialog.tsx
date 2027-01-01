@@ -3,7 +3,6 @@ import { BadgeCheck, ExternalLink, Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'wouter';
 import { tr } from '@crm/shared/i18n';
-import { numberRules } from '@crm/shared/messengers';
 import { usualRules, type AccountAsk, type AccountView, type ChannelsPage, type ConnectField, type GuideStep } from '@crm/shared/talk';
 import { netOf } from '@crm/shared/upgrade/bridges';
 import { api, useSend } from '../../../app/api';
@@ -12,6 +11,7 @@ import { Chips, ConfirmButton, Dialog, NumberField, Picker, Select, Toggle } fro
 import { say } from '../../../ui/toast';
 import { Copy } from '../api/parts';
 import { BotDialog } from '../telegram/BotDialog';
+import { rulesOf } from './nets';
 
 const REFRESH = ['/channels', '/inbox/channels', '/inbox', '/messengers'];
 /** Почему подключение не работает. at: поле или шаг, где это исправить. */
@@ -37,7 +37,7 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
   /** Проверили прямо сейчас, а не когда-то раньше. */
   const [tried, setTried] = useState(false);
   const touch = (key: string) => setTouched((old) => (old.includes(key) ? old : [...old, key]));
-  const [data, setData] = useState<Record<string, string>>(() => bridge ? { ...numberRules(account?.data ?? {}) } : account?.data ?? Object.fromEntries(channel.fields.flatMap((f) => (f.options?.length === 1 && f.required ? [[f.id, f.options[0].value]] : []))));
+  const [data, setData] = useState<Record<string, string>>(() => bridge ? rulesOf(channel.id, account?.data) : account?.data ?? Object.fromEntries(channel.fields.flatMap((f) => (f.options?.length === 1 && f.required ? [[f.id, f.options[0].value]] : []))));
   const [guide, setGuide] = useState(account?.status !== 'ok');
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [rules, setRules] = useState(() => { const { roleIds, teamIds, first, firstDaily, robots, perMinute, reads } = account ?? usualRules(); return { roleIds, teamIds, first, firstDaily, robots, perMinute, reads }; });

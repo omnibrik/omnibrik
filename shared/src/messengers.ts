@@ -1,6 +1,7 @@
 // Мессенджеры на странице «Каналы»: какими способами каждый можно подключить и чем они отличаются. Новый способ это запись здесь и канал с таким же id в registerChannel.
 // Пока канала нет, способ показан как ещё не готовый. Каждое утверждение о сервисе взято из его документации, ссылки в docs/ru/admin/channels.md.
 import { mark } from './i18n.ts';
+import type { BridgeNet } from './upgrade/bridges.ts';
 
 export interface Way {
   id: string;
@@ -47,7 +48,7 @@ export const MESSENGERS: Messenger[] = [
         ],
       },
       { id: 'bot', name: mark('Через бота'), official: true, channel: 'telegram', lines: [mark('Клиенты пишут боту, а не человеку. Бот показывает меню и принимает заявки по формам.'), mark('Срока ответа нет.'), mark('Первыми писать нельзя: клиент сам открывает бота.')] },
-      { id: 'bridge', name: mark('С обычного аккаунта, через мост'), official: false, channel: 'telegram_bridge', lines: [mark('Для тех, кто пишет первым или отвечает позже суток.'), mark('Телеграм может показывать собеседникам, что аккаунт работает в неофициальной программе, и ограничить его.'), alone] },
+      { id: 'bridge', name: mark('С обычного аккаунта, по QR'), official: false, channel: 'telegram_bridge', lines: [mark('Входят кодом с экрана, как в Телеграм на компьютере. Писать первым и отвечать можно когда угодно.'), mark('Телеграм следит за неофициальными программами строже: за рассылку и жалобы он блокирует аккаунт, иногда навсегда.'), alone] },
     ],
   },
   {
@@ -92,10 +93,40 @@ export const NUMBER_STATES: Record<NumberState, string> = {
 };
 
 /**
- * Шаг входа по QR. starting: ждём первый код. qr: код на экране, следующий придёт сам. done: вошли. expired: коды кончились, нужно начать сначала. canceled: остановил человек.
- * passkey: аккаунт просит ключ доступа, и подключить его так нельзя. other: вошёл не тот номер, что был в этом подключении. failed: не вышло, почему: why.
+ * Шаг входа. Какой следующий, решает мост, экран рисует его по виду, а не по сети.
+ * starting: ждём первый код. qr: код на экране, следующий придёт сам. form: мост просит пароль, код или выбор. wait: ждёт, пока вход подтвердят на телефоне. sending: ответ человека проверяется.
+ * done: вошли. expired: время вышло, нужно начать сначала. canceled: остановил человек. passkey: аккаунт просит ключ доступа, и подключить его так нельзя. unsupported: мост просит то, чего CRM не умеет.
+ * other: вошёл не тот номер, что был в этом подключении. failed: не вышло, почему: why.
  */
-export type LoginStep = 'starting' | 'qr' | 'done' | 'expired' | 'canceled' | 'passkey' | 'other' | 'failed';
+export type LoginStep = 'starting' | 'qr' | 'form' | 'wait' | 'sending' | 'done' | 'expired' | 'canceled' | 'passkey' | 'unsupported' | 'other' | 'failed';
+/** Вход ещё идёт. */
+export const LOGIN_GOING: readonly LoginStep[] = ['starting', 'qr', 'form', 'wait', 'sending'];
+/** Что просят вписать. picture: знаки с картинки, экран его пока не рисует. */
+export interface LoginField {
+  id: string;
+  kind: 'password' | 'code' | 'text' | 'phone' | 'select' | 'picture';
+  name: string;
+  hint?: string;
+  /** Только у select. */
+  options?: { id: string; name: string }[];
+}
+/** Шаг form. Самих ответов здесь не бывает: пароль живёт, пока идёт один запрос. */
+export interface LoginForm {
+  title: string;
+  text?: string;
+  fields: LoginField[];
+  /** Прошлый ответ не подошёл: почему. */
+  wrong?: string;
+  /** Можно вернуться и выбрать другой способ. */
+  back?: boolean;
+}
+/** Шаг wait. */
+export interface LoginWait {
+  text: string;
+  /** Число или знак, который нужно сверить с телефоном. */
+  code?: string;
+  back?: boolean;
+}
 export interface LoginView {
   step: LoginStep;
   /** Картинка SVG. Есть только на шаге qr: код открывает весь номер, поэтому живёт меньше минуты и отдаётся только тому, кто подключает. */
@@ -105,11 +136,29 @@ export interface LoginView {
   of?: number;
   /** До какого времени он действует. */
   until?: string;
+  /** Метка шага form или wait: с ней отправляют ответ, LoginAnswer.key. Как и сам шаг, она есть только у того, кто начал вход. */
+  key?: string;
+  form?: LoginForm;
+  wait?: LoginWait;
+  /** Когда кончится весь вход, если это нужно показать: на шагах form, wait и sending. */
+  ends?: string;
   /** Что случилось и что делать. */
   why?: string;
+  /** Чем это исправить прямо здесь. keys: ключами приложения. */
+  fix?: 'keys';
   /** Кто начал вход, id сотрудника: второй человек не должен сбить первого. */
   by: string;
   startedAt: string;
+}
+
+/** POST /api/messengers/:id/login/step. Ответ на шаг form или «назад». */
+export interface LoginAnswer {
+  /** LoginView.key */
+  key: string;
+  /** LoginField.id → ответ. */
+  values?: Record<string, string>;
+  /** Выбрать другой способ: только если его разрешил сам шаг. */
+  back?: true;
 }
 
 /** Исчезающие сообщения и звонки. Хранятся в channel_accounts.data, поэтому переносятся вместе с настройкой. */
@@ -125,6 +174,8 @@ export const NUMBER_FIELDS: { [K in keyof NumberRules]: { name: string; hint: st
   vanish: { name: mark('Исчезающие сообщения'), hint: mark('Клиент включил таймер, и срок сообщения вышел. Если хранить, клиент об этом не узнает: проверьте, можно ли так по закону вашей страны'), options: { wipe: mark('Стирать и в CRM'), keep: mark('Хранить в CRM') } },
   calls: { name: mark('Звонки в мессенджере'), hint: mark('Ответить на такой звонок можно только в телефоне. В CRM останется запись, что клиент звонил'), options: { wait: mark('Записать и ждать ответа'), note: mark('Только записать'), off: mark('Не показывать') } },
 };
+/** О чём спрашивать у подключения этой сети. Таймеру Телеграма его правила мешать запрещают: исчезнувшее там стирается и в CRM. */
+export const numberFields = (net: BridgeNet): (keyof NumberRules)[] => (net === 'tg' ? ['calls'] : ['vanish', 'calls']);
 /** Ответ, которого здесь нет, заменяется обычным: его мог принести файл настройки. */
 export function numberRules(data: Record<string, string>): NumberRules {
   const usual = usualNumberRules();
@@ -164,15 +215,40 @@ export const AGREEMENTS: Record<string, Agreement> = {
     confirm: mark('Номер могут заблокировать навсегда, и компания к этому готова'),
     program: mark('Связь держит отдельная программа {name}. Её авторы не связаны ни с нами, ни с WhatsApp, и CRM её не меняет.'),
   },
+  telegram_bridge: {
+    version: 1,
+    title: mark('Это неофициальная программа'),
+    text: mark('Телеграм разрешает сторонние программы, но следит за ними строже. За рассылку и жалобы он блокирует аккаунт, иногда навсегда, и вернуть его мы не сможем.'),
+    lines: [
+      mark('Подключайте рабочий аккаунт, к которому готовы на такой случай.'),
+      mark('Во «Входящие» попадут все личные чаты с этой минуты. Группы, каналы, боты и старая переписка не берутся. Кого не брать, впишите до входа.'),
+      mark('Тех, кто есть в контактах, сотрудники увидят под именами из вашего телефона. Имена людей из ваших групп программа тоже видит, но CRM стирает их не позже чем через 10 минут.'),
+      mark('Коды входа от Телеграма CRM не берёт. Код, который пришлёт обычный человек, увидят те, кому открыт аккаунт.'),
+      mark('Ответили из CRM: клиент видит, что его сообщения прочитаны. Отключить это нельзя. Удалённое здесь удаляется у обоих.'),
+      mark('Рассылок здесь нет. Отвечайте тем, кто написал сам.'),
+    ],
+    confirm: mark('Аккаунт могут заблокировать, и компания к этому готова'),
+    program: mark('Связь держит отдельная программа {name}, она работает через Telegram API. Её авторы не связаны ни с нами, ни с Телеграмом, и CRM её не меняет.'),
+  },
 };
+
+/** '@имя', 'имя' или 't.me/имя' → строчными без «@». null: это не имя, а телефон или что-то ещё. */
+export function nickOf(text: string): string | null {
+  const nick = text.trim().replace(/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me|instagram\.com)\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '');
+  return /^[a-z][a-z0-9_.]{2,31}$/i.test(nick) ? nick.toLowerCase() : null;
+}
 
 /** Номер на странице «Каналы»: дополняет AccountView с тем же id. */
 export interface NumberView {
   /** channel_accounts.id */
   id: string;
   channel: string;
-  /** С кодом страны, как показать. Пусто: ещё не входили. */
+  net?: BridgeNet;
+  /** С кодом страны, как показать. Пусто: ещё не входили или сервис его не назвал. */
   phone: string;
+  /** Имя и @имя самого аккаунта, если сеть их даёт. nick без «@». Показываем то, что есть: @имя, телефон, имя. */
+  name?: string;
+  nick?: string;
   state: NumberState;
   /** С какого времени. */
   since: string | null;
@@ -196,7 +272,7 @@ export interface MessengersPage {
 export interface StartLogin {
   /** Agreement.version, с которой согласились. */
   agree: number;
-  /** Телефоны, которые не брать с первой минуты. */
+  /** Кого не брать с первой минуты: телефон, а там, где ищут и по имени, ещё и @имя. */
   personal?: string[];
 }
 /** Чат из списка «Личное»: в CRM он не попадает. */
@@ -205,6 +281,7 @@ export interface PersonalChat {
   /** Имя из контактов телефона. Пусто: вписан только номер. */
   name: string;
   phone: string;
+  nick?: string;
   at: string;
   by: string | null;
 }
@@ -213,6 +290,7 @@ export interface PhoneContact {
   id: string;
   name: string;
   phone: string;
+  nick?: string;
   personal: boolean;
   /** Уже писал, и диалог есть во «Входящих». */
   inbox: boolean;
@@ -220,6 +298,8 @@ export interface PhoneContact {
 /** POST /api/messengers/:id/personal. wipe: стереть и то, что уже пришло. Нет ответа, а переписка есть: сервер ничего не меняет и спрашивает, см. AddedPersonal.known. */
 export interface AddPersonal {
   phones?: string[];
+  /** @имена: только там, где сеть их знает. */
+  nicks?: string[];
   /** PhoneContact.id */
   contacts?: string[];
   wipe?: boolean;
@@ -227,5 +307,5 @@ export interface AddPersonal {
 export interface AddedPersonal {
   added: number;
   /** С этими людьми уже переписывались здесь. Повторите запрос с wipe. */
-  known?: Pick<PhoneContact, 'name' | 'phone'>[];
+  known?: Pick<PhoneContact, 'name' | 'phone' | 'nick'>[];
 }

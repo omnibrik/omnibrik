@@ -44,14 +44,18 @@ const github = createServer((req, res) => {
 
 const ways = { bridge: socketName(dir, 'bridge'), crm: socketName(dir, 'crm'), pulse: at('run/pulse.json'), needs: at('data/bridge/wa/needs.json') };
 let child: ChildProcess | null = null;
+/** Сколько раз останавливали. Запуск, который до остановки не успел, уже не нужен: иначе мостов стало бы два, а сокет у них один. */
+let stops = 0;
 let log = '';
 const h = { site: 'test', keys: [key.open], paths: { state: at('state'), data: at('data'), temp: at('temp'), backups: at('backups') }, current: async () => '1.5.0', log: (x: string) => void (log += `${x}\n`) } as unknown as Hands;
 const end = async () => {
+  stops++;
   const c = child;
   child = null;
   if (!c || c.exitCode !== null || c.signalCode !== null) return;
   const gone = new Promise((done) => c.on('close', done));
-  c.send('stop');
+  // Он мог как раз закрываться сам.
+  if (c.connected) c.send('stop', () => {});
   await gone;
 };
 const hands: BridgeHands = {
@@ -62,7 +66,9 @@ const hands: BridgeHands = {
   async start(net) {
     if (child) return;
     const go = async () => {
+      const mine = stops;
       await readyBridge(h, hands, net);
+      if (mine !== stops) return;
       const c = spawn(process.execPath, [resolve(import.meta.dirname, '../../deploy/bridge-run.ts'), at('bridge', net, 'run.json')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
       for (const out of [c.stdout!, c.stderr!]) out.on('data', (x) => (log += x));
       child = c;

@@ -16,6 +16,7 @@ export class BridgeError extends Error {
 }
 interface Ask {
   body?: unknown;
+  query?: Record<string, string>;
   /** Миллисекунд. */
   wait?: number;
   signal?: AbortSignal;
@@ -50,19 +51,30 @@ export const pushEvents = (door: BridgeDoor, txn: string, events: Wire[], passin
 
 /** Вход, выход, состояние номеров и новый чат. user: чей это номер. */
 export const manage = (door: BridgeDoor, method: string, path: string, user: string, o: Ask = {}): Promise<Wire> =>
-  ask(door, door.shared, method, `/_matrix/provision/v3${path}?user_id=${encodeURIComponent(user)}`, o);
+  ask(door, door.shared, method, `/_matrix/provision/v3${path}?${new URLSearchParams({ user_id: user, ...o.query })}`, o);
 
-/** Кто ждёт ответа бота. Ответ приходит отдельным запросом в служебную комнату, и только тому процессу, который держит сокет. */
-const waiting: (() => void)[] = [];
-export const answered = (): void => waiting.shift()?.();
-/** Команда мосту. Мост выполняет их по очереди. Ответа ждём не дольше wait, 0: не ждём. */
-export async function command(door: BridgeDoor, text: string, wait = 0): Promise<void> {
-  const said = wait ? new Promise<void>((done) => {
-    const go = () => { clearTimeout(timer); done(); };
-    const timer = setTimeout(() => { waiting.splice(waiting.indexOf(go), 1); done(); }, wait);
-    waiting.push(go);
+/** Кто ждёт ответа бота: у каждого моста своя очередь. Ответ приходит отдельным запросом в служебную комнату, и только тому процессу, который держит сокет. */
+interface Waiter {
+  about: string;
+  go: (text: string) => void;
+}
+const waiting = new Map<string, Waiter[]>();
+/** Бот ответил. Чей это ответ, видно по номеру чата в нём: о командах, ответа на которые никто не ждёт, бот рассказывает тоже. */
+export const answered = (door: BridgeDoor, text: string): void => {
+  const list = waiting.get(door.bridge) ?? [];
+  // Конец номера тоже важен: один номер бывает началом другого.
+  const at = list.findIndex((w) => text.split(/[\s`'"(),]+/).includes(w.about));
+  if (at >= 0) list.splice(at, 1)[0].go(text);
+};
+/** Команда мосту. Мост выполняет их по очереди. about: номер чата, который будет в ответе. Ответа ждём не дольше wait, 0: не ждём. Возвращает слова бота, null: их не было. */
+export async function command(door: BridgeDoor, text: string, about: string, wait = 0): Promise<string | null> {
+  const said = wait ? new Promise<string | null>((done) => {
+    const list = waiting.get(door.bridge) ?? waiting.set(door.bridge, []).get(door.bridge)!;
+    const mine: Waiter = { about, go: (x) => { clearTimeout(timer); done(x); } };
+    const timer = setTimeout(() => { if (list.includes(mine)) list.splice(list.indexOf(mine), 1); done(null); }, wait);
+    list.push(mine);
   }) : null;
   const id = `$cmd-${randomBytes(9).toString('hex')}`;
   await pushEvents(door, id, [{ type: 'm.room.message', event_id: id, room_id: ADMIN_ROOM, sender: ADMIN, origin_server_ts: Date.now(), content: { msgtype: 'm.text', body: `${door.prefix} ${text}` } }]);
-  await said;
+  return said;
 }

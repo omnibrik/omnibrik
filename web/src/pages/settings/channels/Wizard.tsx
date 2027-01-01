@@ -4,7 +4,7 @@ import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { tr } from '@crm/shared/i18n';
-import { AGREEMENTS, usualNumberRules, type LoginStep, type LoginView, type NumberView } from '@crm/shared/messengers';
+import { AGREEMENTS, LOGIN_GOING, type LoginView, type NumberView } from '@crm/shared/messengers';
 import type { BridgeView } from '@crm/shared/upgrade/bridges';
 import { api, useGet, useSend } from '../../../app/api';
 import { useDirectory, useMe } from '../../../app/session';
@@ -12,6 +12,7 @@ import { Chips, Dialog, Loading, Picker, Radios } from '../../../ui/kit';
 import { usePhone } from '../../../ui/media';
 import { day, size } from '../system/words';
 import { PAGE, type Kind } from './Account';
+import { accountName, netWords, rulesOf } from './nets';
 import { About, Going, useAskBridge, useBridges, useLook } from './Program';
 
 type Step = 'warn' | 'who' | 'program' | 'code';
@@ -47,7 +48,7 @@ function Who({ channel, taken, onMade }: { channel: Kind; taken: string[]; onMad
   const [roleIds, setRoles] = useState<string[]>([]);
   const [teamIds, setTeams] = useState<string[]>([]);
   const [nobody, setNobody] = useState(false);
-  const make = useSend(() => api.post<{ id: string }>('/channels/accounts', { channel: channel.id, name: name.trim(), data: usualNumberRules(), ...(who === 'some' ? { roleIds, teamIds } : {}) }), { refresh: PAGE, onDone: (r) => onMade(r.id) });
+  const make = useSend(() => api.post<{ id: string }>('/channels/accounts', { channel: channel.id, name: name.trim(), data: rulesOf(channel.id), ...(who === 'some' ? { roleIds, teamIds } : {}) }), { refresh: PAGE, onDone: (r) => onMade(r.id) });
   const empty = who === 'some' && !roleIds.length && !teamIds.length;
   const wrong = make.error?.fields ?? {};
   return (
@@ -110,25 +111,19 @@ function Left({ login: l }: { login: LoginView }) {
     </p>
   );
 }
-const GOING: LoginStep[] = ['starting', 'qr'];
-const FAILS = (): Partial<Record<LoginStep, { title: string; text: string }>> => ({
-  expired: { title: tr('Коды закончились'), text: tr('Так бывает, если не успеть. Возьмите телефон в руки и покажите новый код.') },
-  passkey: { title: tr('Этот номер так не подключить'), text: tr('WhatsApp просит для него ключ доступа, а передать его отсюда нельзя. Подключите другой номер или этот же официально, через Meta.') },
-  other: { title: tr('Это другой номер'), text: tr('В этом подключении раньше был другой номер, и переписки смешались бы. Войдите с прежнего номера, а этот подключите отдельно.') },
-  failed: { title: tr('Подключить не получилось'), text: tr('Подождите минуту и покажите код ещё раз.') },
-});
 
 function Code({ id, n, onDone, onOfficial }: { id: string; n: NumberView; onDone: () => void; onOfficial?: () => void }) {
   const me = useMe();
   const d = useDirectory();
   const phone = usePhone();
+  const words = netWords(n.channel);
   /** Код попросили в этом окне: прошлый вход, который закончился до него, не показываем. */
   const [began, setBegan] = useState(false);
   const [text, setText] = useState('');
   const personal = text.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
   const start = useSend(() => api.post(`/messengers/${id}/login`, { agree: AGREEMENTS[n.channel].version, ...(personal.length ? { personal } : {}) }), { refresh: ['/messengers'], onDone: () => setBegan(true) });
   const stop = useSend(() => api.del(`/messengers/${id}/login`), { refresh: ['/messengers'] });
-  const going = !!n.login && GOING.includes(n.login.step);
+  const going = !!n.login && LOGIN_GOING.includes(n.login.step);
   const login = going || began ? n.login : null;
   // Номер мог подключить и другой человек: тому, кто смотрит это же окно, показывать код уже незачем.
   const done = !going && (n.state === 'on' || login?.step === 'done');
@@ -136,44 +131,34 @@ function Code({ id, n, onDone, onOfficial }: { id: string; n: NumberView; onDone
   const code = useRef<HTMLDivElement>(null);
   const mine = began && going;
   useEffect(() => { if (mine) code.current?.focus(); }, [mine]);
-  const fail = login ? FAILS()[login.step] : undefined;
+  const fail = login ? words.fails[login.step] : undefined;
   if (done) {
     return (
       <div className="mail channel-parts">
-        <p className="channel-good" role="status"><CircleCheck size={18} aria-hidden="true" /> <b>{n.phone ? tr('Номер {phone} подключён', { phone: n.phone }) : tr('Номер подключён')}</b></p>
+        <p className="channel-good" role="status"><CircleCheck size={18} aria-hidden="true" /> <b>{words.done(accountName(n))}</b></p>
         {login?.why && <p>{login.why}</p>}
-        <ul className="channel-lines">
-          <li>{tr('Попросите кого-нибудь написать на него: диалог появится во «Входящих».')}</li>
-          <li>{tr('Через несколько минут CRM получит контакты телефона. Кого из них не брать, отметьте кнопкой «Личное» у номера.')}</li>
-          <li>{tr('Телефон не выключайте надолго: без сети дольше двух недель WhatsApp отключит CRM.')}</li>
-        </ul>
+        <ul className="channel-lines">{words.after.map((x) => <li key={x}>{x}</li>)}</ul>
         <div className="dialog-actions"><Link href="/inbox" className="btn">{tr('Открыть «Входящие»')}</Link><button type="button" className="btn primary" onClick={onDone}>{tr('Готово')}</button></div>
       </div>
     );
   }
   // Второй человек видит, что номер уже подключают, но не сам код: он открывает весь номер.
   const theirs = going && !login!.qr && login!.by !== me.id ? (d.user(login!.by)?.name ?? tr('другой администратор')) : null;
-  const how = (
-    <ol className="channel-steps">
-      <li><h3>{tr('Откройте WhatsApp на телефоне с этим номером')}</h3></li>
-      <li><h3>{tr('Найдите «Связанные устройства»')}</h3><p>{tr('На Android они под тремя точками вверху, на iPhone в «Настройках».')}</p></li>
-      <li><h3>{tr('Нажмите «Привязка устройства» и наведите камеру на код')}</h3></li>
-    </ol>
-  );
+  const how = <ol className="channel-steps">{words.scan.map((x) => <li key={x.title}><h3>{x.title}</h3>{x.text && <p>{x.text}</p>}</li>)}</ol>;
   return (
     <form data-kept className="mail" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!start.isPending) start.mutate(); }}>
       {fail && <div className="channel-why" role="alert"><TriangleAlert size={16} aria-hidden="true" /><div><b>{fail.title}</b><p>{login!.why ?? fail.text}</p></div></div>}
-      {phone && !going && <p className="mail-note">{tr('Код снимают камерой телефона, на котором стоит WhatsApp. Поэтому откройте эту страницу на другом экране, например на компьютере.')}</p>}
+      {phone && !going && <p className="mail-note">{words.otherScreen}</p>}
       {theirs ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('Этот номер уже подключает {name}, и код виден только на том экране.', { name: theirs })}</span></p> : going ? (
         <div className="channel-code" ref={code} tabIndex={-1}>
           <div className="channel-qr" aria-busy={!login!.qr}>{login!.qr ? <img alt={tr('Код, который снимают камерой телефона')} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(login!.qr)}`} /> : <span className="spinner" />}</div>
-          {login!.qr ? <Left login={login!} /> : <p className="channel-left" role="status">{tr('Просим код у WhatsApp…')}</p>}
+          {login!.qr ? <Left login={login!} /> : <p className="channel-left" role="status">{words.asks}</p>}
         </div>
-      ) : !n.phone && login?.step !== 'passkey' && (
+      ) : !accountName(n) && login?.step !== 'passkey' && (
         <label className="input-field">
           <span>{tr('Кого не брать с первой минуты, если нужно')}</span>
-          <textarea className="input" rows={2} placeholder={tr('По номеру в строке')} value={text} onChange={(e) => setText(e.target.value)} aria-invalid={!!start.error?.fields.personal || undefined} />
-          <small className="hint">{tr('Номера семьи и друзей, если они пишут сюда. WhatsApp не всегда называет номер собеседника: тогда чат появится, и его можно убрать кнопкой в самом диалоге.')}</small>
+          <textarea className="input" rows={2} placeholder={words.skipLine} value={text} onChange={(e) => setText(e.target.value)} aria-invalid={!!start.error?.fields.personal || undefined} />
+          <small className="hint">{words.skipHint}</small>
           {start.error?.fields.personal && <small className="form-error" role="alert">{start.error.fields.personal}</small>}
         </label>
       )}
@@ -222,8 +207,9 @@ export function NumberWizard({ channel, id, name, taken, onMade, onClose, onOffi
   const off = page?.off?.text ?? channel.obstacle;
   const wrong = error ?? number.error;
   const close = () => {
-    // Код с закрытого экрана больше не нужен: пока он действует, номер может открыть любой, кто его снял.
-    if (id && number.data?.login?.qr) void api.del(`/messengers/${id}/login`).catch(() => {});
+    // Код с закрытого экрана больше не нужен: пока он действует, номер может открыть любой, кто его снял. Вопросы входа без этого окна тоже задать некому. И то, и другое видно только тому, кто вход начал.
+    const l = number.data?.login;
+    if (id && (l?.qr || l?.key)) void api.del(`/messengers/${id}/login`).catch(() => {});
     onClose();
   };
   return (

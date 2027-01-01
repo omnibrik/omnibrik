@@ -7,6 +7,7 @@ import { DEDUCTION_BASES } from '@crm/shared/payroll';
 import { CAPS } from '@crm/shared/rights';
 import { WAYS } from '@crm/shared/signin';
 import { BOT_KINDS } from '@crm/shared/telegram';
+import { BRIDGES } from '@crm/shared/upgrade/bridges';
 import { WISH_STATES } from '@crm/shared/upgrade/system';
 import type { DirectoryView } from '../../app/session';
 
@@ -94,7 +95,7 @@ const VALUES: Record<string, Record<string, string>> = {
   },
   source: said(SOURCES), events: names(HOOK_EVENTS), way: WAY, ways: WAY, base: said(DEDUCTION_BASES), type: said(FIELD_TYPES), state: said(WISH_STATES),
   scope: { ...SCOPES, role: tr('одна роль'), user: tr('один сотрудник') }, reveal: SCOPES,
-  result: { ok: tr('получилось'), failed: tr('не получилось'), undone: tr('вернули как было'), broken: tr('сломалось') }, net: { wa: 'WhatsApp' },
+  result: { ok: tr('получилось'), failed: tr('не получилось'), undone: tr('вернули как было'), broken: tr('сломалось') }, net: Object.fromEntries(Object.entries(BRIDGES).map(([id, b]) => [id, tr(b.name)])),
 };
 /** Номер записи, которой в справочнике нет: сам номер человеку ничего не скажет. */
 const UNKNOWN = '…';

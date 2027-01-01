@@ -11,7 +11,7 @@ import type { AccountAsk, GuideStep } from '@crm/shared/talk';
 import { accountFailed, accountsChanged, accountWorks, freeName, tellAdmins, wakeQueue, type Account } from '../../core/accounts.ts';
 import { receiveAct, type Act } from '../../core/channel-acts.ts';
 import { ChannelError, outOfTime, receive, registerChannel, timeFor, type Outgoing, type OutgoingFile, type Sent } from '../../core/channels.ts';
-import { missing } from '../../core/errors.ts';
+import { conflict, missing } from '../../core/errors.ts';
 import { inLang } from '../../core/lang.ts';
 import type { Db, Sql } from '../../db.ts';
 import { atomic } from '../engine/run.ts';
@@ -48,6 +48,12 @@ const trouble = (l: Pick<Link, 'enabled' | 'rights'>): string | null =>
 
 // ——— Кто подключился ———
 
+/** Этот аккаунт уже вошёл сюда по QR, через мост: каждое сообщение пришло бы дважды. null: не вошёл. Обратный случай закрывает сам вход, Net.taken в messengers/nets. */
+async function twice(db: Db, tgId: number): Promise<string | null> {
+  const [a] = await db<{ name: string }[]>`select a.name from messenger_accounts m join channel_accounts a on a.id = m.account_id where m.net = 'tg' and m.own = ${String(tgId)} and m.state <> 'new' and a.archived_at is null limit 1`;
+  return a ? tr('Этот аккаунт уже подключён по QR, здесь он называется «{name}». Каждое сообщение пришло бы дважды: отключите то подключение и повторите', { name: a.name }) : null;
+}
+
 /** Владелец аккаунта подключил бота, отключил его или поменял ему права. */
 async function takeConnection(sql: Sql, bot: Bot, c: TgConnection): Promise<void> {
   await atomic(sql, async (tx) => {
@@ -59,7 +65,13 @@ async function takeConnection(sql: Sql, bot: Bot, c: TgConnection): Promise<void
     const [now] = old ? await tx<Link[]>`update telegram_business set ${tx(facts)} where id = ${old.id} returning *` : await tx<Link[]>`insert into telegram_business ${tx({ bot_id: bot.id, tg_id: c.user.id, ...facts })} returning *`;
     let account = await ownerOf(tx, now);
     // Администратор назвал этот аккаунт заранее: подтверждать нечего.
-    if (!account && now.username && (account = await waitingFor(tx, bot, now.username))) await tx`update telegram_business set account_id = ${account.id}, refused_at = null where id = ${now.id}`;
+    const named = !account && now.username ? await waitingFor(tx, bot, now.username) : null;
+    const no = named && (await twice(tx, now.tg_id));
+    if (no) await accountFailed(tx, named, no, 'connect');
+    else if (named) {
+      await tx`update telegram_business set account_id = ${named.id}, refused_at = null where id = ${now.id}`;
+      account = named;
+    }
     if (account) await tellState(tx, account, now);
     else if (!old && (await tx`select 1 from telegram_business where account_id is null and refused_at is null limit 6`).length < 6) {
       await tellAdmins(tx, phrase('Аккаунт Телеграма «{name}» подключил вашего бота. Если это аккаунт компании, подтвердите его', { name: [now.name, at(now.username)].filter(Boolean).join(', ') }));
@@ -307,6 +319,9 @@ async function changed(tx: Db, a: Account): Promise<void> {
 async function adopt(sql: Sql, bot: Bot, a: Account): Promise<Link | undefined> {
   const [link] = await sql<Link[]>`update telegram_business set refused_at = null where account_id = ${a.id} returning *`;
   if (link || !a.data.user) return link;
+  const [named] = await sql<Link[]>`select * from telegram_business where bot_id = ${bot.id} and enabled and lower(username) = ${plain(a.data.user)}`;
+  const no = named && (await twice(sql, named.tg_id));
+  if (no) throw new ChannelError(no, { at: 'connect' });
   const [found] = await sql<Link[]>`update telegram_business l set account_id = ${a.id}, refused_at = null where bot_id = ${bot.id} and enabled and lower(username) = ${plain(a.data.user)}
     and not exists (select 1 from channel_accounts x where x.id = l.account_id and x.archived_at is null) returning *`;
   return found;
@@ -321,6 +336,8 @@ const asks = async (db: Db): Promise<AccountAsk[]> => (await pending(db)).map((l
 async function accept(tx: Db, id: string, o: { userId: string }): Promise<string> {
   const [l] = await tx<Link[]>`select * from telegram_business where id::text = ${id} for update`;
   if (!l || (await ownerOf(tx, l))) throw missing('Эта просьба о подключении больше не ждёт ответа');
+  const no = await twice(tx, l.tg_id);
+  if (no) throw conflict(no);
   const bot = await findBot(tx, l.bot_id);
   if (!bot) throw missing('Такого бота больше нет');
   const data = { bot: at(bot.username), ...(l.username ? { user: at(l.username) } : {}) };

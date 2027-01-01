@@ -55,11 +55,11 @@ crm keep <имя>                                передумали удаля
 crm admin reset <имя> [логин]                 новый пароль администратору, второй шаг снят; --unblock: и открыть вход
 
 Если копия на сервере одна, имя можно не писать.`, { days: KEEP_DAYS }) + '\n\n' + tr(`Мост: отдельная программа, через которую CRM пишет с обычного номера компании. Её скачивает этот сервер у авторов.
-crm bridge <имя> wa                           что стоит и работает ли
-crm bridge <имя> wa install|update            поставить или обновить: --file: скачанный вами файл, --list: список проверенных версий
-crm bridge <имя> wa start|stop|restart|back   включить, выключить, перезапустить, вернуть прежнюю версию
-crm bridge <имя> wa remove                    убрать вместе с ключами номеров, их придётся подключить заново
-crm logs <имя> wa                             журнал моста, в нём нет ни имён, ни номеров, ни текстов`);
+crm bridge <имя> <мост>                           что стоит и работает ли. Мост: wa это WhatsApp, tg это Телеграм
+crm bridge <имя> <мост> install|update            поставить или обновить: --file: скачанный вами файл, --list: список проверенных версий
+crm bridge <имя> <мост> start|stop|restart|back   включить, выключить, перезапустить, вернуть прежнюю версию
+crm bridge <имя> <мост> remove                    убрать вместе с ключами номеров, их придётся подключить заново
+crm logs <имя> <мост>                             журнал моста, в нём нет ни имён, ни номеров, ни текстов`);
 
 const { values: o, positionals: words } = parseArgs({
   allowPositionals: true,
@@ -308,6 +308,8 @@ const COMMANDS: Record<string, Command> = {
     const what = args[does] as BridgeDo | undefined;
     const [s, named] = await pickBridge(what ? args.slice(0, does) : args);
     if (!what) return showBridges(s, named ? [named] : READY_NETS);
+    // Поставить не тот мост хуже, чем переспросить.
+    if (!named && READY_NETS.length > 1) throw bad(tr('Мостов несколько, назовите один: {names}', { names: READY_NETS.join(', ') }));
     const net = named ?? READY_NETS[0];
     const b = bridgeHands(s);
     if (what === 'remove') await sure(tr('Мост уберётся вместе с ключами номеров. Переписка останется, а номера придётся подключить заново. Сначала отключите их на странице «Каналы»: иначе мост останется в «Связанных устройствах» телефона.'), s.name);

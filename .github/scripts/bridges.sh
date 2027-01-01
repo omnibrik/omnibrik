@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ставит пробный выпуск CRM на одноразовую машину, а дальше говорит bridges.mjs: настоящая программа моста, отделена ли она от CRM, вход до кода на экране, обновление, возврат, удаление.
 # Меняет весь сервер, поэтому запускать только на чистой одноразовой Ubuntu 24.04:
-#   sudo bash .github/scripts/bridges.sh releases/crm-1.5.0.trial.tar bridges.json 0.2612.0,0.2701.0
+#   sudo bash .github/scripts/bridges.sh releases/crm-1.5.0.trial.tar bridges.json wa 0.2612.0,0.2701.0
 set -Eeuo pipefail
 FILE=$(realpath -- "$1")
 LIST=$(realpath -- "$2")
@@ -32,5 +32,5 @@ for _ in $(seq 60); do curl -fsS --cacert "$CA" "https://$HOST/api/health" >/dev
 # Служба рассказывает CRM, можно ли здесь ставить мосты.
 systemctl start crm-tend@main.service
 
-NODE_EXTRA_CA_CERTS=$CA /opt/crm/tool/node/bin/node "$HERE/bridges.mjs" walk "https://$HOST" main "$LIST" "$3"
+NODE_EXTRA_CA_CERTS=$CA /opt/crm/tool/node/bin/node "$HERE/bridges.mjs" walk "https://$HOST" main "$LIST" "$3" "$4"
 echo 'Мост проходит путь от установки до удаления'

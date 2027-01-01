@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { BridgeDoor } from '@crm/shared/upgrade/bridges';
-import { allows, bridgeConfig, bridgeUnit, bridgeUser, dnsOf, FINAL, siteConf } from '../../deploy/lib/bridge-files.ts';
+import { BRIDGE_NEVER, type BridgeDoor } from '@crm/shared/upgrade/bridges';
+import { allows, bridgeConfig, bridgeUnit, bridgeUser, dnsOf, FINAL, READY_NETS, siteConf } from '../../deploy/lib/bridge-files.ts';
 import { cleanLine } from '../../deploy/lib/bridge-log.ts';
 import type { Hands } from '../../deploy/lib/hands.ts';
 import { tend } from '../../deploy/lib/tend.ts';
@@ -58,6 +58,16 @@ test('файл настройки: группы, статусы и истори�
   assert.deepEqual([list[0], list.at(-2), list.at(-1)], ['status@broadcast', '120@g.us', { id: '7@s.whatsapp.net', receiver: '12025550123' }]);
   assert.equal(bridgeConfig(door, null, { data: '/d', crm: '/c' }).bridge.portal_create_filter.list.length, 5, 'CRM ещё ничего не просила: постоянные запреты уже стоят');
   assert.deepEqual([c.appservice.as_token, c.appservice.hs_token, c.provisioning.shared_secret, c.double_puppet.secrets['crm.local']], ['AS', 'HS', 'SH', 'as_token:AS']);
+});
+
+test('файл настройки WhatsApp байт в байт такой, с каким мост проверен на живом номере', () => {
+  const at = { data: '/var/lib/crm-bridge/main-wa', crm: '/run/crm-hs/crm.sock' };
+  const live: BridgeDoor = { net: 'wa', bridge: '/run/crm-bridge/main-wa/bridge.sock', crm: '/var/lib/crm/main/data/bridge/wa/crm.sock', pulse: '/run/crm-bridge/main-wa/pulse.json', needs: '/var/lib/crm/main/data/bridge/wa/needs.json', asToken: 'AS', hsToken: 'HS', shared: 'SH', prefix: 'cmd-1' };
+  const deny = [{ chat: '120363000000000001@g.us', receiver: null }, { chat: '12025550124@s.whatsapp.net', receiver: '12025550123' }];
+  assert.equal(JSON.stringify(bridgeConfig(live, { at: '', numbers: 1, online: 1, deny }, at), null, 1), readFileSync(resolve(root, 'server/test/bridge-wa.json'), 'utf8').replaceAll('\r\n', '\n').trimEnd());
+  // Новая сеть описывается целиком: без своей настройки её мост не запустить.
+  assert.throws(() => bridgeConfig({ ...live, net: 'x' }, null, at), /Настройки для моста x нет/);
+  for (const net of READY_NETS) assert.ok(BRIDGE_NEVER[net]?.length, `${net}: постоянные запреты не названы`);
 });
 
 test('служба systemd: свой пользователь, группа CRM, закрытые папки, те же коды отказа', () => {

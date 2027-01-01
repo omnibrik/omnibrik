@@ -4,6 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { chmodSync, rmSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tr } from '@crm/shared/i18n';
+import { LOGIN_GOING } from '@crm/shared/messengers';
 import { beats, type BridgeDoor } from '@crm/shared/upgrade/bridges';
 import { config } from '../../config.ts';
 import { hold, type Hold } from '../../core/bus.ts';
@@ -12,22 +13,25 @@ import type { Db, Sql } from '../../db.ts';
 import { doorOf, pulseOf } from '../bridges/state.ts';
 import { atomic } from '../engine/run.ts';
 import { answered } from './bridge.ts';
-import { absent, accountOf, ADMIN_ROOM, BOT, DOMAIN, grumble, isPerson, later, MAX_FILE, NET, peerOf, phoneOfChat, refused, userOf, WireError, type Wire } from './kit.ts';
+import { absent, accountOf, ADMIN, ADMIN_ROOM, DOMAIN, grumble, isPerson, later, MAX_FILE, refused, userOf, WireError, type Wire } from './kit.ts';
 import { loginTick, stopLogins } from './login.ts';
 import { download, dropMedia, upload } from './media.ts';
-import { askStates, GOING, takeState, tellNeeds, watchWaits } from './numbers.ts';
-import { forgetStrangers, profileOf, takeProfile } from './people.ts';
+import { NETS, type Net } from './nets/index.ts';
+import { askStates, takeState, tellNeeds, watchWaits } from './numbers.ts';
+import { forgetIdle, forgetStrangers, needPerson, profileOf, takeProfile } from './people.ts';
 import { takeFates } from './send.ts';
-import { isPersonal, keepOut, teach, unwanted } from './skip.ts';
+import { isPersonal, keepOut, teach } from './skip.ts';
 import { loadRoom, newEvent, takeEvent, takeJoin, takeMove, takeRead, takeTyping, type Room } from './take.ts';
 
 const MAX_JSON = 2 * 1024 * 1024;
 /** Комната моста: «!чат.номер:crm.local». */
 const ROOM = /^!(.+)\.(\d+):crm\.local$/;
-const USERS = /^@(whatsapp_[^:]+|whatsappbot|admin|n[0-9a-f]{32}):crm\.local$/;
+/** Кем может назваться мост этой сети. */
+const isOurs = (net: Net, user: string): boolean => user === net.bot || user === ADMIN || isPerson(net, user) || accountOf(user) !== null;
 
 interface Ask {
   sql: Sql;
+  net: Net;
   door: BridgeDoor;
   /** То, что стоит в адресе на месте звёздочек. */
   p: string[];
@@ -43,30 +47,55 @@ type Act = (a: Ask) => unknown | Promise<unknown>;
 // ——— Комнаты ———
 
 /** Чей это номер. off: его отключили или из него вышли. null: CRM такого не знает. */
-const ownerOf = async (db: Db, phone: string): Promise<{ id: string; off: boolean } | null> =>
-  (await db<{ id: string; off: boolean }[]>`select a.id, (a.archived_at is not null or m.state = 'new') as off from messenger_accounts m join channel_accounts a on a.id = m.account_id where m.net = ${NET} and m.phone = ${phone} and m.phone <> '' order by a.archived_at is null desc limit 1`)[0] ?? null;
+const ownerOf = async (db: Db, net: Net, own: string): Promise<{ id: string; off: boolean } | null> =>
+  (await db<{ id: string; off: boolean }[]>`select a.id, (a.archived_at is not null or m.state = 'new') as off from messenger_accounts m join channel_accounts a on a.id = m.account_id where m.net = ${net.id} and m.own = ${own} and m.own <> '' order by a.archived_at is null desc limit 1`)[0] ?? null;
 /** Кто-то прямо сейчас входит, и чей будет номер, станет ясно через секунды. До этого не отказываем и не выбрасываем: мост повторит. */
-const entering = async (db: Db): Promise<boolean> => (await db`select 1 from messenger_accounts where login ->> 'step' = any(${GOING}) limit 1`).length > 0;
-const addRoom = (db: Db, id: string, accountId: string, chat: string, state: Wire = {}) => db`insert into messenger_rooms (id, account_id, chat, peer, state) values (${id}, ${accountId}, ${chat}, ${peerOf(chat)}, ${db.json(state as never)}) on conflict (id) do nothing`;
+const entering = async (a: Ask): Promise<boolean> => (await a.sql`select 1 from messenger_accounts where net = ${a.net.id} and login ->> 'step' = any(${[...LOGIN_GOING]}) limit 1`).length > 0;
+/** Подключение, которому отдать чат. null: отдавать некому. Вход мог закончиться между двумя вопросами к базе, поэтому об отказе спрашиваем её ещё раз. */
+async function takerOf(a: Ask, own: string): Promise<string | null> {
+  for (let last = false; ; last = true) {
+    const owner = await ownerOf(a.sql, a.net, own);
+    if (owner && !owner.off) return owner.id;
+    if (last) return null;
+    if (await entering(a)) throw later();
+  }
+}
+const addRoom = (a: Ask, id: string, accountId: string, chat: string, state: Wire = {}) => a.sql`insert into messenger_rooms (id, account_id, chat, peer, state) values (${id}, ${accountId}, ${chat}, ${a.net.peerOf(chat)}, ${a.sql.json(state as never)}) on conflict (id) do nothing`;
+/** Собеседник этого чата: телефон и @имя, если сервис их назвал. Карточка могла уже стереться, тогда её напомнит мост. */
+async function knownAs(a: Ask, accountId: string, chat: string): Promise<{ phone: string; nick: string; bot: boolean }> {
+  await needPerson(a.sql, a.net, a.door, accountId, chat);
+  const [p] = await a.sql<{ phone: string | null; nick: string | null; bot: boolean }[]>`select phone, nick, bot from messenger_people where id = ${a.net.peerOf(chat)}`;
+  return { phone: a.net.phoneOf(chat) || (p?.phone ?? ''), nick: p?.nick ?? '', bot: !!p?.bot };
+}
 
 /** Комната для события. Её может не быть: CRM восстановили из копии, а мост о чате помнит. Тогда она заводится заново, если такой чат мы берём. */
 async function roomAt(a: Ask, id: string): Promise<Room> {
+  const { net } = a;
   let room = await loadRoom(a.sql, id);
+  // Чужая комната: её завёл мост другой сети.
+  if (room && room.net !== net) throw absent('Room not found');
   if (!room) {
     const [, chat, own] = ROOM.exec(id) ?? [];
-    const owner = own ? await ownerOf(a.sql, own) : null;
-    if (owner?.off && (await entering(a.sql))) throw later();
-    if (!owner || owner.off || unwanted({ chat, own, direct: true, phone: '' }) || (await isPersonal(a.sql, owner.id, chat, phoneOfChat(chat)))) throw absent('Room not found');
-    await addRoom(a.sql, id, owner.id, chat);
+    const taker = own && !net.unwanted({ chat, own, direct: true, phone: '' }) ? await takerOf(a, own) : null;
+    if (!taker) throw absent('Room not found');
+    const who = await knownAs(a, taker, chat);
+    if (net.unwanted({ chat, own, direct: true, ...who }) || (await isPersonal(a.sql, taker, { chat, ...who }))) throw absent('Room not found');
+    await addRoom(a, id, taker, chat);
     room = (await loadRoom(a.sql, id))!;
   }
   // Номер одного подключения не пишет в чаты другого. Но он может как раз переходить в новое подключение вместе со своими чатами.
-  const alien = !!accountOf(a.user) && a.user !== userOf(room.account_id);
-  if ((alien || room.off) && (await entering(a.sql))) throw later();
-  if (alien) throw refused();
+  const alien = (r: Room): boolean => !!accountOf(a.user) && a.user !== userOf(r.account_id);
+  if (alien(room) || room.off) {
+    if (await entering(a)) throw later();
+    room = (await loadRoom(a.sql, id)) ?? room;
+  }
+  if (alien(room)) throw refused();
   return room;
 }
+/** Кого мост назвал вместе с чатом. Приглашённых настоящий мост не присылает, их заводит он сам, зато у администраторов группы здесь свои права. */
+const namedIn = (net: Net, b: Wire): string[] => [...new Set([b.invite, b['com.beeper.initial_members'], Object.keys(b.power_level_content_override?.users ?? {})].flatMap((x) => (Array.isArray(x) ? x.map(String) : [])))].filter((x) => isPerson(net, x));
 async function create(a: Ask): Promise<Wire> {
+  const { net } = a;
   const b = await a.body();
   const id = String(b['com.beeper.local_room_id'] ?? '');
   const state = (Array.isArray(b.initial_state) ? b.initial_state : []) as Wire[];
@@ -77,24 +106,27 @@ async function create(a: Ask): Promise<Wire> {
   if (!inId || !chat) throw refused();
   const had = await loadRoom(a.sql, id);
   if (had && !had.quiet) return { room_id: id };
-  const owner = await ownerOf(a.sql, own);
-  if (!owner || owner.off) throw (await entering(a.sql)) ? later() : refused();
-  const peer = peerOf(chat);
-  const phone = phoneOfChat(chat) || ((await a.sql<{ phone: string | null }[]>`select phone from messenger_people where id = ${peer}`)[0]?.phone ?? '');
-  const kind = unwanted({ chat, own, direct: b.is_direct === true, phone }) ?? ((await isPersonal(a.sql, owner.id, chat, phone)) ? 'personal' : null);
+  const taker = await takerOf(a, own);
+  if (!taker) throw refused();
+  const direct = b.is_direct === true;
+  let kind = net.unwanted({ chat, own, direct, phone: '' });
+  if (!kind) {
+    const who = await knownAs(a, taker, chat);
+    kind = net.unwanted({ chat, own, direct, ...who }) ?? ((await isPersonal(a.sql, taker, { chat, ...who })) ? 'personal' : null);
+  }
   if (kind) {
-    await keepOut(a.sql, owner.id, chat, kind);
+    await keepOut(a.sql, taker, chat, kind);
     // Снимок группы и её участников мост присылает ещё до этого запроса: не оставляем и их.
     for (const s of state) if (s.type === 'm.room.avatar') await dropMedia(a.sql, s.content?.url);
-    if (kind === 'group') await forgetStrangers(a.sql, [...(Array.isArray(b.invite) ? b.invite : []), ...(Array.isArray(b['com.beeper.initial_members']) ? b['com.beeper.initial_members'] : [])].map(String).filter(isPerson));
+    if (kind === 'group') await forgetStrangers(a.sql, namedIn(net, b));
     // Сначала мост запоминает запрет, потом получает отказ.
-    await teach(a.door, 'deny', [chat], own, 2000);
+    await teach(net, a.door, 'deny', [chat], own, 2000);
     throw refused();
   }
   const first: Wire = { [key('m.room.create')]: fact(a.user, { creator: a.user, room_version: '10' }), [key('m.room.power_levels')]: fact(a.user, b.power_level_content_override ?? {}), [key('m.room.join_rules')]: fact(a.user, { join_rule: 'invite' }) };
   for (const s of state) if (keeps(String(s.type))) first[key(String(s.type), String(s.state_key ?? ''))] = fact(a.user, s.content ?? {});
   for (const u of [a.user, ...((Array.isArray(b.invite) ? b.invite : []) as unknown[]).map(String)]) first[key('m.room.member', u)] = fact(a.user, { membership: u === a.user ? 'join' : 'invite' });
-  await addRoom(a.sql, id, owner.id, chat, first);
+  await addRoom(a, id, taker, chat, first);
   return { room_id: id };
 }
 
@@ -115,7 +147,7 @@ const factsLike = async (a: Ask, id: string, type: string): Promise<Wire[]> => {
 
 async function put(a: Ask, type: string, txn: string, content: Wire, redacts?: string): Promise<Wire> {
   if (a.p[0] === ADMIN_ROOM) {
-    answered();
+    answered(a.door, String(content.body ?? ''));
     return { event_id: newEvent() };
   }
   const room = await roomAt(a, a.p[0]);
@@ -140,7 +172,7 @@ async function oldEvent(a: Ask): Promise<Wire> {
 async function seen(a: Ask, event: string): Promise<void> {
   const room = await roomAt(a, a.p[0]);
   // Прочли мы сами, на телефоне: у «Входящих» свои отметки.
-  if (isPerson(a.user) && !room.quiet) await takeRead(a.sql, room, event);
+  if (isPerson(a.net, a.user) && !room.quiet) await takeRead(a.sql, room, event);
 }
 
 // ——— Все запросы, которые мы знаем ———
@@ -164,7 +196,7 @@ on('GET', ['/_matrix/client/v1/media/config', '/_matrix/media/v3/config'], () =>
 // Люди. После входа таких запросов тысячи: имя и телефон записываются, на остальное ответ готов без базы.
 on('POST', `${C}/register`, async (a) => {
   const id = `@${String((await a.body()).username ?? '')}:${DOMAIN}`;
-  if (!USERS.test(id)) throw new WireError(400, 'M_EXCLUSIVE', 'Not in the bridge namespace');
+  if (!isOurs(a.net, id)) throw new WireError(400, 'M_EXCLUSIVE', 'Not in the bridge namespace');
   return { user_id: id };
 });
 on('GET', `${C}/profile/*`, (a) => profileOf(a.sql, a.p[0]));
@@ -177,9 +209,9 @@ on('PUT', `${C}/profile/*/*`, async (a) => {
   mine(a);
   const value = (await a.body())[a.p[1]];
   if (a.p[1] === 'avatar_url') await dropMedia(a.sql, value);
-  else if (isPerson(a.user)) await takeProfile(a.sql, a.user, a.p[1], value);
+  else if (isPerson(a.net, a.user)) await takeProfile(a.sql, a.net, a.user, a.p[1], value);
 });
-on('DELETE', `${C}/profile/*/*`, async (a) => { mine(a); if (isPerson(a.user)) await takeProfile(a.sql, a.user, a.p[1], null); });
+on('DELETE', `${C}/profile/*/*`, async (a) => { mine(a); if (isPerson(a.net, a.user)) await takeProfile(a.sql, a.net, a.user, a.p[1], null); });
 
 on('POST', `${C}/createRoom`, create, true);
 on('POST', [`${C}/join/*`, `${C}/rooms/*/join`], async (a) => {
@@ -204,9 +236,9 @@ on('PUT', [`${C}/rooms/*/state/*`, `${C}/rooms/*/state/*/*`], async (a) => {
   const room = await roomAt(a, id);
   const content = await a.body();
   if (type === 'm.room.avatar') await dropMedia(a.sql, content.url);
-  if (type === 'm.bridge') await takeMove(a.sql, room, String(content.channel?.id ?? ''), peerOf(String(content.channel?.id ?? '')));
+  if (type === 'm.bridge') await takeMove(a.sql, room, String(content.channel?.id ?? ''));
   const answer = await setFact(a, room, type, state, content);
-  if (type === 'm.room.tombstone') { const into = await loadRoom(a.sql, String(content.replacement_room ?? '')); if (into) await takeJoin(a.sql, room, into); }
+  if (type === 'm.room.tombstone') { const into = await loadRoom(a.sql, String(content.replacement_room ?? '')); if (into?.net === a.net) await takeJoin(a.sql, room, into); }
   return answer;
 });
 on('GET', `${C}/rooms/*/members`, async (a) => ({ chunk: await factsLike(a, a.p[0], 'm.room.member') }));
@@ -219,7 +251,7 @@ on('POST', `${C}/rooms/*/read_markers`, async (a) => { const b = await a.body();
 on('POST', `${C}/rooms/*/receipt/*/*`, (a) => seen(a, a.p[2]));
 on('PUT', `${C}/rooms/*/typing/*`, async (a) => {
   const room = await roomAt(a, a.p[0]);
-  if (isPerson(a.user) && !room.quiet && (await a.body()).typing === true) await takeTyping(a.sql, room);
+  if (isPerson(a.net, a.user) && !room.quiet && (await a.body()).typing === true) await takeTyping(a.sql, room);
 });
 // Пометки самого номера: «непрочитано», закрепление. CRM ведёт свои, поэтому чужие только принимаем.
 on('PUT', `${C}/user/*/rooms/*/account_data/*`, () => ({}));
@@ -228,10 +260,10 @@ on('PUT', `${C}/user/*/rooms/*/tags/*`, () => ({}));
 on('DELETE', `${C}/user/*/rooms/*/tags/*`, () => ({}));
 
 on('POST', '/_matrix/media/v3/upload', async (a) => ({ content_uri: await upload(a.sql, a.req, a.q.get('filename') ?? '') }));
-on('GET', ['/_matrix/client/v1/media/download/*/*', '/_matrix/media/v3/download/*/*'], (a) => download(a.sql, a.p[1], a.res));
+on('GET', ['/_matrix/client/v1/media/download/*/*', '/_matrix/media/v3/download/*/*'], (a) => download(a.sql, a.net, a.p[1], a.res));
 // Что мост рассказывает о связи и о судьбе отправленного.
-on('POST', '/_crm/state', async (a) => takeState(a.sql, a.door, await a.body()));
-on('POST', '/_crm/sent', async (a) => { const b = await a.body(); await takeFates(a.sql, a.door, (Array.isArray(b.checkpoints) ? b.checkpoints : []) as Wire[]); });
+on('POST', '/_crm/state', async (a) => takeState(a.sql, a.net, a.door, await a.body()));
+on('POST', '/_crm/sent', async (a) => { const b = await a.body(); await takeFates(a.sql, (Array.isArray(b.checkpoints) ? b.checkpoints : []) as Wire[]); });
 
 // ——— Приём запросов ———
 
@@ -250,16 +282,16 @@ async function jsonOf(req: IncomingMessage): Promise<Wire> {
 }
 const same = (given: string, ours: string): boolean => { const [a, b] = [Buffer.from(given), Buffer.from(ours)]; return a.length === b.length && timingSafeEqual(a, b); };
 /** Сбой у нас или нет базы: мост повторит. То, что не исправит и повтор, он должен пропустить, иначе встанет весь чат. */
-const answerTo = (e: unknown): WireError => {
+const answerTo = (net: Net, e: unknown): WireError => {
   if (e instanceof WireError) return e;
-  grumble(tr('запрос моста не выполнен'), e);
+  grumble(net, tr('запрос моста не выполнен'), e);
   return (e instanceof AppError && e.status < 500) || /^22/.test(String((e as { code?: unknown }).code ?? '')) ? new WireError(400, 'M_UNKNOWN') : later();
 };
 /** Адрес незнакомого запроса без чужих данных: остаются только служебные слова. */
 const plain = (parts: string[]): string => `/${parts.map((x) => (/^[a-z_]+\d?(\.[a-z_]+)*$/i.test(x) && x.length < 40 ? x : '*')).join('/')}`;
 
 async function take(line: Line, req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const { sql, door } = line;
+  const { sql, net, door } = line;
   let found: ReturnType<typeof find> = null;
   const give = (code: number, body: unknown) => {
     if (res.headersSent) return void res.destroy();
@@ -273,17 +305,17 @@ async function take(line: Line, req: IncomingMessage, res: ServerResponse): Prom
     const parts = url.pathname.split('/').slice(1).map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
     found = find(req.method ?? '', parts);
     if (!found) {
-      console.error(tr('Мост {net}: {what}', { net: NET, what: tr('незнакомый запрос') }), req.method, plain(parts));
+      console.error(tr('Мост {net}: {what}', { net: net.id, what: tr('незнакомый запрос') }), req.method, plain(parts));
       throw new WireError(404, 'M_UNRECOGNIZED');
     }
-    const user = url.searchParams.get('user_id') || BOT;
-    if (!USERS.test(user)) throw new WireError(403, 'M_EXCLUSIVE', 'User is not in the bridge namespace');
+    const user = url.searchParams.get('user_id') || net.bot;
+    if (!isOurs(net, user)) throw new WireError(403, 'M_EXCLUSIVE', 'User is not in the bridge namespace');
     let read: Promise<Wire> | null = null;
-    const answer = await found.act({ sql, door, p: found.p, q: url.searchParams, user, req, res, body: () => (read ??= jsonOf(req)) });
+    const answer = await found.act({ sql, net, door, p: found.p, q: url.searchParams, user, req, res, body: () => (read ??= jsonOf(req)) });
     if (found.talks) line.deaf = false;
     if (!res.headersSent) give(200, answer ?? {});
   } catch (e) {
-    const x = answerTo(e);
+    const x = answerTo(net, e);
     // «Позже», которое мы сказали сами, не сбой.
     if (found?.talks) line.deaf = x.status === 503 && !(e instanceof WireError);
     give(x.status, { errcode: x.code, error: x.message });
@@ -295,6 +327,7 @@ async function take(line: Line, req: IncomingMessage, res: ServerResponse): Prom
 
 class Line {
   readonly sql: Sql;
+  readonly net: Net;
   readonly door: BridgeDoor;
   private duty: Hold;
   private server: Server | null = null;
@@ -306,11 +339,17 @@ class Line {
   /** Когда в последний раз спрашивали мост о связи и когда убирали. */
   private asked = 0;
   private swept = 0;
+  private cleaned = 0;
+  /** Уборка спрашивает мост о контактах, и ждать его ответа начатому входу незачем: она идёт сама по себе. */
+  cleaning: Promise<void> | null = null;
+  /** Чьи контакты телефона уже сверены с мостом: people.ts, forgetIdle. */
+  private books = new Set<string>();
   closed = false;
   /** Последний чат или сообщение от моста записать не вышло, и с тех пор не записалось ни одно. */
   deaf = false;
-  constructor(sql: Sql, door: BridgeDoor, duty: Hold) {
+  constructor(sql: Sql, net: Net, door: BridgeDoor, duty: Hold) {
     this.sql = sql;
+    this.net = net;
     this.door = door;
     this.duty = duty;
   }
@@ -319,8 +358,8 @@ class Line {
    */
   async hears(): Promise<boolean> {
     if (!this.deaf) return true;
-    if (beats(await pulseOf(NET))) return false;
-    this.deaf = !(await this.sql`update messenger_accounts set heard_at = heard_at`.then(() => true, () => false));
+    if (beats(await pulseOf(this.net.id))) return false;
+    this.deaf = !(await this.sql`update messenger_accounts set heard_at = heard_at where net = ${this.net.id}`.then(() => true, () => false));
     return !this.deaf;
   }
   async open(): Promise<void> {
@@ -328,9 +367,9 @@ class Line {
     // Именованный канал Windows бывает только в проверках: файла у него нет.
     const file = !crm.startsWith('\\\\.\\pipe\\');
     if (file) rmSync(crm, { force: true });
-    const server = createServer({ keepAliveTimeout: 60_000, requestTimeout: 15 * 60_000 }, (req, res) => void take(this, req, res).catch((e) => grumble(tr('запрос моста не выполнен'), e)));
+    const server = createServer({ keepAliveTimeout: 60_000, requestTimeout: 15 * 60_000 }, (req, res) => void take(this, req, res).catch((e) => grumble(this.net, tr('запрос моста не выполнен'), e)));
     await new Promise<void>((done, fail) => { server.once('error', fail); server.listen({ path: crm, exclusive: true }, done); });
-    server.on('error', (e) => grumble(tr('сокет закрылся'), e));
+    server.on('error', (e) => grumble(this.net, tr('сокет закрылся'), e));
     if (file) {
       chmodSync(crm, 0o660);
       this.file = statSync(crm).ino;
@@ -345,41 +384,46 @@ class Line {
     this.working = (async () => {
       do {
         this.again = false;
-        await this.round().catch((e) => { if (!this.closed) grumble(tr('дела номеров'), e); });
+        await this.round().catch((e) => { if (!this.closed) grumble(this.net, tr('дела номеров'), e); });
       } while (this.again && !this.closed);
     })().finally(() => { this.working = null; });
     return this.working;
   }
   private async round(): Promise<void> {
     if (this.closed) return;
-    const door = await doorOf(NET);
+    const { sql, net } = this;
+    const door = await doorOf(net.id);
     if (!door || door.crm !== this.door.crm || door.asToken !== this.door.asToken) return void (await this.close());
     // Файл сокета стёрли, подменили или закрыли правами, например уборкой или общим chmod на сервере: мост до нас уже не дойдёт. Открываем заново.
     const s = this.file === null ? null : statSync(this.door.crm, { throwIfNoEntry: false });
     if (s !== null && (s?.ino !== this.file || (s.mode & 0o660) !== 0o660)) {
-      console.error(tr('Мост {net}: {what}', { net: NET, what: tr('файл сокета пропал или закрыт правами, открываем его заново') }));
+      console.error(tr('Мост {net}: {what}', { net: net.id, what: tr('файл сокета пропал или закрыт правами, открываем его заново') }));
       return void (await this.close());
     }
-    await loginTick(this.sql, this.door);
+    await loginTick(sql, net, this.door);
     // Мост только что запустили: служба ждёт, вернулись ли номера, и от этого зависит, останется ли новая версия.
-    const started = Date.parse((await pulseOf(NET))?.startedAt ?? '');
+    const started = Date.parse((await pulseOf(net.id))?.startedAt ?? '');
     if (Date.now() - this.asked > (Date.now() - started < 120_000 ? 10_000 : 60_000)) {
       this.asked = Date.now();
-      await askStates(this.sql, this.door);
-      await watchWaits(this.sql);
-      await tellNeeds(this.sql);
+      await askStates(sql, net, this.door);
+      await watchWaits(sql, net);
+      await tellNeeds(sql, net);
+    }
+    if (!this.cleaning && Date.now() - this.cleaned > 60_000) {
+      this.cleaned = Date.now();
+      this.cleaning = forgetIdle(sql, net, this.door, this.books).catch((e) => { if (!this.closed) grumble(net, tr('дела номеров'), e); }).finally(() => { this.cleaning = null; });
     }
     if (Date.now() - this.swept > 3_600_000) {
       this.swept = Date.now();
-      await sweep(this.sql);
+      await sweep(sql);
     }
   }
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    lines.delete(this.sql);
+    if (linesOf(this.sql).get(this.net.id) === this) linesOf(this.sql).delete(this.net.id);
     if (this.timer) clearInterval(this.timer);
-    stopLogins();
+    stopLogins(this.net);
     const { server } = this;
     if (server) {
       const done = new Promise((ok) => server.close(ok));
@@ -398,36 +442,48 @@ export async function sweep(sql: Sql): Promise<void> {
   });
 }
 
-/** База этого процесса → его сокет. */
-const lines = new Map<Sql, Line>();
-/** Раз в секунду у дежурного процесса: мост поставили, а сокет никто не держит. Кто взял замок, держит сокет сам, даже если дежурит уже другой. */
+/** База этого процесса → его сокеты: у каждой сети свой, и замок у каждой свой. */
+const lines = new Map<Sql, Map<string, Line>>();
+const linesOf = (sql: Sql): Map<string, Line> => lines.get(sql) ?? lines.set(sql, new Map()).get(sql)!;
+/** Почему сокет не открылся в прошлый раз: об одном и том же второй раз молчим. */
+const refusals = new WeakMap<Sql, Map<string, string>>();
+/** Раз в секунду у дежурного процесса: мост поставили, а сокет никто не держит. Кто взял замок, держит сокет сам, даже если дежурит уже другой. Мост одной сети не задерживает остальные. */
 export async function messengersTick(sql: Sql): Promise<void> {
-  const line = lines.get(sql);
+  await Promise.all(NETS.map((net) => lineTick(sql, net)));
+}
+async function lineTick(sql: Sql, net: Net): Promise<void> {
+  const line = linesOf(sql).get(net.id);
   if (line) return line.work();
-  const door = config.sandbox ? null : await doorOf(NET);
+  const door = config.sandbox ? null : await doorOf(net.id);
   if (!door) return;
-  const duty = await hold(sql, `messengers:${NET}`);
+  const duty = await hold(sql, `messengers:${net.id}`);
   if (!duty) return;
-  const mine = new Line(sql, door, duty);
+  const mine = new Line(sql, net, door, duty);
+  const known = refusals.get(sql) ?? refusals.set(sql, new Map()).get(sql)!;
   try {
     await mine.open();
   } catch (e) {
     await mine.close();
-    // Папку сокета заводит служба: пока её нет, пробуем снова и об одном и том же молчим.
-    if (faultOf(e) !== refusal) grumble(tr('сокет не открылся'), e);
-    refusal = faultOf(e);
+    // Папку сокета заводит служба: пока её нет, пробуем снова.
+    if (faultOf(e) !== known.get(net.id)) grumble(net, tr('сокет не открылся'), e);
+    known.set(net.id, faultOf(e));
     return;
   }
-  refusal = '';
-  lines.set(sql, mine);
+  known.delete(net.id);
+  // Замок отобрали, пока сокет открывался.
+  if (mine.closed) return;
+  linesOf(sql).set(net.id, mine);
   await mine.work();
 }
-let refusal = '';
-/** Другой процесс попросил не ждать секунды: начали вход, остановили его или поменяли запреты. */
-export const nudge = (): void => { for (const line of lines.values()) void line.work(); };
+const allLines = (): Line[] => [...lines.values()].flatMap((x) => [...x.values()]);
+/** Другой процесс попросил не ждать секунды: начали вход, ответили на его шаг, остановили его или поменяли запреты. */
+export const nudge = (): void => { for (const line of allLines()) void line.work(); };
 /** Сервер останавливается: начатое заканчивается, остальное мост повторит следующему. */
 export async function closeLines(sql: Sql): Promise<void> {
-  const line = lines.get(sql);
-  await line?.close();
-  await line?.working;
+  await Promise.all([...linesOf(sql).values()].map(async (line) => {
+    await line.close();
+    await line.working;
+    await line.cleaning;
+  }));
+  lines.delete(sql);
 }

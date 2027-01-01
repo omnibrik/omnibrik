@@ -439,7 +439,8 @@ export default async function inbox(app: FastifyInstance) {
     if (inboxScope(u.access) === 'none') return { channels: [], dialogId: null };
     const [d] = await sql<{ id: string }[]>`select d.id from dialogs d where d.row_id = ${s.row.id} and ${dialogsSql(sql, u).where} order by d.last_at desc limit 1`;
     const first = await firstFor(sql, s.row.id, u, d ? { dialogId: d.id } : null);
-    return { channels: listChannels().flatMap((c) => first.filter((x) => x.channel === c.id).map((x) => ({ id: c.id, name: c.name, icon: c.icon, account: x.account, accountName: x.accountName, template: x.template }))), dialogId: d?.id ?? null };
+    // Один и тот же аккаунт подходит и по телефону, и по нику: здесь выбирают только канал, поэтому хватает первого.
+    return { channels: listChannels().flatMap((c) => first.filter((x, i) => x.channel === c.id && first.findIndex((y) => y.channel === x.channel && y.account === x.account) === i).map((x) => ({ id: c.id, name: c.name, icon: c.icon, account: x.account, accountName: x.accountName, template: x.template }))), dialogId: d?.id ?? null };
   });
   app.post('/rows/:id/contact', async (req) => {
     const u = needInbox(req);

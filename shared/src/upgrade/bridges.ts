@@ -12,15 +12,27 @@ export type BridgeNet = 'wa' | 'tg' | 'ig' | 'x';
 export interface BridgeKind {
   /** Канал переписки, который работает через этот мост: Channel.id. */
   channel: string;
+  /** Мессенджер для людей. */
+  name: string;
+  /** Страница справки: риски, подключение и что делать, когда сервер не выходит на GitHub. */
+  page: string;
   /** Имя файла программы. Оно же название для людей: это чужая программа, и зовётся она по-своему. */
   program: string;
   home: string;
 }
 export const BRIDGES: Record<BridgeNet, BridgeKind> = {
-  wa: { channel: 'whatsapp_bridge', program: 'mautrix-whatsapp', home: 'https://github.com/mautrix/whatsapp' },
-  tg: { channel: 'telegram_bridge', program: 'mautrix-telegram', home: 'https://github.com/mautrix/telegram' },
-  ig: { channel: 'instagram_bridge', program: 'mautrix-instagram', home: 'https://github.com/mautrix/meta' },
-  x: { channel: 'x_bridge', program: 'mautrix-twitter', home: 'https://github.com/mautrix/twitter' },
+  wa: { channel: 'whatsapp_bridge', name: mark('WhatsApp'), page: mark('WhatsApp с обычного номера'), program: 'mautrix-whatsapp', home: 'https://github.com/mautrix/whatsapp' },
+  tg: { channel: 'telegram_bridge', name: mark('Телеграм'), page: mark('Телеграм с обычного аккаунта'), program: 'mautrix-telegram', home: 'https://github.com/mautrix/telegram' },
+  ig: { channel: 'instagram_bridge', name: mark('Instagram'), page: mark('Instagram с обычного аккаунта'), program: 'mautrix-instagram', home: 'https://github.com/mautrix/meta' },
+  x: { channel: 'x_bridge', name: mark('X (Твиттер)'), page: mark('X с обычного аккаунта'), program: 'mautrix-twitter', home: 'https://github.com/mautrix/twitter' },
+};
+/**
+ * Чаты, которых CRM не берёт никогда: статусы, объявления сервиса и его помощники. Перечень один на службу и CRM: служба вписывает его в настройку моста до первого запуска, CRM проверяет сама.
+ * У Телеграма это чаты самого Телеграма (777000: туда приходят коды входа), коды других сервисов, BotFather, «Ответы», безымянный администратор, канал и защита от спама.
+ */
+export const BRIDGE_NEVER: Partial<Record<BridgeNet, readonly string[]>> = {
+  wa: ['status@broadcast', '0@s.whatsapp.net', '16505361212@s.whatsapp.net', '13135550002@s.whatsapp.net', '867051314767696@bot'],
+  tg: ['user:777000', 'user:489000', 'user:333000', 'user:93372553', 'user:1271266957', 'user:1087968824', 'user:136817688', 'user:5434988373'],
 };
 export const BRIDGE_LICENSE = { name: 'AGPL-3.0', url: 'https://www.gnu.org/licenses/agpl-3.0.html' };
 export const isBridgeNet = (x: unknown): x is BridgeNet => typeof x === 'string' && Object.hasOwn(BRIDGES, x);
@@ -303,6 +315,23 @@ export function readBridgeNeeds(x: unknown): BridgeNeeds | null {
   return { at: typeof x.at === 'string' ? x.at.slice(0, 40) : '', deny, numbers: whole(x.numbers), online: whole(x.online) };
 }
 
+// ——— Ключи приложения ———
+
+/** Файл app-<сеть>.json в папке bridges: ключи, которые компания получила у самого сервиса. Без них мост этой сети не запускается. Пишет его CRM, читает служба. */
+export interface BridgeApp {
+  net: BridgeNet;
+  id: number;
+  /** Наружу не показывается никогда: ни на экран, ни в журнал. */
+  hash: string;
+}
+/** Каким сетям нужны свои ключи. */
+export const needsApp = (net: BridgeNet): boolean => net === 'tg';
+/** Файл пишет CRM, поэтому служба читает его как чужой: лишнее поле или не тот вид, и ключей нет. */
+export function readBridgeApp(x: unknown): BridgeApp | null {
+  if (!isObj(x) || Object.keys(x).some((k) => !['net', 'id', 'hash'].includes(k)) || !isBridgeNet(x.net) || !needsApp(x.net)) return null;
+  return count(x.id, 2 ** 31 - 1) && typeof x.hash === 'string' && /^[0-9a-f]{32}$/.test(x.hash) ? { net: x.net, id: x.id, hash: x.hash } : null;
+}
+
 // ——— Экран ———
 
 /** Мост на странице «Каналы»: что стоит, работает ли, чем занята служба. Тексты уже на языке читающего. */
@@ -329,6 +358,13 @@ export interface BridgeView {
   stopped: string | null;
   /** Сколько номеров работает через него: без них его можно убрать. */
   numbers: number;
+  /** Ключи приложения: номер, кто и когда их вписал. null: нужны, но ещё не вписаны. Нет поля: этой сети они не нужны. */
+  app?: { id: number; /** Имя сотрудника. */ by: string | null; at: string } | null;
+}
+/** PUT /api/bridges/:net/app. Ответ: BridgesPage. */
+export interface SetBridgeApp {
+  id: number;
+  hash: string;
 }
 /** GET /api/bridges */
 export interface BridgesPage {

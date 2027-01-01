@@ -277,16 +277,15 @@ interface FirstAddress extends FirstWay {
 function firstAddresses(channels: Channel[], settings: Pick<InboxSettings, 'baseId' | 'phoneField' | 'emailField' | 'nickField'>, baseId: string, data: RowData, rule: PhoneRule | null): FirstAddress[] {
   if (baseId !== settings.baseId) return [];
   const fields = { phone: settings.phoneField, email: settings.emailField, nick: settings.nickField };
-  return channels.flatMap((c) => {
-    const kind = c.address === 'id' ? c.firstBy : c.address;
-    const fieldId = kind ? fields[kind] : null;
+  return channels.flatMap((c) => (c.address === 'id' ? [c.firstBy ?? []].flat() : [c.address]).flatMap((kind) => {
+    const fieldId = fields[kind];
     const raw = fieldId ? data[fieldId] : undefined;
-    if (!kind || !fieldId || isEmpty(raw)) return [];
+    if (!fieldId || isEmpty(raw)) return [];
     const plain = plainAddress(kind, String(raw), rule, true);
     if (!plain) return [];
     const inner = c.address === 'id';
     return [{ channel: c.id, address: inner ? `${kind}:${plain}` : plain, account: '', accountName: '', template: c.replyHours !== undefined, fieldId, label: !inner ? '' : kind === 'nick' ? `@${plain}` : `+${plain}` }];
-  });
+  }));
 }
 /** Есть ли у подключения всё, без чего канал не работает. Файл настройки приносит его без ключей. */
 export const isFilled = (c: Channel | undefined, a: Pick<Account, 'secret'>): boolean => (!!a.secret && !lostKeys(a)) || !c?.connect?.fields.some((f) => f.secret && f.required);
@@ -365,8 +364,8 @@ export async function dialogForRow(tx: Db, rowId: string, o: Wanted): Promise<st
 export async function openAddress(tx: Db, rowId: string, to: FirstAddress, o: { userId: string | null; requestId: string | null; into: string | null }): Promise<{ dialogId: string; contactId: string }> {
   const account = to.account || (await accountFor(tx, to.channel, o));
   await tx`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([to.channel, account, to.address])}, 1))`;
-  // Клиент мог писать сам: тогда у него в канале уже есть свой внутренний номер, а телефон канал назвал.
-  const [contact] = await tx<{ id: string; dialog_id: string }[]>`select id, dialog_id from contacts where channel = ${to.channel} and account = ${account} and (address = ${to.address} or phone = ${to.address.startsWith('phone:') ? to.address.slice(6) : null}) order by address = ${to.address} desc, last_in_at desc nulls last limit 1`;
+  // Клиент мог писать сам: тогда у него в канале уже есть свой внутренний номер, а телефон или ник канал назвал.
+  const [contact] = await tx<{ id: string; dialog_id: string }[]>`select id, dialog_id from contacts where channel = ${to.channel} and account = ${account} and (address = ${to.address} or phone = ${to.address.startsWith('phone:') ? to.address.slice(6) : null} or lower(label) = ${to.address.startsWith('nick:') ? `@${to.address.slice(5).toLowerCase()}` : null}) order by address = ${to.address} desc, last_in_at desc nulls last limit 1`;
   if (contact) {
     await tx`update dialogs set row_id = coalesce(row_id, ${rowId}) where id = ${contact.dialog_id}`;
     return { dialogId: contact.dialog_id, contactId: contact.id };
