@@ -84,6 +84,8 @@ export async function boxStand(): Promise<BoxStand> {
     const r = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { connection: 'close' } }).catch(() => null);
     if (r?.status !== 503) return;
     const text = await r.text();
+    // В миг остановки за страницу отвечает ещё сама CRM: «закрываюсь». Такой ответ живёт доли секунды.
+    if (/"statusCode":503/.test(text)) return;
     const page = /Обновляемся/.test(text);
     if (!page) said.push(text);
     seen.add(`${path} ${r.headers.get('content-type')} ${page ? 'страница' : 'ответ программе'}`);

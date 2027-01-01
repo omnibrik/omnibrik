@@ -1,9 +1,10 @@
 // Готовое решение ложится на работающую систему: узнаёт в ней свои базы, поля и роли, добавляет недостающее и ничего чужого не меняет.
 // Узнаёт по адресу, потом по прежнему адресу, потом по уже работающему процессу, по названию и виду. Что компания настроила, переименовала или убрала, остаётся как есть.
+import { calendarModes, type CalendarMode } from '@crm/shared/agenda';
 import { isObj, same, type ConfigDoc, type Obj, type Warning } from '@crm/shared/config/doc';
 import { tr } from '@crm/shared/i18n';
 import type { ProcessDef } from '@crm/shared/process';
-import type { SlotRules } from '@crm/shared/slots';
+import type { SlotRules, StayRules } from '@crm/shared/slots';
 import { startBaseId } from '@crm/shared/tree';
 import { loadInbox } from '../../core/channels.ts';
 import { toField } from '../../core/rows.ts';
@@ -393,6 +394,24 @@ export async function fit<D extends ConfigDoc>(db: Db, make: () => D, o: FitOpti
 
   // «Входящие» компания уже настроила: на базу решения они не переключаются.
   if (parts.inbox && !(await loadInbox(db)).baseId) out.inbox = readdress(parts.inbox, swap);
+  // Дата брони у компании могла быть обычной, а процесс запускаться иначе. Календарь тогда открывается месяцем, а свободное место формой строки.
+  const suits = (baseId: string, field: unknown, mode: unknown): boolean => {
+    const all = { ...(now.bases[baseId]?.fields as Items | undefined), ...(items((out.bases ?? {}) as Items, baseId).fields as Items | undefined) };
+    const f = { ...(now.bases[baseId]?.fields as Items | undefined)?.[String(field)], ...all[String(field)] } as Field;
+    const stay = f.stay as StayRules | undefined;
+    return calendarModes(f.type, !!stay && stay.until in all).includes(mode as CalendarMode);
+  };
+  for (const x of Object.values((out.sections ?? {}) as Items)) for (const block of (x.blocks ?? []) as Obj[]) {
+    if (block.view !== 'calendar') continue;
+    if (block.calendar && !suits(bare(String(block.baseId)), block.field, block.calendar)) delete block.calendar;
+    const key = block.processId ? bare(String(block.processId)) : '';
+    const flow = key && ((out.processes as Items | undefined)?.[key] ?? flows[key]);
+    if (flow && (flow.def as ProcessDef).start.kind !== 'button') delete block.processId;
+  }
+  for (const [key, x] of Object.entries((out.bases ?? {}) as Items)) for (const view of Object.values((x.views ?? {}) as Items)) {
+    const config = view.config as Obj | undefined;
+    if (config?.calendar && !suits(key, config.dateField, config.calendar)) delete config.calendar;
+  }
   // Пустые разделы в сравнении только мешают.
   for (const part of Object.keys(out)) if (isObj(out[part]) && !Object.keys(out[part] as Obj).length && !getPart(part)?.single) delete out[part];
   // Примеры ложатся в ту базу, которую узнали, под её ключами полей и вариантов.
