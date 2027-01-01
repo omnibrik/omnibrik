@@ -214,6 +214,11 @@ export async function fillWork(s: Stand, x: Shop, { clients, bikes }: { clients:
   const live = await several(now, 4, async ([name, stage, daysAgo, at], i): Promise<Life> => ({ id: await repair(s, x, x.requests[name], 36 + i, stage), daysAgo, at, hours: 1.4 + i * 0.3 }));
   live.push({ id: await rent(x, clients[3], bikes[5], 2, false), daysAgo: 1, at: 12, hours: 0.2 }, { id: await rent(x, clients[8], bikes[7], 1, false), daysAgo: 0, at: 9.5, hours: 0.2 });
   await spread(s, [...fixed, ...given.flat(), ...live]);
+  // В какой бы час ни снимали, у мастера есть задача на сегодня и просроченная, а присмотру есть что показать.
+  const due = (name: string, at: string) => s.sql.unsafe(`update tasks set due_at = ${at} where status = 'open' and request_id = '${x.requests[name]}'`);
+  const today = `(now() at time zone '${ZONE}')::date`;
+  await due('fix', `greatest((${today} + time '18:00') at time zone '${ZONE}', now() + interval '40 minutes')`);
+  for (const name of ['fix3', 'late']) await due(name, `(${today} - 1 + time '17:00') at time zone '${ZONE}'`);
 }
 
 /** Будто бы вышла следующая версия: настоящий список выпусков система берёт на GitHub и проверяет подпись, а здесь его нет. */

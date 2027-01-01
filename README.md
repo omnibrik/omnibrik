@@ -59,6 +59,8 @@ Either way a backup is made and checked every night, and a new version is instal
 - **Appearance**: six themes, each light and dark. The company sets the shared one, and employees can choose their own.
 - **For programs**: an HTTP API with an OpenAPI description, signed webhooks, modules.
 
+![A day at a salon: a column for every specialist, bookings by hours and statuses](docs/img/en-calendar.png)
+
 ![A section of a manager: figures for today, a board of orders and a chart](docs/img/en-home.png)
 
 ![The same page in six themes: Classic, Cards, Pastel, dark Neon, Indigo and Ruby](docs/img/en-themes.png)
@@ -77,7 +79,7 @@ The same pages open inside the system.
 
 ## State of the project
 
-The current version is 1.3.0. The project is covered by automated tests that run against a real PostgreSQL, and before a release the installation, updates and restoring are run on a clean Ubuntu and in Docker. But few companies have used it so far: see [what has been tested and what has not](docs/en/server.md). Make backups, and check payroll and tax calculations with an accountant. The interface is in Russian and English; the comments in the code are in Russian.
+The current version is 1.4.0. The project is covered by automated tests that run against a real PostgreSQL, and before a release the installation, updates and restoring are run on a clean Ubuntu and in Docker. But few companies have used it so far: see [what has been tested and what has not](docs/en/server.md). Make backups, and check payroll and tax calculations with an accountant. The interface is in Russian and English; the comments in the code are in Russian.
 
 There are no ready connections to banks or telephony in the box: they need your own contracts and are added with modules or through the API.
 
