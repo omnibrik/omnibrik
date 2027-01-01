@@ -139,8 +139,11 @@ test('ответ сервиса вписывает человек, и он де�
   const anew = await wait('вопрос задан снова', async () => (await ok(a.get('/copy/sent?waiting=1'))).items.find((x: ExitView) => x.request?.id === third));
   assert.deepEqual(anew.ask, first.ask);
   // Список чистят целиком, а то, что ещё ждёт ответа, остаётся.
+  const listed = await sent();
   await ok(a.del('/copy/sent'));
-  assert.deepEqual([...new Set((await sent()).map((x) => x.state))], ['waiting']);
+  // Письмо последней заявки уходит своей очередью и может появиться уже после чистки: смотрим только на прежние строки.
+  const left = new Set((await sent()).map((x) => x.id));
+  assert.deepEqual(new Set(listed.filter((x) => left.has(x.id)).map((x) => x.state)), new Set(['waiting']));
   await ok(a.put('/copy/answers', { wait: false }));
   await a.leave();
 });

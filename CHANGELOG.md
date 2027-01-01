@@ -4,6 +4,39 @@ This is written for the people who work with CRM, not for programmers. The same 
 
 A version number has three parts. The third one grows: fixes, install them without a second thought. The second one grows: there are new features. The first one grows: the version needs attention, read the “To do” section.
 
+## 1.4.0, 2027-01-01
+
+You no longer have to start from scratch. The system now has two catalogs: whole ready-made businesses and single processes. Pick the closest one and adjust it to your needs.
+
+### New
+- Business catalog: salon, dental clinic, medical center, vet clinic, fitness, schools and courses, sales department, shop, wholesale, real estate, rentals and guest houses, equipment rental, renovation, custom furniture, car service, repair center, freight, travel, events, agency, accounting, lawyers, recruitment and more. Each one brings roles, tables, processes, reports and a menu for every role. Search with everyday words such as “nails” or “tire shop”. Before installing you see what will appear and what the template doesn’t have. Find it in “Settings”, “Templates”.
+- Process catalog: “Processes”, “Create process”, “From the catalog”. It has about two hundred ready-made processes: time-off request, payment approval, payment reminder, return, hiring. A process recognizes your tables and roles, asks for your numbers and appears as a draft.
+- You can install several templates. They share clients, products and roles, so you won’t get a second “Clients” table.
+- Bookings take the service into account: how long it lasts and who provides it. Clients choose the service, the person and the time by link, without a CRM account.
+- Bookings for several days: apartments, rooms, equipment. The system won’t give the same days to two people.
+- A process can record time off, and a person can have several periods. Tasks, shifts and client bookings take it into account right away.
+- A template can be installed with examples: services, products, stages. You can edit or delete them.
+- An “Employee” field can be marked “This person owns the record”: whoever is chosen sees it among their own. A process can also hand out records by itself, for example new requests to managers in turn.
+- Time limits in processes can count only business hours or shift hours.
+- Emails and messages to clients have a “Failed” branch: the process decides what to do when there is no address to write to.
+- The calendar has become a workplace. “Day” shows hours with a column for every person or bay, “Week” shows seven days, and “Booking grid” puts apartments or items against days. Move bookings with the mouse, or press a free spot to book a client with the time and the person already filled in. On a phone the day is a list.
+- You can put a calendar on any page and choose how it opens and which process a free spot starts.
+- Reports and table views can look ahead with the “Next days” period, for example bookings for the week.
+- The “Transaction” step can record money on the day you need, not only today.
+- Before offboarding someone you see how many bookings and lessons they still have, so you can hand them over in time.
+- The help has a new page, “Ready-made businesses and processes”, with everything in both catalogs.
+
+### Changed
+- The project is now called Omnibrik CRM and has a new address: github.com/omnibrik/omnibrik-crm. You don’t need to do anything, updates keep coming from the old one too.
+- The earlier “Workshop and rental”, “P2P and currency exchange” and “Subscriptions” templates are no longer shown in the catalog: new ones replace them. If you already have such a template, it works as before and stays in the list.
+- “Processes” is easier to read: those started by people come first, and those that start on their own are gathered in one line below.
+- A commission rule from a template comes without a percentage. Nothing is accrued to anyone until you enter it and turn the rule on.
+
+### Fixed
+- In forms, documents and exchange rates “today” followed Greenwich time, so at night and early in the morning it showed yesterday. Now your company’s time zone is used everywhere.
+- If a process and a commission rule pay the same person for the same thing, the system warns you before publishing.
+- A long start condition no longer spills out of the “Start” block in the process diagram.
+
 ## 1.3.0, 2026-12-31
 
 The project is open: anyone can install the CRM. And inside there are themes now, so everyone chooses their own look.

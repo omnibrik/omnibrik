@@ -9,24 +9,24 @@ Everything that puts the CRM on a server and changes its version lives here. For
 You need a clean Ubuntu 24.04 with an x86_64 processor, at least 2 GB of memory and a domain that points to this server.
 
 ```sh
-curl -fLO https://github.com/omnibrik/omnibrik-crm/releases/download/v1.3.0/crm-1.3.0.tar
-tar -xf crm-1.3.0.tar install.sh
-sudo bash install.sh crm-1.3.0.tar
+curl -fLO https://github.com/omnibrik/omnibrik-crm/releases/download/v1.4.0/crm-1.4.0.tar
+tar -xf crm-1.4.0.tar install.sh
+sudo bash install.sh crm-1.4.0.tar
 sudo crm new main crm.example.com
 sudo crm check
 ```
 
 The first command downloads the release file, the second one takes the installer out of it. The installer checks the signature of the release, installs PostgreSQL 18, Caddy and a firewall, and puts the program in place. `crm new` creates the company and prints the login and a temporary password. `crm check` makes sure everything works: the address opens, the inner port is closed from outside, client addresses are detected correctly, backups are being made.
 
-The installer and the `crm` command speak the language of the server: Russian if `LANG` or `LC_ALL` starts with `ru`, otherwise English. To choose another one, name it during installation: `sudo CRM_LANG=en bash install.sh crm-1.3.0.tar`. A new system is created in the same language; if you need a different one, add `--lang ru` to `crm new`.
+The installer and the `crm` command speak the language of the server: Russian if `LANG` or `LC_ALL` starts with `ru`, otherwise English. To choose another one, name it during installation: `sudo CRM_LANG=en bash install.sh crm-1.4.0.tar`. A new system is created in the same language; if you need a different one, add `--lang ru` to `crm new`.
 
-Nothing protects `install.sh` itself until you run it. Take the release file from the place where its author published it, and compare the checksum: `sha256sum crm-1.3.0.tar`.
+Nothing protects `install.sh` itself until you run it. Take the release file from the place where its author published it, and compare the checksum: `sha256sum crm-1.4.0.tar`.
 
 **Choose the address once.** Passkeys (Face ID, fingerprint) and AI agent connections are tied to it. You can change it (`crm set main --url …`), but the passkeys will have to be added again and the agents connected once more.
 
 ## Update
 
-In the CRM: **Settings**, **Updates and backups**. It finds a new version on GitHub by itself. On the server, from a file: `sudo crm update main --file crm-1.4.0.tar`.
+In the CRM: **Settings**, **Updates and backups**. It finds a new version on GitHub by itself. On the server, from a file: `sudo crm update main --file crm-1.5.0.tar`.
 
 The order is the same either way:
 
@@ -82,7 +82,7 @@ All the commands: `sudo crm`.
 
 | Path | What is there |
 |---|---|
-| `/opt/crm/releases/1.3.0` | The program. It belongs to root and cannot change itself |
+| `/opt/crm/releases/1.4.0` | The program. It belongs to root and cannot change itself |
 | `/opt/crm/sites/main` | A link to the version the company works with |
 | `/etc/crm/main.json` | The settings of this instance. `crm set` changes them |
 | `/var/lib/crm/main/data` | The company’s files and the encryption key |
@@ -97,13 +97,13 @@ For the owner of the project.
 
 1. Once: `node server/scripts/release/make.ts key`. The command creates a key in `~/.crm-release` and writes its public part into `shared/src/upgrade/keys.ts` by itself, commit that file. Copy the key to a separate drive. Lose it, and there will be nothing to update the installed systems with. If a stranger gets it, they will be able to update those systems instead of you.
 2. Write what is new in plain words in two files: `CHANGELOG.md` in English and `CHANGELOG.ru.md` in Russian. They must have the same version, the same sections and the same number of items, otherwise the release is not built. An administrator sees the list in their own language. The third number grows with fixes, the second with new features, the first when a version needs attention.
-3. `npm run release -- 1.3.0`. The command checks the texts, the types and all the tests, takes a snapshot of a “company” on the new version for future checks, builds the archive and signs it. The result is in the `releases` folder.
+3. `npm run release -- 1.4.0`. The command checks the texts, the types and all the tests, takes a snapshot of a “company” on the new version for future checks, builds the archive and signs it. The result is in the `releases` folder.
 4. Commit the snapshot and put the archive on a trial server.
-5. `npm run release -- 1.3.0 --send`. The command pushes `main`, puts the archive and `versions.json` into a draft release on GitHub and sets the tag. GitHub checks everything once more, builds the Docker image and opens the release by itself: from that minute every CRM sees it.
+5. `npm run release -- 1.4.0 --send`. The command pushes `main`, puts the archive and `versions.json` into a draft release on GitHub and sets the tag. GitHub checks everything once more, builds the Docker image and opens the release by itself: from that minute every CRM sees it.
 
 The version number stands only at the top of `CHANGELOG.md`; do not change it in `package.json`. All the steps in order: [Releasing a version](../docs/en/develop/release.md).
 
-`npm run release -- 1.3.0 --trial` builds the same without tests and with a one-time key. Such a file can only be installed on a clean server, a working CRM does not accept it.
+`npm run release -- 1.4.0 --trial` builds the same without tests and with a one-time key. Such a file can only be installed on a clean server, a working CRM does not accept it.
 
 ### What must not change after a release
 
