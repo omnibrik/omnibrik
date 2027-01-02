@@ -42,14 +42,14 @@ export async function download(sql: Sql, net: Net, id: string, res: ServerRespon
   await pipeline(createReadStream(full), res);
 }
 
-/** Файл сообщения: его имя меняется на понятное, а вид и размер уже проверены хранилищем. null: мост назвал то, чего не присылал. */
-export async function takeFile(tx: Db, url: unknown, name: (was: string) => string): Promise<{ id: string; path: string; mime: string } | null> {
+/** Файл сообщения: его имя меняется на понятное, а вид и размер уже проверены хранилищем. mime: настоящий вид, если мост назвал его неверно. null: мост назвал то, чего не присылал. */
+export async function takeFile(tx: Db, url: unknown, name: (was: string) => string, mime?: string): Promise<{ id: string; path: string; mime: string } | null> {
   const id = idIn(url);
   const [f] = id ? await tx<{ id: string; name: string; path: string; mime: string }[]>`select f.id, f.name, f.path, f.mime from files f join messenger_media m on m.id = f.id where f.id = ${id}` : [];
   if (!f) return null;
   const next = name(f.name);
-  if (next !== f.name) await tx`update files set name = ${next} where id = ${f.id}`;
-  return f;
+  if (next !== f.name || (mime && mime !== f.mime)) await tx`update files set name = ${next}, mime = ${mime ?? f.mime} where id = ${f.id}`;
+  return { ...f, mime: mime ?? f.mime };
 }
 /** Одно ли это содержимое. Имя ни о чём не говорит: снимки у моста называются одинаково. null: файла нет. */
 export async function sameFile(db: Db, a: string | null, b: string | null): Promise<boolean> {

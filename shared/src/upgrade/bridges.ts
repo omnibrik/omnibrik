@@ -21,21 +21,27 @@ export interface BridgeKind {
   /** Имя файла программы. Оно же название для людей: это чужая программа, и зовётся она по-своему. */
   program: string;
   home: string;
+  /** Сколько памяти программе обычно хватает, МБ. */
+  usual: string;
+  /** Перезапускать не чаще, чем раз в столько минут: каждый запуск это новые запросы к сервису, а частые он не прощает. Нет числа: когда угодно. */
+  pause?: number;
 }
 export const BRIDGES: Record<BridgeNet, BridgeKind> = {
-  wa: { channel: 'whatsapp_bridge', name: mark('WhatsApp'), page: mark('WhatsApp с обычного номера'), program: 'mautrix-whatsapp', home: 'https://github.com/mautrix/whatsapp' },
-  tg: { channel: 'telegram_bridge', name: mark('Телеграм'), of: mark('Телеграма'), page: mark('Телеграм с обычного аккаунта'), program: 'mautrix-telegram', home: 'https://github.com/mautrix/telegram' },
-  ig: { channel: 'instagram_bridge', name: mark('Instagram'), page: mark('Instagram с обычного аккаунта'), program: 'mautrix-instagram', home: 'https://github.com/mautrix/meta' },
-  x: { channel: 'x_bridge', name: mark('X (Твиттер)'), page: mark('X с обычного аккаунта'), program: 'mautrix-twitter', home: 'https://github.com/mautrix/twitter' },
+  wa: { channel: 'whatsapp_bridge', name: mark('WhatsApp'), page: mark('WhatsApp с обычного номера'), program: 'mautrix-whatsapp', home: 'https://github.com/mautrix/whatsapp', usual: '50–60' },
+  tg: { channel: 'telegram_bridge', name: mark('Телеграм'), of: mark('Телеграма'), page: mark('Телеграм с обычного аккаунта'), program: 'mautrix-telegram', home: 'https://github.com/mautrix/telegram', usual: '50–60' },
+  ig: { channel: 'instagram_bridge', name: mark('Instagram'), page: mark('Instagram с обычного аккаунта'), program: 'mautrix-instagram', home: 'https://github.com/mautrix/meta', usual: '50–90', pause: 60 },
+  x: { channel: 'x_bridge', name: mark('X (Твиттер)'), page: mark('X с обычного аккаунта'), program: 'mautrix-twitter', home: 'https://github.com/mautrix/twitter', usual: '50–60' },
 };
 /**
  * Чаты, которых CRM не берёт никогда: статусы, объявления сервиса и его помощники. Перечень один на службу и CRM: служба вписывает его в настройку моста до первого запуска, CRM проверяет сама.
  * У Телеграма это чаты самого Телеграма (777000: туда приходят коды входа, 333000, 42777, 489001), коды других сервисов, BotFather, «Ответы», безымянный администратор, канал и защита от спама.
+ * У Instagram заранее закрывать нечего: служебных чатов с кодами у него нет, а ИИ-помощника мост помечает сам.
  * 777000, 333000, 42777 и 489001 названы в UserObject.java из https://github.com/DrKLO/Telegram, остальные в UserManager.cpp из https://github.com/tdlib/td. Тем же перечнем пользуется и официальный способ: telegram/business.ts.
  */
 export const BRIDGE_NEVER: Partial<Record<BridgeNet, readonly string[]>> = {
   wa: ['status@broadcast', '0@s.whatsapp.net', '16505361212@s.whatsapp.net', '13135550002@s.whatsapp.net', '867051314767696@bot'],
   tg: ['user:777000', 'user:489000', 'user:489001', 'user:333000', 'user:42777', 'user:93372553', 'user:1271266957', 'user:1087968824', 'user:136817688', 'user:5434988373'],
+  ig: [],
 };
 export const BRIDGE_LICENSE = { name: 'AGPL-3.0', url: 'https://www.gnu.org/licenses/agpl-3.0.html' };
 export const isBridgeNet = (x: unknown): x is BridgeNet => typeof x === 'string' && Object.hasOwn(BRIDGES, x);
@@ -294,7 +300,14 @@ export interface BridgePulse {
   memory: number;
   /** Когда это было в последний раз. */
   signs: Partial<Record<BridgeSign, string>>;
+  /**
+   * Только у Instagram: когда сервис сказал, что в «Запросах» что-то появилось. Последние BRIDGE_REQUESTS отметок, старые первыми. Чьё это сообщение, отметка не знает, и само оно могло не прийти:
+   * сверяет их CRM. Поля нет: мост этой сети отметок не даёт.
+   */
+  requests?: string[];
 }
+/** Сколько последних отметок о запросах держит пульс. */
+export const BRIDGE_REQUESTS = 20;
 /** Сколько памяти, МБ, мосту позволено занять: предел стоит в службе crm-bridge@. Обычно он занимает намного меньше. */
 export const BRIDGE_MEMORY = 400;
 /** Сколько минут мост ждёт ответа CRM. Своих повторов ему хватает примерно на 17, дальше он теряет то, что уже принял. */
@@ -356,8 +369,10 @@ export interface BridgeView {
   previous: string | null;
   /** null: неизвестно. */
   memory: number | null;
-  /** Рядом уже стоит другой мост, а этот ещё нет: сколько памяти свободно на сервере и сколько он может занять, МБ. Не запрет, а совет посмотреть до установки. */
-  room?: { free: number; most: number };
+  /** Рядом уже стоит другой мост, а этот ещё нет: сколько памяти свободно на сервере, сколько ему обычно хватает и сколько он может занять, МБ. Не запрет, а совет посмотреть до установки. */
+  room?: { free: number; usual: string; most: number };
+  /** Запускали недавно, и перезапустить снова можно только с этого времени: BridgeKind.pause. */
+  rest?: string;
   /** Чем занята служба. loading: CRM ещё скачивает файл у авторов. waits: служба доделывает другое, например резервную копию. */
   job: { do: BridgeDo; stage: BridgeStage | 'loading' | 'waits'; text: string; startedAt: string } | null;
   /** Последняя неудача словами: что случилось и что делать. */

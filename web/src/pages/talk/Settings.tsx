@@ -83,7 +83,7 @@ function Main({ saved }: { saved: InboxSettings }) {
             {field('emailField', tr('Почта'), ['email', 'text'])}
             {field('nickField', tr('Ник'), ['text'])}
           </div>
-          <small className="hint">{tr('По телефону и нику клиенту можно написать первым, если подключению это разрешено. Ник в Телеграме это @имя.')}</small>
+          <small className="hint">{tr('По телефону и нику клиенту можно написать первым, если подключению это разрешено. Ник в Телеграме и Instagram это @имя.')}</small>
         </>)}
       </section>
       <section className="inbox-section">

@@ -21,6 +21,8 @@ const LAST = 15_000;
 /** Присмотр могут убить, например когда кончилась память. Мост должен уйти вместе с ним: иначе следующий присмотр запустил бы второй, с той же базой и тем же номером. На Ubuntu за этим следит и systemd, в Docker больше некому. Новых прав мост тоже не получит. */
 const TIED = process.platform === 'linux' && existsSync('/usr/bin/setpriv') ? ['/usr/bin/setpriv', '--pdeathsig', 'KILL', '--no-new-privs', '--'] : [];
 const signs: BridgePulse['signs'] = {};
+/** Когда мост сказал в журнале, что в «Запросах» что-то появилось, старые первыми. Что там и от кого, отсюда не узнать: сверяет CRM. */
+const requests: string[] = [];
 let bridge: ChildProcess | null = null;
 let stopping = false;
 
@@ -42,8 +44,12 @@ function start(): { child: ChildProcess; code: Promise<number> } {
     env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', HOME: run.data, TMPDIR: resolve(run.data, 'tmp'), MAUTRIX_EVENT_HANDLING_TIMEOUT_TICKS: '80' },
   });
   for (const out of [child.stdout!, child.stderr!]) createInterface({ input: out }).on('line', (line) => {
-    const { text, sign } = cleanLine(line);
+    const { text, sign, request } = cleanLine(line);
     if (sign) signs[sign] = new Date().toISOString();
+    if (request && run.requests) {
+      requests.push(new Date().toISOString());
+      if (requests.length > run.requests) requests.shift();
+    }
     if (text) console.log(text);
   });
   return { child, code: new Promise((done) => child.on('error', (e: NodeJS.ErrnoException) => { console.error(`start: ${e.code}`); done(126); }).on('close', (code) => done(code ?? 128))) };
@@ -90,7 +96,7 @@ while (!stopping) {
   bridge = child;
   let heard = Date.now();
   while (bridge === child) {
-    await quiet(write(run.pulse, { at: new Date().toISOString(), startedAt, version: run.version, memory: await memoryOf(child.pid ?? 0), signs } satisfies BridgePulse));
+    await quiet(write(run.pulse, { at: new Date().toISOString(), startedAt, version: run.version, memory: await memoryOf(child.pid ?? 0), signs, ...(run.requests ? { requests } : {}) } satisfies BridgePulse));
     const end = await Promise.race([code, sleep(run.every, null)]);
     if (stopping) break;
     if (end !== null) await fell(end);

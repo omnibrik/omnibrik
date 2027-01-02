@@ -14,8 +14,8 @@ import { BridgeError, manage, pushEvents } from './bridge.ts';
 import { grumble, needDoor, NO_BRIDGE, OWN, userOf, type Wire } from './kit.ts';
 import { fileUrl, sameFile } from './media.ts';
 import { netFor, type Net, type Refused } from './nets/index.ts';
-import { ahead, findNumber, numbersChanged, setState, type Num } from './numbers.ts';
-import type { Person } from './people.ts';
+import { ahead, findNumber, pauseAll, setState, type Num } from './numbers.ts';
+import { findByNick, type Person } from './people.ts';
 import { loadRoom, type Room } from './rooms.ts';
 import { isPersonal, PERSONAL } from './skip.ts';
 
@@ -43,7 +43,8 @@ async function whyNot(sql: Sql, n: Num, who: Whom): Promise<ChannelError> {
   const [p] = who.phone || who.nick ? await sql<{ id: string; bot: boolean }[]>`select id, bot from messenger_people where id ~ ${n.net.ghost.source} and ((${who.phone} <> '' and phone = ${who.phone}) or (${who.nick} <> '' and lower(nick) = ${who.nick.toLowerCase()})) limit 1` : [];
   const chat = who.chat || (p ? n.net.chatOf(p.id) : '');
   const no = (p ? p.bot : n.net.botNick?.test(who.nick)) ? tr('Это бот, а не человек: с ботами CRM не переписывается') : chat && (await isPersonal(sql, n.id, { ...who, chat })) ? tr(PERSONAL) : null;
-  return no === null ? new ChannelError(n.net.words.notOpened()) : new ChannelError(no, { fatal: true });
+  // Повторять поиск самим нельзя (Net.search), и совет написать с телефона верен, только если потом сообщение не уйдёт и отсюда.
+  return new ChannelError(no ?? n.net.words.notOpened(), { fatal: no !== null || !!n.net.search });
 }
 /** Мост поставили заново, и по номеру чата он человека уже не знает. Ищем его по @имени и по телефону: найденный должен быть тем же самым, имя мог забрать другой. */
 async function findAgain(door: BridgeDoor, n: Num, who: Whom): Promise<Wire | null> {
@@ -54,16 +55,31 @@ async function findAgain(door: BridgeDoor, n: Num, who: Whom): Promise<Wire | nu
   return null;
 }
 /** Мост просит спрашивать реже: у поиска по телефону свой предел. */
-const SLOWER = 'M_LIMIT_EXCEEDED';
+export const SLOWER = 'M_LIMIT_EXCEEDED';
 /** Новый чат у моста: пишем первыми или мост о чате забыл, потому что его поставили заново. */
 async function openChat(sql: Sql, door: BridgeDoor, n: Num, whom: string, who: Whom): Promise<Room> {
   const fail = async (e: unknown): Promise<never> => {
     if (e instanceof BridgeError && e.code === 'M_NOT_FOUND') throw new ChannelError(n.net.words.noPerson(who.nick ? 'nick' : 'phone'), { fatal: true });
-    if (e instanceof BridgeError && !e.status) throw new ChannelError(tr(NO_BRIDGE));
+    const { search, words } = n.net;
+    // Молчал мост или сам сервис, не понять: искать ещё раз решает человек.
+    if (e instanceof BridgeError && !e.status && !(search && e.code === 'TIMEOUT')) throw new ChannelError(tr(NO_BRIDGE));
+    if (e instanceof BridgeError && e.code === SLOWER && search) {
+      const until = await pauseAll(sql, n, Math.max(search.quiet, e.after), search.worse);
+      throw new ChannelError(words.quiet?.why(until) ?? words.waits(), { retryAfter: Math.ceil((until.getTime() - Date.now()) / 1000) });
+    }
     if (e instanceof BridgeError && e.code === SLOWER) throw new ChannelError(tr('Сервис просит искать людей реже. CRM попробует ещё раз сама'), e.after ? { retryAfter: e.after + 1 } : {});
     throw await whyNot(sql, n, who);
   };
-  const r = await create(door, n, whom).catch(async (e: unknown) => {
+  let target = whom;
+  if (n.net.search && who.nick && !who.chat) {
+    const chat = await findByNick(n.net, door, n.id, who.nick).catch(fail);
+    if (chat === null) throw new ChannelError(n.net.words.noPerson('nick'), { fatal: true });
+    if (!chat) throw new ChannelError(n.net.words.notOpened(), { fatal: true });
+    // О запретах мост при открытии чата не спрашивает.
+    if (await isPersonal(sql, n.id, { chat, nick: who.nick })) throw new ChannelError(tr(PERSONAL), { fatal: true });
+    target = n.net.whom(chat);
+  }
+  const r = await create(door, n, target).catch(async (e: unknown) => {
     if (!who.chat || !n.net.also || !(e instanceof BridgeError) || !e.status || e.code === SLOWER) return fail(e);
     const again = await findAgain(door, n, who).catch(fail);
     if (!again) throw new ChannelError(n.net.words.closed?.() ?? n.net.words.notOpened(), { fatal: true });
@@ -91,6 +107,11 @@ async function roomFor(sql: Sql, door: BridgeDoor, n: Num, address: string): Pro
 }
 /** Здесь уже говорили: писал сам человек, или наше сообщение до него дошло. */
 const hasTalk = async (sql: Sql, room: string): Promise<boolean> => (await sql`select 1 from messenger_events where room_id = ${room} and type = 'message' and (not here or status = any(${DONE})) limit 1`).length > 0;
+/** С чего начинается сообщение из файла и текста. Решаем один раз, при первой попытке: потом его же первая часть уже дошла или клиент ответил, а номер части это и номер сообщения в сервисе. Другой порядок отправил бы текст второй раз, а файл ни разу. */
+async function textFirst(sql: Sql, m: Outgoing, room: Room): Promise<boolean> {
+  const [was] = await sql<{ kind: string }[]>`select kind from messenger_events where message_id = ${m.id} and here and type = 'message' order by part limit 1`;
+  return was ? was.kind === 'm.text' : !(await hasTalk(sql, room.id));
+}
 
 // ——— Что ———
 
@@ -98,34 +119,65 @@ interface Part {
   content: Wire;
   kind: string;
 }
-const KINDS: [kind: string, mimes: RegExp][] = [['m.image', /^image\/(jpeg|png|webp)$/], ['m.video', /^video\/(mp4|3gpp)$/], ['m.audio', /^audio\/(mpeg|mp4|aac|amr)$/]];
+const SHOWS = { image: /^image\/(jpeg|png|webp)$/, video: /^video\/(mp4|3gpp)$/ };
+const SOUND = /^audio\/(mpeg|mp4|aac|amr)$/;
 /** Длина голосового в миллисекундах. null: внутри не Opus, и как голосовое сервис его не примет. */
 export function opusLength(b: Buffer): number | null {
   if (b.subarray(0, 4).toString('latin1') !== 'OggS' || b.subarray(0, 200).indexOf('OpusHead') < 0) return null;
   const last = b.lastIndexOf('OggS');
   return last + 14 > b.length ? 0 : Math.max(0, Math.round(Number(b.readBigInt64LE(last + 6)) / 48));
 }
+/** Описание звука и видео в файле MP4. null: это не MP4, или файл обрезан. */
+function moovOf(b: Buffer): Buffer | null {
+  if (b.subarray(4, 8).toString('latin1') !== 'ftyp') return null;
+  for (let at = 0; at + 16 <= b.length;) {
+    const short = b.readUInt32BE(at);
+    const size = short === 1 ? Number(b.readBigUInt64BE(at + 8)) : short || b.length - at;
+    if (b.subarray(at + 4, at + 8).toString('latin1') === 'moov') return b.subarray(at, at + size);
+    if (size < 8) return null;
+    at += size;
+  }
+  return null;
+}
+/** То же для MP4. null: внутри не один только AAC. 0: длину файл не назвал, так бывает, когда его пишет браузер. */
+export function aacLength(b: Buffer): number | null {
+  const m = moovOf(b);
+  if (!m || m.indexOf('mp4a') < 0 || m.indexOf('vide') >= 0) return null;
+  const at = m.indexOf('mvhd');
+  if (at < 0 || at + 36 > m.length) return 0;
+  const [scale, length] = m[at + 4] === 1 ? [m.readUInt32BE(at + 24), Number(m.readBigUInt64BE(at + 28))] : [m.readUInt32BE(at + 16), m.readUInt32BE(at + 20)];
+  // Все единицы: «длина неизвестна».
+  return !scale || length >= 0xffffffff ? 0 : Math.round((length / scale) * 1000);
+}
 async function bytesOf(f: OutgoingFile): Promise<Buffer> {
   const parts: Buffer[] = [];
   for await (const x of f.open()) parts.push(x as Buffer);
   return Buffer.concat(parts);
 }
-async function filePart(f: OutgoingFile, caption: string): Promise<Part> {
-  const mime = f.mime.split(';')[0].trim().toLowerCase();
-  const voice = mime === 'audio/ogg' && f.size < 20_000_000 ? opusLength(await bytesOf(f)) : null;
-  const kind = voice !== null ? 'm.audio' : (KINDS.find(([, x]) => x.test(mime))?.[0] ?? 'm.file');
+async function filePart(net: Net, f: OutgoingFile): Promise<Part> {
+  const mime = f.mime.split(';')[0].trim().toLowerCase().replace('audio/x-m4a', 'audio/mp4');
+  const voice = mime === (net.voiceMime ?? 'audio/ogg') && f.size < 20_000_000 ? (net.voiceMime ? aacLength : opusLength)(await bytesOf(f)) : null;
+  const shows = net.shows ?? SHOWS;
+  // Звук, который сервис голосовым не сочтёт, там уходит документом: так его и называем.
+  const kind = voice !== null ? 'm.audio' : shows.image.test(mime) ? 'm.image' : shows.video.test(mime) ? 'm.video' : !net.voiceMime && SOUND.test(mime) ? 'm.audio' : 'm.file';
   return {
     kind,
     content: {
-      msgtype: kind, body: caption || f.name, filename: f.name, url: fileUrl(f.id), info: { mimetype: voice === null ? mime : 'audio/ogg; codecs=opus', size: f.size, ...(voice ? { duration: voice } : {}) },
+      msgtype: kind, body: f.name, filename: f.name, url: fileUrl(f.id), info: { mimetype: voice === null || net.voiceMime ? mime : 'audio/ogg; codecs=opus', size: f.size, ...(voice ? { duration: voice } : {}) },
       ...(voice === null ? {} : { 'org.matrix.msc3245.voice': {}, 'org.matrix.msc1767.audio': { duration: voice } }),
     },
   };
 }
 const textPart = (text: string): Part => ({ kind: 'm.text', content: { msgtype: 'm.text', body: text } });
-async function partsOf(m: Outgoing): Promise<Part[]> {
+/** fresh: с этим человеком ещё не говорили, textFirst. */
+async function partsOf(net: Net, m: Outgoing, fresh: boolean): Promise<Part[]> {
   const files: Part[] = [];
-  for (const f of m.files) files.push(await filePart(f, ''));
+  for (const f of m.files) files.push(await filePart(net, f));
+  if (net.bare) {
+    // Подписи к файлу у сервиса нет. А самым первым сообщением он принимает только текст: файл в чат, которого ещё нет, не уйдёт.
+    if (fresh && m.files.length && !m.text) throw new ChannelError(tr('Первым сообщением этому человеку можно отправить только текст. Напишите пару слов, а файл отправьте следом'), { fatal: true });
+    return !m.text ? files : fresh ? [textPart(m.text), ...files] : [...files, textPart(m.text)];
+  }
   // Короткий текст едет подписью к первому файлу. Под звуком подписей не бывает.
   if (m.text && files[0] && files[0].kind !== 'm.audio' && m.text.length <= CAPTION) files[0].content.body = m.text;
   else if (m.text) files.unshift(textPart(m.text));
@@ -140,10 +192,20 @@ interface Push {
   content: Wire;
   redacts?: string;
 }
+/** Когда аккаунту можно отправить следующее: Net.pace. Ведёт это один процесс, тот, который отправляет. */
+const turns = new Map<string, number>();
+async function waitTurn(n: Num): Promise<void> {
+  const { pace } = n.net;
+  if (!pace) return;
+  const at = Math.max(Date.now(), turns.get(n.id) ?? 0);
+  turns.set(n.id, at + pace);
+  await sleep(at - Date.now());
+}
 /** Соединиться с мостом не вышло: события он точно не видел. */
 const UNHEARD = ['ECONNREFUSED', 'ENOENT'];
 /** Отдаёт мосту то, что ещё не ушло. Каждая попытка это новая посылка с тем же номером сообщения. at остаётся прежним, пока неизвестно, чем кончилась прошлая попытка: по нему узнают её след. */
 async function push(sql: Sql, door: BridgeDoor, n: Num, room: string, e: Push): Promise<void> {
+  await waitTurn(n);
   const [row] = await sql<{ tries: number; at: Date }[]>`update messenger_events set at = case when unsure or (status in ('wait', 'bridge') and error is null) then at else ${new Date()} end, tries = tries + 1, status = 'wait', error = null where id = ${e.id} and status <> all(${DONE}) returning tries, at`;
   if (!row) return;
   try {
@@ -158,10 +220,11 @@ export async function send(sql: Sql, net: Net, m: Outgoing): Promise<Sent> {
   const door = await needDoor(net);
   const n = await numberFor(sql, net, m.account);
   const room = await roomFor(sql, door, n, m.address);
-  const parts = await partsOf(m);
+  const parts = await partsOf(net, m, !!net.bare && !!m.files.length && (await textFirst(sql, m, room)));
   // Цитата только из этого же чата: иначе клиент получил бы слова постороннего человека.
   const [quoted] = m.replyTo ? await sql`select 1 from messenger_events where id = ${m.replyTo} and room_id = ${room.id} and type = 'message'` : [];
-  if (quoted) parts[0].content['m.relates_to'] = { 'm.in_reply_to': { event_id: m.replyTo } };
+  // У документа и звука без подписей сервис потерял бы и цитату: она стоит на тексте, если он есть.
+  if (quoted) (net.bare ? (parts.find((p) => p.kind === 'm.text') ?? parts[0]) : parts[0]).content['m.relates_to'] = { 'm.in_reply_to': { event_id: m.replyTo } };
   // Таймер у чата один на всех: исчезнет и наше сообщение.
   const timer = !!net.timed && ((await sql<{ timer: boolean }[]>`select timer from messenger_events where room_id = ${room.id} and type = 'message' order by at desc limit 1`)[0]?.timer ?? false);
   // Строки всех частей появляются до отправки: по ним видно, что дошло всё, а не только начало.
@@ -237,11 +300,8 @@ async function takeBlow(sql: Sql, { account, no }: Blow): Promise<void> {
   if (!n) return;
   if (no.code && n.net.codes[no.code]) await setState(sql, n.id, n.net.codes[no.code].state, no.code);
   // Просили подождать весь аккаунт: ждут и остальные его сообщения, и отметки, см. holds.
-  if (no.quiet !== undefined) {
-    await sql`update messenger_accounts set quiet_until = greatest(quiet_until, now() + make_interval(secs => ${no.quiet + 1})) where account_id = ${n.id}`;
-    await numbersChanged(sql);
-  }
   const { cold } = n.net.words;
+  if (no.quiet !== undefined) await pauseAll(sql, n, no.quiet, no.worse);
   if (!no.cold || !cold) return;
   await atomic(sql, async (tx) => {
     const [was] = await tx<{ cold: boolean }[]>`select coalesce(cold_until > now(), false) as cold from messenger_accounts where account_id = ${n.id} for update`;
@@ -259,26 +319,33 @@ export async function takeFates(sql: Sql, list: Wire[]): Promise<void> {
   }
 }
 
+/** Записанное до этого мига мост может прислать ещё раз, под новыми номерами: его перезапустили, или в аккаунт вошли заново и старое он отдаёт сначала. null: такого не было. */
+export async function borderOf(room: Room): Promise<Date | null> {
+  const started = (await pulseOf(room.net.id))?.startedAt;
+  const last = Math.max(started ? Date.parse(started) : 0, room.net.past ? (room.entered?.getTime() ?? 0) : 0);
+  return last ? new Date(last) : null;
+}
 /** Насколько часы сервиса и наши могут разойтись вместе со временем первой попытки. */
 const NEAR = 10 * 60_000;
 /**
  * Связь оборвалась, когда сервис сообщение уже взял, а мост об этом ещё не записал. Потом оно приходит как новое, написанное с телефона, под номером, который знает только мост. В переписке оно одно и то же:
  * узнаём его по чату, виду, тексту и времени и отдаём прежнему сообщению новый номер, иначе ни исправить, ни удалить его было бы нельзя. true: узнали, записывать нечего.
  * Ищем только среди тех, чья судьба и правда неизвестна: ответа не было, или мост с тех пор перезапустили. Отказал сам сервис или сообщение отправляется прямо сейчас: значит, это другое, с телефона.
+ * again: в аккаунт вошли заново, и мост присылает то, что было до этого мига, ещё раз. Тогда ищем и среди дошедшего, ближайшее по времени первым.
  */
-export async function claim(tx: Db, room: Room, id: string, x: { at: Date; kind: string; text: string; file: string | null }): Promise<boolean> {
-  const pulse = await pulseOf(room.net.id);
-  const since = pulse ? new Date(pulse.startedAt) : null;
-  const list = await tx<{ id: string; message_id: string; part: number; text: string; files: string[]; parts: number }[]>`select e.id, e.message_id, e.part, m.text, array(select f.file_id::text from client_files f where f.message_id = m.id order by f.position) as files, (select count(*)::int from messenger_events p where p.message_id = m.id and p.here and p.type = 'message') as parts
+export async function claim(tx: Db, room: Room, id: string, x: { at: Date; kind: string; text: string; file: string | null }, again?: Date): Promise<boolean> {
+  const since = await borderOf(room);
+  const list = await tx<{ id: string; message_id: string; status: string; part: number; text: string; file: string | null }[]>`select e.id, e.message_id, e.status, e.part, m.text, case when e.kind <> 'm.text' then (select f.file_id::text from client_files f where f.message_id = m.id order by f.position limit 1 offset (select count(*) from messenger_events p where p.message_id = m.id and p.here and p.type = 'message' and p.kind <> 'm.text' and p.part < e.part)) end as file
     from messenger_events e join client_messages m on m.id = e.message_id where e.room_id = ${room.id} and e.here and e.type = 'message' and e.kind = ${x.kind} and m.removed_at is null
-      and e.at between ${new Date(x.at.getTime() - NEAR)} and ${new Date(x.at.getTime() + NEAR)} and (e.unsure or (e.status in ('wait', 'bridge') and e.tries > 0 and e.error is null and e.at < ${since})) order by e.at, e.part`;
+      and e.at between ${new Date(x.at.getTime() - NEAR)} and ${new Date(x.at.getTime() + NEAR)}
+      and ${again ? tx`e.status = any(${DONE}) and e.created_at < ${again}` : tx`(e.unsure or (e.status in ('wait', 'bridge') and e.tries > 0 and e.error is null and e.at < ${since}))`} order by ${again ? tx`abs(extract(epoch from e.at - ${x.at}::timestamptz))` : tx`e.at`}, e.part`;
   for (const old of list) {
-    const file = old.files[old.part - (old.parts - old.files.length)] ?? null;
+    const { file } = old;
     const words = x.kind === 'm.text' ? x.text.trim() === old.text.trim() : !x.text.trim() || x.text.trim() === old.text.trim();
     // Снимки и видео сервис пережимает, и побайтно они не совпадут.
     if (!words || !file !== !x.file || (file && !['m.image', 'm.video'].includes(x.kind) && !(await sameFile(tx, file, x.file)))) continue;
     await tx`update messenger_events set type = 'other', message_id = null, status = 'sent', error = null, unsure = false where id = ${old.id}`;
-    await tx`update messenger_events set here = true, message_id = ${old.message_id}, part = ${old.part}, status = 'sent' where id = ${id}`;
+    await tx`update messenger_events set here = true, message_id = ${old.message_id}, part = ${old.part}, status = ${DONE.includes(old.status) ? old.status : 'sent'} where id = ${id}`;
     const all = await wholeOf(tx, old.message_id);
     if (all) await setStatus(tx, { channel: room.net.channel, account: room.account, id: old.message_id, externalId: all.first, status: all.status, ...(all.error ? { error: all.error } : {}) });
     else if (!old.part) await tx`update client_messages set external_id = ${id} where id = ${old.message_id}`;
@@ -305,6 +372,8 @@ export async function act(sql: Sql, net: Net, x: Act): Promise<void> {
   const [r] = await sql<{ id: string }[]>`select id from messenger_rooms where account_id = ${n.id} and chat = ${x.address} order by created_at desc limit 1`;
   const room = r && (await loadRoom(sql, r.id));
   if (!room || room.quiet) { if (x.kind === 'typing' || x.kind === 'read') return; throw new ChannelError(net.words.noChat(), { fatal: true }); }
+  // Пока на запрос не ответили, человек не должен видеть, что его читают. Ответ покажет это сам.
+  if (room.asks && (x.kind === 'typing' || x.kind === 'read')) return;
   const user = userOf(n.id);
   if (x.kind === 'typing') return showTyping(door, room.id, user);
   const target = x.externalId!;
@@ -319,6 +388,9 @@ export async function act(sql: Sql, net: Net, x: Act): Promise<void> {
 /** Из чего состоит действие. Удаление сообщения с несколькими файлами это удаление каждой его части. */
 async function plan(sql: Sql, net: Net, x: Act, target: string): Promise<Push[]> {
   if (x.kind === 'edit') {
+    // Подписей к файлам нет: текст ушёл отдельным сообщением, и правят его, а не файл, под номером которого всё сообщение известно переписке.
+    const [own] = net.bare ? await sql<{ id: string }[]>`select id from messenger_events where message_id = ${x.messageId} and type = 'message' and kind = 'm.text' order by part limit 1` : [];
+    if (own) target = own.id;
     const [e] = await sql<{ kind: string; here: boolean; file: string | null; name: string | null; mime: string | null }[]>`select e.kind, e.here, f.id as file, f.name, f.mime from messenger_events e left join client_files c on c.message_id = e.message_id and c.position = (select min(position) from client_files where message_id = e.message_id) left join files f on f.id = c.file_id where e.id = ${target}`;
     const media = e && e.kind !== 'm.text' && e.name ? { msgtype: e.kind, filename: e.name, info: { mimetype: e.mime }, ...(net.whole ? { url: fileUrl(e.file!, e.here) } : {}) } : { msgtype: 'm.text' };
     return [{ id: idOf(net, x.id), type: 'm.room.message', content: { ...media, body: `* ${x.text}`, 'm.new_content': { ...media, body: x.text }, 'm.relates_to': { rel_type: 'm.replace', event_id: target } } }];

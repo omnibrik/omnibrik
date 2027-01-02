@@ -1,5 +1,5 @@
 // Одно сообщение переписки с клиентом: текст, файлы, судьба отправки, отклики и то, что с ним можно сделать.
-import { Check, CheckCheck, CircleHelp, Clock, MoreHorizontal, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, Smartphone, TriangleAlert } from 'lucide-react';
+import { Check, CheckCheck, CircleHelp, Clock, ExternalLink, MoreHorizontal, PhoneIncoming, PhoneMissed, PhoneOutgoing, RotateCcw, Smartphone, TriangleAlert } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { useEffect, useRef, useState } from 'react';
 import { mark, tr } from '@crm/shared/i18n';
@@ -11,14 +11,15 @@ import { Dialog } from '../../ui/kit';
 import { LetterButton, LetterHead } from '../settings/mail/Letter';
 import { Brand } from '../../ui/Brand';
 import { useChannels } from './channels';
-import { clock, FileList, hour, MessageText, seconds } from './parts';
+import { clock, Count, FileList, hour, isLong, MessageText, seconds } from './parts';
+import { SafeLink } from './SafeLink';
 
 const STATUS_ICON = { received: null, queued: Clock, sending: Clock, sent: Check, delivered: CheckCheck, read: CheckCheck, failed: TriangleAlert };
 const WAITS = { edit: mark('Исправляем у клиента…'), remove: mark('Удаляем у клиента…'), react: mark('Ставим отклик…') };
 const FAILED = { edit: mark('Исправить не получилось: {error}'), remove: mark('Удалить не получилось: {error}'), react: mark('Отклик не поставился: {error}') };
 const REFRESH = { refresh: ['/inbox'] };
 
-function Edit({ m, onClose }: { m: ClientMessage; onClose: () => void }) {
+function Edit({ m, max, onClose }: { m: ClientMessage; /** Сколько знаков примет канал. */ max?: number; onClose: () => void }) {
   const [text, setText] = useState(m.text);
   const save = useSend(() => api.patch(`/inbox/messages/${m.id}`, { text }), { ...REFRESH, onDone: onClose });
   const form = useRef<HTMLFormElement>(null);
@@ -31,13 +32,16 @@ function Edit({ m, onClose }: { m: ClientMessage; onClose: () => void }) {
     const size = new ResizeObserver(see);
     const list = form.current?.closest('.talk-list');
     if (list) size.observe(list);
+    // Поле растёт вместе с текстом.
+    if (form.current) size.observe(form.current);
     return () => size.disconnect();
   }, []);
   return (
     <form ref={form} className="talk-edit" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
       <textarea ref={field} className="input" rows={3} aria-label={tr('Новый текст для клиента')} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }} />
+      <Count text={text} max={max} />
       <div className="row wrap">
-        <button type="submit" className="btn small" disabled={save.isPending || !text.trim() || text === m.text}>{tr('Исправить у клиента')}</button>
+        <button type="submit" className="btn small" disabled={save.isPending || !text.trim() || text === m.text || isLong(text, max)}>{tr('Исправить у клиента')}</button>
         <button type="button" className="btn small" onClick={onClose}>{tr('Отмена')}</button>
       </div>
     </form>
@@ -72,6 +76,13 @@ function Actions({ m, emojis, onEdit }: { m: ClientMessage; emojis: string[]; on
   );
 }
 
+/** Текст сообщения. «Ответ на вашу историю» сказала система: слова клиента начинаются со следующей строки. */
+function Said({ m }: { m: ClientMessage }) {
+  if (!m.link?.tagged) return <MessageText text={m.text} />;
+  const [tag, ...rest] = m.text.split('\n');
+  return <><p className="chat-tag">{tag}</p>{rest.length > 0 && <MessageText text={rest.join('\n')} />}</>;
+}
+
 export function Bubble({ m, way, onReply, onFind }: { m: ClientMessage; /** Каналов или номеров несколько: подписываем каждое сообщение. */ way?: string; onReply?: () => void; /** Перейти к сообщению, на которое отвечали. */ onFind?: (id: string) => void }) {
   const d = useDirectory();
   const channels = useChannels();
@@ -99,8 +110,9 @@ export function Bubble({ m, way, onReply, onFind }: { m: ClientMessage; /** Ка
       {call?.recording && <audio controls preload="metadata" src={`/api/files/${call.recording}`} aria-label={tr('Запись разговора')} />}
       {m.removed && <p className="chat-removed">{m.hidden === 'timer' ? tr('Сообщение исчезло: срок для него выбрали в мессенджере') : m.incoming ? tr('Сообщение удалено') : m.status === 'failed' ? tr('Не отправлено: отправку отменили') : tr('Удалено у клиента')}</p>}
       {m.mail && <LetterHead mail={m.mail} />}
-      {editing ? <Edit m={m} onClose={() => setEditing(false)} /> : m.hidden === 'phone' ? <p className="chat-hidden"><Smartphone size={15} aria-hidden="true" /> {m.text || tr('Сообщение, которое видно только в телефоне')}</p> : m.text && <MessageText text={m.text} />}
+      {editing ? <Edit m={m} max={channel?.limits.text} onClose={() => setEditing(false)} /> : m.hidden === 'phone' ? <p className="chat-hidden"><Smartphone size={15} aria-hidden="true" /> {m.text || tr('Сообщение, которое видно только в телефоне')}</p> : m.text && <Said m={m} />}
       <FileList files={m.files} />
+      {m.link && !m.removed && <p className="chat-link"><SafeLink href={m.link.url}>{m.link.name}<ExternalLink size={13} aria-hidden="true" /></SafeLink>{m.link.note && <small>{m.link.note}</small>}</p>}
       {m.mail?.full && <LetterButton id={m.id} />}
       {(m.reactions.client || m.reactions.ours) && (
         <p className="chat-reacts">

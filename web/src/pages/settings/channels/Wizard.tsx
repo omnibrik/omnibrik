@@ -1,4 +1,4 @@
-// Мастер подключения через мост: предупреждение и согласие, кому открыть, ключи, если они нужны этой сети, программа моста, код на экране и то, о чём мост спросит потом. Тем же окном входят заново, когда аккаунт вышел.
+// Мастер подключения через мост: предупреждение и согласие, кому открыть, ключи, если они нужны этой сети, программа моста, вход: код на экране или имя с паролем, и то, о чём мост спросит потом. Тем же окном входят заново, когда аккаунт вышел.
 // Закрыть его можно на любом шаге: сделанное сохранено, и карточка подключения продолжит с этого места.
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -8,17 +8,18 @@ import { AGREEMENTS, LOGIN_GOING, type LoginView, type NumberView } from '@crm/s
 import type { BridgeView } from '@crm/shared/upgrade/bridges';
 import { api, useGet, useSend } from '../../../app/api';
 import { useDirectory, useMe } from '../../../app/session';
-import { Chips, Dialog, Loading, Picker, Radios } from '../../../ui/kit';
+import { Chips, Dialog, Loading, Picker, Radios, type Asks } from '../../../ui/kit';
 import { usePhone } from '../../../ui/media';
+import { say } from '../../../ui/toast';
 import { day, size } from '../system/words';
 import { PAGE, Unseen, type Kind } from './Account';
 import { KeysForm } from './Keys';
-import { accountName, netWords, oddPerson, rulesOf, startOf } from './nets';
+import { accountName, netWords, oddPerson, restOf, rulesOf, startOf } from './nets';
 import { About, Going, HelpOn, Room, useAskBridge, useBridges, useLook } from './Program';
 import { Question } from './Question';
 
 type Step = 'warn' | 'who' | 'keys' | 'program' | 'code';
-const NAMES = (): Record<Step, string> => ({ warn: tr('Чем вы рискуете'), who: tr('Кто увидит переписку'), keys: tr('Ключи Телеграма'), program: tr('Программа моста'), code: tr('Код для телефона') });
+const names = (channel: string): Record<Step, string> => ({ warn: tr('Чем вы рискуете'), who: tr('Кто увидит переписку'), keys: tr('Ключи Телеграма'), program: tr('Программа моста'), code: netWords(channel).entry?.title ?? tr('Код для телефона') });
 
 function Warning({ b, onAgree }: { b: BridgeView; onAgree: () => void }) {
   const a = AGREEMENTS[b.channel];
@@ -56,7 +57,7 @@ function Who({ channel, taken, onMade }: { channel: Kind; taken: string[]; onMad
     // Согласие записываем сразу: окно закроют, пока ставится программа, и второй раз о риске не спросим. Не записалось: спросим снова, и только.
     await api.post(`/messengers/${made.id}/agree`, { agree: AGREEMENTS[channel.id].version }).catch(() => {});
     return made;
-  }, { refresh: PAGE, onDone: (r) => onMade(r.id) });
+  }, { refresh: PAGE, shown: true, onDone: (r) => onMade(r.id) });
   const empty = who === 'some' && !roleIds.length && !teamIds.length;
   const wrong = make.error?.fields ?? {};
   return (
@@ -123,16 +124,18 @@ function Left({ login: l, turns }: { login: LoginView; turns?: string }) {
   );
 }
 
-/** began: код попросили в этом окне. Прошлый вход, который закончился до него, не показываем. */
+/** began: вход начали в этом окне. Прошлый, который закончился до него, не показываем. */
 function Code({ id, n, began, onBegin, onDone, onKeys, onOfficial }: { id: string; n: NumberView; began: boolean; onBegin: () => void; onDone: () => void; onKeys: () => void; onOfficial?: () => void }) {
   const me = useMe();
   const d = useDirectory();
   const phone = usePhone();
   const words = netWords(n.channel);
+  const { entry } = words;
+  const rest = restOf(n);
   const [text, setText] = useState('');
   const personal = text.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
   const [odd, setOdd] = useState<string | null>(null);
-  const start = useSend(() => api.post(`/messengers/${id}/login`, { agree: AGREEMENTS[n.channel].version, ...(personal.length ? { personal } : {}) }), { refresh: ['/messengers'], onDone: onBegin });
+  const start = useSend(() => api.post(`/messengers/${id}/login`, { agree: AGREEMENTS[n.channel].version, ...(personal.length ? { personal } : {}) }), { refresh: ['/messengers'], shown: true, onDone: onBegin });
   const wrong = odd ?? start.error?.fields.personal;
   const stop = useSend(() => api.del(`/messengers/${id}/login`), { refresh: ['/messengers'] });
   const going = !!n.login && LOGIN_GOING.includes(n.login.step);
@@ -144,6 +147,10 @@ function Code({ id, n, began, onBegin, onDone, onKeys, onOfficial }: { id: strin
   const mine = began && going;
   useEffect(() => { if (mine) code.current?.focus(); }, [mine]);
   const fail = login && !going && login.step !== 'done' && login.step !== 'canceled' ? (words.fails[login.step] ?? words.fails.failed) : undefined;
+  /** Причина уже говорит, до какого времени вход закрыт: второй раз об этом не пишем. */
+  const told = !!fail && login?.retry === 'rest';
+  /** Сейчас вход не пройти: нужно подождать или сделать что-то в телефоне. Торопить человека кнопкой незачем. */
+  const stuck = !!entry && (!!rest || (!going && (login?.step === 'unsupported' || login?.retry === 'later' || told)));
   if (done) {
     return (
       <div className="mail channel-parts">
@@ -154,21 +161,24 @@ function Code({ id, n, began, onBegin, onDone, onKeys, onOfficial }: { id: strin
       </div>
     );
   }
-  // Код сняли, и мост спрашивает ещё что-то: пароль, код, подтверждение.
-  if (going && login!.by === me.id && (login!.step === 'form' || login!.step === 'wait' || login!.step === 'sending')) return <Question id={id} login={login!} stopping={stop.isPending} onStop={() => stop.mutate()} />;
+  // Мост спрашивает: имя и пароль, код, подтверждение.
+  if (going && login!.by === me.id && (login!.step === 'form' || login!.step === 'wait' || login!.step === 'sending')) return <Question id={id} login={login!} checks={words.checks} stopping={stop.isPending} onStop={() => stop.mutate()} />;
   // Второй человек видит, что номер уже подключают, но не сам код: он открывает весь номер.
   const theirs = going && !login!.qr && login!.by !== me.id ? (d.user(login!.by)?.name ?? tr('другой администратор')) : null;
   const how = <ol className="channel-steps">{words.scan.map((x) => <li key={x.title}><h3>{x.title}</h3>{x.text && <p>{x.text}</p>}</li>)}</ol>;
   return (
-    <form data-kept className="mail" onSubmit={(e: FormEvent) => { e.preventDefault(); if (start.isPending) return; const bad = oddPerson(words, personal); setOdd(bad); if (!bad) start.mutate(); }}>
-      {fail && <div className="channel-why" role="alert"><TriangleAlert size={16} aria-hidden="true" /><div><b>{fail.title}</b><p>{login!.why ?? fail.text}</p></div></div>}
-      {phone && !going && <p className="mail-note">{words.otherScreen}</p>}
-      {theirs ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{words.theirs(theirs)}</span></p> : going ? (
+    <form data-kept className="mail" onSubmit={(e: FormEvent) => { e.preventDefault(); if (start.isPending || rest) return; const bad = oddPerson(n.channel, personal); setOdd(bad); if (!bad) start.mutate(); }}>
+      {fail && <div className="channel-why" role="alert"><TriangleAlert size={16} aria-hidden="true" /><div><b>{fail.title}</b><p>{login!.why ?? fail.text}</p>{entry && !stuck && login!.retry !== 'free' && <p>{entry.again}</p>}</div></div>}
+      {began && login?.step === 'canceled' && <p className="mail-note" role="status">{tr('Вход остановлен.')}</p>}
+      {rest && !going && !told && <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('До {time} CRM новых попыток не делает: {name} может принять их за взлом. Потом войдите снова.', { time: rest, name: words.name })}</span></p>}
+      {phone && !going && words.otherScreen && <p className="mail-note">{words.otherScreen}</p>}
+      {entry && !going && !fail && <ul className="channel-lines">{entry.need.map((x) => <li key={x}>{x}</li>)}</ul>}
+      {theirs ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{words.theirs(theirs)}</span></p> : going && entry ? <p className="channel-busy" role="status"><span className="spinner" /> {words.asks}</p> : going ? (
         <div className="channel-code" ref={code} tabIndex={-1}>
           <div className="channel-qr" aria-busy={!login!.qr}>{login!.qr ? <img alt={tr('Код, который снимают камерой телефона')} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(login!.qr)}`} /> : <span className="spinner" />}</div>
           {login!.qr ? <Left login={login!} turns={words.turns} /> : <p className="channel-left" role="status">{words.asks}</p>}
         </div>
-      ) : !accountName(n) && login?.step !== 'passkey' && (
+      ) : !accountName(n) && login?.step !== 'passkey' && !(entry && (fail || rest)) && (
         <label className="input-field">
           <span>{tr('Кого не брать с первой минуты, если нужно')}</span>
           <textarea className="input" rows={2} placeholder={words.skipLine} value={text} onChange={(e) => { setText(e.target.value); setOdd(null); }} aria-invalid={!!wrong || undefined} />
@@ -176,11 +186,11 @@ function Code({ id, n, began, onBegin, onDone, onKeys, onOfficial }: { id: strin
           {wrong && <small className="form-error" role="alert">{wrong}</small>}
         </label>
       )}
-      {!theirs && login?.step !== 'passkey' && how}
+      {!theirs && !entry && login?.step !== 'passkey' && how}
       {start.error && !theirs && !start.error.fields.personal && <p className="form-error" role="alert">{start.error.message}</p>}
       <div className="dialog-actions">
         {going ? <button type="button" className="btn channel-stop" disabled={stop.isPending} onClick={() => stop.mutate()}>{tr('Остановить')}</button>
-          : login?.step === 'passkey' ? <><button type="button" className="btn" onClick={onDone}>{tr('Закрыть')}</button>{onOfficial && <button type="button" className="btn primary" onClick={onOfficial}>{tr('Подключить официально')}</button>}</> : <>{login?.fix === 'keys' && <button type="button" className="btn" onClick={onKeys}>{tr('Исправить ключи')}</button>}<button type="submit" className="btn primary" disabled={start.isPending}>{start.isPending ? tr('Просим код…') : fail ? tr('Показать новый код') : tr('Показать код')}</button></>}
+          : login?.step === 'passkey' ? <><button type="button" className="btn" onClick={onDone}>{tr('Закрыть')}</button>{onOfficial && <button type="button" className="btn primary" onClick={onOfficial}>{tr('Подключить официально')}</button>}</> : <>{login?.fix === 'keys' && <button type="button" className="btn" onClick={onKeys}>{tr('Исправить ключи')}</button>}{stuck && <button type="button" className="btn primary channel-after" onClick={onDone}>{tr('Закрыть')}</button>}<button type="submit" className={stuck ? 'btn' : 'btn primary'} disabled={start.isPending || !!rest}>{entry ? (start.isPending ? words.asks : fail ? tr('Попробовать ещё раз') : tr('Дальше')) : start.isPending ? tr('Просим код…') : fail ? tr('Показать новый код') : tr('Показать код')}</button></>}
       </div>
     </form>
   );
@@ -211,7 +221,7 @@ function Steps({ channel, id, n, b, problem, taken, onMade, onClose, onOfficial 
   };
   /** Последний шаг может смениться вопросом моста: заголовок называет то, что на экране сейчас. */
   const l = step === 'code' && n?.login?.by === me.id ? n.login : null;
-  const name = step === 'code' && n?.state === 'on' ? tr('Готово') : l?.step === 'form' && l.form ? l.form.title : l?.step === 'wait' || l?.step === 'sending' ? tr('Подтверждение входа') : NAMES()[step];
+  const name = step === 'code' && n?.state === 'on' ? tr('Готово') : l?.step === 'form' && l.form ? l.form.title : l?.step === 'wait' || l?.step === 'sending' ? tr('Подтверждение входа') : names(channel.id)[step];
   return (
     <>
       <h3 ref={title} tabIndex={-1} className="channel-step">{plan.length > 1 && at >= 0 && <small>{tr('Шаг {n} из {of}', { n: at + 1, of: plan.length })}</small>} {name}</h3>
@@ -222,6 +232,7 @@ function Steps({ channel, id, n, b, problem, taken, onMade, onClose, onOfficial 
 
 /** id: номер, который подключают дальше или в который входят заново. null: новый. onOfficial: открыть вместо этого официальный способ. */
 export function NumberWizard({ channel, id, name, taken, onMade, onClose, onOfficial }: { channel: Kind; id: string | null; name?: string; taken: string[]; onMade: (id: string) => void; onClose: () => void; onOfficial?: () => void }) {
+  const me = useMe();
   const { data: page, error } = useBridges();
   // Код меняется раз в 20 секунд: ждать живого обновления, которое могло потеряться, некогда.
   const number = useGet<NumberView>(id ? `/messengers/${id}` : null, { refetchInterval: 3000 });
@@ -230,14 +241,24 @@ export function NumberWizard({ channel, id, name, taken, onMade, onClose, onOffi
   const [from] = useState(id);
   const off = page?.off?.text ?? channel.obstacle;
   const wrong = error ?? number.error;
+  const words = netWords(channel.id);
+  const l = number.data?.login;
+  const mine = l?.by === me.id ? l : null;
+  /** Мост задаёт вопросы этому человеку, и за ответом он идёт в телефон: случайный щелчок вход оборвать не должен. */
+  const asked = mine?.step === 'form' || mine?.step === 'wait' || mine?.step === 'sending';
+  /** Имя с паролем ещё не отправили, или они не подошли: прерывать пока нечего. */
+  const fresh = mine?.step === 'form' && !!mine.form?.fields.some((f) => f.kind === 'text');
+  const asks: Asks | undefined = asked && !fresh ? { title: tr('Остановить вход?'), text: words.stop ?? tr('Начинать придётся заново, с нового кода.'), stay: tr('Продолжить вход'), leave: tr('Остановить вход') } : undefined;
   const close = () => {
-    // Код с закрытого экрана больше не нужен: пока он действует, номер может открыть любой, кто его снял. Вопросы входа без этого окна тоже задать некому. И то, и другое видно только тому, кто вход начал.
-    const l = number.data?.login;
-    if (id && (l?.qr || l?.key)) void api.del(`/messengers/${id}/login`).catch(() => {});
+    // Код с закрытого экрана больше не нужен: пока он действует, номер может открыть любой, кто его снял. Вопросы входа без этого окна тоже задать некому.
+    if (id && mine && (mine.qr || asked)) {
+      void api.del(`/messengers/${id}/login`).catch(() => {});
+      if (asks) say(tr('Вход остановлен.'));
+    }
     onClose();
   };
   return (
-    <Dialog open onOpenChange={(o) => !o && close()} title={name ?? tr('Подключить: {name}', { name: channel.name })} about={netWords(channel.id).about}>
+    <Dialog open onOpenChange={(o) => !o && close()} title={name ?? tr('Подключить: {name}', { name: channel.name })} about={words.about} firm={asked} asks={asks}>
       {off ? <p className="mail-warn" role="alert"><TriangleAlert size={16} /><span>{off}</span></p>
         : wrong ? <p className="form-error" role="alert">{wrong.message}</p>
           : !page || (from && !number.data) ? <Loading />

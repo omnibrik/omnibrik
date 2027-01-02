@@ -36,8 +36,8 @@ export function Going({ job }: { job: NonNullable<BridgeView['job']> }) {
 export const HelpOn = ({ channel }: { channel: string }) => <Link className="link" href={`/help/${netWords(channel).help}?at=${encodeURIComponent(slug(tr('Если не работает')))}`}>{tr('Что проверить')}</Link>;
 /** Рядом уже работает другой мост: сколько памяти свободно, стоит посмотреть до установки. */
 export const Room = ({ b }: { b: BridgeView }) => b.version === null && b.room && !b.job ? (b.room.free < b.room.most
-  ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('На сервере свободно {free} МБ памяти. Обычно программе хватает 50–60 МБ, но занять она может до {most}. Если памяти не хватит, медленнее станет вся CRM.', b.room)}</span></p>
-  : <p className="hint">{tr('На сервере свободно {free} МБ памяти. Программе обычно хватает 50–60 МБ, а больше {most} ей не дадут.', b.room)}</p>) : null;
+  ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('На сервере свободно {free} МБ памяти. Обычно программе хватает {usual} МБ, но занять она может до {most}. Если памяти не хватит, медленнее станет вся CRM.', b.room)}</span></p>
+  : <p className="hint">{tr('На сервере свободно {free} МБ памяти. Программе обычно хватает {usual} МБ, а больше {most} ей не дадут.', b.room)}</p>) : null;
 /** Чья это программа. Лицензию и исходники именно этой версии просит показать сама лицензия. */
 export function About({ b }: { b: BridgeView }) {
   const p = b.program;
@@ -95,11 +95,12 @@ export function Program({ b, icon = 'box', list, off, onConnect }: { b: BridgeVi
         {b.version && next && b.state !== 'off' && <Update b={b} busy={busy} onYes={ask.mutate} />}
         {!b.version && next && !b.job && <button type="button" className="btn primary" disabled={busy} onClick={will('install', next.version)}>{tr('Поставить⟨программу⟩')}</button>}
         {b.state === 'off' && !closed && <button type="button" className="btn primary" disabled={busy} onClick={will('start')}>{tr('Включить')}</button>}
-        {b.version && !closed && (b.state === 'on' || b.state === 'down') && <button type="button" className={b.state === 'down' && !next ? 'btn primary' : 'btn'} disabled={busy} onClick={will('restart')}>{tr('Перезапустить')}</button>}
+        {b.version && !closed && (b.state === 'on' || b.state === 'down') && <button type="button" className={b.state === 'down' && !next ? 'btn primary' : 'btn'} disabled={busy || !!b.rest} onClick={will('restart')}>{tr('Перезапустить')}</button>}
         {b.previous && !closed && b.state !== 'off' && <ConfirmButton calm disabled={busy} title={tr('Вернуть версию {version}?', { version: b.previous })} text={words.kept} confirm={tr('Вернуть')} onConfirm={will('back')}>{tr('Вернуть версию {version}', { version: b.previous })}</ConfirmButton>}
         {b.version && !closed && b.state !== 'off' && b.numbers > 0 && <ConfirmButton disabled={busy} title={tr('Остановить программу моста?')} text={words.stops(b.numbers)} confirm={tr('Остановить')} onConfirm={will('stop')}>{tr('Остановить')}</ConfirmButton>}
         {b.version && b.numbers === 0 && (!off || off.id === 'closed' || off.id === 'password') && <ConfirmButton disabled={busy} title={tr('Убрать программу моста с сервера?')} text={words.unused} confirm={tr('Убрать')} onConfirm={will('remove')}>{tr('Убрать программу')}</ConfirmButton>}
       </div>
+      {b.rest && !closed && <p className="hint">{tr('Перезапустить программу можно с {time}: каждый запуск это новые запросы к сервису, а частые он не прощает.', { time: when(b.rest) })}</p>}
       {b.version && !b.job && !closed && (
         <p className="hint" role="status">
           {list.error ? list.error.replace(/[.\s]*$/, '.') : !list.checkedAt ? tr('О новых версиях ещё не спрашивали.') : next ? tr('Последний раз смотрели {at}.', { at: when(list.checkedAt) }) : tr('Новых проверенных версий нет. Последний раз смотрели {at}.', { at: when(list.checkedAt) })} <button type="button" className="link" disabled={look.isPending} onClick={() => look.mutate()}>{look.isPending ? tr('Проверяем…') : tr('Проверить сейчас')}</button>

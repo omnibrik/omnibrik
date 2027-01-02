@@ -74,6 +74,7 @@ export const wa: Net = {
     const tel = Array.isArray(ids) ? ids.find((x): x is string => typeof x === 'string' && /^tel:\+?\d{5,20}$/.test(x)) : undefined;
     return { name: name === '-' || name.includes('∙') ? '' : name, phone: tel?.replace(/\D/g, '') ?? '', nick: '', bot: p?.['com.beeper.bridge.is_network_bot'] === true };
   },
+  unnamed: 'number',
   contacts: 'here',
 
   // Вход кодом по номеру не сделан намеренно: мост называет себя в нём чужим браузером.
@@ -81,6 +82,7 @@ export const wa: Net = {
   // Первый код живёт минуту, остальные пять по 20 секунд: так задано в самом мосте.
   lives: [60_000, 20_000, 20_000, 20_000, 20_000, 20_000],
   loginLife: 10 * 60_000,
+  answerWait: 60_000,
   // Аккаунт просит ключ доступа, привязанный к сайту сервиса: со своей страницы его не дать.
   strange: 'passkey',
   codes: {

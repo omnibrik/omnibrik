@@ -187,6 +187,10 @@ export interface ChannelView {
   replyHours: number | null;
   /** Какой звук канал примет как голосовое, лучшее первым. Пусто: звук сюда не отправить. */
   voice: string[];
+  /** Что из voice клиент получит не голосовым, а обычным файлом: сказать об этом нужно до записи. */
+  voiceAsFile?: string[];
+  /** Подписей к файлам у этого сервиса нет: файлы и текст клиент получит отдельными сообщениями. */
+  apart?: true;
 }
 /** Сообщение, которое сервис одобрил заранее: им пишут первыми и после окна ответа. */
 export interface MessageTemplate {
@@ -206,6 +210,25 @@ export interface MessageTemplate {
 export interface ReadyTemplate extends MessageTemplate {
   channel: string;
   channelName: string;
+}
+/** Сколько в тексте знаков. Предел канала (limits.text) сервер и экран считают одинаково: смайлик это два знака. */
+export const textSize = (text: string): number => text.length;
+/** Где в тексте пауза, лучшая первой: между абзацами, строками, предложениями, словами. */
+const PAUSES = [/\n\s*\n/g, /\n/g, /(?<=[.!?…])\s/g, /\s/g];
+/** Длинный текст частями не длиннее max, по порядку. Режем на паузе. Слово длиннее max делится как есть, но не посреди смайлика. */
+export function splitText(text: string, max: number): string[] {
+  const out: string[] = [];
+  let rest = text.trim();
+  while (textSize(rest) > max) {
+    const head = rest.slice(0, max + 1);
+    const ends = PAUSES.map((x) => [...head.matchAll(x)].at(-1)?.index ?? 0);
+    // Обрывок в начале хуже разрыва между словами: лучшую паузу ищем во второй половине.
+    const at = ends.find((n) => n >= max / 2) ?? ends.at(-1)!;
+    const end = at || max - (/[\uD800-\uDBFF]/.test(rest[max - 1]) ? 1 : 0);
+    out.push(rest.slice(0, end).trimEnd());
+    rest = rest.slice(end).trimStart();
+  }
+  return rest ? [...out, rest] : out;
 }
 /** Начало текста не длиннее max: целыми словами и с многоточием, чтобы обрыв не выглядел потерей. */
 export function cutText(text: string, max: number): string {
@@ -433,6 +456,17 @@ export interface ClientMessage {
   may: ActKind[];
   /** Только у писем: тема и отметки. */
   mail?: MailMark;
+  /** О чём это сообщение, если само оно ссылка: история, на которую ответили, чужая публикация. Показываем под текстом. */
+  link?: MessageLink;
+}
+export interface MessageLink {
+  url: string;
+  /** «Открыть в Instagram» */
+  name: string;
+  /** О чём предупредить до перехода: «Автор может увидеть просмотр». */
+  note?: string;
+  /** Первая строка text сказана системой, а не клиентом: «Ответ на вашу историю». */
+  tagged?: true;
 }
 export interface ContactView {
   id: string;
@@ -453,6 +487,8 @@ export interface ContactView {
   until: string | null;
   /** Почему сюда сейчас нельзя написать. null: можно. */
   closed: string | null;
+  /** Что знать до ответа: «Запрос на переписку. Ответите, и он будет принят». */
+  hint?: string;
   /** Окно ответа закрыто, но сервис примет одобренный шаблон. */
   template: boolean;
 }
@@ -479,6 +515,8 @@ export interface DialogCard {
   failed: boolean;
   /** Вместе с failed: все такие сообщения могли и дойти. */
   unsure?: boolean;
+  /** В самом мессенджере чат ещё лежит в «Запросах»: первый ответ его примет. */
+  asks?: true;
   /** До какого времени клиент, который ждёт, примет обычный ответ. null: срока нет или никто не ждёт. */
   until: string | null;
   /** Поиск нашёл слово в переписке: последнее такое сообщение. */

@@ -27,12 +27,16 @@ const MAIL = /^[^\s@]+@[^\s@]+$/;
 const MAILS = /[^\s@<>(),;]+@[^\s@<>(),;]+\.[^\s@<>(),;.]+/g;
 /** Сервис не назвал телефон собеседника: вместо него подпись с концом внутреннего номера. */
 export const hiddenLabel = (end: string): string => tr('Скрытый номер, …{n}', { n: end });
+/** То же там, где телефонов и не ждут: у человека нет ни имени, ни @имени. */
+export const namelessLabel = (end: string): string => tr('Без имени, …{n}', { n: end });
 /** Подпись записана на языке системы, а читает её каждый на своём. */
 function resay(x: string): string {
   if (!x.includes('…')) return x;
-  for (const [a, b] of inEvery(() => hiddenLabel('|')).map((s) => s.split('|'))) {
-    const end = x.slice(a.length, x.length - b.length);
-    if (/^(\d\d|--)$/.test(end) && x === a + end + b) return hiddenLabel(end);
+  for (const say of [hiddenLabel, namelessLabel]) {
+    for (const [a, b] of inEvery(() => say('|')).map((s) => s.split('|'))) {
+      const end = x.slice(a.length, x.length - b.length);
+      if (/^(\d\d|--)$/.test(end) && x === a + end + b) return say(end);
+    }
   }
   return x;
 }

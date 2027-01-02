@@ -1,11 +1,11 @@
 // Страница «Каналы»: вход номера, выход, список «Личное». Завести номер, назвать, открыть и отключить можно теми же маршрутами, что и остальные подключения: /channels/accounts.
 import { toSVG } from 'bwip-js/node';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { mark } from '@crm/shared/i18n';
-import { AGREEMENTS, type AddedPersonal, type MessengersPage, type NumberView, type PersonalChat, type PhoneContact } from '@crm/shared/messengers';
+import { AGREEMENTS, type AddedPersonal, type MessengersPage, type NumberView, type PersonalChat, type PhoneContact, type PulledChat, type PullPlace } from '@crm/shared/messengers';
 import { config } from '../../config.ts';
-import { need } from '../../core/access.ts';
+import { me, need, needInbox } from '../../core/access.ts';
 import { tell } from '../../core/bus.ts';
 import { getChannel, offLimits } from '../../core/channels.ts';
 import { coverRoutes } from '../../core/coverage.ts';
@@ -20,15 +20,18 @@ import { openDialog } from '../talk/dialogs.ts';
 import { isReady } from './bridge.ts';
 import { answer, leaveNumber, stopLogin } from './login.ts';
 import { channels, NETS, type Net } from './nets/index.ts';
-import { allNumbers, bridgeWorks, findNumber, isGoing, numbersChanged, tellNeeds, viewOf, type Login, type Num } from './numbers.ts';
+import { ahead, allNumbers, bridgeWorks, findNumber, isGoing, numbersChanged, priorOf, tellNeeds, viewOf, type Login, type Num } from './numbers.ts';
+import { looked, pullChat, pullPlaces } from './requests.ts';
 import { addDialog, addPeople, addPersonal, findContacts, peopleIn, personalOf, takeBack, teach } from './skip.ts';
 
 const SIGN = mark('Код входа открывает весь номер, поэтому снимает его и вписывает пароль человек, прочитав предупреждение.');
 const LEAVE = mark('Выход проверяют в самом телефоне, в списке устройств. Отключить подключение можно настройкой, раздел channels.');
+const PULL = mark('Каждый поиск это запрос к сервису от имени аккаунта компании, поэтому ищет человек, который знает, кого ждёт.');
 const PRIVATE = mark('С кем из личных знакомых переписку не брать, решает тот, чей это телефон.');
 coverRoutes(
   [{ human: SIGN }, 'POST /messengers/:id/agree', 'POST /messengers/:id/login', 'POST /messengers/:id/login/step', 'DELETE /messengers/:id/login'],
   [{ human: LEAVE }, 'POST /messengers/:id/logout'],
+  [{ human: PULL }, 'POST /messengers/:id/pull', 'POST /messengers/:id/checked'],
   [{ human: PRIVATE }, 'POST /messengers/:id/personal', 'DELETE /messengers/:id/personal/:skip', 'POST /messengers/personal'],
 );
 
@@ -91,6 +94,8 @@ export default async function routes(app: FastifyInstance) {
     const { net } = n;
     needBridge(net);
     needAgree(n, b.agree);
+    // Отказов подряд было много: ещё одну попытку сервис принял бы за взлом.
+    if (net.words.rest && ahead(n.rest_until)) throw conflict(net.words.rest(n.rest_until));
     const list = await peopleIn(sql, net, b.personal, 'personal');
     const door = await doorOf(net.id);
     if (!door || !(await isReady(door))) throw conflict(net.words.noBridge());
@@ -104,7 +109,8 @@ export default async function routes(app: FastifyInstance) {
       if (m.own && (m.state === 'on' || m.state === 'wait')) throw conflict(net.words.already());
       // Мост признался, что чаты с кодами входа у него не закрыты: об этом помнит и следующий вход, в какой бы аккаунт ни входили.
       const [{ open }] = await tx<{ open: string | null }[]>`select max(login ->> 'open') as open from messenger_accounts where net = ${net.id}`;
-      const login: Login = { step: 'starting', by: u.id, startedAt: new Date().toISOString(), ...(open ? { open } : {}), ...(m.own && m.since ? { lost: m.since.toISOString() } : {}) };
+      const prior = priorOf(net, m.login);
+      const login: Login = { step: 'starting', by: u.id, startedAt: new Date().toISOString(), ...(open ? { open } : {}), ...(m.own && m.since ? { lost: m.since.toISOString() } : {}), ...(prior ? { prior } : {}) };
       await tx`update messenger_accounts set login = ${tx.json(login as never)}, agreed_version = ${b.agree}, agreed_by = ${u.id}, agreed_at = now() where account_id = ${n.id}`;
       await addPeople(tx, n, list, u.id);
       await audit(tx, { userId: u.id, action: 'change', entity: 'channel', entityId: n.id, title: n.name, data: { fields: ['auth'] } });
@@ -141,6 +147,32 @@ export default async function routes(app: FastifyInstance) {
     await audit(sql, { userId: u.id, action: 'disable', entity: 'channel', entityId: n.id, title: n.name });
     await tellNeeds(sql, net);
     return { clean, text: clean ? net.words.left() : net.words.unsure() };
+  });
+
+  // ——— «Запросы» ———
+
+  app.get('/messengers/pull', async (req): Promise<PullPlace[]> => pullPlaces(sql, needInbox(req).access));
+  /** Аккаунт, который этому сотруднику открыт. Настройки ему для этого не нужны. */
+  const pullAt = async (req: FastifyRequest): Promise<{ n: Num; many: boolean }> => {
+    const { access } = needInbox(req);
+    const n = await numberAt(sql, req.params);
+    const places = await pullPlaces(sql, access);
+    if (!places.some((x) => x.id === n.id)) throw missing('Такого подключения больше нет');
+    return { n, many: places.length > 1 };
+  };
+  app.post('/messengers/:id/pull', async (req): Promise<PulledChat> => {
+    const { n, many } = await pullAt(req);
+    if (config.sandbox) throw bad('В пробной копии наружу ничего не отправляется');
+    const r = await pullChat(sql, n, read(z.object({ nick: z.string().trim().min(1, 'Впишите @имя').max(200) }), req.body).nick, many);
+    // Кого искали, не пишем: переписку по этой записи найдёт только тот, кому она открыта.
+    if (!r.known) await audit(sql, { userId: me(req).id, action: 'pull', entity: 'dialog', entityId: r.dialogId, title: n.name });
+    return r;
+  });
+  app.post('/messengers/:id/checked', async (req) => {
+    const { n } = await pullAt(req);
+    // Сигнал снимается сразу у всех: кто это сделал, должно остаться.
+    if (await looked(sql, n.id)) await audit(sql, { userId: me(req).id, action: 'look', entity: 'channel', entityId: n.id, title: n.name });
+    return { ok: true };
   });
 
   // ——— «Личное» ———

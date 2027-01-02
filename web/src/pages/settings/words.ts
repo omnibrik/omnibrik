@@ -32,6 +32,7 @@ Object.assign(ACTIONS, { install: tr('Установка'), update: tr('Обно
 Object.assign(ACTIONS, { take: tr('Взята свободная смена'), swap: tr('Обмен сменами') });
 Object.assign(ACTIONS, { merge: tr('Объединение'), unmerge: tr('Отмена объединения'), split: tr('Разделение'), stop: tr('Остановка'), settle: tr('Расчёт при увольнении'), rebuild: tr('Пересчёт'), close_month: tr('Закрытие месяца'), open_month: tr('Открытие месяца'), view: tr('Просмотр'), upload: tr('Загрузка файла'), reset_admin: tr('Сброс пароля с сервера'), backup: tr('Резервная копия'), rehearse: tr('Проверка обновления'), bridge: tr('Программа моста'), ask_service: tr('Просьба к службе сервера') });
 Object.assign(ACTIONS, { import_check: tr('Сверка файла со скрытым полем') });
+Object.assign(ACTIONS, { pull: tr('Переписку забрали из «Запросов»'), look: tr('«Запросы» посмотрели на телефоне') });
 export const ENTITIES: Record<string, string> = {
   plugin: tr('Модуль'), message: tr('Сообщение'), chat: tr('Чат'),
   article: tr('Статья базы знаний'), kb_section: tr('Раздел базы знаний'), news: tr('Объявление'),

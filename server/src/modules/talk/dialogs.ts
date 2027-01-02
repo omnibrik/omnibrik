@@ -4,13 +4,14 @@ import { isCovered, isEmpty, type FieldDef, type RowData } from '@crm/shared/fie
 import { told, tr, type Phrase } from '@crm/shared/i18n';
 import type { MailMark } from '@crm/shared/mail';
 import { nickOf } from '@crm/shared/messengers';
+import { netOf } from '@crm/shared/upgrade/bridges';
 import type { PhoneRule } from '@crm/shared/phones';
 import { emptyDef, textRefs } from '@crm/shared/process';
 import { can, inboxScope, isAdmin, reachOf, upOf } from '@crm/shared/rights';
-import { cutText, fileWords, type ActKind, type ClientMessage, type ClientRow, type ContactView, type DialogCard, type FirstWay, type InboxSettings } from '@crm/shared/talk';
+import { cutText, fileWords, safeLink, type ActKind, type ClientMessage, type ClientRow, type ContactView, type DialogCard, type FirstWay, type InboxSettings, type MessageLink } from '@crm/shared/talk';
 import { scopeSql, type SessionUser } from '../../core/access.ts';
 import { chooseDoor, doorSql, isClosed, isShut, lostKeys, opensTo, writerOf, type Account } from '../../core/accounts.ts';
-import { actInTime } from '../../core/channel-acts.ts';
+import { actInTime, editsDone, editsOver } from '../../core/channel-acts.ts';
 import { refusal, type How, type Place } from '../../core/channel-rules.ts';
 import { DOWN, findRows, firstChannels, getChannel, isUnsure, loadInbox, plainAddress, whyText, type Channel } from '../../core/channels.ts';
 import { bad, forbidden, missing, nowhere } from '../../core/errors.ts';
@@ -100,7 +101,8 @@ export async function contactsOf(db: Db, dialogId: string, how: How = {}): Promi
   for (const c of list) {
     const sends = !!getChannel(c.channel)?.send;
     const no = sends ? await refusal(db, c, how) : null;
-    out.push({ id: c.id, channel: c.channel, address: c.address, name: c.name, label: c.label, phone: c.phone ?? '', account: c.account_name ?? '', ...(names.has(wayKey(c)) ? { several: true } : {}), sends, until: c.until?.toISOString() ?? null, closed: no?.text ?? null, template: !!no?.template });
+    const hint = sends && !no ? await getChannel(c.channel)?.hint?.(db, c.id) : null;
+    out.push({ id: c.id, channel: c.channel, address: c.address, name: c.name, label: c.label, phone: c.phone ?? '', account: c.account_name ?? '', ...(names.has(wayKey(c)) ? { several: true } : {}), sends, until: c.until?.toISOString() ?? null, closed: no?.text ?? null, ...(hint ? { hint } : {}), template: !!no?.template });
   }
   return out;
 }
@@ -117,6 +119,8 @@ interface Written {
   channel: string;
   assignee_id: string | null;
   meta: Record<string, unknown>;
+  /** Сколько правок уже дошло: editsDone. Не спросили: предел проверит queueAct. */
+  edits?: number;
 }
 /** Что сотруднику можно сделать с сообщением. Свои слова правит только автор, лишнее убирает и тот, кто ведёт диалог, если писал процесс. */
 export function mayWith(u: SessionUser, m: Written): ActKind[] {
@@ -127,7 +131,7 @@ export function mayWith(u: SessionUser, m: Written): ActKind[] {
   const clears = own || (!m.user_id && (m.assignee_id === u.id || isAdmin(u.access)));
   const here = !['queued', 'sending', 'failed'].includes(m.status);
   return [
-    ...(own && here && m.external_id && m.text && !m.meta.template && actInTime(channel, 'edit', m.at) ? ['edit' as const] : []),
+    ...(own && here && m.external_id && m.text && !m.meta.template && actInTime(channel, 'edit', m.at) && !editsOver(channel, m.edits ?? 0) ? ['edit' as const] : []),
     // То, что ещё не ушло или уже не уйдёт, убирается у себя: каналу знать об этом незачем.
     ...(clears && (['queued', 'failed'].includes(m.status) || (here && m.external_id && actInTime(channel, 'remove', m.at))) ? ['remove' as const] : []),
   ];
@@ -172,10 +176,18 @@ export async function messagesOf(db: Db, u: SessionUser, dialogId: string, o: Me
 }
 /** Слова самой системы стоят в сообщении первой строкой: «видно только в телефоне», «переслано», «контакт». Каждый читает их на своём языке, а подпись клиента ниже остаётся как есть. */
 const shownText = (text: string, meta: { hidden?: unknown; words?: Phrase } | null): string => (meta?.words?.text ? [told(meta.words), ...text.split('\n').slice(1)].join('\n') : text);
+/** То же в цитате. К ответу на историю или к чужой публикации человек мог добавить и свои слова: цитируем их, а не «Ответ на вашу историю». */
+const quotedText = (text: string, meta: { link?: unknown; words?: Phrase } | null): string => (meta?.link && meta.words ? text.split('\n').slice(1).join('\n').trim() : '') || shownText(text, meta);
+/** На что сообщение ссылается. Адрес пришёл от чужого сервиса, поэтому ведём только на обычную страницу. */
+const linkOf = (x: unknown, tagged: boolean): { link?: MessageLink } => {
+  const { url, name, note } = (x ?? {}) as { url?: unknown; name?: Phrase; note?: Phrase };
+  const to = typeof url === 'string' && /^https?:/i.test(url) ? safeLink(url) : null;
+  return to && name ? { link: { url: to, name: told(name), ...(note ? { note: told(note) } : {}), ...(tagged ? { tagged: true } : {}) } } : {};
+};
 /** Одна страница по порядку. own: вместе с самим сообщением after. more: в эту сторону есть ещё. */
 async function pageOf(db: Db, u: SessionUser, dialogId: string, o: MessagesAsk, size: number, own = false): Promise<{ messages: ClientMessage[]; more: boolean }> {
   const after = o.after ? db`and (m.at, m.id) ${own ? db`>=` : db`>`} (select at, id from client_messages where id = ${o.after})` : db``;
-  const list = await db`select m.*, c.channel, d.assignee_id, q.incoming as quoted_in, q.text as quoted_text, q.meta as quoted_meta,
+  const list = await db`select m.*, c.channel, d.assignee_id, ${editsDone(db)} as edits, q.incoming as quoted_in, q.text as quoted_text, q.meta as quoted_meta,
       case when q.text = '' and q.removed_at is null then (select json_agg(json_build_object('name', f.name, 'mime', f.mime) order by x.position) from client_files x join files f on f.id = x.file_id where x.message_id = q.id) end as quoted_files, a.kind as act_kind, a.status as act_status, a.error as act_error, a.why as act_why, x.name as door, x.status as door_status
       from client_messages m join contacts c on c.id = m.contact_id join dialogs d on d.id = m.dialog_id left join client_messages q on q.id = m.reply_to left join channel_accounts x on x.channel = c.channel and x.account = c.account
       left join lateral (select kind, status, error, why from client_acts where message_id = m.id and kind <> 'read' and status <> 'done' order by id desc limit 1) a on true
@@ -190,8 +202,8 @@ async function pageOf(db: Db, u: SessionUser, dialogId: string, o: MessagesAsk, 
     more: list.length > size,
     messages: page.map((m) => ({
       id: m.id, contactId: m.contact_id, channel: m.channel, incoming: m.incoming, kind: m.kind, text: shownText(m.text, m.meta), files: (files.get(m.id) ?? []).filter((f) => f.id !== m.call?.recording), call: m.call, userId: m.user_id, ...(m.meta.byPhone ? { byPhone: true } : {}), ...(m.meta.hidden === 'phone' || m.meta.hidden === 'timer' ? { hidden: m.meta.hidden } : {}), ...(m.status === 'failed' && isUnsure(m as never) ? { unsure: true } : {}),
-      requestId: m.request_id, replyTo: m.reply_to ? { id: m.reply_to, incoming: m.quoted_in, text: cutText(shownText(String(m.quoted_text), m.quoted_meta) || fileWords(m.quoted_files ?? []), 200) } : null, status: m.status, error: whyOf(m), at: m.at.toISOString(),
-      editedAt: m.edited_at?.toISOString() ?? null, removed: !!m.removed_at, reactions: { client: m.react_in, ours: m.react_out }, act: m.act_kind ? { kind: m.act_kind, error: m.act_status === 'failed' ? (whyText({ why: m.act_why, error: m.act_error }) ?? '') : null } : null, may: o.locked ? [] : mayWith(u, m as never), ...markOf(m as never),
+      requestId: m.request_id, replyTo: m.reply_to ? { id: m.reply_to, incoming: m.quoted_in, text: cutText(quotedText(String(m.quoted_text), m.quoted_meta) || fileWords(m.quoted_files ?? []), 200) } : null, status: m.status, error: whyOf(m), at: m.at.toISOString(),
+      editedAt: m.edited_at?.toISOString() ?? null, removed: !!m.removed_at, reactions: { client: m.react_in, ours: m.react_out }, act: m.act_kind ? { kind: m.act_kind, error: m.act_status === 'failed' ? (whyText({ why: m.act_why, error: m.act_error }) ?? '') : null } : null, may: o.locked ? [] : mayWith(u, m as never), ...markOf(m as never), ...linkOf(m.meta.link, !!m.meta.words),
     })),
   };
 }
@@ -282,9 +294,12 @@ function firstAddresses(channels: Channel[], settings: Pick<InboxSettings, 'base
     const fieldId = fields[kind];
     const raw = fieldId ? data[fieldId] : undefined;
     if (!fieldId || isEmpty(raw)) return [];
+    // Поле ника одно на все мессенджеры. Простое @имя подходит каждому, ссылка instagram.com/… только Instagram, t.me/… только Телеграму, а имя проверяем по правилам самой сети.
+    const net = kind === 'nick' ? netOf(c.id) : null;
+    const nick = net && nickOf(String(raw), net);
     // В поле ника бывает и прочерк: там, где человека найдут и по телефону, мешать он не должен.
-    if (kind === 'nick' && kinds.length > 1 && !nickOf(String(raw))) return [];
-    const plain = plainAddress(kind, String(raw), rule, true);
+    if (kind === 'nick' && (net ? !nick : kinds.length > 1 && !nickOf(String(raw)))) return [];
+    const plain = nick ?? plainAddress(kind, String(raw), rule, true);
     if (!plain) return [];
     const inner = c.address === 'id';
     return [{ channel: c.id, address: inner ? `${kind}:${plain}` : plain, account: '', accountName: '', template: c.replyHours !== undefined, fieldId, label: !inner ? '' : kind === 'nick' ? `@${plain}` : `+${plain}` }];

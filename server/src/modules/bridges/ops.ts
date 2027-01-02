@@ -6,7 +6,7 @@ import { VERSION } from '@crm/shared/upgrade/system';
 import { registerOperation, type OperationContext } from '../../core/operations.ts';
 import { time } from '../api/names.ts';
 
-const net = z.string().refine(isBridgeNet, 'Такого моста нет. Посмотрите bridges.state').describe('Какой мессенджер, как в bridges.state: wa это WhatsApp, tg это Телеграм');
+const net = z.string().refine(isBridgeNet, 'Такого моста нет. Посмотрите bridges.state').describe('Какой мессенджер, как в bridges.state: wa это WhatsApp, tg это Телеграм, ig это Instagram');
 const version = z.string().regex(VERSION, 'Номер версии вида 1.2.0').optional().describe('Версия. Без неё самая новая из проверенных');
 const asked = z.object({ id: z.string().describe('id просьбы'), version: z.string().nullable().describe('Какая версия ставится') });
 /** Служба работает минутами, поэтому ответ приходит раньше результата. */
@@ -23,7 +23,7 @@ const view = (p: BridgesPage) => ({
 const page = z.object({
   obstacle: z.string().nullable().describe('Почему на этом сервере мост не поставить и что сделать. null: можно'), checked: time.nullable().describe('Когда спрашивали о новых версиях'), check_error: z.string().nullable().describe('Почему узнать не вышло'),
   bridges: z.array(z.object({
-    net: z.string().describe('id моста: wa это WhatsApp, tg это Телеграм'), channel: z.string().describe('id канала переписки'), program: z.string().describe('Название чужой программы'), license: z.string().describe('Её лицензия'), source: z.string().describe('Её исходный код'),
+    net: z.string().describe('id моста: wa это WhatsApp, tg это Телеграм, ig это Instagram'), channel: z.string().describe('id канала переписки'), program: z.string().describe('Название чужой программы'), license: z.string().describe('Её лицензия'), source: z.string().describe('Её исходный код'),
     state: z.enum(['none', 'busy', 'on', 'off', 'down']).describe('none: не поставлен, busy: служба им занята, on: работает, off: выключен человеком, down: должен работать, а не работает'),
     version: z.string().nullable().describe('Стоит версия'), previous: z.string().nullable().describe('К чему можно вернуться: bridges.back'), new_version: z.string().nullable().describe('Какую проверенную версию можно поставить'), urgent: z.boolean().describe('Её ставят срочно'), why: z.string().nullable().describe('Почему срочно'), stopped: z.string().nullable().describe('Стоящую версию отозвали: почему'),
     working: z.object({ do: z.string().describe('Что делает служба'), stage: z.string().describe('На каком шаге'), text: z.string().describe('То же словами'), started: time.describe('Начало') }).nullable().describe('null: служба свободна'), error: z.string().nullable().describe('Последняя неудача'), numbers: z.number().describe('Сколько номеров через него работает'),

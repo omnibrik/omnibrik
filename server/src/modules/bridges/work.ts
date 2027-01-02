@@ -2,12 +2,14 @@
 import { randomUUID } from 'node:crypto';
 import { freemem } from 'node:os';
 import { lang, phrase, told, tr, type Phrase } from '@crm/shared/i18n';
+import { formatInZone } from '@crm/shared/slots';
 import { appLacks, beats, BRIDGE_LICENSE, BRIDGE_MEMORY, BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, needsApp, type BridgeDo, type BridgeJob, type BridgeNet, type BridgesPage, type BridgeView } from '@crm/shared/upgrade/bridges';
 import { tellAdmins } from '../../core/accounts.ts';
 import { ifFree } from '../../core/bus.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { AppError, bad, conflict } from '../../core/errors.ts';
 import { audit, emit, notify, push } from '../../core/events.ts';
+import { companyZone } from '../../core/lang.ts';
 import type { Db, Sql } from '../../db.ts';
 import { atomic } from '../engine/run.ts';
 import { tellWhom } from '../system/people.ts';
@@ -46,6 +48,14 @@ export async function needNoApp(tx: Db, net: BridgeNet): Promise<void> {
   if (bridgesFile()?.nets[net] || open((await loadKnown(tx)).nets[net]?.wish)) throw bad('Сначала уберите программу моста: без этих ключей она не работает');
   await needNoNumbers(tx, net);
 }
+/** С какого времени этот мост можно перезапустить снова: BridgeKind.pause. null: можно сейчас. Лежащий поднимают когда угодно. */
+async function restsTill(net: BridgeNet): Promise<Date | null> {
+  const { pause } = BRIDGES[net];
+  const pulse = pause ? await pulseOf(net) : null;
+  if (!pause || !beats(pulse)) return null;
+  const till = new Date(Math.ceil((Date.parse(pulse.startedAt) + pause * MINUTE) / MINUTE) * MINUTE);
+  return till.getTime() > Date.now() ? till : null;
+}
 /** Записывает просьбу. Службе она уйдёт после транзакции: операция не состоялась, и просьбы нет. */
 export async function askBridge(tx: Db, o: { net: BridgeNet; do: BridgeDo; version?: string; by: Wish['by'] }): Promise<{ id: string; version: string | null }> {
   const off = bridgesOff();
@@ -60,6 +70,8 @@ export async function askBridge(tx: Db, o: { net: BridgeNet; do: BridgeDo; versi
   if ((o.do === 'update' || o.do === 'back') && !stands!.on) throw bad('Мост выключен. Сначала включите его');
   if (o.do === 'back' && !stands!.previous) throw bad('Прежней версии моста на сервере нет');
   if (o.do === 'remove') await needNoNumbers(tx, o.net);
+  const rest = o.do === 'restart' ? await restsTill(o.net) : null;
+  if (rest) throw conflict(tr('Программа запущена недавно и работает. Перезапустить её можно с {time}: каждый запуск это новые запросы к сервису, а частые он не прощает', { time: formatInZone(rest.toISOString(), companyZone()) }));
   if (o.do === 'install' && needsApp(o.net) && !(await hasApp(tx, o.net))) throw bad(said(appLacks(o.net)));
   let version: string | null = null;
   if (o.do === 'install' || o.do === 'update') {
@@ -283,10 +295,11 @@ async function viewOf(db: Db, net: BridgeNet, known: Known, list: Awaited<Return
   const old = last?.do === 'update' && next && next.version !== last.to;
   const fault = last && last.result !== 'ok' && last.error && !stale && !old ? last : null;
   const shown = r ?? (now ? null : next);
+  const rest = state === 'on' ? await restsTill(net) : null;
   const near = !now && Object.keys(file?.nets ?? {}).some((n) => n !== net);
   return {
     net, channel: b.channel, program: { name: b.program, version: now?.version ?? next?.version ?? null, license: BRIDGE_LICENSE.name, licenseUrl: BRIDGE_LICENSE.url, home: b.home, source: shown?.source ?? null },
-    state, version: now?.version ?? null, previous: now?.previous ?? null, memory: works && pulse.memory ? pulse.memory : null, ...(near ? { room: { free: Math.floor(freemem() / 1024 ** 2), most: BRIDGE_MEMORY } } : {}), job,
+    state, version: now?.version ?? null, previous: now?.previous ?? null, memory: works && pulse.memory ? pulse.memory : null, ...(near ? { room: { free: Math.floor(freemem() / 1024 ** 2), usual: b.usual, most: BRIDGE_MEMORY } } : {}), ...(rest ? { rest: rest.toISOString() } : {}), job,
     error: wish?.stage === 'failed' ? told(wish.error ?? '') : fault && told(fault.error!),
     failed: wish?.stage !== 'failed' && fault && (fault.do === 'update' || fault.do === 'back') && fault.to ? { do: fault.do, version: fault.to, at: fault.finishedAt ?? fault.startedAt } : null,
     next: next && { version: next.version, date: next.date, bytes: next.files[here().arch!]!.size, urgent: next.urgent, why: next.why[lang()] ?? null },

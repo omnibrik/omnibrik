@@ -30,6 +30,8 @@ const reason = (e: unknown): string => {
 export interface Recorder {
   /** Записать здесь можно: браузер умеет, канал примет. */
   can: boolean;
+  /** Каким видом звука выйдет запись: audio/wav, когда лучшего браузер не умеет. */
+  mime?: string;
   state: 'off' | 'asking' | 'on' | 'making';
   seconds: number;
   start: () => void;
@@ -98,5 +100,5 @@ export function useRecorder(accepts: string[] | undefined, onFile: (f: File) => 
       say(reason(e));
     }
   };
-  return { can: !!way, state, seconds, start: () => { if (way && state === 'off') void begin(way); }, stop: (keep) => live.current?.(keep) };
+  return { can: !!way, mime: way?.mime, state, seconds, start: () => { if (way && state === 'off') void begin(way); }, stop: (keep) => live.current?.(keep) };
 }

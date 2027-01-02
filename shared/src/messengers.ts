@@ -62,7 +62,7 @@ export const MESSENGERS: Messenger[] = [
           mark('Пока Meta не проверила приложение, сообщения могут приходить только от людей, которых вы в него добавили.'),
         ],
       },
-      { id: 'bridge', name: mark('С обычного аккаунта, через мост'), official: false, channel: 'instagram_bridge', lines: [mark('Для тех, кому не подошло приложение Meta.'), mark('Понадобятся данные входа. Instagram этого не разрешает и может ограничить аккаунт.'), alone] },
+      { id: 'bridge', name: mark('С обычного аккаунта, по паролю'), official: false, channel: 'instagram_bridge', lines: [mark('Входят именем и паролем. Отвечать можно когда угодно. Писать первыми тоже, если вы это разрешите.'), mark('Первое сообщение нового человека иногда остаётся только в телефоне.'), mark('Instagram это запрещает и может заблокировать аккаунт навсегда. Вернуть его мы не сможем.'), alone] },
     ],
   },
   {
@@ -101,14 +101,21 @@ export const NUMBER_STATES: Record<NumberState, string> = {
 export type LoginStep = 'starting' | 'qr' | 'form' | 'wait' | 'sending' | 'done' | 'expired' | 'canceled' | 'passkey' | 'unsupported' | 'other' | 'failed';
 /** Вход ещё идёт. */
 export const LOGIN_GOING: readonly LoginStep[] = ['starting', 'qr', 'form', 'wait', 'sending'];
-/** Что просят вписать. picture: знаки с картинки, экран его пока не рисует. */
+/** Что просят вписать. picture: знаки с картинки src. */
 export interface LoginField {
   id: string;
   kind: 'password' | 'code' | 'text' | 'phone' | 'select' | 'picture';
   name: string;
   hint?: string;
-  /** Только у select. */
-  options?: { id: string; name: string }[];
+  /** Что сюда подойдёт, выражением целиком, и что сказать, если вписали другое. Проверяют это и экран, и сервер: неверный ответ не должен стоить человеку попытки. */
+  fits?: string;
+  odd?: string;
+  /** Только у select. theirs: это слова самого сервиса, чужие и обычно английские: CRM их не узнала. */
+  options?: { id: string; name: string; theirs?: true }[];
+  /** Только у picture: сама картинка адресом data:. Живёт, пока открыт этот шаг. */
+  src?: string;
+  /** Те же знаки голосом, адресом data:. Есть не всегда. */
+  sound?: string;
 }
 /** Шаг form. Самих ответов здесь не бывает: пароль живёт, пока идёт один запрос. */
 export interface LoginForm {
@@ -146,6 +153,8 @@ export interface LoginView {
   why?: string;
   /** Чем это исправить прямо здесь. keys: ключами приложения. */
   fix?: 'keys';
+  /** Есть ли смысл пробовать сразу. later: нет, сначала нужно подождать или сделать что-то в телефоне. rest: вход закрыт, и до какого времени, уже сказано в why. free: до сервиса не дошло, и попыткой это не считается. Нет поля: можно. */
+  retry?: 'later' | 'rest' | 'free';
   /** Кто начал вход, id сотрудника: второй человек не должен сбить первого. */
   by: string;
   startedAt: string;
@@ -174,8 +183,8 @@ export const NUMBER_FIELDS: { [K in keyof NumberRules]: { name: string; hint: st
   vanish: { name: mark('Исчезающие сообщения'), hint: mark('Клиент включил таймер, и срок сообщения вышел. Если хранить, клиент об этом не узнает: проверьте, можно ли так по закону вашей страны'), options: { wipe: mark('Стирать и в CRM'), keep: mark('Хранить в CRM') } },
   calls: { name: mark('Звонки в мессенджере'), hint: mark('Ответить на такой звонок можно только в телефоне. В CRM останется запись, что клиент звонил'), options: { wait: mark('Записать и ждать ответа'), note: mark('Только записать'), off: mark('Не показывать') } },
 };
-/** О чём спрашивать у подключения этой сети. Таймеру Телеграма его правила мешать запрещают: исчезнувшее там стирается и в CRM. */
-export const numberFields = (net: BridgeNet): (keyof NumberRules)[] => (net === 'tg' ? ['calls'] : ['vanish', 'calls']);
+/** О чём спрашивать у подключения этой сети. Таймеру Телеграма его правила мешать запрещают, а Instagram о таймере не рассказывает: исчезнувшее там стирается и в CRM. */
+export const numberFields = (net: BridgeNet): (keyof NumberRules)[] => (net === 'tg' || net === 'ig' ? ['calls'] : ['vanish', 'calls']);
 /** Ответ, которого здесь нет, заменяется обычным: его мог принести файл настройки. */
 export function numberRules(data: Record<string, string>): NumberRules {
   const usual = usualNumberRules();
@@ -230,12 +239,36 @@ export const AGREEMENTS: Record<string, Agreement> = {
     confirm: mark('Аккаунт могут заблокировать, и компания к этому готова'),
     program: mark('Связь держит отдельная программа {name}, она работает через Telegram API. Её авторы не связаны ни с нами, ни с Телеграмом, и CRM её не меняет.'),
   },
+  instagram_bridge: {
+    version: 1,
+    title: mark('Instagram это запрещает'),
+    text: mark('Программа входит в аккаунт так, будто это приложение Instagram на телефоне Google Pixel 8 Pro. Правила Instagram это запрещают. Аккаунт могут заблокировать навсегда, и вернуть его мы не сможем.'),
+    lines: [
+      mark('Подключайте рабочий аккаунт, к которому готовы на такой случай. Страницу, на которой держится весь бизнес, не подключайте.'),
+      mark('Имя и пароль вы вводите в CRM. Пароль уходит в Instagram и нигде не сохраняется, а ключ входа хранит программа на вашем сервере.'),
+      mark('Instagram может прислать код, попросить подтвердить вход на телефоне или отказать. Не пробуйте много раз подряд.'),
+      mark('Первое сообщение от нового человека может не прийти. Раз в день открывайте «Запросы» на телефоне.'),
+      mark('Во «Входящие» попадут все личные чаты с этой минуты. Группы и старая переписка не берутся. Кого не брать, впишите до входа.'),
+      mark('Когда сотрудник отвечает, клиент видит, что его сообщения прочитаны. Отключить это нельзя. Удалённое здесь удаляется у обоих.'),
+      mark('Рассылок здесь нет. Отвечайте тем, кто написал сам.'),
+    ],
+    confirm: mark('Аккаунт могут заблокировать навсегда, и компания к этому готова'),
+    program: mark('Связь держит отдельная программа {name}. Её авторы не связаны ни с нами, ни с Meta, и CRM её не меняет.'),
+  },
 };
 
-/** '@имя', 'имя' или 't.me/имя' → строчными без «@». null: это не имя, а телефон или что-то ещё. */
-export function nickOf(text: string): string | null {
-  const nick = text.trim().replace(/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me|instagram\.com)\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '');
-  return /^[a-z][a-z0-9_.]{2,31}$/i.test(nick) ? nick.toLowerCase() : null;
+const PAGES: [RegExp, BridgeNet][] = [[/^(t\.me|telegram\.me)\//i, 'tg'], [/^instagram\.com\//i, 'ig']];
+/** Это разделы сайта Instagram, а не люди. */
+const PARTS = /^(p|reel|reels|stories|explore|direct|tv|accounts)$/i;
+/** '@имя', 'имя' или 't.me/имя' → строчными без «@». null: это не имя, а телефон или что-то ещё. net: для какой сети. Тогда ссылка на чужую страницу не подойдёт, а имя проверим по правилам этой: в Instagram оно начинается и с цифры. */
+export function nickOf(text: string, net?: BridgeNet): string | null {
+  const line = text.trim().replace(/^(https?:\/\/)?(www\.)?/i, '');
+  const page = PAGES.find(([x]) => x.test(line));
+  if (page && page[1] !== net && PAGES.some(([, x]) => x === net)) return null;
+  const nick = (page ? line.replace(page[0], '') : text.trim()).replace(/^@/, '').replace(/[/?#].*$/, '');
+  if (net !== 'ig') return /^[a-z][a-z0-9_.]{2,31}$/i.test(nick) ? nick.toLowerCase() : null;
+  // Одни цифры это скорее телефон, а его Instagram не знает.
+  return /^[a-z0-9_.]{1,30}$/i.test(nick) && !PARTS.test(nick) && (page || text.trim().startsWith('@') || !/^\d{5,}$/.test(nick)) ? nick.toLowerCase() : null;
 }
 
 /** Номер на странице «Каналы»: дополняет AccountView с тем же id. */
@@ -258,6 +291,10 @@ export interface NumberView {
   cold?: string;
   /** Сервис больше не принимает эту версию программы: вход заново не поможет, нужна новая. */
   outdated?: boolean;
+  /** Отказов подряд было слишком много: до этого времени новый вход не начнётся, иначе сервис принял бы его за взлом. Срок общий на все аккаунты этого мессенджера. */
+  rest?: string;
+  /** Есть только там, где первые сообщения попадают в «Запросы» и могут не дойти. Когда одно из них, похоже, потерялось: посмотреть его можно только в телефоне. null: всё дошло. Снимает POST /api/messengers/:id/checked. */
+  missed?: string | null;
   /** Идёт вход или только что закончился. */
   login: LoginView | null;
   /** Кто согласился с предупреждением и с какой его версией. null: при входе спросим. */
@@ -310,4 +347,27 @@ export interface AddedPersonal {
   added: number;
   /** С этими людьми уже переписывались здесь. Повторите запрос с wipe. */
   known?: Pick<PhoneContact, 'name' | 'phone' | 'nick'>[];
+}
+
+// ——— «Забрать переписку»: человек написал, а сообщение осталось в «Запросах» ———
+
+/** GET /api/messengers/pull. Откуда этому сотруднику можно забрать переписку: аккаунты, которые ему открыты и в которых первое сообщение может не дойти. Таких нет: список пуст, и кнопки нет. */
+export interface PullPlace {
+  /** channel_accounts.id */
+  id: string;
+  channel: string;
+  /** Название подключения. */
+  name: string;
+  /** То же, что NumberView.missed. */
+  missed: string | null;
+}
+/** POST /api/messengers/:id/pull. Собеседнику ничего не уходит, и запрос не принимается. Нет такого имени или переписки: 404, слишком часто: 429 и через сколько секунд повторить. */
+export interface PullChat {
+  /** '@имя', 'имя' или ссылка на страницу человека. */
+  nick: string;
+}
+export interface PulledChat {
+  dialogId: string;
+  /** Чат уже был в CRM, и нового из него не взять. Сообщения не видно: оно осталось в телефоне. */
+  known?: true;
 }

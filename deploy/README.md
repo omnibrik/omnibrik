@@ -74,11 +74,11 @@ To move a company to another server: `crm export main /root/main.tar.gz`, and th
 
 All the commands: `sudo crm`.
 
-## Bridges: WhatsApp and Telegram with an ordinary number or account
+## Bridges: WhatsApp, Telegram and Instagram with an ordinary number or account
 
-A bridge is a separate program by other authors, under the AGPL-3.0 license: `mautrix-whatsapp` for WhatsApp and `mautrix-telegram` for Telegram. They are not part of the CRM: the server downloads them from the authors' page when you press “Turn on” on the “Channels” page. The connection is unofficial, and the number or the account may be restricted.
+A bridge is a separate program by other authors, under the AGPL-3.0 license: `mautrix-whatsapp` for WhatsApp, `mautrix-telegram` for Telegram and `mautrix-instagram` for Instagram. They are not part of the CRM: the server downloads them from the authors' page when you press “Install” on the “Channels” page. The connection is unofficial, and the number or the account may be restricted. The Instagram bridge signs in as if it were the Instagram app on a phone, and the rules of Instagram forbid that: the account may be blocked forever.
 
-The version installed is not the newest one but a checked one: a signed list names it together with the size and the checksum of the file. If anything does not match, the program is not installed. A bridge has its own user, its own folder and a memory limit, it cannot see the company files or the database. It opens no ports. Bridges do not depend on each other: update, stop or remove one, and the other keeps working.
+The version installed is not the newest one but a checked one: a signed list names it together with the size and the checksum of the file. If anything does not match, the program is not installed. A bridge has its own user, its own folder and a memory limit, it cannot see the company files or the database. It opens no ports. Bridges do not depend on each other: update, stop or remove one, and the others keep working.
 
 ```sh
 sudo crm bridge main wa                        what is installed and is it working
@@ -89,11 +89,12 @@ sudo crm bridge main wa remove                 remove together with the number k
 sudo crm logs main wa                          the log: no names, numbers or texts in it
 ```
 
-For Telegram write `tg` instead of `wa`.
+For Telegram write `tg` instead of `wa`, for Instagram `ig`.
 
 - The server cannot reach GitHub: download the file from the authors' page yourself and name it, `crm bridge main wa install --file mautrix-whatsapp-amd64`. The checksum is verified anyway. The list of checked versions comes with the CRM, a newer one can be named the same way: `--list bridges.json`.
 - Telegram needs application keys, api_id and api_hash: you get them once at my.telegram.org and enter them on the “Channels” page. Without them `crm bridge main tg install` refuses before it downloads anything. They never get into logs or backups in the open.
-- Each bridge may take up to 400 MB of memory, usually it takes about 50. Before the second one is installed the command tells how much is free.
+- Instagram needs no keys: a person enters the account name and the password on the “Channels” page. The password goes to Instagram and is not stored anywhere, not in the log either.
+- Each bridge may take up to 400 MB of memory, usually it takes about 50, the Instagram bridge up to 90. When another bridge is already there, the command tells before the installation how much is free.
 - The CRM crashed: the bridge is not restarted, it holds messages that are not delivered yet. If the CRM stays silent for more than 15 minutes, the bridge stops by itself and waits for it.
 - Backups do not include the number and session keys. After moving to another server the number or the account is connected again. The Telegram application keys move together with the database.
 - To allow official connections only: `crm set main --env CRM_MESSENGERS=official`. None at all: `off`. The bridge stops, its data stays.

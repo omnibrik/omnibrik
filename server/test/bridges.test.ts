@@ -7,11 +7,11 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import { BRIDGE_MEMORY, type BridgeAsk, type BridgeJob, type BridgesFile, type BridgesPage } from '@crm/shared/upgrade/bridges';
+import { BRIDGE_MEMORY, BRIDGE_REQUESTS, type BridgeAsk, type BridgeJob, type BridgesFile, type BridgesPage } from '@crm/shared/upgrade/bridges';
 import { config } from '../src/config.ts';
 import { hear } from '../src/core/bus.ts';
 import { trust } from '../src/modules/bridges/list.ts';
-import { numbersIn } from '../src/modules/bridges/state.ts';
+import { numbersIn, pulseOf } from '../src/modules/bridges/state.ts';
 import { bridgesIdle, bridgesTick, hurryBridges, patience } from '../src/modules/bridges/work.ts';
 import { hub } from '../src/modules/system/source.ts';
 import { makeKey } from './api-kit.ts';
@@ -23,17 +23,19 @@ import { newKey } from './upgrade-kit.ts';
 const dir = mkdtempSync(resolve(import.meta.dirname, '.files-'));
 const at = (...x: string[]) => resolve(dir, ...x);
 const [key, alien] = [newKey(), newKey()];
-/** Мостов два, и у каждой работы сказано, чей он. Сколько аккаунтов у Телеграма, решает проверка. */
+/** Мостов три, и у каждой работы сказано, чей он. Сколько аккаунтов у Телеграма, решает проверка. */
 let accounts = 0;
 const was = { systemDir: config.systemDir, dataDir: config.dataDir, inner: config.innerHosts, messengers: config.messengers, hub: { ...hub }, trust: { ...trust }, patience: { ...patience } };
-const [v12, v13, tg12] = [Buffer.from('программа 12'), Buffer.from('программа 13'), Buffer.from('программа Телеграма')];
+const [v12, v13, tg12, ig12] = [Buffer.from('программа 12'), Buffer.from('программа 13'), Buffer.from('программа Телеграма'), Buffer.from('программа Instagram')];
+/** Одна версия у каждого из остальных. */
+const others: Record<string, Buffer> = { '/mautrix/telegram/releases/download/v0.2612.0/mautrix-telegram-amd64': tg12, '/mautrix/meta/releases/download/v0.2612.0/mautrix-instagram-amd64': ig12 };
 let list = '';
 /** Что отдаёт страница авторов. */
 let programs: Record<string, Buffer> = {};
 const asked: string[] = [];
 const github = createServer((req, res) => {
   asked.push(`${req.url} ${req.headers['user-agent']} ${req.headers.authorization ?? ''}`.trim());
-  const body = req.url === '/our/crm/releases/download/bridges/bridges.json' ? list : programs[/\/v([\d.]+)\/mautrix-whatsapp-amd64$/.exec(req.url!)?.[1] ?? ''] ?? (req.url === '/mautrix/telegram/releases/download/v0.2612.0/mautrix-telegram-amd64' ? tg12 : undefined);
+  const body = req.url === '/our/crm/releases/download/bridges/bridges.json' ? list : programs[/\/v([\d.]+)\/mautrix-whatsapp-amd64$/.exec(req.url!)?.[1] ?? ''] ?? others[req.url!];
   return body ? void res.end(body) : void res.writeHead(404).end();
 });
 
@@ -89,7 +91,7 @@ before(async () => {
 beforeEach(async () => {
   Object.assign(config, { systemDir: at('state'), messengers: 'all', sandbox: false });
   Object.assign(patience, was.patience);
-  for (const x of ['data/ask', 'data/bridges', 'own.json', 'pulse.json', 'state/bridge-wa.json']) rmSync(at(x), { recursive: true, force: true });
+  for (const x of ['data/ask', 'data/bridges', 'own.json', 'pulse.json', 'state/bridge-wa.json', 'state/bridge-ig.json']) rmSync(at(x), { recursive: true, force: true });
   file = { off: null, arch: 'amd64', listNo: 0, nets: {}, job: null, last: {} };
   write();
   programs = { '0.2612.0': v12, '0.2613.0': v13 };
@@ -463,11 +465,67 @@ test('ключи убирают последними: сначала аккау�
   assert.deepEqual(titles, ['Ключи приложения убраны: Телеграм'], 'второй раз убирать нечего, и записи нет');
 });
 
+test('мост Instagram: ключей не просит, ставится как остальные, а отметки о «Запросах» читаются как чужой файл', async () => {
+  publish(1, { wa: both(), ig: [entry('0.2612.0', ig12, {}, 'ig')] });
+  await ok(t.admin.post('/bridges/look'));
+  const ig = async () => (await page()).bridges.find((b) => b.net === 'ig')!;
+  assert.deepEqual([(await ig()).channel, (await ig()).program.name, 'app' in (await ig())], ['instagram_bridge', 'mautrix-instagram', false]);
+  assert.equal((await t.admin.put('/bridges/ig/app', { id: APP.id, hash: APP.hash })).status, 404);
+  await ok(t.admin.post('/bridges/ig/ask', { do: 'install' }));
+  await tick();
+  assert.deepEqual(asks().map((a) => [a.net, a.do, a.version]), [['ig', 'install', '0.2612.0']]);
+  assert.deepEqual(readFileSync(at('data/bridges/mautrix-instagram-0.2612.0-amd64')), ig12);
+  const key = await makeKey(t, t.admin, { scopes: { messengers: { '*': 'read' } } });
+  assert.deepEqual((await key.ok('bridges.state')).bridges.filter((b: any) => b.net === 'ig').map((b: any) => [b.channel, b.needs_keys]), [['instagram_bridge', false]]);
+  // Пульс пишется от имени чужой программы. Нет поля: служба ещё прежняя, пустой список: «Запросов» не было.
+  const beat = async (more: object) => {
+    writeFileSync(at('state/bridge-ig.json'), JSON.stringify({ net: 'ig', pulse: at('pulse-ig.json') }));
+    writeFileSync(at('pulse-ig.json'), JSON.stringify({ at: '', startedAt: '', version: '0.2612.0', memory: 50, signs: {}, ...more }));
+    return (await pulseOf('ig'))!.requests;
+  };
+  const day = (n: number) => new Date(Date.UTC(2027, 0, n)).toISOString();
+  assert.deepEqual([await beat({}), await beat({ requests: [] }), await beat({ requests: [day(1), 'Иван Петров', 5, null, day(2)] })], [undefined, [], [day(1), day(2)]]);
+  for (const requests of ['мусор', { length: 3 }, null]) assert.deepEqual(await beat({ requests }), []);
+  assert.deepEqual(await beat({ requests: ['Jan 3 2027 00:00:00 GMT (Иван Петров)'] }), [day(3)], 'слова рядом со временем дальше не идут');
+  assert.deepEqual(await beat({ requests: Array.from({ length: 1000 }, (_, i) => day(i + 1)) }), Array.from({ length: BRIDGE_REQUESTS }, (_, i) => day(981 + i)));
+});
+
+test('мост Instagram: работающую программу перезапускают не чаще раза в час, лежащую когда угодно', async () => {
+  write((f) => void (f.nets.ig = { version: '0.2612.0', since: '', previous: null, on: true }));
+  const ig = async () => (await page()).bridges.find((b) => b.net === 'ig')!;
+  const boss = await makeKey(t, t.admin, { scopes: { messengers: { '*': 'write' } } });
+  const beat = (started: number, at_ = Date.now()) => {
+    writeFileSync(at('state/bridge-ig.json'), JSON.stringify({ net: 'ig', pulse: at('pulse-ig.json') }));
+    writeFileSync(at('pulse-ig.json'), JSON.stringify({ at: new Date(at_).toISOString(), startedAt: new Date(started).toISOString(), version: '0.2612.0', memory: 60, signs: {} }));
+  };
+  beat(Date.now() - 10 * 60_000);
+  const left = (Date.parse((await ig()).rest!) - Date.now()) / 60_000;
+  assert.ok(left > 49 && left <= 51, String(left));
+  const r = await t.admin.post('/bridges/ig/ask', { do: 'restart' });
+  assert.deepEqual([r.status, /^Программа запущена недавно и работает\. Перезапустить её можно с .+ не прощает$/.test(why(r))], [409, true]);
+  assert.equal((await boss.call('bridges.run', { net: 'ig', do: 'restart' })).status, 409, 'и агенту тоже');
+  assert.equal(asks().length, 0);
+  // У остальных сетей перерыва нет.
+  stands('0.2612.0');
+  pulse(true);
+  assert.equal((await wa()).rest, undefined);
+  beat(Date.now() - 61 * 60_000);
+  assert.equal((await ig()).rest, undefined);
+  await ok(t.admin.post('/bridges/ig/ask', { do: 'restart' }));
+  await t.sql`delete from settings where key = 'bridges'`;
+  // Запущена минуту назад и больше не отвечает: ждать нечего.
+  beat(Date.now() - 60_000, 0);
+  assert.equal((await ig()).rest, undefined);
+  await ok(t.admin.post('/bridges/ig/ask', { do: 'restart' }));
+});
+
 test('второй мост: страница говорит, сколько памяти свободно. Работы двух мостов не путаются', async () => {
   assert.deepEqual([(await wa()).room, (await tg()).room], [undefined, undefined]);
   stands('0.2612.0');
   const { room } = await tg();
   assert.ok(room!.free > 0 && room!.most === BRIDGE_MEMORY);
+  // Сколько обычно занимает программа, у каждой сети своё.
+  assert.deepEqual([room!.usual, (await page()).bridges.find((b) => b.net === 'ig')!.room!.usual], ['50–60', '50–90']);
   assert.equal((await wa()).room, undefined, 'этот уже стоит');
   pulse(true);
   write((f) => { f.nets.tg = { version: '0.2612.0', since: '', previous: null, on: true }; f.job = { ...job('11111111-1111-4111-8111-111111111111', 'restart', { result: null, finishedAt: null }), net: 'tg' }; });

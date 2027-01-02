@@ -9,13 +9,13 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mark, phrase, tr, type Phrase } from '@crm/shared/i18n';
 import {
-  appFile, appLacks, BRIDGE_NEVER, BRIDGE_PATIENCE, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, BRIDGES_FILE, needsApp, readBridgeApp, readBridgeList, readBridgeNeeds,
+  appFile, appLacks, BRIDGE_NEVER, BRIDGE_PATIENCE, BRIDGE_REQUESTS, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, BRIDGES_FILE, needsApp, readBridgeApp, readBridgeList, readBridgeNeeds,
   type BridgeApp, type BridgeArch, type BridgeAsk, type BridgeDoor, type BridgeJob, type BridgeList, type BridgeNeeds, type BridgeNet, type BridgeRelease, type BridgesFile, type BridgeStage,
 } from '@crm/shared/upgrade/bridges';
 import { compareVersions, VERSION } from '@crm/shared/upgrade/system';
 import { AppError, bad } from '../../server/src/core/errors.ts';
 import { swap } from '../../server/src/core/swap.ts';
-import { BASE_CODES, bridgeConfig, FINAL, READY_NETS, sourceText, wordsFor, type BridgeRun, type Fall } from './bridge-files.ts';
+import { BASE_CODES, bridgeConfig, FINAL, READY_NETS, sourceText, tellsRequests, wordsFor, type BridgeRun, type Fall } from './bridge-files.ts';
 import { copyForeign, get, openForeign, put, wordsOf, type Hands } from './hands.ts';
 import { crmHears, knock, READY } from './knock.ts';
 
@@ -294,7 +294,7 @@ export async function readyBridge(h: Hands, b: BridgeHands, net: BridgeNet): Pro
   await own(resolve(at.data, 'tmp'));
   const config = configAt(b, net);
   const program = resolve(at.programs, now.version, BRIDGES[net].program);
-  const run: BridgeRun = { version: now.version, program: b.open?.(program) ?? [program], config, data: at.data, bridge: door.bridge, crm: at.seen, pulse: door.pulse, patience: BRIDGE_PATIENCE * 60_000, every: 15_000, ...b.run };
+  const run: BridgeRun = { version: now.version, program: b.open?.(program) ?? [program], config, data: at.data, bridge: door.bridge, crm: at.seen, pulse: door.pulse, patience: BRIDGE_PATIENCE * 60_000, every: 15_000, ...(tellsRequests(net) ? { requests: BRIDGE_REQUESTS } : {}), ...b.run };
   await put(config, JSON.stringify(bridgeConfig(door, (await needsOf(b, net)) ?? (await deniedBefore(b, net)), { data: at.data, crm: at.seen }, app), null, 1), 0o600, own);
   await put(resolve(at.data, 'run.json'), JSON.stringify(run), 0o600, own);
   return run;

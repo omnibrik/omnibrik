@@ -76,8 +76,12 @@ test('в списке есть все мосты, которые умеет сл
   }
   const tg = bridgeIn(list, 'tg', '0.2612.0')!;
   assert.deepEqual([tg.files.amd64!.size, tg.files.amd64!.sha256], [59_725_936, 'e531139934eecac58e7286f5534d99e52864d7a5e987660e4177500972b97c2b']);
-  assert.equal(bridgeFor(list, 'tg', { crm: '1.4.9', arch: 'amd64' }), null, 'старая CRM Телеграма не умеет');
-  assert.match(bridgeRefusal(tg, { crm: '1.5.0', arch: 'arm64' })!.text, /процессора/);
+  const ig = bridgeIn(list, 'ig', '0.2612.0')!;
+  assert.deepEqual([ig.files.amd64!.size, ig.files.amd64!.sha256], [40_613_680, '20d8a599bce3fe6d50e84792ec1f85462aea7db742e97b5843b3d2f1768bc90c']);
+  for (const net of Object.keys(LIST.nets) as BridgeNet[]) {
+    assert.equal(bridgeFor(list, net, { crm: '1.4.9', arch: 'amd64' }), null, `старая CRM моста ${net} не умеет`);
+    assert.match(bridgeRefusal(bridgeIn(list, net, '0.2612.0'), { crm: '1.5.0', arch: 'arm64' })!.text, /процессора/, net);
+  }
 });
 
 test('подписи списка мостов и выпусков CRM друг к другу не подходят', async () => {
@@ -94,18 +98,19 @@ test('опечатка, забытый номер и пропавшая верс
   const stop = copy((l) => (wa(l).mark = 'stop'));
   assert.throws(() => needNext(stop, list), /поставьте no: 2/);
   needNext({ ...stop, no: 2 }, list);
-  assert.throws(() => needNext({ no: 2, nets: { wa: [] } }, list), /wa 0\.2612\.0, tg 0\.2612\.0/);
+  assert.throws(() => needNext({ no: 2, nets: { wa: [] } }, list), /wa 0\.2612\.0, tg 0\.2612\.0, ig 0\.2612\.0/);
   assert.throws(() => needNext(list, { ...list, no: 5 }), /меньше прежнего/);
 });
 
 test('сумма и размер сверяются со страницей авторов', async () => {
-  const [f, g] = [wa(list).files.amd64!, list.nets.tg![0].files.amd64!];
-  const fine = { whatsapp: [{ name: 'mautrix-whatsapp-amd64', size: f.size, digest: `sha256:${f.sha256}` }], telegram: [{ name: 'mautrix-telegram-amd64', size: g.size, digest: `sha256:${g.sha256}` }] };
+  // Хранилище моста Instagram зовётся meta: в нём лежит и мост Facebook.
+  const at = (net: BridgeNet) => { const f = list.nets[net]![0].files.amd64!; return [{ name: `${BRIDGES[net].program}-amd64`, size: f.size, digest: `sha256:${f.sha256}` }]; };
+  const fine = { whatsapp: at('wa'), telegram: at('tg'), meta: at('ig') };
   authors = fine;
   await needSame(list);
-  assert.deepEqual(asked.slice(-2), ['GET /repos/mautrix/whatsapp/releases/tags/v0.2612.0', 'GET /repos/mautrix/telegram/releases/tags/v0.2612.0']);
-  for (const net of ['whatsapp', 'telegram'] as const) {
-    authors = { ...fine, [net]: [{ ...fine[net][0], digest: `sha256:${'0'.repeat(64)}` }] };
+  assert.deepEqual(asked.slice(-3), ['whatsapp', 'telegram', 'meta'].map((x) => `GET /repos/mautrix/${x}/releases/tags/v0.2612.0`));
+  for (const name of ['whatsapp', 'telegram', 'meta'] as const) {
+    authors = { ...fine, [name]: [{ ...fine[name][0], digest: `sha256:${'0'.repeat(64)}` }] };
     await assert.rejects(needSame(list), /у авторов/);
   }
   authors = {};

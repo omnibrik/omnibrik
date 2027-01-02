@@ -7,8 +7,8 @@ import { registerOperation } from '../../core/operations.ts';
 import { time } from '../api/names.ts';
 
 registerOperation({
-  id: 'messengers.numbers', title: mark('Номера, подключённые через мост'), about: mark('Обычные номера и аккаунты мессенджеров, которые подключили по коду с экрана: работают ли, почему нет и что делать, что стоит в их правилах. Завести номер, назвать, открыть ролям и поменять правила можно настройкой, раздел channels. Код с экрана снимает человек своим телефоном: «Настройки», «Каналы».'), scope: 'messengers', kind: 'read',
-  words: mark('обычный номер аккаунт whatsapp телеграм вышел заблокирован войти заново qr код телефон number status'), input: z.object({}), example: {},
+  id: 'messengers.numbers', title: mark('Номера, подключённые через мост'), about: mark('Обычные номера и аккаунты мессенджеров, подключённые через мост: работают ли, почему нет и что делать, что стоит в их правилах. Завести номер, назвать, открыть ролям и поменять правила можно настройкой, раздел channels. Входит всегда человек: снимает код с экрана телефоном или вписывает имя и пароль в «Настройках», «Каналы».'), scope: 'messengers', kind: 'read',
+  words: mark('обычный номер аккаунт whatsapp телеграм instagram инстаграм вышел заблокирован войти заново qr код телефон number status'), input: z.object({}), example: {},
   output: z.object({
     items: z.array(z.object({
       id: z.string().describe('id подключения'), name: z.string().describe('Название'), channel: z.string().describe('id канала'), phone: z.string().describe('Номер компании. Пусто: ещё не подключали или сервис его не называет'), nick: z.string().optional().describe('@имя аккаунта, если оно есть'),

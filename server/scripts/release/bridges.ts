@@ -2,6 +2,7 @@
 //   node server/scripts/release/bridges.ts           сверить с GitHub и подписать. Результат: deploy/files/bridges.json, он уйдёт со следующим выпуском CRM
 //   node server/scripts/release/bridges.ts --send    и сразу выложить: список увидят все CRM, новый выпуск для этого не нужен
 // Новая версия моста: проверьте её на пробном сервере, допишите сверху в LIST и поднимите no. Размер и сумма: поле digest в сведениях о выпуске на GitHub.
+// У моста Instagram до этого сверьте с исходниками новой версии две вещи: слова, которые он пишет сам (BRIDGE_SAYS в server/src/modules/messengers/nets/ig.ts), и строки журнала (deploy/lib/bridge-log.ts). Разойдутся они, и CRM примет его слова за звонок или не заметит «Запросы».
 // Версии, вышедшие до 0.2612.0, не добавляйте. Проверено на 0.2611.0: о связи номера она рассказывает мимо сокета CRM («no such host»), и до CRM это не доходит.
 // Отозвать версию: mark: 'stop', слова в why, no больше. Строку не убирайте: по ней CRM понимает, что стоит отозванная. Срочную отмечает urgent, её увидят все администраторы.
 // Сами программы мы не раздаём: в список попадает только адрес у авторов. Ключ тот же, что у выпусков (make.ts), а слово перед подписью другое.
@@ -37,6 +38,16 @@ export const LIST: Omit<BridgeList, 'at'> = {
         files: {
           amd64: { url: 'https://github.com/mautrix/telegram/releases/download/v0.2612.0/mautrix-telegram-amd64', size: 59_725_936, sha256: 'e531139934eecac58e7286f5534d99e52864d7a5e987660e4177500972b97c2b' },
           // arm64 у авторов есть, но на таком сервере его ещё не запускали: 56060304 байт, 34b8ce1db3889b1ab0b7f8d21e8676bf0e0e3d3903760149a2e0b68f84f68ff0.
+        },
+      },
+    ],
+    ig: [
+      {
+        version: '0.2612.0', date: '2026-12-16', mark: 'ok', urgent: false, why: {}, crm: '1.5.0',
+        source: 'https://github.com/mautrix/meta/tree/v0.2612.0',
+        files: {
+          amd64: { url: 'https://github.com/mautrix/meta/releases/download/v0.2612.0/mautrix-instagram-amd64', size: 40_613_680, sha256: '20d8a599bce3fe6d50e84792ec1f85462aea7db742e97b5843b3d2f1768bc90c' },
+          // arm64 у авторов есть, но на таком сервере его ещё не запускали: 37861456 байт, 3c87442474dbb1ae4a737f865f6843320bd96fff8dbd6d56872aad8f86cdc2a2.
         },
       },
     ],

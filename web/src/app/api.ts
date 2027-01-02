@@ -133,9 +133,9 @@ export function asFail(e: unknown): never {
 
 /**
  * Изменение данных. После успеха обновляет адреса из refresh и показывает done.
- * Ошибка без полей показывается всплывающим сообщением; ошибки полей бери из mutation.error.fields.
+ * Ошибка без полей показывается всплывающим сообщением; ошибки полей бери из mutation.error.fields. shown: страница сама показывает любую ошибку у формы, и второй раз говорить о ней незачем.
  */
-export function useSend<V = void, T = unknown>(send: (value: V) => Promise<T>, o: { refresh?: string[]; done?: string; onDone?: (result: T, value: V) => void } = {}) {
+export function useSend<V = void, T = unknown>(send: (value: V) => Promise<T>, o: { refresh?: string[]; done?: string; shown?: boolean; onDone?: (result: T, value: V) => void } = {}) {
   const { sent } = useRef({ sent: presses<V, T>() }).current;
   return useMutation<T, ApiFail, V>({
     mutationFn: (value) => sent.send(value, send).catch(asFail),
@@ -149,7 +149,7 @@ export function useSend<V = void, T = unknown>(send: (value: V) => Promise<T>, o
     onError: (e, value) => {
       if (!sent.answered(value)) return;
       landed(false);
-      if (!Object.keys(e.fields).length) say(e.message);
+      if (!o.shown && !Object.keys(e.fields).length) say(e.message);
     },
   });
 }

@@ -14,6 +14,8 @@ export interface Option<T extends string = string> {
   label: string;
   /** Имя цвета из COLORS: рисует точку перед подписью. */
   color?: string;
+  /** Значок перед подписью, например логотип канала. */
+  icon?: ReactNode;
   hint?: string;
 }
 
@@ -100,6 +102,7 @@ export function Select<T extends string>({
           {picked && (
             <span className="select-value">
               {picked.color && <i className="dot" data-color={picked.color} />}
+              {picked.icon}
               {picked.label}
             </span>
           )}
@@ -114,6 +117,7 @@ export function Select<T extends string>({
             {options.map((o) => (
               <RSelect.Item key={o.value} value={o.value} className="menu-item">
                 {o.color && <i className="dot" data-color={o.color} />}
+                {o.icon}
                 <span>
                   <RSelect.ItemText>{o.label}</RSelect.ItemText>
                   {o.hint && <small>{o.hint}</small>}
@@ -345,6 +349,13 @@ export function useFocusBack(open: boolean, /** Куда, если до этог
   };
 }
 
+/** Чем окно переспрашивает перед закрытием. */
+export interface Asks {
+  title: string;
+  text: string;
+  stay: string;
+  leave: string;
+}
 /** Окно. Если в его форме что-то ввели, закрыть мимо кнопки молча нельзя: окно переспросит. Форма, которая сохраняет себя сама, ставит на <form> data-kept. */
 export function Dialog({
   open,
@@ -353,6 +364,8 @@ export function Dialog({
   about,
   wide,
   side,
+  firm,
+  asks,
   children,
 }: {
   open: boolean;
@@ -360,6 +373,10 @@ export function Dialog({
   title: string;
   about?: string;
   wide?: boolean;
+  /** В окне идёт дело, и человек уходит от него, например за телефоном: щелчок мимо окно не закрывает. */
+  firm?: boolean;
+  /** Закрытие это дело прервёт: сначала окно переспросит этими словами. */
+  asks?: Asks;
   /** Панель справа на всю высоту вместо окна по центру: для карточек. */
   side?: boolean;
   children: ReactNode;
@@ -369,6 +386,9 @@ export function Dialog({
   const [asking, setAsking] = useState(false);
   const [turn, setTurn] = useState(0);
   const back = useFocusBack(open);
+  // Пока человек думал над вопросом, дело закончилось само: прерывать больше нечего.
+  const over = asking && !asks && !typed.lost();
+  useEffect(() => { if (over) setAsking(false); }, [over]);
   // Окно поверх окна: нижнее успевает вернуть фокус себе, и поле с autoFocus его теряет. Без этого фокус достался бы крестику.
   const wish = useRef<HTMLElement | null>(null);
   const start = (e: Event) => {
@@ -376,13 +396,14 @@ export function Dialog({
     e.preventDefault();
     wish.current.focus();
   };
-  const change = (next: boolean) => (!next && typed.lost() ? setAsking(true) : onOpenChange(next));
-  useBackCloses(open, () => { if (typed.lost()) setTurn((n) => n + 1); change(false); }, turn);
+  const keeps = () => !!asks || typed.lost();
+  const change = (next: boolean) => (!next && keeps() ? setAsking(true) : onOpenChange(next));
+  useBackCloses(open, () => { if (keeps()) setTurn((n) => n + 1); change(false); }, turn);
   return (
     <RDialog.Root open={open} onOpenChange={change}>
       <RDialog.Portal>
         <RDialog.Overlay className="shade" />
-        <RDialog.Content ref={box} className={side ? 'drawer' : 'dialog'} data-wide={wide || undefined} aria-describedby={undefined} onOpenAutoFocus={start} onCloseAutoFocus={back} onFocus={(e) => { wish.current ??= e.target; }} {...typed.events}>
+        <RDialog.Content ref={box} className={side ? 'drawer' : 'dialog'} data-wide={wide || undefined} aria-describedby={undefined} onOpenAutoFocus={start} onCloseAutoFocus={back} onInteractOutside={(e) => { if (firm) e.preventDefault(); }} onFocus={(e) => { wish.current ??= e.target; }} {...typed.events}>
           <header className="dialog-head">
             <RDialog.Title>{title}</RDialog.Title>
             <RDialog.Close asChild>
@@ -393,24 +414,24 @@ export function Dialog({
           </header>
           {about && <p className="hint">{about}</p>}
           {children}
-          <Leave open={asking} box={box} onStay={() => setAsking(false)} onLeave={() => { setAsking(false); onOpenChange(false); }} />
+          <Leave open={asking} asks={asks} box={box} onStay={() => setAsking(false)} onLeave={() => { setAsking(false); onOpenChange(false); }} />
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>
   );
 }
 
-const Leave = ({ open, box, onStay, onLeave }: { open: boolean; box: RefObject<HTMLElement | null>; onStay: () => void; onLeave: () => void }) => {
+const Leave = ({ open, asks, box, onStay, onLeave }: { open: boolean; asks?: Asks; box: RefObject<HTMLElement | null>; onStay: () => void; onLeave: () => void }) => {
   const back = useFocusBack(open, box);
   return <AlertDialog.Root open={open} onOpenChange={(o) => !o && onStay()}>
     <AlertDialog.Portal>
       <AlertDialog.Overlay className="shade" />
       <AlertDialog.Content className="dialog" aria-describedby={undefined} onCloseAutoFocus={back}>
-        <AlertDialog.Title>{tr('Закрыть без сохранения?')}</AlertDialog.Title>
-        <p className="hint">{tr('То, что вы ввели в этом окне, пропадёт.')}</p>
+        <AlertDialog.Title>{asks?.title ?? tr('Закрыть без сохранения?')}</AlertDialog.Title>
+        <p className="hint">{asks?.text ?? tr('То, что вы ввели в этом окне, пропадёт.')}</p>
         <div className="dialog-actions">
-          <AlertDialog.Cancel className="btn">{tr('Остаться')}</AlertDialog.Cancel>
-          <AlertDialog.Action className="btn danger" onClick={onLeave}>{tr('Закрыть')}</AlertDialog.Action>
+          <AlertDialog.Cancel className="btn">{asks?.stay ?? tr('Остаться')}</AlertDialog.Cancel>
+          <AlertDialog.Action className="btn danger" onClick={onLeave}>{asks?.leave ?? tr('Закрыть')}</AlertDialog.Action>
         </div>
       </AlertDialog.Content>
     </AlertDialog.Portal>

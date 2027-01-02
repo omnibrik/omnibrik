@@ -13,7 +13,7 @@ import type { Json } from '@crm/shared/fields';
 import { mark, phrase, recall, told, tr, type Phrase } from '@crm/shared/i18n';
 import { nickOf } from '@crm/shared/messengers';
 import { phoneFrom, phoneKey, type PhoneRule } from '@crm/shared/phones';
-import { emptyInbox, fileWords, templateText, USUAL_REACTIONS, USUAL_VOICE, type ActKind, type AddressKind, type Call, type AccountAsk, type AccountFact, type ChannelState, type ChannelView, type ConnectField, type GuideStep, type InboxSettings, type MessageTemplate } from '@crm/shared/talk';
+import { emptyInbox, fileWords, templateText, textSize, USUAL_REACTIONS, USUAL_VOICE, type ActKind, type AddressKind, type Call, type AccountAsk, type AccountFact, type ChannelState, type ChannelView, type ConnectField, type GuideStep, type InboxSettings, type MessageTemplate } from '@crm/shared/talk';
 import { config } from '../config.ts';
 import type { Db, Fragment, Sql } from '../db.ts';
 import { doorPeople, ensureAccount, findAccount, isShut, pauseAccount, type Account } from './accounts.ts';
@@ -102,18 +102,28 @@ export interface Channel {
   templates?: (db: Db, account: string) => Promise<MessageTemplate[]>;
   /** Что канал умеет после отправки. Число: сколько минут это возможно, 0: без срока. */
   acts?: Partial<Record<ActKind, number>>;
+  /** Сколько раз сервис даёт исправить одно сообщение. Считаем свои правки за сутки, поэтому срок в acts.edit должен быть короче. Нет значения: сколько угодно. */
+  edits?: number;
   /** Правка, удаление, отклик, «прочитано», «печатает». Правила те же, что у send. Повтор с тем же id ничего не должен удвоить. */
   act?: (a: Act) => Promise<void>;
   /** Отклики, которые принимает сервис. Нет списка: обычные. */
   reactions?: string[];
   /** Какой звук сервис примет как голосовое, лучшее первым: audio/ogg это OPUS моно, audio/mp4 это AAC, audio/wav. Нет списка: то, что играет в любом браузере. */
   voice?: string[];
+  /** Что из voice сервис голосовым не сочтёт, и клиент получит обычный файл. */
+  voiceAsFile?: string[];
+  /** Подписей к файлам у сервиса нет: канал отправляет файлы и текст отдельными сообщениями, и экран говорит об этом заранее. */
+  apart?: true;
   /** Готов ли канал начать переписку прямо сейчас: например, подключён ли хоть один ящик. Нет функции: готов всегда. */
   ready?: (db: Db) => Promise<boolean>;
   /** Работает ли это подключение сейчас. Строка: почему нет. Тогда его сообщения ждут в очереди и попыток не тратят, а остальные подключения работают. */
   alive?: (db: Db, account: string) => Promise<true | string>;
   /** Почему именно этому клиенту отсюда сейчас не написать, хотя остальным можно: его чат больше не берём. Это видно вместо поля ответа, поэтому отвечайте быстро. null: можно. */
   shut?: (db: Db, contactId: string) => Promise<string | null>;
+  /** Что сотруднику знать об этом чате до ответа, хотя писать можно: «Запрос на переписку. Ответите, и он будет принят». Отвечайте быстро. null: ничего. */
+  hint?: (db: Db, contactId: string) => Promise<string | null>;
+  /** В каких из этих диалогов чат ещё лежит в «Запросах»: пометка в списке. Один вопрос на всю страницу списка, ответ: id диалогов. */
+  asks?: (db: Db, dialogIds: string[]) => Promise<string[]>;
   /** Почему через это подключение сейчас нельзя написать первым, хотя отвечать можно: сервис попросил не писать незнакомым. Это видно ещё до отправки. null: можно. */
   firstWait?: (db: Db, account: string) => Promise<string | null>;
   /** Сколько сообщений одного подключения отправлять разом. Обычно 8. */
@@ -207,7 +217,7 @@ export const registerChannel = (c: Channel): void => void channels.set(c.id, c);
 export const removeChannel = (id: string): void => void channels.delete(id);
 export const getChannel = (id: string): Channel | undefined => channels.get(id);
 export const channelView = (c: Channel): ChannelView => ({
-  id: c.id, name: tr(c.name), icon: c.icon, ...(c.note ? { note: tr(c.note) } : {}), ...(c.price ? { price: tr(c.price) } : {}), sends: !!c.send, first: !!c.send && !!c.first, address: c.address, limits: c.limits, oneByOne: !!c.oneByOne, acts: c.act ? (c.acts ?? {}) : {}, reactions: c.reactions ?? USUAL_REACTIONS, replyHours: c.replyHours ?? null, voice: c.send && c.limits.files ? (c.voice ?? USUAL_VOICE) : [],
+  id: c.id, name: tr(c.name), icon: c.icon, ...(c.note ? { note: tr(c.note) } : {}), ...(c.price ? { price: tr(c.price) } : {}), sends: !!c.send, first: !!c.send && !!c.first, address: c.address, limits: c.limits, oneByOne: !!c.oneByOne, acts: c.act ? (c.acts ?? {}) : {}, reactions: c.reactions ?? USUAL_REACTIONS, replyHours: c.replyHours ?? null, voice: c.send && c.limits.files ? (c.voice ?? USUAL_VOICE) : [], ...(c.voiceAsFile ? { voiceAsFile: c.voiceAsFile } : {}), ...(c.apart ? { apart: true } : {}),
 });
 export const allChannels = (): Channel[] => [...channels.values()];
 export const listChannels = (): ChannelView[] => allChannels().map(channelView);
@@ -254,7 +264,7 @@ export interface Incoming {
   requestId?: string | null;
   /** Только то, что канал проверил сам: Телеграм прислал контакт, письмо прошло SPF и DKIM. По ним диалоги одного человека сводятся сами. */
   confirmed?: { phone?: string; email?: string };
-  /** Пригодится каналу для ответа, вернётся в Outgoing.last. Два слова понимает и переписка: byPhone: true, ответили с телефона; hidden: 'phone', содержимое видно только в приложении на телефоне. */
+  /** Пригодится каналу для ответа, вернётся в Outgoing.last. Три слова понимает и переписка: byPhone: true, ответили с телефона; hidden: 'phone', содержимое видно только в приложении на телефоне; link: { url, name, note? }, на что сообщение ссылается, name и note до перевода (Phrase). */
   meta?: Record<string, Json>;
   /** Писали мы, но мимо CRM: например, с телефона. */
   out?: boolean;
@@ -657,7 +667,7 @@ export async function queueMessage(tx: Db, m: NewMessage): Promise<{ id: string;
   const files = [...new Set(m.files ?? [])];
   if (!text && !files.length) throw bad('Напишите сообщение');
   const sealed = m.sealed ? clean(m.sealed, 100_000) : null;
-  if (Math.max(text.length, sealed?.length ?? 0) > channel.limits.text) throw bad(tr('Сообщение слишком длинное для канала «{name}»: не больше {n} {n|знака|знаков|знаков}', { name: tr(channel.name), n: channel.limits.text }));
+  if (Math.max(textSize(text), textSize(sealed ?? '')) > channel.limits.text) throw bad(tr('Сообщение слишком длинное для канала «{name}»: не больше {n} {n|знака|знаков|знаков}', { name: tr(channel.name), n: channel.limits.text }));
   if (files.length > channel.limits.files) throw bad(tr('К сообщению в канале «{name}» можно приложить не больше {n} {n|файла|файлов|файлов}', { name: tr(channel.name), n: channel.limits.files }));
   if (files.length) {
     const inner = await tx`select 1 from talk_files where file_id = any(${files}::uuid[]) and own limit 1`;

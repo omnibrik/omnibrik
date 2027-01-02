@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { tr } from '@crm/shared/i18n';
-import { BRIDGES_FILE, BRIDGES_OFF, type BridgeDoor, type BridgeNeeds, type BridgeNet, type BridgePulse, type BridgesFile, type BridgesOff } from '@crm/shared/upgrade/bridges';
+import { BRIDGE_REQUESTS, BRIDGES_FILE, BRIDGES_OFF, type BridgeDoor, type BridgeNeeds, type BridgeNet, type BridgePulse, type BridgesFile, type BridgesOff } from '@crm/shared/upgrade/bridges';
 import { config } from '../../config.ts';
 import { putFile } from '../../core/swap.ts';
 import type { Db } from '../../db.ts';
@@ -28,10 +28,16 @@ function written<T>(name: string): T | null {
 }
 /** Вход к мосту. null: не поставлен, на этом сервере запрещён или это пробная копия. */
 export const doorOf = async (net: BridgeNet): Promise<BridgeDoor | null> => (config.messengers === 'all' ? written<BridgeDoor>(`bridge-${net}.json`) : null);
+/** Присмотр работает от того же пользователя, что и чужая программа, поэтому отметки о «Запросах» читаем как чужие: только время, записанное заново, и не больше, чем их бывает: разбор даты прощает и посторонние слова в скобках. */
+function readPulse(text: string): BridgePulse {
+  const p = JSON.parse(text) as BridgePulse;
+  if (p.requests === undefined) return p;
+  return { ...p, requests: (Array.isArray(p.requests) ? p.requests : []).filter((x) => typeof x === 'string' && Number.isFinite(Date.parse(x))).slice(-BRIDGE_REQUESTS).map((x) => new Date(x).toISOString()) };
+}
 /** null: мост не работает. Свежесть проверяет beats(). */
 export async function pulseOf(net: BridgeNet): Promise<BridgePulse | null> {
   const door = await doorOf(net);
-  return door && readFile(door.pulse, 'utf8').then((x) => JSON.parse(x) as BridgePulse).catch(() => null);
+  return door && readFile(door.pulse, 'utf8').then(readPulse).catch(() => null);
 }
 
 /** Что рассказала о мостах служба: что стоит, чем она занята, можно ли здесь ставить. null: службы нет, или после обновления CRM она ещё не просыпалась. Без ожидания: этим же отвечает Channel.connect.obstacle. */

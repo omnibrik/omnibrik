@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { locale, tr } from '@crm/shared/i18n';
 import { articleOf, pageLink } from '@crm/shared/knowledge';
-import { findMentions, type Mention, type TalkFile } from '@crm/shared/talk';
+import { findMentions, textSize, type Mention, type TalkFile } from '@crm/shared/talk';
 import { SafeLink } from './SafeLink';
 import { isPicture, usePictures, Viewer } from './Viewer';
 
@@ -60,6 +60,20 @@ export function MessageText({ text, mentions = [] }: { text: string; mentions?: 
     from = m.at + m.length;
   }
   return <p className="talk-text">{out}{text.slice(from)}</p>;
+}
+
+/** Длиннее канал не примет. Считаем так же, как сервер: без пробелов по краям. */
+export const isLong = (text: string, max?: number): boolean => max !== undefined && textSize(text.trim()) > max;
+/** Сколько знаков набрано из скольких. Пока до предела далеко, молчим. */
+export function Count({ text, max }: { text: string; max?: number }) {
+  const n = textSize(text.trim());
+  if (!max || n < max * 0.8) return null;
+  return (
+    <p className="chat-count" data-over={n > max || undefined}>
+      <span>{tr('{n} из {max} {max|знака|знаков|знаков}', { n, max })}</span>
+      {n > max && <span role="alert">{tr('Длиннее сервис не примет')}</span>}
+    </p>
+  );
 }
 
 const size = (n: number) => (n < 1024 * 1024 ? tr('{n} КБ', { n: Math.max(1, Math.round(n / 1024)).toLocaleString(locale()) }) : tr('{n} МБ', { n: (n / 1024 / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 }) }));

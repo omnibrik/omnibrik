@@ -4,18 +4,19 @@ import { phrase, told, tr, type Phrase } from '@crm/shared/i18n';
 import { numberFields, numberRules, type NumberRules } from '@crm/shared/messengers';
 import type { Call } from '@crm/shared/talk';
 import type { BridgeDoor } from '@crm/shared/upgrade/bridges';
+import { tellAdmins } from '../../core/accounts.ts';
 import { receiveAct } from '../../core/channel-acts.ts';
 import { changeAddress, receive, setStatus } from '../../core/channels.ts';
 import type { Db, Sql } from '../../db.ts';
-import { pulseOf } from '../bridges/state.ts';
 import { atomic } from '../engine/run.ts';
 import { mapLink } from '../telegram/files.ts';
 import { isPerson, userOf, type Wire } from './kit.ts';
 import { sameFile, takeFile } from './media.ts';
-import type { Net } from './nets/index.ts';
+import type { Between, Link, Net, Plain, Ring } from './nets/index.ts';
 import { loadPerson } from './people.ts';
+import { noteCame } from './requests.ts';
 import { CREATED, loadRoom, newEvent, type Room } from './rooms.ts';
-import { claim } from './send.ts';
+import { borderOf, claim } from './send.ts';
 
 // ——— Содержимое ———
 
@@ -26,6 +27,8 @@ interface Said {
   words?: Phrase;
   /** Само содержимое видно только в телефоне, и words вместо него. */
   hidden?: true;
+  /** На что сообщение ссылается. */
+  link?: Link;
   call?: Partial<Call>;
 }
 const withWords = (words: Phrase | undefined, text: string, file: string | null = null): Said => (words ? { text: [told(words), text].filter(Boolean).join('\n'), file, words } : { text, file });
@@ -35,7 +38,7 @@ const EXT = /\.[a-z0-9]{1,5}$/i;
 const nameOf = (net: Net, type: string, c: Wire, mime: string, called?: string) => (was: string): string => {
   const given = String(c.filename ?? '');
   if (given && called === undefined && !net.given.test(given)) return was;
-  const ext = EXT.exec(given)?.[0] ?? { 'image/webp': '.webp', 'image/jpeg': '.jpg', 'audio/ogg': '.ogg', 'video/mp4': '.mp4' }[mime] ?? '';
+  const ext = EXT.exec(given)?.[0] ?? { 'image/webp': '.webp', 'image/jpeg': '.jpg', 'audio/ogg': '.ogg', 'audio/mp4': '.m4a', 'video/mp4': '.mp4' }[mime] ?? '';
   return `${called ?? (type === 'm.sticker' ? tr('Стикер') : c['org.matrix.msc3245.voice'] ? tr('Голосовое') : c.msgtype === 'm.image' ? tr('Фото') : c.msgtype === 'm.video' ? tr('Видео') : c.msgtype === 'm.audio' ? tr('Аудио') : tr('Файл'))}${ext}`;
 };
 function placeText(c: Wire): string {
@@ -46,16 +49,21 @@ function placeText(c: Wire): string {
 }
 /**
  * prefix: слово, с которого начинаются команды мосту. Мост сам вписывает его в приглашения в группу, а увидеть его не должен никто.
- * again: это правка. Файл при ней прежний, и если его здесь уже нет, это ничего не меняет.
+ * who: чьё это сообщение. again: это правка. Файл при ней прежний, и если его здесь уже нет, это ничего не меняет.
  */
-async function contentOf(tx: Db, net: Net, door: BridgeDoor, type: string, given: Wire, calls: NumberRules['calls'], again = false): Promise<Said | null> {
+async function contentOf(tx: Db, net: Net, door: BridgeDoor, type: string, given: Wire, calls: NumberRules['calls'], who: Between, again = false): Promise<Said | null> {
   const act = given['com.beeper.action_message'];
   // О конце звонка одни сети говорят сразу, другие вторым событием: до него неизвестно, ответили ли.
   if (act?.type === 'call') return calls === 'off' ? null : { text: '', file: null, call: net.hangup ? { state: 'ringing', missed: false } : { state: 'ended', missed: calls === 'wait' } };
   // «Включил таймер», «передал историю»: это о самом чате, а не слова человека.
   if (act) return null;
   if (String(given.body ?? '').includes(door.prefix)) return hidden(net.words.only);
-  const { c, tag, file: called } = net.plain?.(type, given) ?? { c: given };
+  const plain = net.plain?.(type, given, who) ?? { c: given };
+  const said = await wordsOf(tx, net, door, type, plain, calls, who, again);
+  return said && plain.link ? { ...said, link: plain.link } : said;
+}
+/** То же после того, как слова моста убраны. */
+async function wordsOf(tx: Db, net: Net, door: BridgeDoor, type: string, { c, tag, file: called, mime }: Plain, calls: NumberRules['calls'], who: Between, again: boolean): Promise<Said | null> {
   const body = String(c.body ?? '');
   // Слова самого моста: вместо них то, что из них следует. null: показывать нечего.
   const notice = net.notice(type, c);
@@ -64,13 +72,13 @@ async function contentOf(tx: Db, net: Net, door: BridgeDoor, type: string, given
   if (notice) return 'words' in notice ? withWords(tag ? phrase('{a}. {b}', { a: tag, b: notice.words }) : notice.words, notice.more ?? '') : withWords(tag, notice.text);
   // Пересланное мост заворачивает: своими словами сверху и настоящим сообщением внутри.
   const inner = c['org.matrix.msc4553.forwarded']?.content as Wire | undefined;
-  if (inner?.msgtype) return contentOf(tx, net, door, type, { ...inner, 'org.matrix.msc3245.voice': inner['org.matrix.msc3245.voice'] ?? c['org.matrix.msc3245.voice'] }, calls, again);
+  if (inner?.msgtype) return contentOf(tx, net, door, type, { ...inner, 'org.matrix.msc3245.voice': inner['org.matrix.msc3245.voice'] ?? c['org.matrix.msc3245.voice'] }, calls, who, again);
   const poll = c['org.matrix.msc3381.poll.start'];
   if (poll) return withWords(tag, [tr('Опрос: {text}', { text: String(poll.question?.['org.matrix.msc1767.text'] ?? '') }), ...net.choices(c).map((x) => `• ${x}`)].join('\n'));
   if (c.msgtype === 'm.location') return withWords(tag, placeText(c));
   if (c.url === undefined) return body.trim() || tag ? withWords(tag, body) : null;
   const caption = c.filename && c.filename !== body && type !== 'm.sticker' ? body : '';
-  const f = await takeFile(tx, c.url, nameOf(net, type, c, String(c.info?.mimetype ?? '').split(';')[0], called));
+  const f = await takeFile(tx, c.url, nameOf(net, type, c, mime ?? String(c.info?.mimetype ?? '').split(';')[0], called), mime);
   if (f || again) return withWords(tag, caption, f?.id);
   return net.words.lost ? hidden(net.words.lost, caption) : withWords(tag, [tr('Файл из сообщения не скачался. Попросите клиента прислать его ещё раз.'), caption].filter(Boolean).join('\n'));
 }
@@ -104,6 +112,8 @@ interface Old {
 const eventAt = async (tx: Db, room: string, id: unknown): Promise<Old | null> =>
   id ? ((await tx<Old[]>`select e.id, e.room_id, e.type, e.kind, e.out, e.target, e.sender, e.timer, e.message_id, e.part, m.external_id as whole from messenger_events e left join client_messages m on m.id = e.message_id where e.id = ${String(id)} and e.room_id = ${room}`)[0] ?? null) : null;
 
+/** Написано раньше, чем подключили аккаунт: такое не записываем нигде, даже если мост принёс его сам. */
+export const isPast = (room: Room, at: Date): boolean => !!room.net.past && !!room.from && at < room.from;
 /** Записывает событие и всё, что из него следует. Повтор с тем же номером запроса отвечает прежним id. */
 export async function takeEvent(sql: Sql, door: BridgeDoor, room: Room, e: Came): Promise<string> {
   const { net } = room;
@@ -113,12 +123,16 @@ export async function takeEvent(sql: Sql, door: BridgeDoor, room: Room, e: Came)
   const talks = e.type === 'm.room.message' || e.type === 'm.sticker';
   const type = e.redacts ? 'remove' : e.type === 'm.reaction' ? 'react' : !talks ? 'other' : link?.rel_type === 'm.replace' ? 'edit' : 'message';
   const target = type === 'message' || type === 'other' ? null : String(e.redacts ?? link?.event_id ?? '') || null;
-  const call = c['com.beeper.action_message']?.type === 'call';
+  const ring = type === 'message' ? (net.rings?.(e.type, c) ?? null) : null;
+  const call = !!ring || c['com.beeper.action_message']?.type === 'call';
   // У отклика здесь сам знак: снимут последний, и покажем прежний. Свой эмодзи сервис называет адресом картинки, вместо него общий знак.
   const sign = String(link?.key ?? '');
   const kind = type === 'react' ? (sign.startsWith('mxc://') ? '⭐' : sign.slice(0, 40)) : call ? CALL : e.type === 'm.sticker' ? 'm.sticker' : String(c.msgtype ?? '').slice(0, 40);
   const timer = !!net.timed && Number(c['com.beeper.disappearing_timer']?.timer) > 0;
-  return atomic(sql, async (tx) => {
+  /** Дошло сообщение из непринятого запроса: одна отметка моста этим объяснена. next: чат уже был, см. noteCame. */
+  let came: 'first' | 'next' | null = null;
+  const event = await atomic(sql, async (tx) => {
+    came = null;
     const id = newEvent();
     // Время записи по здешним часам: с ним сравнивают запуск моста, а база бывает и на другом сервере.
     const [fresh] = await tx`insert into messenger_events ${tx({ id, room_id: room.id, sender: e.user, type, kind, out, target, timer, txn: e.txn, at: e.at, created_at: new Date() })} on conflict (sender, txn) where txn is not null do nothing returning 1 as ok`;
@@ -128,37 +142,40 @@ export async function takeEvent(sql: Sql, door: BridgeDoor, room: Room, e: Came)
     // Сам мост пишет только о себе. Удаляет он то, у чего вышел срок.
     if (type !== 'remove' && !out && !isPerson(net, e.user)) return id;
     if (type === 'message') {
+      if (isPast(room, e.at)) return id;
+      if (ring) {
+        // Звонили мы сами, с телефона: в переписке об этом не пишем.
+        if (!out && rules.calls !== 'off') await takeRing(tx, room, id, e, ring, rules.calls === 'wait');
+        return id;
+      }
       const over = net.hangup?.(c);
       if (over) {
         // Звонили мы сами, с телефона: в переписке об этом не пишем.
-        if (!out && rules.calls !== 'off') await endCall(tx, room, id, e, { seconds: over.seconds, missed: !over.seconds && rules.calls === 'wait' });
+        if (!out && rules.calls !== 'off') await endCall(tx, room, id, e, { seconds: over.seconds, missed: !over.seconds && rules.calls === 'wait' }, await openCall(tx, room, id, e));
         return id;
       }
-      const said = await contentOf(tx, net, door, e.type, c, out ? 'off' : rules.calls);
+      const said = await contentOf(tx, net, door, e.type, c, out ? 'off' : rules.calls, betweenOf(room, out));
       if (!said) return id;
       if (net.blind && out && (await claim(tx, room, id, { at: e.at, kind, text: said.text, file: said.file }))) return id;
-      const twin = said.call ? null : await sameBefore(tx, room, e, kind, said);
-      if (twin) {
-        await tx`update messenger_events set message_id = ${twin} where id = ${id}`;
-        return id;
-      }
+      if (!said.call && (net.past ? await givenAgain(tx, room, id, e, out, kind, said) : await sameBefore(tx, room, id, e, kind, said))) return id;
       await dropBehind(tx, room, e.at);
       const quoted = await eventAt(tx, room.id, link?.['m.in_reply_to']?.event_id);
       const p = room.person;
       const r = await receive(tx, {
         ...place, label: p.label, name: p.name, text: said.text, files: said.file ? [said.file] : [], externalId: id, at: e.at, out, ...(said.call ? { call: said.call } : {}),
-        ...(quoted?.whole ? { replyTo: [quoted.whole] } : {}), ...(p.phone ? { confirmed: { phone: `+${p.phone}` } } : {}), meta: { ...(out ? { byPhone: true } : {}), ...(said.hidden ? { hidden: 'phone' } : {}), ...(said.words ? { words: { ...said.words } } : {}) } as Record<string, Json>,
+        ...(quoted?.whole ? { replyTo: [quoted.whole] } : {}), ...(p.phone ? { confirmed: { phone: `+${p.phone}` } } : {}), meta: { ...(out ? { byPhone: true } : {}), ...(said.hidden ? { hidden: 'phone' } : {}), ...(said.words ? { words: { ...said.words } } : {}), ...(said.link ? { link: { ...said.link } } : {}) } as unknown as Record<string, Json>,
       });
       await tx`update messenger_events set message_id = ${r.messageId} where id = ${id}`;
+      if (net.requests && room.asks && !out) came = (await isNext(tx, room, id, e.at)) ? 'next' : 'first';
       return id;
     }
     const about = await eventAt(tx, room.id, target);
     if (!about) return id;
     if (type === 'edit') {
-      // Текст у сообщения из нескольких частей живёт в первой.
-      if (!about.whole || about.part) return id;
+      // Текст у сообщения из нескольких частей живёт в первой, а там, где подписей к файлам нет, в своей.
+      if (!about.whole || (about.part && !(net.bare && about.kind === 'm.text'))) return id;
       const fresh = (c['m.new_content'] ?? c) as Wire;
-      const said = await contentOf(tx, net, door, e.type, fresh, 'off', true);
+      const said = await contentOf(tx, net, door, e.type, fresh, 'off', betweenOf(room, out), true);
       if (!said) return id;
       const reveal = about.kind === 'm.notice' && !about.out;
       await receiveAct(tx, { ...place, kind: 'edit', externalId: about.whole, text: said.text, at: e.at, out, ...(reveal ? { reveal, files: said.file ? [said.file] : [] } : {}) });
@@ -168,20 +185,47 @@ export async function takeEvent(sql: Sql, door: BridgeDoor, room: Room, e: Came)
     } else if (type === 'remove') await takeBack(tx, room, about, e, rules.vanish);
     return id;
   });
+  if (came) await noteCame(sql, room.account_id, e.at, came === 'next');
+  return event;
 }
+/** Чат CRM уже знала, и написали в него потом: такое приходит с номером чата, и отметка о «Запросах» ему не нужна. Написанное до того, как чат завели, принесла догрузка, а её мост начинает по отметке. Часы сервиса могут и спешить, поэтому самое первое в новом чате считаем принесённым. */
+const isNext = async (tx: Db, room: Room, id: string, at: Date): Promise<boolean> =>
+  at > room.made && (room.made.getTime() < Date.now() - FIRST || (await tx`select 1 from messenger_events where room_id = ${room.id} and type = 'message' and id <> ${id} limit 1`).length > 0);
 
+const betweenOf = (room: Room, out: boolean): Between => ({ out, mine: room.mine.toLowerCase(), theirs: room.person.nick.toLowerCase() });
 /** Вид события о начале звонка: по нему находят запись, которую дополнит его конец. */
 const CALL = 'call';
 /** Таймер, которого в настройке номера нет, решает сам сервис: исчезнувшее там стирается и здесь. */
 const rulesOf = (room: Room): NumberRules => { const rules = numberRules(room.data); return numberFields(room.net.id).includes('vanish') ? rules : { ...rules, vanish: 'wipe' }; };
 const callOf = (tx: Db, room: Room, externalId: string, at: Date, call: Partial<Call>) =>
   receive(tx, { channel: room.net.channel, account: room.account, address: room.chat, label: room.person.label, name: room.person.name, externalId, at, call, ...(room.person.phone ? { confirmed: { phone: `+${room.person.phone}` } } : {}) });
+/** Последний звонок этого чата, о конце которого не знаем. alone: второго события о нём ещё не было. */
+const openCall = async (tx: Db, room: Room, id: string, e: Came): Promise<{ id: string; at: Date; created_at: Date; alone: boolean } | undefined> => (await tx<{ id: string; at: Date; created_at: Date; alone: boolean }[]>`select x.id, x.at, x.created_at, not exists (select 1 from messenger_events y where y.message_id = m.id and y.id <> x.id) as alone
+  from messenger_events x join client_messages m on m.id = x.message_id and m.external_id = x.id where x.room_id = ${room.id} and x.sender = ${e.user} and x.kind = ${CALL} and x.id <> ${id} and m.kind = 'call'
+    and (m.call ->> 'state' <> 'ended' or m.call ->> 'unsure' = 'true') and x.created_at > ${new Date(Date.now() - 86_400_000)} order by x.at desc limit 1`)[0];
 /** Звонок закончился: дополняет запись о его начале. Начала не видели, потому что мост тогда стоял: звонок записывается целиком. */
-async function endCall(tx: Db, room: Room, id: string, e: Came, call: Pick<Call, 'seconds' | 'missed'>): Promise<void> {
-  const [first] = await tx<{ id: string; at: Date }[]>`select x.id, x.at from messenger_events x join client_messages m on m.id = x.message_id where x.room_id = ${room.id} and x.sender = ${e.user} and x.kind = ${CALL} and x.id <> ${id} and m.kind = 'call'
-    and (m.call ->> 'state' <> 'ended' or m.call ->> 'unsure' = 'true') and x.created_at > ${new Date(Date.now() - 86_400_000)} order by x.at desc limit 1`;
-  const r = await callOf(tx, room, first?.id ?? id, first?.at ?? e.at, { state: 'ended', ...call, unsure: false });
+async function endCall(tx: Db, room: Room, id: string, e: Came, call: Pick<Call, 'seconds' | 'missed' | 'unsure'>, first?: { id: string; at: Date }): Promise<void> {
+  const r = await callOf(tx, room, first?.id ?? id, first?.at ?? e.at, { state: 'ended', unsure: false, ...call });
   await tx`update messenger_events set message_id = ${r.messageId} where id = ${id}`;
+}
+/** Звонок, о котором сервис сказал обычными словами: Net.rings. waits: пропущенный ждёт ответа. */
+async function takeRing(tx: Db, room: Room, id: string, e: Came, ring: Ring, waits: boolean): Promise<void> {
+  // После нового входа мост присылает последние события заново.
+  const border = await borderOf(room);
+  if (border && (await tx`select 1 from messenger_events x where x.room_id = ${room.id} and x.kind = ${CALL} and not x.out and x.id <> ${id} and x.at = ${e.at} and x.created_at < ${border} limit 1`).length) return;
+  await dropBehind(tx, room, e.at);
+  if (ring === 'start') {
+    const r = await callOf(tx, room, id, e.at, { state: 'ringing', missed: false });
+    return void (await tx`update messenger_events set message_id = ${r.messageId} where id = ${id}`);
+  }
+  const open = await openCall(tx, room, id, e);
+  if (ring !== 'odd') return endCall(tx, room, id, e, { seconds: 0, missed: ring === 'missed' && waits }, open);
+  // Слова незнакомы: начало это или конец, не понять. Событий о звонке два, поэтому второе дополняет первое, а тревога одна. Лучше лишний раз перезвонить.
+  await endCall(tx, room, id, e, { seconds: 0, missed: waits, unsure: true }, open?.alone && open.created_at.getTime() > Date.now() - OVER ? open : undefined);
+  const { odd } = room.net.words;
+  if (!odd || (await tx`select 1 from messenger_accounts where net = ${room.net.id} and requests ? 'odd' limit 1`).length) return;
+  await tx`update messenger_accounts set requests = requests || ${tx.json({ odd: new Date().toISOString() })} where account_id = ${room.account_id}`;
+  await tellAdmins(tx, odd());
 }
 /** Второе событие приходит в конце разговора. Нет его столько: говорят, и тревожить незачем. */
 const TALKS = 3 * 60_000;
@@ -189,7 +233,7 @@ const TALKS = 3 * 60_000;
 const OVER = 60 * 60_000;
 /** Раз в минуту у того, кто держит сокет: звонки, о конце которых сервис ещё не сказал. */
 export async function watchCalls(sql: Sql, net: Net): Promise<void> {
-  if (!net.hangup) return;
+  if (!net.hangup && !net.rings) return;
   const now = Date.now();
   const list = await sql<{ id: string; room_id: string; at: Date; created_at: Date; state: Call['state'] }[]>`select x.id, x.room_id, x.at, x.created_at, m.call ->> 'state' as state from messenger_events x join messenger_rooms r on r.id = x.room_id join channel_accounts a on a.id = r.account_id join client_messages m on m.id = x.message_id
     where x.kind = ${CALL} and x.created_at between ${new Date(now - 7 * 86_400_000)} and ${new Date(now - TALKS)} and a.channel = ${net.channel} and m.call ->> 'state' <> 'ended' order by x.created_at limit 200`;
@@ -237,15 +281,45 @@ export async function watchRooms(sql: Sql, net: Net): Promise<void> {
  * Мост упал между нашей записью и своей: сервис отдал ему то же сообщение ещё раз, и оно пришло с новым номером посылки. Номера самого сервиса мост не называет, поэтому узнаём по времени, виду, тексту и файлу.
  * Ищем только среди записанного до нынешнего запуска моста: работающий мост повторы отсекает сам, а снимков альбома или «да» с одной и той же секундой бывает сколько угодно. Уже узнанное второй раз не подходит.
  */
-async function sameBefore(tx: Db, room: Room, e: Came, kind: string, said: Said): Promise<string | null> {
-  const pulse = await pulseOf(room.net.id);
-  if (!pulse) return null;
-  const since = new Date(pulse.startedAt);
+async function sameBefore(tx: Db, room: Room, id: string, e: Came, kind: string, said: Said): Promise<boolean> {
+  const since = await borderOf(room);
+  if (!since) return false;
   const list = await tx<{ id: string; file: string | null }[]>`select m.id, (select f.file_id from client_files f where f.message_id = m.id order by f.position limit 1) as file from messenger_events x join client_messages m on m.id = x.message_id
     where x.room_id = ${room.id} and x.sender = ${e.user} and x.type = 'message' and not x.here and x.at = ${e.at} and x.kind = ${kind} and m.text = ${said.text} and x.created_at < ${since}
       and not exists (select 1 from messenger_events y where y.message_id = m.id and y.type = 'message' and y.created_at >= ${since}) order by x.created_at`;
-  for (const old of list) if (await sameFile(tx, old.file, said.file)) return old.id;
-  return null;
+  for (const old of list) {
+    if (!(await sameFile(tx, old.file, said.file))) continue;
+    await tx`update messenger_events set message_id = ${old.id} where id = ${id}`;
+    return true;
+  }
+  return false;
+}
+/**
+ * То же там, где после каждого входа мост присылает последние сообщения заново и под новыми номерами: Net.past. Время сервис отдаёт до тысячной доли секунды, поэтому второе с тем же временем и видом это оно и есть, даже если его с тех пор исправили или файл пережали.
+ * Прежнее сообщение получает новый номер: старого мост уже не знает, и ни ответить на него, ни исправить его было бы нельзя. true: записывать нечего.
+ */
+async function givenAgain(tx: Db, room: Room, id: string, e: Came, out: boolean, kind: string, said: Said): Promise<boolean> {
+  const since = await borderOf(room);
+  if (!since) return false;
+  const list = await tx<{ event: string; id: string; text: string; file: string | null }[]>`select x.id as event, m.id, m.text, (select f.file_id from client_files f where f.message_id = m.id order by f.position limit 1) as file from messenger_events x join client_messages m on m.id = x.message_id
+    where x.room_id = ${room.id} and x.out = ${out} and x.type = 'message' and not x.here and x.at = ${e.at} and x.kind = ${kind} and x.created_at < ${since} order by x.created_at`;
+  let old = list.find((x) => x.text === said.text && !x.file === !said.file);
+  for (const x of list) if (said.file && x.text === said.text && (await sameFile(tx, x.file, said.file))) { old = x; break; }
+  old ??= said.file ? undefined : list.find((x) => !x.file);
+  if (old) {
+    await tx`update messenger_events set type = 'other', message_id = null where id = ${old.event}`;
+    await tx`update messenger_events set message_id = ${old.id} where id = ${id}`;
+    await tx`update client_messages set external_id = ${id} where id = ${old.id}`;
+    // Исправили, пока аккаунт был не здесь.
+    if (old.text !== said.text) await receiveAct(tx, { channel: room.net.channel, account: room.account, address: room.chat, kind: 'edit', externalId: id, text: said.text, out });
+    return true;
+  }
+  if (!out) return false;
+  // Отправленное из CRM: время у него наше, поэтому ищем рядом.
+  if (await claim(tx, room, id, { at: e.at, kind, text: said.text, file: said.file }, since)) return true;
+  // Своё, написанное до последнего известного здесь сообщения, но не узнанное: записать его второй раз хуже, чем не записать.
+  const [last] = await tx<{ at: Date | null }[]>`select max(at) as at from messenger_events where room_id = ${room.id} and type = 'message' and message_id is not null and id <> ${id} and created_at < ${since} and (not here or status in ('sent', 'delivered', 'read'))`;
+  return !!last?.at && e.at <= last.at;
 }
 
 async function takeBack(tx: Db, room: Room, about: Old, e: Came, vanish: 'wipe' | 'keep'): Promise<void> {

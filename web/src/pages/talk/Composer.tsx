@@ -2,14 +2,14 @@
 import { Mic, Paperclip, Send, Square, X } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { locale, tr } from '@crm/shared/i18n';
-import { findReplies, replyLook, type Mention, type ReplyTemplate } from '@crm/shared/talk';
+import { findReplies, replyLook, splitText, type Mention, type ReplyTemplate } from '@crm/shared/talk';
 import { api, useOnce } from '../../app/api';
 import { IconButton } from '../../ui/kit';
 import { isTouch, usePhone } from '../../ui/media';
 import { say } from '../../ui/toast';
 import { useDraft, type Attached, type Saved } from './drafts';
 import { sendsNow, useHabits } from './habits';
-import { seconds } from './parts';
+import { Count, isLong, seconds } from './parts';
 import { useRecorder } from './recorder';
 
 export interface Draft extends Saved {
@@ -25,8 +25,10 @@ const EMPTY: Saved = { text: '', files: [] };
 const AT = /(?:^|[^\p{L}\p{N}_])@([\p{L}\p{N}_][\p{L}\p{N}_ .-]{0,40}|)$/u;
 /** Заготовку зовёт «/» в начале строки. Посреди фразы это обычный знак: «и/или», «10/12». */
 const SLASH = /(?:^|\n)\/([^\n/]{0,60})$/;
+/** Черновики, в которых уже сказали, что голосовое уйдёт файлом. До обновления страницы второй раз не говорим. */
+const told = new Set<string>();
 
-export function Composer({ draftKey, label, placeholder, button, main, onSend, onType, people, onAsk, replies, onReply, voice, above, tools, maxFiles = 20, disabled, ref }: {
+export function Composer({ draftKey, label, placeholder, button, main, onSend, onType, people, onAsk, replies, onReply, voice, asFile, max, notes, above, tools, maxFiles = 20, disabled, ref }: {
   draftKey: string;
   label: string;
   placeholder: string;
@@ -46,6 +48,12 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, o
   onReply?: (id: string) => Promise<string>;
   /** Какой звук примут как голосовое. Нет списка: записывать некуда. */
   voice?: string[];
+  /** Что из voice собеседник получит обычным файлом, а не голосовым: говорим до записи. */
+  asFile?: { mimes: string[]; text: string };
+  /** Сколько знаков примут в одном сообщении. Длиннее предлагаем отправить частями. */
+  max?: number;
+  /** Что знать до отправки именно этого сообщения. */
+  notes?: (d: Saved) => ReactNode;
   above?: ReactNode;
   tools?: ReactNode;
   maxFiles?: number;
@@ -167,7 +175,16 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, o
   };
   const record = useRecorder(maxFiles > 0 ? voice : undefined, async (f) => { await upload([f]); box.current?.focus(); });
 
-  const ready = !disabled && !busy && !loading && record.state === 'off' && (!!draft.text.trim() || draft.files.length > 0);
+  /** Голосовое уйдёт файлом, и человек ещё не решил, нужно ли ему такое. */
+  const [warning, setWarning] = useState(false);
+  const toRecord = () => { if (asFile && record.mime && asFile.mimes.includes(record.mime) && !told.has(draftKey)) setWarning(true); else record.start(); };
+
+  const long = isLong(draft.text, max);
+  const parts = long ? splitText(draft.text, max!) : [];
+  const idle = !disabled && !busy && !loading && record.state === 'off';
+  const ready = idle && !long && (!!draft.text.trim() || draft.files.length > 0);
+  const give = useRef(onSend);
+  give.current = onSend;
   const send = useOnce(async () => {
     if (!ready) return;
     setBusy(true);
@@ -175,6 +192,22 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, o
       await onSend({ ...draft, text: draft.text.trim(), mentions: picked.current });
       picked.current = [];
       setDraft(EMPTY);
+      requestAnimationFrame(() => box.current?.focus());
+    } catch (e) {
+      say((e as Error).message);
+    }
+    setBusy(false);
+  });
+  /** Файлы идут с первой частью. Ушедшая часть сразу исчезает из поля: оборвётся связь, и второй раз её не отправят. */
+  const sendParts = useOnce(async () => {
+    if (!idle || !long) return;
+    setBusy(true);
+    try {
+      for (const [i, text] of parts.entries()) {
+        await give.current({ text, files: i ? [] : draft.files, mentions: i ? [] : picked.current });
+        setDraft({ text: parts.slice(i + 1).join('\n\n'), files: [] });
+      }
+      picked.current = [];
       requestAnimationFrame(() => box.current?.focus());
     } catch (e) {
       say((e as Error).message);
@@ -239,6 +272,16 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, o
           {loading > 0 && <span className="hint" role="status">{tr('Загружаем файл…')}</span>}
         </div>
       )}
+      {max && <Count text={draft.text} max={max} />}
+      {long && <div className="talk-long"><button type="button" className="btn small" disabled={!idle} onClick={() => void sendParts()}>{tr('Отправить частями: {n} {n|сообщение|сообщения|сообщений}', { n: parts.length })}</button></div>}
+      {notes?.(draft)}
+      {warning && (
+        <div className="talk-long" role="alert">
+          <p className="hint">{asFile!.text}</p>
+          <button type="button" className="btn small" onClick={() => { told.add(draftKey); setWarning(false); record.start(); }}>{tr('Всё равно записать')}</button>
+          <button type="button" className="btn small" onClick={() => setWarning(false)}>{tr('Отмена')}</button>
+        </div>
+      )}
       {record.state === 'on' || record.state === 'making' ? (
         <div className="talk-record" role="group" aria-label={tr('Запись голосового')}>
           <i aria-hidden="true" /><span role="timer">{record.state === 'on' ? seconds(record.seconds) : tr('Готовим запись…')}</span>
@@ -252,7 +295,7 @@ export function Composer({ draftKey, label, placeholder, button, main, onSend, o
             <input ref={pickFile} type="file" multiple hidden onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
           </>
         )}
-        {record.can && <IconButton label={tr('Записать голосовое')} side="top" disabled={disabled || record.state !== 'off' || draft.files.length >= maxFiles} onClick={record.start}><Mic size={18} /></IconButton>}
+        {record.can && <IconButton label={tr('Записать голосовое')} side="top" disabled={disabled || record.state !== 'off' || draft.files.length >= maxFiles} onClick={toRecord}><Mic size={18} /></IconButton>}
         {tools}
         <button type="submit" className={main ? 'btn primary' : 'btn'} disabled={!ready} title={isTouch() ? undefined : habits?.enter === 'enter' ? 'Enter' : 'Ctrl + Enter'}><Send size={15} /> <span>{busy ? tr('Отправляем…') : button}</span></button>
       </div>}

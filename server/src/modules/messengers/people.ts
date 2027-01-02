@@ -4,7 +4,7 @@ import type { BridgeDoor } from '@crm/shared/upgrade/bridges';
 import { changeAddress } from '../../core/channels.ts';
 import type { Db, Fragment, Sql } from '../../db.ts';
 import { atomic } from '../engine/run.ts';
-import { hiddenLabel } from '../guard/address.ts';
+import { hiddenLabel, namelessLabel } from '../guard/address.ts';
 import { manage } from './bridge.ts';
 import { tail, userOf, type Wire } from './kit.ts';
 import type { Net } from './nets/index.ts';
@@ -14,7 +14,8 @@ export const BOT = 'com.beeper.bridge.is_network_bot';
 /** Остальное мост пишет для себя, а CRM оно не нужно. */
 const KEPT = ['displayname', IDS, BOT];
 
-export const labelOf = (id: string): string => hiddenLabel(tail(id));
+/** Подпись тому, о ком не известно ничего, кроме внутреннего номера. */
+export const labelOf = (net: Net, id: string): string => (net.unnamed === 'name' ? namelessLabel : hiddenLabel)(tail(id));
 
 export interface Person {
   name: string;
@@ -33,7 +34,7 @@ interface Card {
 export const personOf = (net: Net, chat: string, p: Card | undefined): Person => {
   const phone = p?.phone ?? net.phoneOf(chat);
   const nick = p?.nick ?? '';
-  return { name: net.person(p?.profile).name, phone, nick, label: nick ? `@${nick}` : phone ? `+${phone}` : labelOf(chat) };
+  return { name: net.person(p?.profile).name, phone, nick, label: nick ? `@${nick}` : phone ? `+${phone}` : labelOf(net, chat) };
 };
 export async function loadPerson(db: Db, net: Net, id: string, chat: string): Promise<Person> {
   const [p] = await db<Card[]>`select profile, phone, nick from messenger_people where id = ${id}`;
@@ -72,9 +73,20 @@ export async function needPerson(sql: Sql, net: Net, door: BridgeDoor, accountId
   if (!known?.told && !said.phone && net.botNick?.test(said.nick)) await takeProfile(sql, net, id, BOT, true);
 }
 
+/**
+ * Человек по @имени там, где чат по имени не открыть: Net.search. Поиск приносит и похожих, поэтому берём только того, чьё имя совпало целиком. Бот это или нет, он не говорит.
+ * null: такого нет. Пусто: он есть, но внутреннего номера у него ещё нет, и чат с ним не открыть.
+ */
+export async function findByNick(net: Net, door: BridgeDoor, accountId: string, nick: string): Promise<string | null> {
+  const r = await manage(door, 'POST', '/search_users', userOf(accountId), { body: { query: nick }, wait: 30_000 });
+  const who = (Array.isArray(r.results) ? (r.results as Wire[]) : []).find((x) => net.person({ [IDS]: x.identifiers }).nick.toLowerCase() === nick.toLowerCase());
+  return who ? net.chatOf(String(who.mxid ?? '')) : null;
+}
+
 // ——— Кого забываем ———
 
-const alone = (db: Db) => db`not exists (select 1 from messenger_rooms r where r.peer = p.id)`;
+/** С этим человеком не переписываются. Там, где мост сам отдаёт старые чаты (Net.past), чат ещё не переписка: в CRM из него могло не попасть ничего, и имя тогда тоже не храним. */
+const alone = (db: Db, net?: Net) => db`not exists (select 1 from messenger_rooms r where r.peer = p.id ${net?.past ? db`and exists (select 1 from contacts c join channel_accounts a on a.channel = c.channel and a.account = c.account where a.id = r.account_id and c.address = r.chat)` : db``})`;
 /**
  * Стирает карточки. Кто бот, мост говорит один раз: забудь мы это, и его письма, иногда с кодами, попали бы к сотрудникам. Поэтому от бота остаётся признак без имени и @имени.
  * То же с человеком, чьё @имя кончается как у бота: иначе без карточки его приняли бы за бота.
@@ -84,7 +96,7 @@ async function wipe(db: Db, net: Net, which: Fragment): Promise<void> {
   await db`delete from messenger_people p where ${which} and p.seen_at <> 'infinity'`;
 }
 /** Вместе с последним номером сети уходят и контакты его телефона. Те, с кем переписывались, остаются подписью к переписке. */
-export const forgetPeople = (db: Db, net: Net): Promise<void> => wipe(db, net, db`p.id ~ ${net.ghost.source} and ${alone(db)}`);
+export const forgetPeople = (db: Db, net: Net): Promise<void> => wipe(db, net, db`p.id ~ ${net.ghost.source} and ${alone(db, net)}`);
 /** Администраторы группы, которую не взяли: мост рассказал о них только ради неё. Остальных её участников он не называет, их уберёт forgetIdle. */
 export const forgetStrangers = async (db: Db, ids: string[]): Promise<void> => void (ids.length && (await db`delete from messenger_people p where p.id = any(${ids}) and not p.contact and p.updated_at > now() - interval '1 minute' and ${alone(db)}`));
 
@@ -94,7 +106,7 @@ const IDLE = '9 minutes';
 async function personalPeers(db: Db, net: Net): Promise<string[]> {
   return (await db<{ chat: string }[]>`select s.chat from messenger_skip s join channel_accounts a on a.id = s.account_id where a.channel = ${net.channel} and s.kind = 'personal' and s.chat <> ''`).map((x) => net.peerOf(x.chat));
 }
-const idle = (db: Db, net: Net, kept: string[]) => db`p.seen_at < now() - ${IDLE}::interval and not p.contact and p.id ~ ${net.ghost.source} and p.id <> all(${kept}) and ${alone(db)}`;
+const idle = (db: Db, net: Net, kept: string[]) => db`p.seen_at < now() - ${IDLE}::interval and not p.contact and p.id ~ ${net.ghost.source} and p.id <> all(${kept}) and ${alone(db, net)}`;
 /** Контакт телефона: карточка того же вида, что и в базе. */
 export interface Contact {
   id: string;

@@ -65,7 +65,7 @@ The conversation looks like any other, with “unofficial” next to the channel
 - A client calls: a record stays in the conversation. You can only answer the call on the phone. Sometimes Telegram doesn’t say how the call ended. Then the record says so, “How it ended is unknown”, and it’s better to call back.
 - Disappearing messages are deleted in the CRM too. Telegram’s rules require it, so there’s no choice here.
 - View-once photos, secret chats and stories can only be seen on the phone. A poll is shown in the CRM as text, and you vote on the phone.
-- The person hides the phone number and has no @username? The conversation is named by the last digits of an internal number. You can reply as usual, and an employee can enter the name.
+- Not even the person’s name is known? The conversation is called “No name” with the last digits of an internal number. You can reply as usual, and an employee can enter the name.
 
 An employee doesn’t see a conversation that an administrator or a coworker has taken, even if the account is open to them. Usually a role sees its own conversations and the ones nobody has taken. Need more? That’s the [role’s access](people.md) to the Inbox.
 

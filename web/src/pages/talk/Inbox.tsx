@@ -1,6 +1,6 @@
 // «Входящие»: все диалоги с клиентами из всех каналов.
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowLeft, ArrowRightLeft, Ban, BellRing, CheckCheck, CircleHelp, Info, MailOpen, MessageCircle, MessageCircleOff, MoreHorizontal, Search, Settings2, TriangleAlert, UserCheck, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRightLeft, Ban, BellRing, CheckCheck, CircleHelp, Info, MailOpen, MessageCircle, MessageCircleOff, MoreHorizontal, Search, Settings2, TriangleAlert, UserCheck, UserSearch, X } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
@@ -23,6 +23,7 @@ import { Forget } from './Forget';
 import { HabitsDialog } from './HabitsDialog';
 import { Pass } from './Pass';
 import { clock, when } from './parts';
+import { Lost, PullDialog, usePulls } from './Pull';
 import { useTyping } from './typing';
 
 /** Напоминаем о сроке, когда ответить осталось меньше этого. */
@@ -52,6 +53,7 @@ function Item({ d, open, search }: { d: DialogCard; open: boolean; search: strin
         {channels.ways(d).map((w) => <span key={w.key} className="inbox-way"><BrandPill channel={w.channel} icon={channels.icon(w.channel)} name={w.name} title={w.title} /></span>)}
         <span className="inbox-whose"><span>{d.assigneeId ? (d.assigneeId === me.id ? tr('Ваш') : dir.user(d.assigneeId)?.name) : tr('Никто не взял')}</span></span>
         {d.waitingSince && !d.closed && <span className={left !== null && left <= 0 ? 'inbox-failed' : 'inbox-wait'}>{left !== null && left <= 0 ? tr('Срок ответа вышел') : left !== null && left < HURRY ? tr('Ответить до {at}', { at: clock(d.until!) }) : tr('Ждёт ответа')}</span>}
+        {d.asks && <span className="inbox-ask">{tr('Запрос⟨на переписку⟩')}</span>}
         {d.failed && (d.unsure ? <span className="inbox-wait"><CircleHelp size={13} /> {tr('Не подтверждено⟨сообщение⟩')}</span> : <span className="inbox-failed"><TriangleAlert size={13} /> {tr('Не ушло')}</span>)}
         {d.closed && <span>{tr('Закрыт')}</span>}
       </span>
@@ -187,13 +189,15 @@ function DialogView({ id }: { id: string }) {
 
   if (error) return <Empty title={tr('Диалог недоступен')} text={error.message}><Link href="/inbox" className="btn">{tr('Ко всем диалогам')}</Link></Empty>;
   if (!data) return <Loading />;
+  /** Человек написал впервые, и его чат в телефоне ещё лежит в «Запросах». */
+  const asks = data.contacts.find((c) => c.hint)?.hint;
   const who = data.assigneeId === me.id ? tr('Ведёте вы') : data.assigneeId ? tr('Ведёт {name}', { name: d.user(data.assigneeId)?.name ?? '…' }) : data.teamId ? tr('Для команды «{name}»', { name: d.team(data.teamId)?.name ?? '…' }) : tr('Никто не взял');
   return (
     <>
       <section className="inbox-chat" aria-label={data.name}>
         <header>
           <span className="inbox-back"><IconButton label={tr('Ко всем диалогам')} onClick={() => go('/inbox')}><ArrowLeft size={18} /></IconButton></span>
-          <div><h2 title={data.name}>{data.name}</h2><small className="hint inbox-from">{channels.ways(data).map((w) => <BrandPill key={w.key} channel={w.channel} icon={channels.icon(w.channel)} name={w.title} />)}<span>{data.closed ? tr('Диалог закрыт') : who}</span></small></div>
+          <div><h2 title={data.name}>{data.name}</h2><small className="hint inbox-from">{asks && <span className="inbox-ask" title={asks}>{tr('Запрос⟨на переписку⟩')}</span>}{channels.ways(data).map((w) => <BrandPill key={w.key} channel={w.channel} icon={channels.icon(w.channel)} name={w.title} />)}<span>{data.closed ? tr('Диалог закрыт') : who}</span></small></div>
           {!phone && <span className="inbox-acts">
             {!data.assigneeId && !data.closed && <button type="button" className="btn" disabled={take.isPending} onClick={() => take.mutate()}>{tr('Взять себе')}</button>}
             <button type="button" className="btn" disabled={close.isPending} onClick={() => close.mutate(data.closed ? 'reopen' : 'close')}>{data.closed ? tr('Открыть снова') : tr('Закрыть')}</button>
@@ -258,6 +262,9 @@ export function Inbox({ id }: { id?: string }) {
   const items = [...new Map(data?.pages.flatMap((p) => p.items).map((d) => [d.id, d])).values()];
   const waiting = data?.pages[0].waiting;
   const live = channels.list.some((c) => c.sends);
+  const pulls = usePulls();
+  const [pulling, setPulling] = useState(false);
+  const lost = pulls.filter((x) => x.missed);
   const rows = useRef<HTMLDivElement>(null);
   /** Узкая колонка на ноутбуке: длинная подсказка в поле обрывается на полуслове. */
   const tight = useMedia('(min-width: 861px) and (max-width: 1240px)');
@@ -266,6 +273,7 @@ export function Inbox({ id }: { id?: string }) {
       <section className="inbox-list" aria-label={tr('Диалоги')}>
         <header>
           <h1>{tr('Входящие')}</h1>
+          {pulls.length > 0 && <IconButton label={tr('Забрать переписку')} onClick={() => setPulling(true)}><UserSearch size={18} /></IconButton>}
           <IconButton label={tr('Звук и клавиши')} onClick={() => setTuning(true)}><BellRing size={18} /></IconButton>
           {settings && <Link href="/inbox/settings" className="icon-btn" aria-label={tr('Настройки входящих')} title={tr('Настройки входящих')}><Settings2 size={18} /></Link>}
         </header>
@@ -280,6 +288,7 @@ export function Inbox({ id }: { id?: string }) {
         <FilterLine value={sift} onChange={setSift} />
         {!everywhere && tab === 'waiting' && items.length > 1 && <p className="hint inbox-where">{items.some((d) => d.until) ? tr('Сверху те, кто ждёт дольше и у кого раньше выйдет срок ответа.') : tr('Сверху те, кто ждёт дольше.')}</p>}
         <NewsLine open={id} list={rows} />
+        <Lost places={lost} onPull={() => setPulling(true)} />
         <div className="inbox-items" ref={rows} onKeyDown={(e) => walk(e, rows.current)}>
           {error && <p className="hint pad">{error.message}</p>}
           {!data && !error && <Loading />}
@@ -294,6 +303,7 @@ export function Inbox({ id }: { id?: string }) {
       </section>
       {id ? <DialogView key={id} id={id} /> : <div className="inbox-none"><Empty title={tr('Выберите диалог')} text={tr('Здесь откроются переписка и то, что известно о клиенте.')} /></div>}
       {tuning && <HabitsDialog onClose={() => setTuning(false)} />}
+      {pulling && <PullDialog places={pulls} onClose={() => setPulling(false)} />}
     </div>
   );
 }

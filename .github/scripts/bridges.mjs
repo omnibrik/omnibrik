@@ -1,10 +1,11 @@
 // Проверка мостов: подписанный список и новая версия авторов. Настоящая программа моста ставится рядом с настоящей CRM и доходит до кода на экране. Номера здесь нет, поэтому дальше кода вход не идёт и никому ничего не отправляется.
 // Телеграм кода не покажет: для него нужны ключи приложения, а они у каждой компании свои. Ключи здесь выдуманные, и вход доходит до последнего, что можно проверить без них: программа сама подтвердила, что чаты с кодами входа закрыты.
+// У Instagram кода нет вовсе, вход именем и паролем. Здесь он доходит до формы: рисует её сам мост, и в Instagram до пароля ничего не уходит. Пароль не вписываем никакой, даже выдуманный: неудачная попытка входа видна сервису.
 //   node .github/scripts/bridges.mjs list                                             сверить выложенный список и LIST с файлами авторов, узнать их последние версии
 //   node .github/scripts/bridges.mjs sign <сеть> <версия>[,<версия>] <файл>           список из этих версий, подписанный одноразовым ключом CRM_TRIAL_KEY
 //   node .github/scripts/bridges.mjs walk <адрес> <имя> <список> <сеть> <версия>[,<версия>]   от root на одноразовом сервере, где компания создана, но в неё ещё не входили
 //   node .github/scripts/bridges.mjs tell <сеть> <версия> <файл>                      текст заявки: что вписать в LIST
-// Сеть это wa, tg и так далее: у каждой своя программа и своя проверка.
+// Сеть это wa, tg или ig: у каждой своя программа и своя проверка.
 // Саму программу никуда не сохраняем: ни во вложения Actions, ни в кэш. Распространять её мы не имеем права без исходников, и незачем: она лежит у авторов.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createPrivateKey, randomUUID } from 'node:crypto';
@@ -24,7 +25,9 @@ const { numberFields } = await from('shared/src/messengers.ts');
 const homeOf = (net) => BRIDGES[net].home.replace('https://github.com/', '');
 const programOf = (net) => BRIDGES[net].program;
 /** Куда мост должен достучаться, чтобы работать. */
-const SITES = { wa: 'https://web.whatsapp.com', tg: 'https://web.telegram.org' };
+const SITES = { wa: 'https://web.whatsapp.com', tg: 'https://web.telegram.org', ig: 'https://www.instagram.com' };
+/** Исходники авторов, по которым сверено, что мост пишет в журнал и какие слова ставит вместо сообщения. Поменялись в новой версии: сверить нужно заново. */
+const READ = { ig: ['pkg/igconnector/nativedelta.go', 'pkg/igconnector/handlemeta.go', 'pkg/msgconv/igconv/from-instagram.go'] };
 /** Ключи приложения, за которыми никого нет: такого номера Телеграм ещё не выдавал. */
 const APP = { id: 2_147_480_000, hash: '0f1e2d3c4b5a69788796a5b4c3d2e1f0' };
 const api = async (path) => {
@@ -118,7 +121,7 @@ async function shut(net, name, unit, user) {
   need(!run('ss', '-Hltnp').split('\n').some((x) => x.includes(`pid=${pid},`) || x.includes('mautrix')), 'Открытых портов нет');
   console.log(`    Память: присмотр и мост вместе ${Math.round(Number(run('systemctl', 'show', '-p', 'MemoryCurrent', '--value', unit)) / 1024 / 1024)} МБ`);
 }
-/** Вход так далеко, как можно без аккаунта. Код никто не снимает, через несколько секунд останавливаем. */
+/** Вход так далеко, как можно без аккаунта. Код никто не снимает, пароль никто не вписывает, через несколько секунд останавливаем. */
 async function code(net, crm, pass) {
   // Чужую программу подключают только те, кто недавно вводил пароль.
   await crm.login(pass);
@@ -131,12 +134,14 @@ async function code(net, crm, pass) {
     const l = await until('CRM заметила, что ключи не подходят', async () => { const x = await now(); return x && !['starting', 'qr'].includes(x.step) && x; }, 120);
     need(l.step === 'failed' && l.fix === 'keys', `${BRIDGES[net].name}: запреты подтверждены самой программой, а о ключах сказано понятно (${l.step}. ${l.why ?? ''})`);
   } else {
-    const login = await until('код на экране', async () => {
+    const wants = net === 'ig' ? 'form' : 'qr';
+    const login = await until(wants === 'qr' ? 'код на экране' : 'форма входа', async () => {
       const l = await now();
-      if (l && !['starting', 'qr'].includes(l.step)) throw new Error(`Вход закончился раньше кода: ${l.step}. ${l.why ?? ''}`);
-      return l?.qr && l;
+      if (l && !['starting', wants].includes(l.step)) throw new Error(`Вход закончился раньше, чем было можно: ${l.step}. ${l.why ?? ''}`);
+      return l?.[wants] && l;
     }, 90);
-    need(login.qr.startsWith('<svg') && login.n === 1, `${BRIDGES[net].name}: код есть, CRM его показала`);
+    if (wants === 'qr') need(login.qr.startsWith('<svg') && login.n === 1, `${BRIDGES[net].name}: код есть, CRM его показала`);
+    else need(login.form.fields.map((f) => f.id).join() === 'username,password', `${BRIDGES[net].name}: мост просит имя и пароль, CRM их спросила`);
     await crm.call('DELETE', `/messengers/${id}/login`);
     await until('вход остановлен', async () => (await now())?.step === 'canceled');
   }
@@ -156,8 +161,17 @@ function config(net, name) {
   const at = `/var/lib/crm-bridge/${name}-${net}/config.json`;
   const c = JSON.parse(readFileSync(at, 'utf8'));
   need(statSync(at).mode % 0o1000 === 0o600 && statSync(`/var/lib/crm-bridge/${name}-${net}`).mode % 0o1000 === 0o700, 'Настройку моста читает только он сам');
-  need(BRIDGE_NEVER[net].every((x) => c.bridge.portal_create_filter.list.includes(x)), 'Служебные чаты закрыты до первого запуска');
+  if (BRIDGE_NEVER[net].length) need(BRIDGE_NEVER[net].every((x) => c.bridge.portal_create_filter.list.includes(x)), 'Служебные чаты закрыты до первого запуска');
+  if (net === 'ig') need(JSON.parse(readFileSync(`/run/crm-bridge/${name}-${net}/pulse.json`, 'utf8')).requests?.length === 0, 'Присмотр готов передавать отметки о «Запросах»');
   if (needsApp(net)) need(c.network.api_id === APP.id && c.network.api_hash === APP.hash, 'Мост получил те ключи, которые вписали');
+}
+/** Слова, по которым присмотр узнаёт о событиях моста. Авторы их переписали: связь работает, а CRM молча перестала бы замечать потерянное. */
+async function watched(net, version) {
+  const { REQUESTS, STAYED } = await from('deploy/lib/bridge-log.ts');
+  const program = readFileSync(`/opt/crm/bridges/${net}/${version}/${programOf(net)}`);
+  const words = [STAYED[net], ...(net === 'ig' ? [REQUESTS.source, ...REQUESTS.taken, ...REQUESTS.empty] : [])];
+  const lost = words.filter((x) => !program.includes(x));
+  need(!lost.length, `Слова журнала, за которыми следит присмотр, в ${version} прежние${lost.length ? `. Пропали: ${lost.join('; ')}` : ''}`);
 }
 /** Какие настройки появились, пропали или сменились у самих авторов: новое умолчание может тихо включить лишнее. Описаний из их файла не берём. */
 function settings(net, versions) {
@@ -186,7 +200,7 @@ async function walk(at, name, file, net, versions) {
   const [unit, user] = [`crm-bridge@${name}-${net}.service`, `crmb_${name}-${net}`];
   const crm = client(at);
   const pass = `Proverka-${randomUUID()}`;
-  const end = needsApp(net) ? 'до ключей' : 'до кода';
+  const end = needsApp(net) ? 'до ключей' : net === 'ig' ? 'до имени и пароля' : 'до кода';
   const given = passwordIn(readFileSync(`/var/lib/crm/${name}/data/admin.txt`, 'utf8'));
   await crm.login(given);
   await crm.call('POST', '/me/password', { current: given, next: pass });
@@ -204,6 +218,7 @@ async function walk(at, name, file, net, versions) {
   step('Чужая программа отделена от CRM');
   await shut(net, name, unit, user);
   config(net, name);
+  await watched(net, first);
   step(`Вход ${end}`);
   await code(net, crm, pass);
 
@@ -212,6 +227,7 @@ async function walk(at, name, file, net, versions) {
     bridge('update', '--list', file);
     await on(next);
     settings(net, [first, next]);
+    await watched(net, next);
     await code(net, crm, pass);
     bridge('back');
     await on(first);
@@ -244,6 +260,7 @@ async function walk(at, name, file, net, versions) {
   const logOf = (...units) => run('journalctl', ...units.flatMap((u) => ['-u', u]), '-o', 'cat', '--no-pager');
   const log = logOf(unit);
   need(log.length > 0 && !/2@|\d{11,}|s\.whatsapp\.net/.test(log), 'Чужих данных в журнале нет');
+  need(!/^(debug|trace) /m.test(log), 'Подробных строк в журнале нет');
   if (needsApp(net)) need(!logOf(unit, `crm@${name}.service`, `crm-tend@${name}.service`).includes(APP.hash), 'Ключей приложения нет ни в журнале моста, ни в журналах CRM и службы');
 
   step('Убрать');
@@ -265,7 +282,16 @@ function fetched(net, version) {
 async function tell(net, version, to) {
   const r = await releaseOf(net, version);
   const diff = process.env.BRIDGE_DIFF && existsSync(process.env.BRIDGE_DIFF) ? readFileSync(process.env.BRIDGE_DIFF, 'utf8') : '';
-  const far = needsApp(net) ? 'подтвердила, что служебные чаты закрыты' : 'дошла до кода на экране';
+  const far = needsApp(net) ? 'подтвердила, что служебные чаты закрыты' : net === 'ig' ? 'попросила имя и пароль' : 'дошла до кода на экране';
+  const { LIST } = await from('server/scripts/release/bridges.ts');
+  const ours = LIST.nets[net]?.find((x) => x.mark === 'ok')?.version;
+  const shaOf = async (path, v) => (await api(`${homeOf(net)}/contents/${path}?ref=v${v}`).catch(() => null))?.sha;
+  const moved = [];
+  for (const path of ours ? READ[net] ?? [] : []) {
+    const was = await shaOf(path, ours);
+    // Файл убрали или GitHub не ответил: пусть лучше посмотрят лишний раз.
+    if (!was || was !== (await shaOf(path, version))) moved.push(`- https://github.com/${homeOf(net)}/blob/v${version}/${path}`);
+  }
   writeFileSync(to, `Версия ${version} поставилась рядом с CRM, ${far}, обновилась с прежней и вернулась обратно. С настоящим номером или аккаунтом её здесь не проверяли.
 
 Что сделать владельцу:
@@ -282,7 +308,9 @@ ${JSON.stringify(r, null, 2)}
 Что нового у авторов: https://github.com/${homeOf(net)}/releases/tag/v${version}
 
 Какие настройки поменялись у самих авторов${diff ? ':\n\n```diff\n' + diff + '\n```' : ': никакие.'}
-`);
+${READ[net] ? `
+Слова моста CRM знает наизусть: \`BRIDGE_SAYS\` в \`server/src/modules/messengers/nets/${net}.ts\` и \`deploy/lib/bridge-log.ts\`. ${moved.length ? `Эти исходники с версии ${ours} поменялись или пропали, до записи в список сверьте перечни с ними:\n\n${moved.join('\n')}` : `Исходники, по которым они сверены, с версии ${ours} не менялись.`} Часть слов приходит из mautrix-go: посмотрите, какую его версию называет \`go.mod\`, и сверьте \`bridgev2/portal.go\`.
+` : ''}`);
 }
 
 const ACTS = { list: [list, 0], sign: [sign, 3], walk: [walk, 5], tell: [tell, 3] };

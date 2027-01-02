@@ -1,7 +1,8 @@
-// Список «Личное» у номера: с кем переписку CRM не берёт. Выбирают из контактов телефона или вписывают телефон, а там, где людей знают по имени, и @имя.
+// Список «Личное» у номера: с кем переписку CRM не берёт. Выбирают из контактов телефона или вписывают телефон, а там, где людей знают по имени, и @имя. Instagram телефонов и контактов не даёт: остаётся @имя.
 import { useEffect, useState, type FormEvent } from 'react';
 import { dateText, tr } from '@crm/shared/i18n';
 import { nickOf, type AddedPersonal, type AddPersonal, type PersonalChat, type PhoneContact } from '@crm/shared/messengers';
+import { netOf } from '@crm/shared/upgrade/bridges';
 import { api, useGet, useSend } from '../../../app/api';
 import { Dialog, Loading } from '../../../ui/kit';
 import { say } from '../../../ui/toast';
@@ -34,14 +35,14 @@ export function PersonalDialog({ id, channel, name, onClose }: { id: string; cha
       setAsking(null);
     },
   });
-  const nick = words.nicks ? nickOf(who) : null;
+  const nick = words.nicks ? nickOf(who, netOf(channel) ?? undefined) : null;
   const [odd, setOdd] = useState<string | null>(null);
   const wrong = odd ?? add.error?.fields.phones ?? add.error?.fields.nicks;
   const back = useSend((skip: string) => api.del(`${url}/personal/${skip}`), { refresh: ['/messengers'], done: tr('Новые сообщения снова попадут во «Входящие»') });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={tr('Личное: {name}', { name })} about={tr('Переписку с этими людьми CRM не берёт: она остаётся только в телефоне.')}>
       <div className="mail channel-personal">
-        <label className="input-field"><span>{tr('Найти в контактах телефона')}</span><input className="input" type="search" placeholder={words.personalFind} value={text} onChange={(e) => setText(e.target.value)} /></label>
+        {words.contacts && <label className="input-field"><span>{tr('Найти в контактах телефона')}</span><input className="input" type="search" placeholder={words.personalFind} value={text} onChange={(e) => setText(e.target.value)} /></label>}
         {find.length >= LETTERS && (found.error ? <p className="form-error">{found.error.message}</p> : !found.data ? <Loading /> : found.data.length ? (
           <ul className="panel mail-list">
             {found.data.map((c) => (
@@ -52,7 +53,7 @@ export function PersonalDialog({ id, channel, name, onClose }: { id: string; cha
             ))}
           </ul>
         ) : <p className="hint">{words.personalNone}</p>)}
-        <form data-kept className="channel-line" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!who.trim() || add.isPending) return; const bad = oddPerson(words, [who.trim()]); setOdd(bad); if (!bad) add.mutate(nick ? { nicks: [nick] } : { phones: [who.trim()] }); }}>
+        <form data-kept className="channel-line" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!who.trim() || add.isPending) return; const bad = oddPerson(channel, [who.trim()]); setOdd(bad); if (!bad) add.mutate(nick ? { nicks: [nick] } : { phones: [who.trim()] }); }}>
           <label className="input-field"><span>{words.personalField}</span><input className="input" type={words.nicks ? 'text' : 'tel'} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={words.personalLine} value={who} onChange={(e) => { setWho(e.target.value); setOdd(null); }} aria-invalid={!!wrong || undefined} /></label>
           <button type="submit" className="btn" disabled={!who.trim() || add.isPending}>{tr('Добавить')}</button>
         </form>

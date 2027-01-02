@@ -58,7 +58,7 @@ let id = '';
 let dialog = '';
 test('WhatsApp уже работает: программа стоит, номер подключён, клиент пишет', async () => {
   const first = await p.publish(1, versions('0.2612.0'));
-  assert.deepEqual(first.bridges.map((b) => [b.net, b.state, b.app]), [['wa', 'none', undefined], ['tg', 'none', null]], 'ключи нужны только Телеграму, и их ещё нет');
+  assert.deepEqual(first.bridges.map((b) => [b.net, b.state, b.app]), [['wa', 'none', undefined], ['tg', 'none', null], ['ig', 'none', undefined]], 'ключи нужны только Телеграму, и их ещё нет');
   assert.equal((await p.ask('wa', 'install', '0.2612.0')).state, 'on', p.log());
   ({ id: waId } = await ok(t.admin.post('/channels/accounts', { channel: 'whatsapp_bridge', name: 'WhatsApp продаж', data: { vanish: 'wipe', calls: 'wait' } })));
   await ok(t.admin.post(`/messengers/${waId}/login`, { agree: 1 }));
@@ -183,7 +183,7 @@ test('ключи заменили: мост перезапустился с но
 test('ИИ-агент видит состояние, а ключей не видит и вписать их не может', async () => {
   const agent = await makeKey(t, t.admin, { scopes: { messengers: { '*': 'write' } } });
   const state = await agent.ok('bridges.state');
-  assert.deepEqual(state.bridges.map((b: { net: string; state: string; needs_keys: boolean; numbers: number }) => [b.net, b.state, b.needs_keys, b.numbers]), [['wa', 'on', false, 1], ['tg', 'on', false, 1]]);
+  assert.deepEqual(state.bridges.map((b: { net: string; state: string; needs_keys: boolean; numbers: number }) => [b.net, b.state, b.needs_keys, b.numbers]), [['wa', 'on', false, 1], ['tg', 'on', false, 1], ['ig', 'none', false, 0]]);
   const { items } = await agent.ok('messengers.numbers');
   assert.deepEqual(items.map((x: { channel: string; state: string; nick?: string }) => [x.channel, x.state, x.nick]), [['whatsapp_bridge', 'on', undefined], ['telegram_bridge', 'on', 'shop']]);
   for (const secret of [NEW_KEYS.hash, String(NEW_KEYS.id)]) assert.ok(!JSON.stringify([state, items]).includes(secret));

@@ -16,6 +16,8 @@ interface NetConfig {
   /** app: ключи приложения, которые компания получила у сервиса. Они нужны не всем: needsApp. */
   network: (app: BridgeApp | null) => Record<string, any>;
   backfill: Record<string, unknown>;
+  /** О новом человеке в «Запросах» мост рассказывает только в журнале, и только подробном. Присмотр отдаёт отметки об этом вместе с пульсом, остальное из подробных строк не уходит никуда. */
+  requests?: true;
   words: NetWords;
 }
 /** Где служба говорит о тех, кто работает через мост: в WhatsApp это номера, в остальных сетях аккаунты. */
@@ -75,6 +77,29 @@ const CONFIGS: Partial<Record<BridgeNet, NetConfig>> = {
       remove: mark('Мост уберётся вместе с ключами сеансов. Переписка и ключи с my.telegram.org останутся, а аккаунты придётся подключить заново. Сначала отключите их на странице «Каналы»: иначе сеанс CRM останется в телефоне, «Настройки», «Устройства».'),
     },
   },
+  ig: {
+    bot: 'instagrambot',
+    network: () => ({
+      // Кем мост представляется, настройки нет: приложением Instagram на телефоне, и человек видит это в предупреждении. Дефис CRM считает пустым именем.
+      displayname_template: '{{or .DisplayName .Username "-"}}',
+      proxy_media: false, proxy_other: false,
+      min_full_reconnect_interval_seconds: 3600, force_refresh_interval_seconds: 72_000, cache_connection_state: true,
+      // Чужие истории, публикации и ролики мост не открывает: автор истории увидел бы просмотр.
+      disable_xma_backfill: true, disable_xma_always: true,
+      // Ответов на вход в журнале быть не должно, даже с вырезанным паролем.
+      disable_typing: false, disable_view_once: true, log_redacted_login_responses: false,
+      // Старые чаты не листает.
+      thread_backfill: { batch_count: 0, batch_delay: '2s', max_concurrent: 0 },
+    }),
+    // Ноль здесь нельзя: первое сообщение нового человека приходит только догрузкой. Написанное до подключения отсекает CRM.
+    backfill: { enabled: true, max_initial_messages: 5, max_catchup_messages: 100, queue: { enabled: false, manual: false } },
+    requests: true,
+    words: {
+      quiet: mark('Мост запустился, но аккаунты за {n} {n|минуту|минуты|минут} не вернулись на связь'),
+      older: mark('{why}. Работает прежняя версия с данными на миг обновления. Если аккаунт не вернётся на связь, подключите его заново'),
+      remove: mark('Мост уберётся вместе с ключами сеансов. Переписка останется, а аккаунты придётся подключить заново. Сначала отключите их на странице «Каналы»: иначе сеанс CRM останется в Instagram, в списке «Где вы вошли».'),
+    },
+  },
 };
 /** Сети, для которых эта версия умеет собрать настройку. Остальные в типах названы заранее. */
 export const READY_NETS = Object.keys(CONFIGS) as readonly BridgeNet[];
@@ -84,6 +109,8 @@ const configOf = (net: BridgeNet): NetConfig => {
   return own;
 };
 export const wordsFor = (net: BridgeNet): NetWords => configOf(net).words;
+/** Мост этой сети отмечает в журнале «Запросы». */
+export const tellsRequests = (net: BridgeNet): boolean => !!configOf(net).requests;
 export interface ConfigPaths {
   /** Папка моста: база и ключи номеров. */
   data: string;
@@ -110,6 +137,8 @@ export const bridgeConfig = (door: BridgeDoor, needs: BridgeNeeds | null, at: Co
     portal_event_buffer: 64,
     send_reconnect_wait: '30s', unknown_error_auto_reconnect: '1m', bridge_status_notices: 'none', bridge_mute: false,
     phone_numbers_in_profile: true,
+    // Имя и снимок собеседника лежат в его профиле. Повторять их в описании чата незачем: имена из старых чатов CRM не хранит.
+    private_chat_portal_meta: false,
     portal_create_filter: { mode: 'deny', list: [...(BRIDGE_NEVER[door.net] ?? []), ...(needs?.deny ?? []).map((d) => (d.receiver === null ? d.chat : { id: d.chat, receiver: d.receiver }))] },
     permissions: { 'crm.local': 'user', '@admin:crm.local': 'admin' },
   },
@@ -119,7 +148,7 @@ export const bridgeConfig = (door: BridgeDoor, needs: BridgeNeeds | null, at: Co
   backfill: configOf(door.net).backfill,
   encryption: { allow: false },
   // Журнал уходит только в присмотр (bridge-run.ts): в нём телефоны и имена.
-  logging: { min_level: 'info', writers: [{ type: 'stdout', format: 'json' }] },
+  logging: { min_level: tellsRequests(door.net) ? 'debug' : 'info', writers: [{ type: 'stdout', format: 'json' }] },
 });
 
 /** Файл run.json: что и как запускает присмотр. Собирается вместе с настройкой перед каждым запуском. */
@@ -135,6 +164,8 @@ export interface BridgeRun {
   /** Сколько миллисекунд ждать CRM и как часто проверять. */
   patience: number;
   every: number;
+  /** Сколько последних отметок о «Запросах» держать в пульсе. Нет числа: мост этой сети о них не рассказывает, и в пульсе этого поля нет. */
+  requests?: number;
 }
 /** Мост закончился с этим кодом: настройка или база ему не подходят, и новый запуск ничего не изменит. 15 и 18: базу эта версия не читает. */
 export const FINAL = [10, 11, 15, 17, 18, 31, 32];

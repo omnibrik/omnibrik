@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { ChannelsPage, DialogDetail, InboxList } from '@crm/shared/talk';
-import { patience } from '../src/core/channels.ts';
+import { patience, timeFor } from '../src/core/channels.ts';
 import type { TgConnection, TgMessage } from '../src/modules/telegram/net.ts';
 import { upload } from './talk-kit.ts';
 import { calm, connect, ok, Phone, telegram, testApp, type Client, type FakeBot, type Telegram, type TestApp } from './telegram-kit.ts';
@@ -39,14 +39,22 @@ const says = (connection: string, from: ReturnType<typeof person>, text: string)
 const check = (id: string) => ok<{ ok: boolean; text: string }>(t.admin.post(`/channels/accounts/${id}/check`));
 const add = (name: string, data: object) => ok<{ id: string }>(t.admin.post('/channels/accounts', { channel: 'telegram_business', name, data: { bot: '@desk_bot', ...data } }));
 
-/** Три файла, на которые не хватает времени: повтор досылает остальное, и каждый файл уходит один раз. */
+/**
+ * Три файла, на которые не хватает времени: повтор досылает остальное, и каждый файл уходит один раз.
+ * Бот думает над файлом дольше, чем отпущено на всё сообщение, но меньше, чем на один запрос: срок всегда кончается посреди первого файла, как бы ни был загружен компьютер. Лишь бы первый файл ушёл раньше срока, а на это здесь три секунды.
+ * Оба срока складываются из patience (timeFor): на три файла 6000 - 3 * 1000, на один 6000 - 1000. Отрицательное число нужно только для этого.
+ */
+const TIGHT = { send: 6000, file: -1000, grace: 15_000 };
+const THINKS = 4000;
 async function slowly(dialogId: string, chat: number): Promise<void> {
   const files = await Promise.all(['1', '2', '3'].map((x) => upload(t, anna, `${x}.pdf`, 'application/pdf')));
   const was = { ...patience };
   const from = bot.sent(chat).length;
   const names = () => bot.sent(chat).slice(from).map((c) => c.params.document.name);
-  Object.assign(patience, { send: 400, file: 1, grace: 3000 });
-  bot.slow.sendDocument = 100;
+  Object.assign(patience, TIGHT);
+  const [all, one] = [timeFor([{ size: 2000 }, { size: 2000 }, { size: 2000 }]), timeFor([{ size: 2000 }])];
+  assert.ok(all < THINKS && THINKS < one, 'сроки проверки подобраны так');
+  bot.slow.sendDocument = THINKS;
   try {
     const { id } = await ok(anna.post(`/inbox/${dialogId}/messages`, { text: '', files }));
     await wait();
@@ -55,6 +63,7 @@ async function slowly(dialogId: string, chat: number): Promise<void> {
     assert.match((await show()).error!, /слишком много времени/);
     assert.deepEqual(names(), ['1.pdf'], 'начатое доведено до конца, новое не начато');
     Object.assign(patience, was);
+    bot.slow = {};
     await ok(anna.post(`/inbox/messages/${id}/retry`));
     await wait();
     assert.equal((await show()).status, 'sent');

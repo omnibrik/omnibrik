@@ -1,13 +1,10 @@
 // Телеграм с обычного аккаунта. Мост зовёт и наш аккаунт, и собеседника внутренним номером: телефон человек открывает не всем, а @имя есть не у всех.
 // Слова и виды сообщений взяты из исходников моста v0.2612.0: pkg/connector/tomatrix.go, handletelegram.go, login.go. Вышла новая версия: сверить их заново.
 import { createHash } from 'node:crypto';
-import { dateText, mark, phrase, tr, type Phrase } from '@crm/shared/i18n';
-import { formatInZone } from '@crm/shared/slots';
+import { mark, phrase, tr, type Phrase } from '@crm/shared/i18n';
 import { BRIDGE_NEVER, BRIDGES } from '@crm/shared/upgrade/bridges';
-import { zoned } from '@crm/shared/zone';
-import { companyToday, companyZone } from '../../../core/lang.ts';
 import type { Db } from '../../../db.ts';
-import { DOMAIN, MAX_FILE, minuteUp, tail, type Wire } from '../kit.ts';
+import { clock, DOMAIN, MAX_FILE, tail, type Wire } from '../kit.ts';
 import type { Moved, Net, Notice, Plain, Refused, Self } from './index.ts';
 
 const IDS = 'com.beeper.bridge.identifiers';
@@ -42,11 +39,6 @@ const REFUSALS: Record<string, () => string> = {
 };
 /** Прошлая попытка дошла, или правка ничего не меняет: делать больше нечего. */
 const DONE = ['RANDOM_ID_DUPLICATE', 'MESSAGE_NOT_MODIFIED'];
-/** До какого времени просили подождать: часы компании, а если это уже не сегодня, то и день. */
-function clock(until: Date): string {
-  const at = minuteUp(until);
-  return zoned(at, companyZone()).date === companyToday() ? formatInZone(at.toISOString(), companyZone()) : dateText(at, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: companyZone() });
-}
 function fail(info: string): Refused {
   const [, code = '', n = ''] = /rpc error code \d+: ([A-Z][A-Z0-9_]+)(?: \((\d+)\))?/.exec(info) ?? [];
   if (!code) {
@@ -210,6 +202,7 @@ export const tg: Net = {
     const nick = ids.find((x) => /^telegram:[a-z][a-z0-9_]{2,31}$/i.test(x));
     return { name: name === '-' ? '' : name, phone: digits(ids.find((x) => /^tel:\+?\d{5,20}$/.test(x))), nick: nick?.slice(9) ?? '', bot: p?.['com.beeper.bridge.is_network_bot'] === true };
   },
+  unnamed: 'name',
   contacts: 'bridge',
 
   never: {
@@ -221,6 +214,7 @@ export const tg: Net = {
   lives: [],
   // В десять минут мост бросает вход сам и на поздний пароль отвечает безымянной ошибкой.
   loginLife: 9.5 * 60_000,
+  answerWait: 60_000,
   strange: 'unsupported',
   form: (x, base) => {
     const id = String(x.step_id ?? '');

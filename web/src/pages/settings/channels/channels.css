@@ -90,8 +90,22 @@
 .channel-line > .input-field { flex: 1 1 200px; }
 /* Вопросы моста после кода. «Остановить» стоит слева, а «Продолжить» справа: шаг сменяется сам, и нажатие не должно попасть не в ту кнопку. */
 .dialog-actions > .channel-stop { margin-right: auto; }
+.dialog-actions:has(> .channel-stop) { flex-wrap: wrap; }
+.dialog-actions > .channel-after { order: 1; }
 .channel-busy { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.channel-busy > .spinner { flex: none; }
 .channel-number { font-size: 34px; font-weight: 600; letter-spacing: 0.08em; line-height: 1.2; text-align: center; font-variant-numeric: tabular-nums; }
+.channel-secret { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+/* Знаки с картинки: она тёмная на светлом, поэтому фон белый в любой теме. */
+.channel-picture { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.channel-picture img { display: block; max-width: 100%; max-height: 180px; padding: 6px; border: 1px solid var(--line); border-radius: calc(10px * var(--round)); background: #fff; }
+/* Потерянное сообщение: заметнее обычного предупреждения, и рядом то, чем его исправить. */
+.channel-missed { display: flex; gap: 10px; padding: 14px 16px; border: 1px solid var(--warn); border-radius: calc(12px * var(--round)); background: var(--warn-soft); overflow-wrap: anywhere; }
+.channel-missed > svg { flex: none; margin-top: 2px; color: var(--warn); }
+.channel-missed > div { display: grid; gap: 10px; min-width: 0; }
+.channel-missed p { margin: 0; font-weight: 500; }
+/* На телефоне состояние не обрезаем: не поместилось рядом с названием, стоит под ним. */
+@media (max-width: 700px) { .mail-box-top:has(> .channel-name) { flex-wrap: wrap; } }
 /* Ключи приложения. */
 .channel-keys { display: grid; gap: 8px; }
 .channel-keys dd small { display: block; color: var(--ink-2); }

@@ -11,6 +11,7 @@ import { leaveNumber } from './login.ts';
 import { NETS, type Net } from './nets/index.ts';
 import { ahead, askStates, bridgeWorks, countNumbers, findNumber, holds, isHeld, setState, tellNeeds, viewOf } from './numbers.ts';
 import { forgetPeople } from './people.ts';
+import { asking } from './rooms.ts';
 import { act, send } from './send.ts';
 import { isShutChat, PERSONAL } from './skip.ts';
 
@@ -42,6 +43,12 @@ async function notYet(db: Db, net: Net, contactId: string): Promise<string | nul
     and not exists (select 1 from client_messages m where m.contact_id = c.id and (m.incoming or m.status in ('sent', 'delivered', 'read')))`;
   return x ? net.words.cold.why(x.until) : null;
 }
+/** Человек написал впервые, и его чат ещё в «Запросах». Ответ сам переводит его в обычные: об этом нужно знать заранее. */
+const asked = async (db: Db, contactId: string): Promise<string | null> =>
+  (await db`select 1 from contacts c join messenger_rooms r on r.account_id::text = c.account and r.chat = c.address where c.id = ${contactId} and ${asking(db)} limit 1`).length ? tr('Запрос на переписку. Ответите, и он будет принят') : null;
+/** То же для списка диалогов: в каких из них чат ещё не принят. */
+const askedIn = async (db: Db, net: Net, ids: string[]): Promise<string[]> =>
+  (await db<{ id: string }[]>`select distinct c.dialog_id as id from contacts c join messenger_rooms r on r.account_id::text = c.account and r.chat = c.address where c.dialog_id = any(${ids}::uuid[]) and c.channel = ${net.channel} and ${asking(db)}`).map((x) => x.id);
 async function facts(db: Db, net: Net, a: Account): Promise<AccountFact[]> {
   const n = await findNumber(db, a.id);
   const [last] = await db<{ at: Date | null }[]>`select max(last_in_at) as at from contacts where channel = ${net.channel} and account = ${a.account}`;
@@ -49,8 +56,8 @@ async function facts(db: Db, net: Net, a: Account): Promise<AccountFact[]> {
 }
 
 const open = (sql: Sql, net: Net): void => registerChannel({
-  id: net.channel, ...net.face, note: mark('неофициально'), address: 'id', oneByOne: true,
-  act: (x) => act(sql, net, x), send: (m) => send(sql, net, m), alive: (db, id) => holds(db, net, id), shut: (db, id) => shut(db, net, id),
+  id: net.channel, ...net.face, ...(net.bare ? { apart: true } : {}), note: mark('неофициально'), address: 'id', oneByOne: true,
+  act: (x) => act(sql, net, x), send: (m) => send(sql, net, m), alive: (db, id) => holds(db, net, id), shut: (db, id) => shut(db, net, id), ...(net.requests ? { hint: asked, asks: (db, ids) => askedIn(db, net, ids) } : {}),
   firstWait: async (db, id) => { const until = (await findNumber(db, id))?.cold_until ?? null; return (ahead(until) && net.words.cold?.why(until)) || null; },
   connect: {
     fields: fields(net), obstacle: () => bridgesOff()?.text ?? null, check: (_sql, a) => check(sql, net, a), facts: (db, a) => facts(db, net, a),

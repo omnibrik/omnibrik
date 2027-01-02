@@ -42,7 +42,7 @@ test('подпись диалога: @имя, потом телефон, пот�
   await says(3, { text: 'Привет' });
   const seen = [];
   for (const n of [1, 2, 3]) { const d = await look(chatOf(n)); seen.push([d.name, d.contacts[0].label, d.contacts[0].phone]); }
-  assert.deepEqual(seen, [['Анна', '@Anna_K', '12025550111'], ['Борис', '+12025550112', '12025550112'], ['Скрытый номер, …03', 'Скрытый номер, …03', '']]);
+  assert.deepEqual(seen, [['Анна', '@Anna_K', '12025550111'], ['Борис', '+12025550112', '12025550112'], ['Без имени, …03', 'Без имени, …03', '']]);
   // Клиент удалил аккаунт: мост пишет вместо имени «-», а имя в диалоге остаётся.
   await b.meet(chatOf(1), { name: '-' });
   assert.equal((await look(chatOf(1))).name, 'Анна');

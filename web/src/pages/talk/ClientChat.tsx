@@ -1,6 +1,6 @@
 // Переписка с клиентом. Выглядит иначе, чем обсуждение внутри: другой фон поля и подпись «Увидит клиент».
 import './talk.css';
-import { ArrowDown, ArrowUp, Eye, StickyNote, TextQuote, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, MailQuestion, StickyNote, TextQuote, X } from 'lucide-react';
 import { DropdownMenu } from 'radix-ui';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { tr } from '@crm/shared/i18n';
@@ -15,7 +15,7 @@ import { Bubble } from './Bubble';
 import { Brand } from '../../ui/Brand';
 import { useChannels } from './channels';
 import { Composer, type ComposerHandle } from './Composer';
-import { useReply } from './drafts';
+import { useReply, type Saved } from './drafts';
 import { clock, dayName, hour, MessageText } from './parts';
 import { TemplateForm } from './TemplateForm';
 import { useTyping } from './typing';
@@ -210,9 +210,20 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
         {contact?.until && !contact.closed && <small title={tr('Обычным сообщением можно ответить до {at}', { at: clock(contact.until) })}>{phone ? (isNextDay(contact.until) ? tr('до завтра, {time}', { time: hour(contact.until) }) : tr('до {time}', { time: clock(contact.until) })) : tr('Ответить до {at}', { at: clock(contact.until) })}</small>}
       </p>
       {contact?.closed && <p className="chat-note" role="status">{contact.closed}</p>}
+      {contact?.hint && !contact.closed && <p className="chat-note chat-ask" role="status"><MailQuestion size={15} aria-hidden="true" /> {contact.hint}</p>}
       {start?.wait ? <p className="chat-note" role="status">{start.wait}</p> : start && (start.template ? <p className="chat-note">{tr('Клиент ещё не писал сюда: первым уйдёт только одобренный шаблон')}</p> : channel.oneByOne && <p className="chat-note">{tr('Вы пишете первыми. Пишите только тем, кто вас ждёт: за одинаковые сообщения незнакомым людям сервис блокирует аккаунт')}</p>)}
     </>
   );
+
+  /** Подписей к файлам у этого сервиса нет, и цитаты у документа тоже. Об этом нужно знать до отправки, а не увидеть потом в переписке. */
+  const warn = (d: Saved) => {
+    if (!channel?.apart || !d.files.length) return null;
+    const bare = d.files.every((f) => !/^(image|video)\/|^audio\/mp4/.test(f.mime ?? ''));
+    const text = d.text.trim() ? tr('{n|Файл|Файлы|Файлы} и текст уйдут отдельными сообщениями: подписей к файлам в {name} нет.', { n: d.files.length, name: channel.name })
+      : !contact ? tr('Первым сообщением этому человеку можно отправить только текст. Напишите пару слов, а файл отправьте следом')
+      : reply && bare ? tr('Цитату к такому файлу {name} не ставит. Допишите пару слов, и она будет у них.', { name: channel.name }) : null;
+    return text && <p className="chat-note" role="status">{text}</p>;
+  };
 
   const pictures = useMemo(() => messages.filter((m) => !m.removed).flatMap((m) => m.files.filter(isPicture)), [messages]);
   // Заметка старше первого показанного сообщения откроется вместе с ним.
@@ -248,11 +259,8 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
         </div>
       ) : (
         <Composer
-          ref={box} draftKey={`client:${id}`} label={tr('Ответ клиенту')} placeholder={replies?.length && !isTouch() ? tr('Ответ клиенту. «/» чтобы вставить заготовку') : tr('Ответ клиенту')} button={tr('Отправить клиенту')} main={main} maxFiles={channel.limits.files} voice={channel.voice} onType={tellTyping} replies={replies} onReply={fill}
-          onSend={async (m) => {
-            if (m.text.length > channel.limits.text) throw new Error(tr('Слишком длинно для канала «{name}»: {n} из {max}', { name: channel.name, n: m.text.length, max: channel.limits.text }));
-            await put({ text: m.text, files: m.files.map((f) => f.id), replyTo: reply?.id, ...(asksSubject && subject.trim() ? { subject } : {}) });
-          }}
+          ref={box} draftKey={`client:${id}`} label={tr('Ответ клиенту')} placeholder={replies?.length && !isTouch() ? tr('Ответ клиенту. «/» чтобы вставить заготовку') : tr('Ответ клиенту')} button={tr('Отправить клиенту')} main={main} maxFiles={channel.limits.files} voice={channel.voice} max={channel.limits.text} notes={warn} asFile={channel.voiceAsFile && { mimes: channel.voiceAsFile, text: tr('Этот браузер не умеет записывать голосовые для {name}: клиент получит запись обычным файлом. Голосовое можно записать в другом браузере или в телефоне.', { name: channel.name }) }} onType={tellTyping} replies={replies} onReply={fill}
+          onSend={(m) => put({ text: m.text, files: m.files.map((f) => f.id), replyTo: reply?.id, ...(asksSubject && subject.trim() ? { subject } : {}) })}
           above={(
             <>
               {head}

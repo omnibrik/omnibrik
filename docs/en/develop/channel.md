@@ -42,6 +42,7 @@ await receive(tx, { channel: 'example', account, address: '+12025550123', name: 
 - `confirmed` is only for what the service itself has verified. Conversations of one person with such a phone are joined without questions.
 - `out: true`: we wrote it, but outside the CRM, for example from a phone. With `meta: { byPhone: true }` the message is marked **From the phone**.
 - `meta: { hidden: 'phone' }`: the content can only be seen in the app on the phone, for example a view-once photo. Pass the words shown instead of it as a phrase in `meta.words` too: everyone reads them in their own language. Did the service open it later after all? Pass the real content through `receiveAct`: `kind: 'edit'`, `reveal: true` and `files`. It doesn’t count as an edit.
+- `meta: { link: { url, name, note } }`: what the message points to, for example the story the client replied to. `name` and `note` are phrases. The link goes under the text.
 - Save files first with `storeFile` from `modules/bases/files.ts`, and pass their ids in `files`.
 
 ## Sending
@@ -76,6 +77,10 @@ The number works, but this particular client can no longer be answered from here
 
 Replies work, but the service won’t let you write to strangers for now? Return the reason from `firstWait(db, account)`: people see it before sending, along with the time if you name it. Messages to those people themselves are refused by `shut`.
 
+Replies work, but there’s something to know about this chat in advance? Return a hint from `hint(db, contactId)`. Is the chat still among the requests in the service itself? Name such conversations in `asks(db, dialogIds)`: they’re marked **Request** in the list.
+
+The service has no captions for files? Send the files and the text as separate messages and declare `apart: true`: the employee is told before sending.
+
 ## Editing, deleting, reactions
 
 Declare in `acts` what the service can do and for how many minutes after sending (0: no limit), and write `act`.
@@ -89,6 +94,7 @@ async act(a) {
 ```
 
 - The buttons appear by themselves and only where this is still possible. The server checks rights and time limits.
+- The service lets you edit one message only a few times? Put that number into `edits`.
 - Errors of `act` are the same as those of `send`. Until the service accepts an edit, the CRM keeps the old text.
 - `receiveAct` passes on the same things done by the client. `wipe: true` erases the message on our side too: for disappearing messages.
 - A person decided that this conversation does not belong here: `forgetContact` erases the address and everything written through it. The conversation stays if the client has other addresses.
@@ -96,7 +102,7 @@ async act(a) {
 
 ## Voice messages
 
-A recording from the CRM comes to `send` as an ordinary file in `m.files`. List in `voice` which sound the service accepts, best first: `audio/ogg` (OPUS codec, one channel), `audio/mp4` (AAC) or `audio/wav`. Browsers record differently, and the CRM converts the recording to the first suitable kind itself. Without `voice` the employee records what plays almost everywhere: `audio/mp4` or `audio/wav`. There is no record button if `limits.files` is 0.
+A recording from the CRM comes to `send` as an ordinary file in `m.files`. List in `voice` which sound the service accepts, best first: `audio/ogg` (OPUS codec, one channel), `audio/mp4` (AAC) or `audio/wav`. Browsers record differently, and the CRM converts the recording to the first suitable kind itself. Without `voice` the employee records what plays almost everywhere: `audio/mp4` or `audio/wav`. There is no record button if `limits.files` is 0. Will the client get some kind from `voice` as an ordinary file? Repeat it in `voiceAsFile`, and people are told before recording.
 
 ## Reply window and templates
 

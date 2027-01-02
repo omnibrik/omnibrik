@@ -213,10 +213,16 @@ async function whose(sql: Sql, a: Account): Promise<Me> {
   if (!mine) throw new ChannelError(wanted ? tr('Ключу не открыт аккаунт @{name}. Открыты: {list}', { name: wanted, list: list.map((x) => `@${x.username}`).join(', ') }) : tr('Ключу открыто несколько аккаунтов: {list}. Впишите ник нужного', { list: list.map((x) => `@${x.username}`).join(', ') }), { at: 'username' });
   return { key: mine.id, username: mine.username ?? '', login: 'unified', expires };
 }
+/** Этот аккаунт уже вошёл сюда именем и паролем, через мост: каждое сообщение пришло бы дважды. Внутренний номер у Meta другой, поэтому сверяем @имя. Обратный случай закрывает сам вход, Net.taken в messengers/nets. */
+async function twice(sql: Sql, username: string): Promise<void> {
+  const [a] = username ? await sql<{ name: string }[]>`select a.name from messenger_accounts m join channel_accounts a on a.id = m.account_id where m.net = 'ig' and lower(m.nick) = ${username.toLowerCase()} and m.own <> '' and m.state <> 'new' and a.archived_at is null limit 1` : [];
+  if (a) throw new ChannelError(tr('Этот аккаунт уже подключён именем и паролем, здесь он называется «{name}». Каждое сообщение пришло бы дважды: отключите то подключение и повторите', { name: a.name }));
+}
 async function check(sql: Sql, a: Account): Promise<void> {
   const { appId } = a.data;
   const { token = '', appSecret = '' } = secretsOf(a);
   const me = await whose(sql, a);
+  await twice(sql, me.username);
   const [other] = await sql<{ name: string }[]>`select a.name from meta_accounts m join channel_accounts a on a.id = m.account_id and a.archived_at is null where m.channel = ${INSTAGRAM} and m.key = ${me.key} and a.id <> ${a.id}`;
   if (other) throw new ChannelError(tr('Это уже подключено: «{name}»', { name: other.name }));
   for (const was of await sql<Account[]>`select a.* from meta_accounts m join channel_accounts a on a.id = m.account_id and a.archived_at is not null where m.channel = ${INSTAGRAM} and m.key = ${me.key} and a.id <> ${a.id} order by a.archived_at desc`) await atomic(sql, (tx) => takeOver(tx, a, was));

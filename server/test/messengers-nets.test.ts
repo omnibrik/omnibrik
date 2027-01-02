@@ -440,7 +440,7 @@ test('отключили последний номер одной сети: лю
   assert.equal((await numberView(t, shop)).state, 'on');
 });
 
-test('миграция 1018 на живых строках WhatsApp: номер остаётся подключён, «Личное» на месте', async () => {
+test('миграции 1018 и 1019 на живых строках WhatsApp: номер остаётся подключён, «Личное» на месте, имён в описании чата больше нет', async () => {
   const name = `crm_test_${Date.now().toString(16).slice(-10).padStart(10, '0')}`;
   const [main, sql] = [connect(databaseUrl('postgres'), 1), connect(databaseUrl(name), 1)];
   const dir = mkdtempSync(join(tmpdir(), 'crm-migrations-'));
@@ -454,7 +454,13 @@ test('миграция 1018 на живых строках WhatsApp: номер 
     await sql`insert into messenger_accounts (account_id, net, phone, state) values (${id}, 'wa', '70000000001', 'on'), (${fresh}, 'wa', '', 'new')`;
     await sql`insert into messenger_people (id, profile, phone) values ('@whatsapp_77035551001:crm.local', '{"displayname":"Айгерим"}', '77035551001')`;
     await sql`insert into messenger_skip (account_id, kind, chat, phone) values (${id}, 'personal', '', '77035551002'), (${id}, 'group', '1@g.us', '')`;
+    const about = { type: 'm.bridge', sender: '@bot:crm.local', content: { bridgebot: '@bot:crm.local', protocol: { id: 'whatsapp' }, channel: { id: '77035551001@s.whatsapp.net', 'fi.mau.receiver': '70000000001', displayname: 'Айгерим', avatar_url: 'mxc://crm.local/a' } } };
+    const state = { 'm.bridge x': about, 'uk.half-shot.bridge x': { ...about, type: 'uk.half-shot.bridge' }, 'm.room.member @whatsapp_77035551001:crm.local': { type: 'm.room.member', content: { membership: 'join' } } };
+    await sql`insert into messenger_rooms (id, account_id, chat, peer, state) values ('!a:crm.local', ${id}, '77035551001@s.whatsapp.net', '@whatsapp_77035551001:crm.local', ${sql.json(state)}), ('!b:crm.local', ${id}, 'b', '', '{}')`;
     await migrate(sql);
+    const [a, b] = await sql<{ state: any }[]>`select state from messenger_rooms order by id`;
+    for (const k of ['m.bridge x', 'uk.half-shot.bridge x']) assert.deepEqual(a.state[k].content, { channel: { id: '77035551001@s.whatsapp.net', 'fi.mau.receiver': '70000000001' } }, k);
+    assert.deepEqual([Object.keys(a.state).length, a.state['m.room.member @whatsapp_77035551001:crm.local'], b.state], [3, state['m.room.member @whatsapp_77035551001:crm.local'], {}]);
     assert.deepEqual([...await sql`select own, phone, state, nick from messenger_accounts order by own desc`], [{ own: '70000000001', phone: '70000000001', state: 'on', nick: '' }, { own: '', phone: '', state: 'new', nick: '' }]);
     assert.deepEqual([...await sql`select nick, bot, contact from messenger_people`], [{ nick: null, bot: false, contact: false }]);
     await sql`insert into messenger_skip (account_id, kind, nick) values (${id}, 'personal', 'anna')`;

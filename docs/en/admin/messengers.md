@@ -2,23 +2,25 @@
 
 A client writes to the company’s regular number or account, and employees reply right in the CRM. Everything is connected on one page: **Settings**, **Channels**. For each messenger it shows how to connect it and what you’re risking.
 
-The main way is the same for all of them: a code on the screen, like in WhatsApp or Telegram on a computer. The phone keeps working.
+WhatsApp and Telegram are connected with a code on the screen, like on a computer. Instagram has no code: you sign in with a username and password. The phone keeps working.
 
 - [WhatsApp from a regular number](whatsapp.md)
 - [Telegram from a regular account](telegram.md)
+- [Instagram from a regular account](instagram.md)
 
-These are unofficial connections: the messengers themselves don’t answer for them and may block the number or the account. The same kind of connection for Instagram and X isn’t ready yet.
+These are unofficial connections: the messengers themselves don’t answer for them and may block the number or the account. The same kind of connection for X isn’t ready yet.
 
 ## What to choose
 
-| | [WhatsApp, regular number](whatsapp.md) | [Telegram, regular account](telegram.md) | [Telegram, bot](channels.md#telegram) |
-|---|---|---|---|
-| Who the client writes to | Your number | Your account | The bot |
-| What you’re risking | The number may be blocked forever | The account may be blocked after complaints or if it looks like a mailing | Nothing |
-| How long you can reply | No limit | No limit | No limit |
-| Writing first | If you allow it, up to a daily limit | If you allow it, up to a daily limit | Not possible: the client opens the bot |
-| Does the phone keep working | Yes | Yes | No phone needed |
-| What to prepare | The phone with the number, an Ubuntu server or Docker | The phone with the account, two Telegram keys, an Ubuntu server or Docker | A token from @BotFather |
+| | [WhatsApp, regular number](whatsapp.md) | [Telegram, regular account](telegram.md) | [Instagram, regular account](instagram.md) | [Telegram, bot](channels.md#telegram) |
+|---|---|---|---|---|
+| Who the client writes to | Your number | Your account | Your account | The bot |
+| What you’re risking | The number may be blocked forever | The account may be blocked after complaints or if it looks like a mailing | The account may be blocked forever | Nothing |
+| How long you can reply | No limit | No limit | No limit | No limit |
+| Writing first | If you allow it, up to a daily limit | If you allow it, up to a daily limit | If you allow it, up to a daily limit | Not possible: the client opens the bot |
+| What’s missing | Nothing important | “Delivered” | “Delivered”. The first message from a new person sometimes stays on the phone | Your own number or account: the client writes to a bot |
+| Does the phone keep working | Yes | Yes | Yes | No phone needed |
+| What to prepare | The phone with the number, an Ubuntu server or Docker | The phone with the account, two Telegram keys, an Ubuntu server or Docker | The username and password, the phone with the account, an Ubuntu server or Docker | A token from @BotFather |
 
 The CRM charges nothing for this and puts no intermediary in between. You can connect everything at once: conversations from different places come to one place, the Inbox.
 
@@ -94,7 +96,7 @@ You need a professional account and your own Meta app. Press **Connect**: the gu
 
 ## If it doesn’t work
 
-Numbers and accounts that signed in with a code have their own hints: [WhatsApp](whatsapp.md#if-it-doesnt-work), [Telegram](telegram.md#if-it-doesnt-work). This part is about the official ones.
+Regular numbers and accounts have their own hints: [WhatsApp](whatsapp.md#if-it-doesnt-work), [Telegram](telegram.md#if-it-doesnt-work), [Instagram](instagram.md#if-it-doesnt-work). This part is about the official ones.
 
 The reason is written on the connection’s card, and the administrator gets a notification. Press **Edit**: the window opens at the step where it can be fixed. Employees only see that the connection isn’t working and the administrator already knows. Most often it is:
 

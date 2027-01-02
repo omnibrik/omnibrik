@@ -13,7 +13,7 @@ import { startBaseId } from '@crm/shared/tree';
 import { read } from '../../core/read.ts';
 import { loadUser, me, need, needInbox, type SessionUser } from '../../core/access.ts';
 import { doorPeople, openAccounts } from '../../core/accounts.ts';
-import { listChannels, loadInbox, mergeDialogs, queueMessage, replyContact, retryMessage } from '../../core/channels.ts';
+import { allChannels, listChannels, loadInbox, mergeDialogs, queueMessage, replyContact, retryMessage } from '../../core/channels.ts';
 import { choiceOf } from '../../core/choices.ts';
 import { bad, conflict, forbidden, missing } from '../../core/errors.ts';
 import { audit, emit, notify } from '../../core/events.ts';
@@ -132,6 +132,7 @@ export default async function inbox(app: FastifyInstance) {
     const extras = await extrasOf(sql, u, page.map((d) => d.id));
     const titles = await titlesOf(sql, u, page.map((d) => d.row_id));
     const names = await doorNames(sql);
+    const asks = new Set((await Promise.all(allChannels().map((c) => c.asks?.(sql, page.map((d) => d.id)) ?? []))).flat());
     // Слово нашлось в самой переписке: показываем, где, и открываем диалог сразу на этом месте.
     const hits = q.search ? await sql<{ dialog_id: string; id: string; text: string }[]>`select distinct on (dialog_id) dialog_id, id, text from client_messages where dialog_id = any(${page.map((d) => d.id)}::uuid[]) and removed_at is null and text ilike ${like} order by dialog_id, at desc, id desc` : [];
     const hit = new Map(hits.map((h) => [h.dialog_id, { id: h.id, text: around(h.text, q.search) }]));
@@ -139,7 +140,7 @@ export default async function inbox(app: FastifyInstance) {
       waiting, more: list.length > PAGE,
       items: page.map((d) => {
         const { newFrom: _, ...extra } = extras.get(d.id) ?? NOTHING;
-        return { ...toCard(d, waysOf(d.ways, names), cover, titles.get(d.row_id ?? '')), ...extra, ...(q.search ? { hit: hit.get(d.id) ?? null } : {}) };
+        return { ...toCard(d, waysOf(d.ways, names), cover, titles.get(d.row_id ?? '')), ...extra, ...(asks.has(d.id) ? { asks: true as const } : {}), ...(q.search ? { hit: hit.get(d.id) ?? null } : {}) };
       }),
     };
   });

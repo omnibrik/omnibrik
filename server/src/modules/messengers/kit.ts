@@ -1,8 +1,11 @@
 // Общие слова протокола, на котором говорит мост (открытый протокол чатов Matrix). За пределы этой папки они не выходят.
-import { mark, tr } from '@crm/shared/i18n';
+import { dateText, mark, tr } from '@crm/shared/i18n';
+import { formatInZone } from '@crm/shared/slots';
 import type { BridgeDoor } from '@crm/shared/upgrade/bridges';
+import { zoned } from '@crm/shared/zone';
 import { ChannelError } from '../../core/channels.ts';
 import { faultOf } from '../../core/errors.ts';
+import { companyToday, companyZone } from '../../core/lang.ts';
 import { doorOf } from '../bridges/state.ts';
 import type { Net } from './nets/index.ts';
 
@@ -45,6 +48,11 @@ export const isPerson = (net: Net, user: string): boolean => net.ghost.test(user
 
 /** Срок, который назвал сервис, до целой минуты вверх: сказали «до 14:20», значит, в 14:20 уже можно. */
 export const minuteUp = (at: Date): Date => new Date(Math.ceil(at.getTime() / 60_000) * 60_000);
+/** Время для человека: часы компании, а если это не сегодня, то и день. */
+export function clock(time: Date): string {
+  const at = minuteUp(time);
+  return zoned(at, companyZone()).date === companyToday() ? formatInZone(at.toISOString(), companyZone()) : dateText(at, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: companyZone() });
+}
 /** Конец телефона или внутреннего номера. Больше о чате и человеке в журнал не пишется. */
 export const tail = (id: string): string => id.replace(/:crm\.local$/, '').replace(/@[a-z.]+$/, '').replace(/\D/g, '').slice(-2) || '--';
 export const grumble = (net: Net, what: string, e: unknown): void => console.error(tr('Мост {net}: {what}', { net: net.id, what }), faultOf(e));

@@ -1,0 +1,105 @@
+{
+ "network": {
+  "displayname_template": "{{or .DisplayName .Username \"-\"}}",
+  "proxy_media": false,
+  "proxy_other": false,
+  "min_full_reconnect_interval_seconds": 3600,
+  "force_refresh_interval_seconds": 72000,
+  "cache_connection_state": true,
+  "disable_xma_backfill": true,
+  "disable_xma_always": true,
+  "disable_typing": false,
+  "disable_view_once": true,
+  "log_redacted_login_responses": false,
+  "thread_backfill": {
+   "batch_count": 0,
+   "batch_delay": "2s",
+   "max_concurrent": 0
+  }
+ },
+ "homeserver": {
+  "address": "unix:/run/crm-hs/crm.sock",
+  "domain": "crm.local",
+  "software": "standard",
+  "retry_limit": 8,
+  "status_endpoint": "http://crm/_crm/state",
+  "message_send_checkpoint_endpoint": "http://crm/_crm/sent"
+ },
+ "appservice": {
+  "hostname": "/run/crm-bridge/main-ig/bridge.sock",
+  "as_token": "AS",
+  "hs_token": "HS",
+  "bot": {
+   "username": "instagrambot",
+   "displayname": "",
+   "avatar": ""
+  }
+ },
+ "database": {
+  "type": "sqlite3-fk-wal",
+  "uri": "file:/var/lib/crm-bridge/main-ig/bridge.db?_txlock=immediate"
+ },
+ "bridge": {
+  "command_prefix": "cmd-1",
+  "personal_filtering_spaces": false,
+  "split_portals": true,
+  "deduplicate_matrix_messages": true,
+  "portal_event_buffer": 64,
+  "send_reconnect_wait": "30s",
+  "unknown_error_auto_reconnect": "1m",
+  "bridge_status_notices": "none",
+  "bridge_mute": false,
+  "phone_numbers_in_profile": true,
+  "private_chat_portal_meta": false,
+  "portal_create_filter": {
+   "mode": "deny",
+   "list": [
+    {
+     "id": "17840000000000009",
+     "receiver": "17841400000000001"
+    }
+   ]
+  },
+  "permissions": {
+   "crm.local": "user",
+   "@admin:crm.local": "admin"
+  }
+ },
+ "matrix": {
+  "message_status_events": false,
+  "message_error_notices": false,
+  "federate_rooms": false,
+  "ghost_extra_profile_info": true,
+  "sync_direct_chat_list": false
+ },
+ "provisioning": {
+  "shared_secret": "SH",
+  "allow_matrix_auth": false
+ },
+ "double_puppet": {
+  "secrets": {
+   "crm.local": "as_token:AS"
+  }
+ },
+ "backfill": {
+  "enabled": true,
+  "max_initial_messages": 5,
+  "max_catchup_messages": 100,
+  "queue": {
+   "enabled": false,
+   "manual": false
+  }
+ },
+ "encryption": {
+  "allow": false
+ },
+ "logging": {
+  "min_level": "debug",
+  "writers": [
+   {
+    "type": "stdout",
+    "format": "json"
+   }
+  ]
+ }
+}

@@ -72,6 +72,7 @@
   "bridge_status_notices": "none",
   "bridge_mute": false,
   "phone_numbers_in_profile": true,
+  "private_chat_portal_meta": false,
   "portal_create_filter": {
    "mode": "deny",
    "list": [

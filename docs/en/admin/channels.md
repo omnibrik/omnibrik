@@ -60,13 +60,13 @@ Some channels write from an ordinary company account. Messengers block such a nu
 
 The same rules apply to the **Retry** button of a message that wasn’t sent.
 
-### WhatsApp and Telegram from a regular number and account
+### WhatsApp, Telegram and Instagram from a regular number and account
 
-They’re connected with a code on the screen: **Settings**, **Channels**, **From a regular number** for WhatsApp and **From a regular account, by QR code** for Telegram. This is unofficial, and the messenger may block the number or the account. So the CRM first shows a warning and asks you to agree.
+They’re connected on the same page: **Settings**, **Channels**. For WhatsApp it’s **From a regular number**, for Telegram **From a regular account, by QR code**, both with a code on the screen. For Instagram it’s **From a regular account, with a password**, where you sign in with a username and password. This is unofficial, and the messenger may block the number or the account. So the CRM first shows a warning and asks you to agree.
 
 Every such connection has its own card. It shows whether it works and why not, who accepted the risk, and what to do with calls. The **Personal** button keeps conversations with family and friends only on the phone. The connection is kept by a separate third-party program: it’s installed and updated from the same page.
 
-Risks, connecting, updates and what to do when it fails: [WhatsApp from a regular number](whatsapp.md), [Telegram from a regular account](telegram.md).
+Risks, connecting, updates and what to do when it fails: [WhatsApp from a regular number](whatsapp.md), [Telegram from a regular account](telegram.md), [Instagram from a regular account](instagram.md).
 
 ### Official connections
 

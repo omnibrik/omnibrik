@@ -15,11 +15,11 @@ import { config } from '../src/config.ts';
 import type { TestApp } from './helpers.ts';
 import { ok, settle } from './channels-kit.ts';
 
-type Wire = Record<string, any>;
+export type Wire = Record<string, any>;
 /** Как мост этой сети зовёт своих людей и шаги. */
 const WORDS: Record<BridgeNet, string> = { wa: 'whatsapp', tg: 'telegram', ig: 'instagram', x: 'twitter' };
 export const BOT = '@whatsappbot:crm.local';
-const ADMIN = '@admin:crm.local';
+export const ADMIN = '@admin:crm.local';
 export const userOf = (id: string) => `@n${id.replaceAll('-', '')}:crm.local`;
 export const ghostOf = (chat: string, net: BridgeNet = 'wa') => {
   if (net !== 'wa') return `@${WORDS[net]}_${chat.replace(/^user:/, '')}:crm.local`;
@@ -64,7 +64,7 @@ export interface Someone {
 }
 /** Что мост спросит после кода. password: спрашивает, пока не подойдёт. wait: подтвердить на телефоне, code: сверить число. Остальное отдаётся как есть. */
 export type Question = { password: string } | { wait: 'nothing' | 'code'; code?: string; back?: boolean } | { step: Wire };
-interface Going {
+export interface Going {
   user: string;
   id: string;
   phone: string;
@@ -127,17 +127,17 @@ export class FakeBridge {
   searched = 0;
   /** Мост упал бы от такого запроса: пусто, пока всё хорошо. */
   broken = '';
-  private files = new Map<string, string>();
+  protected files = new Map<string, string>();
   /** Мост думает над ответом человека, пока это не закончится. */
   think: Promise<unknown> | null = null;
   /** Кто вошёл: имя, @имя и телефон аккаунта. */
   self: { phone?: string; username?: string; name?: string } | undefined;
-  private seen = new Set<string>();
-  private queues = new Map<string, Promise<unknown>>();
-  private going: Going | null = null;
-  private logged = 0;
-  private starts = Date.now();
-  private readonly given: boolean;
+  protected seen = new Set<string>();
+  protected queues = new Map<string, Promise<unknown>>();
+  protected going: Going | null = null;
+  protected logged = 0;
+  protected starts = Date.now();
+  protected readonly given: boolean;
 
   /** given: вход, который сделала настоящая служба. Тогда мост работает отдельной программой (bridges-program.ts), а пульс пишет присмотр. */
   constructor(given?: BridgeDoor, net: BridgeNet = given?.net ?? 'wa') {
@@ -165,14 +165,24 @@ export class FakeBridge {
     const server = createServer((req, res) => {
       const parts: Buffer[] = [];
       req.on('data', (x: Buffer) => parts.push(x));
-      req.on('end', () => void this.serve(req.method!, new URL(req.url!, 'http://b'), String(req.headers.authorization ?? ''), JSON.parse(Buffer.concat(parts).toString() || '{}') as Wire).then(([code, x]) => { if (!res.destroyed) res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(x)); }));
+      req.on('end', () => void this.serve(req.method!, new URL(req.url!, 'http://b'), String(req.headers.authorization ?? ''), JSON.parse(Buffer.concat(parts).toString() || '{}') as Wire).then(([code, x]) => { if (!code) res.destroy(); else if (!res.destroyed) res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(x)); }));
     });
     await new Promise<void>((done) => server.listen(this.door.bridge, done));
     this.server = server;
     if (this.given) return;
-    const beat = () => writeFileSync(this.door.pulse, JSON.stringify({ at: new Date().toISOString(), startedAt: new Date(this.starts).toISOString(), version: '0.2612.0', memory: 50, signs: this.signs }));
+    const beat = () => writeFileSync(this.door.pulse, JSON.stringify({ at: new Date().toISOString(), startedAt: new Date(this.starts).toISOString(), version: '0.2612.0', memory: 50, signs: this.signs, ...this.pulseMore() }));
     beat();
     this.beat = setInterval(beat, 200);
+  }
+  /** Что ещё пишет в пульс присмотр за мостом этой сети. */
+  protected pulseMore(): Wire { return {}; }
+  /** Чат группы. У WhatsApp и Телеграма это видно по его номеру. */
+  protected isGroup(chat: string, _x: Pick<News, 'group'>): boolean { return this.net === 'wa' ? chat.endsWith('@g.us') : !chat.startsWith('user:'); }
+  /** Что ещё мост пишет о чате. */
+  protected channelMore(_chat: string): Wire { return {}; }
+  /** Описание чата. Имя и снимок собеседника в нём есть, если их не запретить настройкой private_chat_portal_meta: мост со старой настройкой их пришлёт. */
+  protected aboutChat(chat: string, own: string, name = this.someone(chat).name): Wire {
+    return { bridgebot: this.bot, creator: this.bot, protocol: { id: WORDS[this.net], displayname: WORDS[this.net] }, channel: { id: chat, 'fi.mau.receiver': own, ...(name ? { displayname: name, avatar_url: 'mxc://crm.local/f00000000-0000-0000-0000-000000000000' } : {}), ...this.channelMore(chat) }, 'com.beeper.room_type': 'dm' };
   }
   /** Программа остановилась: файла пульса нет. */
   async stop(): Promise<void> {
@@ -190,7 +200,7 @@ export class FakeBridge {
     rmSync(this.dir, { recursive: true, force: true });
   }
   /** Запреты, которые служба вписывает в настройку из файла CRM. */
-  private denied(): string[] { try { return this.needs().deny.map((x) => `${x.chat} ${x.receiver}`); } catch { return []; } }
+  protected denied(): string[] { try { return this.needs().deny.map((x) => `${x.chat} ${x.receiver}`); } catch { return []; } }
   needs = (): BridgeNeeds => JSON.parse(readFileSync(this.door.needs, 'utf8')) as BridgeNeeds;
 
   // ——— Запросы к CRM ———
@@ -248,13 +258,13 @@ export class FakeBridge {
       await this.ask('PUT', `${at}/avatar_url`, { avatar_url: body.content_uri }, ghost);
     }
   }
-  private someone(chat: string): Someone { const [name, phone, nick, bot] = (this.told.get(this.ghost(chat)) ?? '').split('|'); return { name, phone, nick, bot: !!bot }; }
-  private idsOf = (x: Pick<Someone, 'phone' | 'nick'>): string[] => [...(x.phone ? [`tel:+${x.phone}`] : []), ...(x.nick ? [`${WORDS[this.net]}:${x.nick}`] : [])];
+  protected someone(chat: string): Someone { const [name, phone, nick, bot] = (this.told.get(this.ghost(chat)) ?? '').split('|'); return { name, phone, nick, bot: !!bot }; }
+  protected idsOf = (x: Pick<Someone, 'phone' | 'nick'>): string[] => [...(x.phone ? [`tel:+${x.phone}`] : []), ...(x.nick ? [`${WORDS[this.net]}:${x.nick}`] : [])];
   /** Строка о человеке из базы моста. */
-  private cardOf(ghost: string): Wire { const [name, phone, nick] = (this.told.get(ghost) ?? '').split('|'); return { id: ghost.slice(1).split(':')[0].replace(/^[a-z]+_/, ''), name: name || '-', mxid: ghost, identifiers: this.idsOf({ phone, nick }) }; }
+  protected cardOf(ghost: string): Wire { const [name, phone, nick] = (this.told.get(ghost) ?? '').split('|'); return { id: ghost.slice(1).split(':')[0].replace(/^[a-z]+_/, ''), name: name || '-', mxid: ghost, identifiers: this.idsOf({ phone, nick }) }; }
   /** Чат создаётся так же, как в настоящем мосте: сначала люди, потом комната. Приглашённых он не называет, зато у администраторов группы в ней свои права. */
   async open(chat: string, own: string, x: Pick<News, 'name' | 'phone' | 'nick' | 'group' | 'admins'> & Pick<Someone, 'bot'> = {}): Promise<Answer> {
-    const group = this.net === 'wa' ? chat.endsWith('@g.us') : !chat.startsWith('user:');
+    const group = this.isGroup(chat, x);
     if (group) {
       this.groups++;
       for (const a of x.admins ?? []) await this.meet(a, { name: 'Администратор группы', phone: a.replace(/\D/g, '') });
@@ -262,7 +272,7 @@ export class FakeBridge {
     const photo = group ? String((await this.ask('POST', '/_matrix/media/v3/upload?filename=avatar.jpg', undefined, this.bot, { raw: Buffer.from('снимок группы'), type: 'image/jpeg' })).body.content_uri) : '';
     const r = await this.ask('POST', '/_matrix/client/v3/createRoom', {
       is_direct: !group, 'com.beeper.local_room_id': roomOf(chat, own), power_level_content_override: { users: { [this.bot]: 9001, ...Object.fromEntries((group ? (x.admins ?? []) : []).map((a) => [this.ghost(a), 50])) } },
-      initial_state: [{ type: 'm.bridge', state_key: `fi.mau.${WORDS[this.net]}`, content: { channel: { id: chat, 'fi.mau.receiver': own } } }, { type: 'm.room.topic', state_key: '', content: { topic: 'описание' } }, ...(group ? [{ type: 'm.room.avatar', state_key: '', content: { url: photo } }, { type: 'm.room.name', state_key: '', content: { name: x.group ?? 'Группа' } }] : [])],
+      initial_state: [...['uk.half-shot.bridge', 'm.bridge'].map((type) => ({ type, state_key: `fi.mau.${WORDS[this.net]}`, content: this.aboutChat(chat, own, x.group ?? x.name) })), { type: 'm.room.topic', state_key: '', content: { topic: 'описание' } }, ...(group ? [{ type: 'm.room.avatar', state_key: '', content: { url: photo } }, { type: 'm.room.name', state_key: '', content: { name: x.group ?? 'Группа' } }] : [])],
     });
     if (r.status === 200) {
       this.rooms.add(roomOf(chat, own));
@@ -310,14 +320,14 @@ export class FakeBridge {
   confirm = (): void => this.scan('ok');
   waiting = (): boolean => !!this.going?.wait;
   /** Вход закончился, чем бы он ни был занят. */
-  private drop(x: [number, Wire]): void { const { going } = this; this.going = null; going?.wait?.(x); }
-  private show(g: Going, x: Wire): [number, Wire] {
+  protected drop(x: [number, Wire]): void { const { going } = this; this.going = null; going?.wait?.(x); }
+  protected show(g: Going, x: Wire): [number, Wire] {
     g.step = { ...x, login_id: g.id, txn_id: `bls_${randomBytes(10).toString('hex')}` };
     return [200, g.step];
   }
-  private qr = (): Wire => ({ type: 'display_and_wait', step_id: `fi.mau.${WORDS[this.net]}.login.${this.net === 'tg' ? 'show_qr' : 'qr'}`, display_and_wait: { type: 'qr', data: this.net === 'tg' ? `tg://login?token=${randomBytes(24).toString('base64url')}` : `2@${randomBytes(60).toString('base64')}` } });
+  protected qr = (): Wire => ({ type: 'display_and_wait', step_id: `fi.mau.${WORDS[this.net]}.login.${this.net === 'tg' ? 'show_qr' : 'qr'}`, display_and_wait: { type: 'qr', data: this.net === 'tg' ? `tg://login?token=${randomBytes(24).toString('base64url')}` : `2@${randomBytes(60).toString('base64')}` } });
   /** Следующий вопрос, а когда они кончились, вход. */
-  private async next(g: Going): Promise<[number, Wire]> {
+  protected async next(g: Going): Promise<[number, Wire]> {
     const q = g.left[0];
     const word = `fi.mau.${WORDS[this.net]}.login`;
     if (q && 'password' in q) return this.show(g, { type: 'user_input', step_id: `${word}.password`, user_input: { fields: [{ type: 'password', id: `${word}.password`, name: 'Password' }] } });
@@ -334,7 +344,7 @@ export class FakeBridge {
     return [200, { login_id: g.id, type: 'complete', step_id: `${word}.complete`, complete: { user_login_id: phone } }];
   }
   /** Ответ на шаг входа. Чужую метку шага настоящий мост не принимает. */
-  private async answerStep(path: string, txn: string | null, body: Wire): Promise<[number, Wire]> {
+  protected async answerStep(path: string, txn: string | null, body: Wire): Promise<[number, Wire]> {
     const [login, step, end] = path.split('/login/step/')[1].split('/').map(decodeURIComponent);
     const g = this.going;
     if (!g || g.id !== login) return [404, { errcode: 'M_NOT_FOUND' }];
@@ -371,7 +381,7 @@ export class FakeBridge {
     g.phone = x!;
     return this.next(g);
   }
-  private async serve(method: string, url: URL, token: string, body: Wire): Promise<[number, unknown]> {
+  protected async serve(method: string, url: URL, token: string, body: Wire): Promise<[number, unknown]> {
     const path = url.pathname;
     const user = url.searchParams.get('user_id') ?? '';
     const provision = path.startsWith('/_matrix/provision/');
@@ -447,7 +457,7 @@ export class FakeBridge {
     const made = this.rooms.has(roomOf(chat, own)) ? null : await this.open(chat, own, this.someone(chat));
     return !made || made.status === 200 ? [made ? 201 : 200, { ...this.cardOf(ghost), dm_room_mxid: roomOf(chat, own) }] : [500, { errcode: 'M_UNKNOWN' }];
   }
-  private async outgoing(e: Wire): Promise<void> {
+  protected async outgoing(e: Wire): Promise<void> {
     if (e.sender === ADMIN) {
       const text = String(e.content.body);
       assert.ok(text.startsWith(`${this.door.prefix} `));

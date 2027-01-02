@@ -19,10 +19,11 @@ import { download, dropMedia, fileUrl, upload } from './media.ts';
 import { NETS, type Net } from './nets/index.ts';
 import { askStates, takeState, tellNeeds, watchWaits } from './numbers.ts';
 import { BOT, forgetIdle, forgetStrangers, needPerson, profileOf, takeProfile } from './people.ts';
+import { noteCame, watchRequests } from './requests.ts';
 import { takeFates } from './send.ts';
 import { CREATED, loadRoom, newEvent, type Room } from './rooms.ts';
 import { isPersonal, keepOut, shutBot, teach } from './skip.ts';
-import { takeEvent, takeJoin, takeMove, takeRead, takeTyping, watchCalls, watchRooms } from './take.ts';
+import { isPast, takeEvent, takeJoin, takeMove, takeRead, takeTyping, watchCalls, watchRooms } from './take.ts';
 
 const MAX_JSON = 2 * 1024 * 1024;
 /** Комната моста: «!чат.номер:crm.local». */
@@ -50,8 +51,8 @@ type Act = (a: Ask) => unknown | Promise<unknown>;
 /** Чей это номер. off: его отключили или из него вышли. null: CRM такого не знает. */
 const ownerOf = async (db: Db, net: Net, own: string): Promise<{ id: string; off: boolean } | null> =>
   (await db<{ id: string; off: boolean }[]>`select a.id, (a.archived_at is not null or m.state = 'new') as off from messenger_accounts m join channel_accounts a on a.id = m.account_id where m.net = ${net.id} and m.own = ${own} and m.own <> '' order by a.archived_at is null desc limit 1`)[0] ?? null;
-/** Кто-то прямо сейчас входит, и чей будет номер, станет ясно через секунды. До этого не отказываем и не выбрасываем: мост повторит. */
-const entering = async (a: Ask): Promise<boolean> => (await a.sql`select 1 from messenger_accounts where net = ${a.net.id} and login ->> 'step' = any(${[...LOGIN_GOING]}) limit 1`).length > 0;
+/** Кто-то прямо сейчас входит, и чей будет номер, станет ясно через секунды. До этого не отказываем и не выбрасываем: мост повторит. Ответа на вход не дождались, а он мог удаться: так же, пока не вышел его срок. */
+const entering = async (a: Ask): Promise<boolean> => (await a.sql`select 1 from messenger_accounts where net = ${a.net.id} and (login ->> 'step' = any(${[...LOGIN_GOING]}) or (login ->> 'late' = 'true' and (login ->> 'startedAt')::timestamptz > ${new Date(Date.now() - a.net.loginLife)})) limit 1`).length > 0;
 /** Подключение, которому отдать чат. null: отдавать некому. Вход мог закончиться между двумя вопросами к базе, поэтому об отказе спрашиваем её ещё раз. */
 async function takerOf(a: Ask, own: string): Promise<string | null> {
   for (let last = false; ; last = true) {
@@ -61,7 +62,8 @@ async function takerOf(a: Ask, own: string): Promise<string | null> {
     if (await entering(a)) throw later();
   }
 }
-const addRoom = (a: Ask, id: string, accountId: string, chat: string, state: Wire = {}) => a.sql`insert into messenger_rooms (id, account_id, chat, peer, state) values (${id}, ${accountId}, ${chat}, ${a.net.peerOf(chat)}, ${a.sql.json(state as never)}) on conflict (id) do nothing`;
+/** Время по здешним часам: с ним сравнивают, что написали раньше чата, а что потом, а база бывает и на другом сервере. */
+const addRoom = (a: Ask, id: string, accountId: string, chat: string, state: Wire = {}) => a.sql`insert into messenger_rooms (id, account_id, chat, peer, state, created_at) values (${id}, ${accountId}, ${chat}, ${a.net.peerOf(chat)}, ${a.sql.json(state as never)}, ${new Date()}) on conflict (id) do nothing`;
 /** Собеседник этого чата: телефон и @имя, если сервис их назвал. Карточка могла уже стереться, тогда её напомнит мост. */
 async function knownAs(a: Ask, accountId: string, chat: string): Promise<{ phone: string; nick: string; bot: boolean }> {
   await needPerson(a.sql, a.net, a.door, accountId, chat);
@@ -106,7 +108,12 @@ async function create(a: Ask): Promise<Wire> {
   const own = String(channel?.['fi.mau.receiver'] ?? ownInId ?? '');
   if (!inId || !chat) throw refused();
   const had = await loadRoom(a.sql, id);
-  if (had && !had.quiet) return { room_id: id };
+  const first = factsIn(a, b, state);
+  if (had && !had.quiet) {
+    // Программу поставили заново или вернули из прежних данных, и чат она заводит снова. Верно то, что она говорит о нём сейчас: запрос могли уже принять. Своя метка «открыли мы» остаётся.
+    await a.sql`update messenger_rooms set state = (state - 'lost') || ${a.sql.json(first as never)} where id = ${id}`;
+    return { room_id: id };
+  }
   const taker = await takerOf(a, own);
   if (!taker) throw refused();
   const direct = b.is_direct === true;
@@ -117,6 +124,8 @@ async function create(a: Ask): Promise<Wire> {
   }
   if (kind) {
     await keepOut(a.sql, taker, chat, kind);
+    // Мост сказал, что в «Запросах» что-то появилось, и это оно: искать нечего.
+    if (net.requests && channel?.['com.beeper.message_request'] === true) await noteCame(a.sql, taker, new Date());
     // Снимок группы и её участников мост присылает ещё до этого запроса: не оставляем и их.
     for (const s of state) if (s.type === 'm.room.avatar') await dropMedia(a.sql, s.content?.url);
     if (kind === 'group') await forgetStrangers(a.sql, namedIn(net, b));
@@ -124,20 +133,32 @@ async function create(a: Ask): Promise<Wire> {
     await teach(net, a.door, 'deny', [chat], own, 2000);
     throw refused();
   }
-  const first: Wire = { [CREATED]: fact(a.user, { creator: a.user, room_version: '10' }), [key('m.room.power_levels')]: fact(a.user, b.power_level_content_override ?? {}), [key('m.room.join_rules')]: fact(a.user, { join_rule: 'invite' }) };
-  for (const s of state) if (keeps(String(s.type))) first[key(String(s.type), String(s.state_key ?? ''))] = fact(a.user, s.content ?? {});
-  for (const u of [a.user, ...((Array.isArray(b.invite) ? b.invite : []) as unknown[]).map(String)]) first[key('m.room.member', u)] = fact(a.user, { membership: u === a.user ? 'join' : 'invite' });
   await addRoom(a, id, taker, chat, first);
   return { room_id: id };
+}
+/** С чем чат заводят. */
+function factsIn(a: Ask, b: Wire, state: Wire[]): Wire {
+  const first: Wire = { [CREATED]: fact(a.user, { creator: a.user, room_version: '10' }), [key('m.room.power_levels')]: fact(a.user, b.power_level_content_override ?? {}), [key('m.room.join_rules')]: fact(a.user, { join_rule: 'invite' }) };
+  for (const s of state) if (keeps(String(s.type))) first[key(String(s.type), String(s.state_key ?? ''))] = fact(a.user, plainFact(String(s.type), s.content ?? {}));
+  for (const u of [a.user, ...((Array.isArray(b.invite) ? b.invite : []) as unknown[]).map(String)]) first[key('m.room.member', u)] = fact(a.user, { membership: u === a.user ? 'join' : 'invite' });
+  return first;
 }
 
 /** Что мост записал о чате и может спросить снова. Имён, снимков и описаний здесь нет: имя человека лежит в его профиле, остальное CRM не нужно. */
 const keeps = (type: string): boolean => !['m.room.name', 'm.room.avatar', 'm.room.topic'].includes(type);
+/** Имя и снимок собеседника мост повторяет и в описании самого чата. Оставляем то, по чему чат узнают, и признак «Запроса». */
+const CHANNEL = ['id', 'fi.mau.receiver', 'com.beeper.message_request'];
+function plainFact(type: string, content: Wire): Wire {
+  if (type === 'm.room.member') return { membership: content.membership };
+  if (type !== 'm.bridge' && type !== 'uk.half-shot.bridge') return content;
+  const channel = (content.channel ?? {}) as Wire;
+  return { channel: Object.fromEntries(CHANNEL.filter((k) => channel[k] !== undefined).map((k) => [k, channel[k]])) };
+}
 const key = (type: string, state = ''): string => `${type} ${state}`;
 const fact = (sender: string, content: Wire): Wire => ({ sender, content, id: newEvent(), ts: Date.now() });
 const shown = (room: string, k: string, x: Wire): Wire => { const at = k.indexOf(' '); return { type: k.slice(0, at), state_key: k.slice(at + 1), sender: x.sender, content: x.content, event_id: x.id, origin_server_ts: x.ts, room_id: room }; };
 async function setFact(a: Ask, room: Room, type: string, state: string, content: Wire): Promise<Wire> {
-  const x = fact(a.user, type === 'm.room.member' ? { membership: content.membership } : content);
+  const x = fact(a.user, plainFact(type, content));
   if (keeps(type)) await a.sql`update messenger_rooms set state = state || ${a.sql.json({ [key(type, state)]: x } as never)} where id = ${room.id}`;
   return { event_id: x.id };
 }
@@ -151,15 +172,22 @@ async function put(a: Ask, type: string, txn: string, content: Wire, redacts?: s
     answered(a.door, String(content.body ?? ''));
     return { event_id: newEvent() };
   }
-  const room = await roomAt(a, a.p[0]);
-  if (room.quiet) {
-    await dropMedia(a.sql, content.url);
-    return { event_id: newEvent() };
-  }
+  const { net } = a;
   const ts = Number(a.q.get('ts'));
-  const event_id = await takeEvent(a.sql, a.door, room, { user: a.user, type, txn, content, at: ts > 0 ? new Date(ts) : new Date(), ...(redacts ? { redacts } : {}) });
-  // Уменьшенную копию CRM делает сама.
+  const at = ts > 0 ? new Date(ts) : new Date();
+  let room = await roomAt(a, a.p[0]);
+  // В этом чате было только старое, и карточка собеседника уже стёрлась. Теперь пишут по-настоящему: без имени не понять и того, не из «Личного» ли он.
+  if (net.past && !room.known && !isPast(room, at)) {
+    await needPerson(a.sql, net, a.door, room.account_id, room.chat);
+    room = (await loadRoom(a.sql, room.id)) ?? room;
+  }
+  const event_id = room.quiet ? newEvent() : await takeEvent(a.sql, a.door, room, { user: a.user, type, txn, content, at, ...(redacts ? { redacts } : {}) });
+  if (room.quiet && room.asks && net.requests && isPerson(net, a.user)) await noteCame(a.sql, room.account_id, at, at > room.made);
+  // Файл старого или уже записанного сообщения никому не нужен. То, что сообщение взяло, остаётся.
+  if (room.quiet || net.past) await dropMedia(a.sql, content.url);
+  // Уменьшенную копию CRM делает сама, а картинок к ссылкам не хранит.
   if (content.info?.thumbnail_url) await dropMedia(a.sql, content.info.thumbnail_url);
+  for (const x of (Array.isArray(content['com.beeper.linkpreviews']) ? content['com.beeper.linkpreviews'] : []) as Wire[]) await dropMedia(a.sql, x?.['og:image']);
   return { event_id };
 }
 /** Прежнее событие собирается из переписки: второй копии текста у нас нет. */
@@ -340,6 +368,8 @@ class Line {
   private timer: NodeJS.Timeout | null = null;
   working: Promise<void> | null = null;
   private again = false;
+  /** Когда открыли сокет: до этого мост говорил в пустоту. */
+  private opened = 0;
   /** Когда в последний раз спрашивали мост о связи и когда убирали. */
   private asked = 0;
   private swept = 0;
@@ -379,6 +409,7 @@ class Line {
       this.file = statSync(crm).ino;
     }
     this.server = server;
+    this.opened = Date.now();
     this.duty.gone.addEventListener('abort', () => void this.close());
     this.timer = setInterval(() => void this.work(), 3000).unref();
   }
@@ -405,6 +436,7 @@ class Line {
       return void (await this.close());
     }
     await loginTick(sql, net, this.door);
+    await watchRequests(sql, net, this.opened);
     // Мост только что запустили: служба ждёт, вернулись ли номера, и от этого зависит, останется ли новая версия.
     const started = Date.parse((await pulseOf(net.id))?.startedAt ?? '');
     if (Date.now() - this.asked > (Date.now() - started < 120_000 ? 10_000 : 60_000)) {

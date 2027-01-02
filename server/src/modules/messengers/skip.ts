@@ -101,12 +101,13 @@ async function add(tx: Db, a: Place, list: Target[], o: { wipe: boolean; userId:
   return { added, chats: [...new Set(chats)] };
 }
 type Who = Pick<Target, 'phone' | 'nick'>;
-/** Кого вписали: телефон, а где сеть знает и @имена, то и имя. field: поле формы, у которого показать ошибку. */
+/** Кого вписали: телефон, а где сеть знает @имена, то и имя. field: поле формы, у которого показать ошибку. */
 export async function peopleIn(db: Db, net: Net, list: string[], field: string): Promise<Who[]> {
   const rule = await loadPhoneRule(db);
   return list.map((x) => x.trim()).filter(Boolean).map((raw): Who => {
-    const nick = net.nicks ? nickOf(raw) : null;
+    const nick = net.nicks ? nickOf(raw, net.id) : null;
     if (nick) return { phone: '', nick };
+    if (net.nicks === 'only') { const no = tr('«{text}» не похоже на @имя. Его видно на странице этого человека в самом приложении', { text: raw.slice(0, 40) }); throw bad(no, { [field]: no }); }
     const digits = phoneKey(raw, rule);
     if (!/^[1-9]\d{6,14}$/.test(digits)) {
       if (net.nicks) { const no = tr('«{text}» не похоже ни на @имя, ни на телефон. Телефон впишите целиком, с кодом страны', { text: raw.slice(0, 40) }); throw bad(no, { [field]: no }); }
@@ -124,14 +125,14 @@ export async function addPersonal(sql: Sql, a: Place, x: AddPersonal, userId: st
   const { net } = a;
   const named = [...(await peopleIn(sql, net, x.phones ?? [], 'phones')), ...(await peopleIn(sql, net, x.nicks ?? [], 'nicks'))];
   const nameOf = (p: Contact): string => net.person(p.profile).name;
-  // Контакты лежат у моста: в базе этих людей нет, а номер чата вписанного человека знает только он.
+  // Контакты лежат у моста: в базе этих людей нет, а номер чата вписанного человека знает только он. Контактов нет вовсе: ищем среди тех, кто уже писал.
   const book = net.contacts === 'bridge' ? ((await bookOf(net, await doorOf(net.id), a.id)) ?? []) : null;
   return atomic(sql, async (tx) => {
     const people = book ? book.filter((p) => x.contacts?.includes(p.id)).map((p) => ({ ...p, chat: null })) : await tx<(Contact & { chat: string | null })[]>`select p.*, (select r.chat from messenger_rooms r where r.peer = p.id and r.account_id = ${a.id} limit 1) as chat from messenger_people p where p.id = any(${x.contacts ?? []}) and p.id ~ ${net.ghost.source}`;
     const cards = book ?? await tx<Contact[]>`select id, profile, phone, nick from messenger_people where id ~ ${net.ghost.source} and (phone = any(${named.flatMap((t) => t.phone || [])}) or lower(nick) = any(${named.flatMap((t) => t.nick || [])}))`;
-    const known = (t: Who): Target => { const p = cards.find((c) => (t.phone ? c.phone === t.phone : c.nick?.toLowerCase() === t.nick)); return { ...target(net, t, p ? nameOf(p) : ''), ...(p && book ? { chat: net.chatOf(p.id) } : {}) }; };
+    const known = (t: Who): Target => { const p = cards.find((c) => (t.phone ? c.phone === t.phone : c.nick?.toLowerCase() === t.nick)); return { ...target(net, t, p ? nameOf(p) : ''), ...(p && net.contacts !== 'here' ? { chat: net.chatOf(p.id) } : {}) }; };
     const picked = people.map((p): Target => (p.phone && net.chatOfPhone(p.phone) ? target(net, { phone: p.phone, nick: '' }, nameOf(p))
-      : { chat: p.chat ?? net.chatOf(p.id), phone: p.phone ?? '', nick: '', name: nameOf(p) || labelOf(p.id) })).filter((t) => t.chat);
+      : { chat: p.chat ?? net.chatOf(p.id), phone: p.phone ?? '', nick: '', name: nameOf(p) || labelOf(net, p.id) })).filter((t) => t.chat);
     const list = [...named.map(known), ...picked];
     if (x.wipe === undefined) {
       const talks = (await Promise.all(list.map((t) => talksOf(tx, a, t)))).flat();
@@ -147,7 +148,7 @@ export async function addDialog(tx: Db, a: Place, address: string, o: { wipe: bo
   if (by) return add(tx, a, [target(net, by === 'phone' ? { phone: who, nick: '' } : { phone: '', nick: who.toLowerCase() })], o);
   const [p] = await tx<Contact[]>`select p.* from messenger_rooms r join messenger_people p on p.id = r.peer where r.account_id = ${a.id} and r.chat = ${address} limit 1`;
   const phone = p?.phone ?? net.phoneOf(address);
-  return add(tx, a, [{ chat: address, phone, nick: '', name: net.person(p?.profile).name || (phone ? '' : labelOf(address)) }], o);
+  return add(tx, a, [{ chat: address, phone, nick: '', name: net.person(p?.profile).name || (phone ? '' : labelOf(net, address)) }], o);
 }
 
 /** Имя и телефон глазами того, кто смотрит: право на настройки не открывает телефоны, закрытые его роли. */
@@ -175,7 +176,7 @@ async function findInBook(db: Db, a: Place, q: string, digits: string, cover: Ad
   if (!book) throw conflict('Контакты телефона сейчас не получить. Проверьте, что аккаунт работает, и попробуйте ещё раз');
   const [low, nick] = [q.toLowerCase(), q.replace(/^@/, '').toLowerCase()];
   const fits = (p: Contact, seen: { name: string }): boolean => seen.name.toLowerCase().includes(low) || (nick.length > 1 && !!p.nick?.toLowerCase().includes(nick)) || (digits.length > 1 && !!p.phone && (cover.any ? p.phone === digits : p.phone.includes(digits)));
-  const found = book.map((p) => ({ p, chat: a.net.chatOf(p.id), seen: seenBy(cover, a.net, { name: a.net.person(p.profile).name || (p.phone || p.nick ? '' : labelOf(p.id)), phone: p.phone ? `+${p.phone}` : '', nick: p.nick }) })).filter((x) => fits(x.p, x.seen))
+  const found = book.map((p) => ({ p, chat: a.net.chatOf(p.id), seen: seenBy(cover, a.net, { name: a.net.person(p.profile).name || (p.phone || p.nick ? '' : labelOf(a.net, p.id)), phone: p.phone ? `+${p.phone}` : '', nick: p.nick }) })).filter((x) => fits(x.p, x.seen))
     .toSorted((x, y) => x.seen.name.localeCompare(y.seen.name, locale())).slice(0, 50);
   const chats = found.map((x) => x.chat);
   const out = await db<{ chat: string; phone: string; nick: string }[]>`select chat, phone, nick from messenger_skip where account_id = ${a.id} and kind = 'personal'`;
@@ -185,7 +186,7 @@ async function findInBook(db: Db, a: Place, q: string, digits: string, cover: Ad
 /** Контакты телефона: из них выбирают «Личное». Своих чатов у большинства ещё нет. */
 export async function findContacts(db: Db, a: Place, text: string, cover: AddressCover): Promise<PhoneContact[]> {
   const q = text.trim();
-  if (q.length < 2) return [];
+  if (q.length < 2 || a.net.contacts === 'none') return [];
   const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
   // По номеру ищем, только если вписали номер: в имени тоже бывают цифры.
   const digits = /^[+\d\s().-]+$/.test(q) ? q.replace(/\D/g, '').replace(/^(00|0)/, '') : '';
@@ -198,5 +199,5 @@ export async function findContacts(db: Db, a: Place, text: string, cover: Addres
       exists (select 1 from contacts c join messenger_rooms x on x.chat = c.address and x.account_id = ${a.id} join messenger_people y on y.id = x.peer where c.channel = ${a.net.channel} and c.account = ${a.account} and (y.id = p.id or y.phone = p.phone)) as inbox
     from messenger_people p left join messenger_rooms r on r.peer = p.id and r.account_id = ${a.id}
     where p.id ~ ${a.net.ghost.source} and (${byName} or ${byNumber}) order by coalesce(p.phone, p.id), r.chat nulls last, p.id) q order by q.profile ->> 'displayname' limit 50`;
-  return list.map((p) => ({ id: p.id, ...seenBy(cover, a.net, { name: a.net.person(p.profile).name || (p.phone ? '' : labelOf(p.id)), phone: p.phone ? `+${p.phone}` : '', nick: p.nick }), personal: p.personal, inbox: p.inbox }));
+  return list.map((p) => ({ id: p.id, ...seenBy(cover, a.net, { name: a.net.person(p.profile).name || (p.phone ? '' : labelOf(a.net, p.id)), phone: p.phone ? `+${p.phone}` : '', nick: p.nick }), personal: p.personal, inbox: p.inbox }));
 }

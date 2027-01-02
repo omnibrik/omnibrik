@@ -1,16 +1,18 @@
 // Мосты: присмотр за программой, журнал без людей, файл настройки, служба systemd и просьбы в общей очереди.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
-import { BRIDGE_MEMORY, BRIDGE_NEVER, BRIDGES, needsApp, type BridgeDoor } from '@crm/shared/upgrade/bridges';
-import { allows, bridgeConfig, bridgeUnit, bridgeUser, dnsOf, FINAL, READY_NETS, siteConf } from '../../deploy/lib/bridge-files.ts';
+import { BRIDGE_MEMORY, BRIDGE_NEVER, BRIDGES, needsApp, type BridgeDoor, type BridgeNet } from '@crm/shared/upgrade/bridges';
+import { allows, bridgeConfig, bridgeUnit, bridgeUser, dnsOf, FINAL, READY_NETS, siteConf, tellsRequests, wordsFor } from '../../deploy/lib/bridge-files.ts';
 import { cleanLine } from '../../deploy/lib/bridge-log.ts';
 import type { Hands } from '../../deploy/lib/hands.ts';
 import { tend } from '../../deploy/lib/tend.ts';
 import { root } from '../src/config.ts';
 import { migrate } from '../src/db.ts';
+import { FakeInsta } from './messengers-ig-kit.ts';
+import { roomOf } from './messengers-kit.ts';
 import { APP, bridgeBench, entry, fakeBridge, PRIVATE, type BridgeBench } from './upgrade-bridges-kit.ts';
 import { bench } from './upgrade-kit.ts';
 
@@ -36,8 +38,9 @@ test('разборщик журнала пропускает только сво
 });
 test('ни имени, ни номера, ни текста, в каком бы поле они ни стояли', () => {
   const fields = ['message', 'level', 'error', 'api_hash', 'req', 'name', 'component', 'db_section', 'method', 'version', 'time', 'from', 'to', 'sender', 'chat', 'action', 'push_name', 'Ivan'];
-  for (const secret of [...PRIVATE, '+7 701 000-11-22', 'M_IVAN', 'GET Ivan', 'v77010001122', '120363000000000000@g.us', APP.hash, `api_hash=${APP.hash}`, 'rpc error code 400: Ivan', 'rpc error code 7701: IVAN_PETROV', 'rpc error code 400: 77010001122', 'FLOOD_WAIT Ivan']) for (const f of fields) for (const level of ['info', 'error']) {
+  for (const secret of [...PRIVATE, 'тайный-пароль-7', 'FI.MAU.META_ivan', '+7 701 000-11-22', 'M_IVAN', 'GET Ivan', 'v77010001122', '120363000000000000@g.us', APP.hash, `api_hash=${APP.hash}`, 'rpc error code 400: Ivan', 'rpc error code 7701: IVAN_PETROV', 'rpc error code 400: 77010001122', 'FLOOD_WAIT Ivan']) for (const f of fields) for (const level of ['info', 'error', 'debug', 'trace']) {
     const { text } = line({ level, message: 'Request failed', status_code: 77010001122, duration: 77010001122, [f]: secret });
+    if (f !== 'level' && (level === 'debug' || level === 'trace')) assert.equal(text, null, 'подробные строки не печатаются никогда');
     assert.ok(!text || (!text.includes(secret) && !/Ivan|Иван|\d{5}|@/.test(text)), `${f}: ${text}`);
   }
 });
@@ -56,6 +59,49 @@ test('то же у Телеграма: код отказа виден, срок 
   for (const x of ['FLOOD_WAIT', 'клиент написал: rpc error code 1: FLOOD_WAIT', 'rpc error code 400: FLOOD_WAITING_ROOM']) assert.equal(failed(x).sign, null, x);
   assert.deepEqual(failed('rpc error code 401: AUTH_KEY_UNREGISTERED', 'failed to logout on Telegram'), { text: 'error failed to logout on Telegram | telegram_client, error: rpc error code 401: AUTH_KEY_UNREGISTERED', sign: 'logout' });
   assert.equal(line({ level: 'warn', component: 'qr login', message: 'Login client exited with error', error: 'x' }).text, 'warn Login client exited with error | qr login, error: 1 chars');
+});
+
+test('то же у Instagram: чего он хочет от аккаунта, видно, остального нет. Подробные строки молчат, а признаки из них берутся', () => {
+  const failed = (error: string, message: string, level = 'error') => line({ level, component: 'instameow', message, error });
+  assert.deepEqual(failed('server returned unexpected HTTP status 429', 'Request failed, retrying'), { text: 'error Request failed, retrying | instameow, error: HTTP status 429', sign: 'limited' });
+  assert.deepEqual(failed('server returned unexpected HTTP status 429', 'Ivan Petrov', 'debug'), { text: null, sign: 'limited' });
+  assert.equal(failed('https://www.instagram.com/challenge/?next=ivan: challenge required', 'Got auth error event from request failing', 'warn').text, 'warn Got auth error event from request failing | instameow, error: challenge required');
+  assert.equal(failed('dgw: ack timed out', 'Connection failed, reconnecting...', 'warn').text, 'warn Connection failed, reconnecting... | instameow, error: timed out; dgw: ack timed out');
+  assert.equal(failed('FI.MAU.META_RATE_LIMITED: Ivan, try again later', 'Failed to complete login step').text, 'error Failed to complete login step | instameow, error: FI.MAU.META_RATE_LIMITED');
+  assert.deepEqual(failed('failed to send request: EOF', 'Failed to log out of Instagram'), { text: 'error Failed to log out of Instagram | instameow, error: EOF', sign: 'logout' });
+  assert.deepEqual(failed('x', 'Failed to fetch message requests'), { text: 'error Failed to fetch message requests | instameow, error: 1 chars', sign: null, request: true });
+  // В этих строках настоящий мост называет имя, аккаунт и то, что ввёл человек.
+  for (const level of ['debug', 'trace']) for (const x of [{ message: 'Returning next login step', next_step: { instructions: 'Logged in as Иван Петров (17841400000000001)' } }, { message: 'Request successful', url: 'https://i.instagram.com/?password=тайный-пароль-7', method: 'POST', status_code: 200, duration: 5 }, { message: 'Starting user login', error: 'тайный-пароль-7' }]) assert.deepEqual(line({ level, ...x }), { text: null, sign: null });
+});
+test('«Запросы»: одна отметка на сообщение, сколько бы строк мост о нём ни написал', () => {
+  const door: BridgeDoor = { net: 'ig', bridge: '', crm: '', pulse: '', needs: '', asToken: '', hsToken: '', shared: '', prefix: '' };
+  const b = new FakeInsta(door);
+  try {
+    b.chats.set('17840000000000001', { who: { name: 'Иван Петров', nick: 'ivan' }, request: true, list: [{ news: { chat: '17840000000000001', text: 'старое', ts: 1 }, given: true }] });
+    /** Что написал мост об одном сообщении: сколько строк и сколько из них отметки. */
+    const count = (work: () => unknown) => {
+      b.log = [];
+      work();
+      const read = b.log.map((x) => cleanLine(JSON.stringify(x)));
+      assert.ok(read.every((x) => x.text === null), 'наружу не идёт ни одна');
+      return [read.length, read.filter((x) => x.request).length];
+    };
+    assert.deepEqual(count(() => b['mark']('17840000000000001')), [3, 1], 'чат новый');
+    b.rooms.add(roomOf('17840000000000001', b.own));
+    assert.deepEqual(count(() => b['mark']('17840000000000001')), [2, 1], 'чат уже есть');
+    assert.deepEqual(count(() => void b.request(b.own, { chat: '17840000000000002', text: 'есть кто?' }, { late: true })), [2, 1], 'список отстал, и взят соседний запрос');
+    b.chats.clear();
+    assert.deepEqual(count(() => void b.request(b.own, { chat: '17840000000000002', text: 'есть кто?' }, { late: true })), [1, 1], 'список пуст: пропускать нельзя');
+  } finally {
+    rmSync(b.dir, { recursive: true, force: true });
+  }
+  const from = { resync_source: 'native request', portal_id: '17840000000000001' };
+  for (const message of ['Failed to fetch message requests', 'Failed to queue message request resync']) assert.equal(line({ level: 'error', message }).request, true, message);
+  for (const x of [
+    // Обычный чат, догрузка после входа, чат из запретов и строки о том же сообщении.
+    { message: 'Creating Matrix room' }, { level: 'debug', message: 'Handling remote event' }, { message: 'Creating Matrix room', resync_source: 'inbox' }, { ...from, level: 'debug', message: "Dropping event as portal doesn't exist" }, { ...from, message: 'Matrix room created' }, { ...from, message: 'Fetching messages for forward backfill' },
+    { ...from, level: 'debug', message: 'Not handling chat resync event further as portal was created by it' }, { message: 'native request', resync_source: 'Creating Matrix room' }, { message: 'x', error: 'No message requests found' },
+  ]) assert.ok(!('request' in line(x)), JSON.stringify(x));
 });
 
 const door: BridgeDoor = { net: 'wa', bridge: '/run/b.sock', crm: '/x/crm.sock', pulse: '/run/p.json', needs: '/x/n.json', asToken: 'AS', hsToken: 'HS', shared: 'SH', prefix: 'cmd-1' };
@@ -77,7 +123,8 @@ test('файл настройки WhatsApp байт в байт такой, с �
   assert.equal(JSON.stringify(bridgeConfig(live, { at: '', numbers: 1, online: 1, deny }, at), null, 1), readFileSync(resolve(root, 'server/test/bridge-wa.json'), 'utf8').replaceAll('\r\n', '\n').trimEnd());
   // Новая сеть описывается целиком: без своей настройки её мост не запустить.
   assert.throws(() => bridgeConfig({ ...live, net: 'x' }, null, at), /Настройки для моста x нет/);
-  for (const net of READY_NETS) assert.ok(BRIDGE_NEVER[net]?.length, `${net}: постоянные запреты не названы`);
+  for (const net of READY_NETS) assert.ok(BRIDGE_NEVER[net], `${net}: постоянные запреты не названы`);
+  assert.deepEqual(READY_NETS.filter((net) => !BRIDGE_NEVER[net]!.length), ['ig'], 'заранее закрывать нечего только у Instagram');
 });
 
 test('файл настройки Телеграма: старого не берёт, коды входа закрыты, имя честное, без ключей не собирается', () => {
@@ -95,6 +142,23 @@ test('файл настройки Телеграма: старого не бер
   for (const net of READY_NETS) assert.ok(/^[a-z]+bot$/.test(bridgeConfig({ ...live, net }, null, at, needsApp(net) ? APP : null).appservice.bot.username) && BRIDGES[net].program, net);
 });
 
+test('файл настройки Instagram: первое сообщение незнакомых догружается, чужих историй не открывает, ответов на вход в журнал не пишет', () => {
+  const at = { data: '/var/lib/crm-bridge/main-ig', crm: '/run/crm-hs/crm.sock' };
+  const live: BridgeDoor = { net: 'ig', bridge: '/run/crm-bridge/main-ig/bridge.sock', crm: '/var/lib/crm/main/data/bridge/ig/crm.sock', pulse: '/run/crm-bridge/main-ig/pulse.json', needs: '/var/lib/crm/main/data/bridge/ig/needs.json', asToken: 'AS', hsToken: 'HS', shared: 'SH', prefix: 'cmd-1' };
+  const c = bridgeConfig(live, { at: '', numbers: 1, online: 1, deny: [{ chat: '17840000000000009', receiver: '17841400000000001' }] }, at) as Record<string, any>;
+  assert.equal(JSON.stringify(c, null, 1), readFileSync(resolve(root, 'server/test/bridge-ig.json'), 'utf8').replaceAll('\r\n', '\n').trimEnd());
+  assert.ok(c.backfill.max_initial_messages > 0, 'при нуле сообщения из «Запросов» пропали бы все');
+  assert.deepEqual([c.network.disable_xma_backfill, c.network.disable_xma_always, c.network.log_redacted_login_responses, c.network.thread_backfill.batch_count], [true, true, false, 0]);
+  assert.deepEqual(c.bridge.portal_create_filter.list, [{ id: '17840000000000009', receiver: '17841400000000001' }]);
+  // Своё у сети: имя бота, её раздел, догрузка и подробный журнал. Остальное одинаково у всех мостов.
+  const wa = bridgeConfig({ ...live, net: 'wa' }, null, at) as Record<string, any>;
+  for (const key of Object.keys(c).filter((x) => !['network', 'backfill', 'appservice', 'bridge', 'logging'].includes(x))) assert.deepEqual(c[key], wa[key], key);
+  for (const key of Object.keys(c.bridge).filter((x) => x !== 'portal_create_filter')) assert.deepEqual(c.bridge[key], wa.bridge[key], key);
+  const level = (net: BridgeNet) => bridgeConfig({ ...live, net }, null, at, needsApp(net) ? APP : null).logging.min_level;
+  assert.deepEqual(READY_NETS.map((net) => [net, level(net), tellsRequests(net)]), [['wa', 'info', false], ['tg', 'info', false], ['ig', 'debug', true]]);
+  assert.match(wordsFor('ig').remove, /«Где вы вошли»/);
+});
+
 test('служба systemd: свой пользователь, группа CRM, закрытые папки, те же коды отказа', () => {
   const text = readFileSync(resolve(root, 'deploy/files/crm-bridge@.service'), 'utf8');
   assert.equal(/^RestartPreventExitStatus=(.*)$/m.exec(text)![1], FINAL.join(' '));
@@ -103,6 +167,7 @@ test('служба systemd: свой пользователь, группа CRM,
   for (const x of ['/var/lib/crm', '/etc/crm', '/var/backups/crm', '/run/postgresql']) assert.ok(/^InaccessiblePaths=(.*)$/m.exec(text)![1].split(' ').includes(`-${x}`));
   assert.deepEqual([bridgeUnit('main', 'wa'), bridgeUser('main', 'wa')], ['crm-bridge@main-wa.service', 'crmb_main-wa']);
   assert.deepEqual([bridgeUnit('main', 'tg'), bridgeUser('main', 'tg')], ['crm-bridge@main-tg.service', 'crmb_main-tg']);
+  assert.deepEqual([bridgeUnit('main', 'ig'), bridgeUser('main', 'ig')], ['crm-bridge@main-ig.service', 'crmb_main-ig']);
   // Предел памяти, который показывает экран, тот же, что стоит в службе. Снимка памяти упавшей программы не остаётся: в нём были бы ключи.
   assert.equal(Number(/^MemoryMax=(\d+)M$/m.exec(text)![1]), BRIDGE_MEMORY);
   assert.match(text, /^LimitCORE=0$/m);
@@ -152,6 +217,7 @@ test('просьба к мосту идёт раньше долгой копии
 test('пульс: память, версия, признаки из журнала. Упавший мост поднимается снова', async () => {
   await t.until('пульс', () => t.pulse());
   const first = t.pulse()!.startedAt;
+  assert.ok(!('requests' in t.pulse()!), 'о «Запросах» мост WhatsApp не говорит, и CRM видит это по самому полю');
   assert.equal(await t.tell('/say', { level: 'error', message: 'Failed to log out', error: '77010001122' }), 200);
   await t.until('признак', () => t.pulse()?.signs.logout);
   await t.tell('/die');

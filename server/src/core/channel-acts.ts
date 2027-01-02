@@ -3,7 +3,7 @@
 //   receiveAct            сделал клиент, или мы с телефона: канал рассказывает об этом сам
 import type { Json } from '@crm/shared/fields';
 import { mark, told, tr } from '@crm/shared/i18n';
-import type { ActKind } from '@crm/shared/talk';
+import { textSize, type ActKind } from '@crm/shared/talk';
 import { config } from '../config.ts';
 import type { Db, Sql } from '../db.ts';
 import { findAccount } from './accounts.ts';
@@ -43,22 +43,27 @@ export function actInTime(channel: Channel | undefined, kind: ActKind, at: Date)
   const minutes = channel?.act ? channel.acts?.[kind] : undefined;
   return minutes !== undefined && (minutes === 0 || at.getTime() > Date.now() - minutes * 60_000);
 }
+/** Сервис больше не даст исправить это сообщение. done: сколько правок уже дошло. */
+export const editsOver = (channel: Channel | undefined, done: number): boolean => channel?.edits !== undefined && done >= channel.edits;
+/** Сколько правок сообщения уже дошло. m: таблица client_messages. */
+export const editsDone = (db: Db) => db`(select count(*)::int from client_acts x where x.message_id = m.id and x.kind = 'edit' and x.status = 'done')`;
 /** Права проверяет тот, кто зовёт. Прежнее такое же действие, которое ещё не ушло, заменяется. */
 export async function queueAct(tx: Db, o: { messageId: string; kind: 'edit' | 'remove' | 'react'; value?: string; userId: string | null; /** Просит программа или ИИ-агент. */ robot?: boolean }): Promise<void> {
-  const [m] = await tx`select m.id, m.at, m.dialog_id, m.contact_id, m.text, m.removed_at, m.react_out, c.channel, c.account from client_messages m join contacts c on c.id = m.contact_id where m.id = ${o.messageId} for update of m`;
+  const [m] = await tx`select m.id, m.at, m.dialog_id, m.contact_id, m.text, m.removed_at, m.react_out, c.channel, c.account, ${editsDone(tx)} as edits from client_messages m join contacts c on c.id = m.contact_id where m.id = ${o.messageId} for update of m`;
   if (!m) throw missing('Такого сообщения нет');
   if (m.removed_at) throw bad('Этого сообщения у клиента уже нет');
   const channel = getChannel(m.channel);
   const name = channel ? tr(channel.name) : m.channel;
   if (!channel?.act || channel.acts?.[o.kind] === undefined) throw bad(tr('Канал «{name}» этого не умеет', { name }));
   if (!actInTime(channel, o.kind, m.at)) throw bad(tr('Прошло слишком много времени: «{name}» этого уже не примет', { name }));
+  if (o.kind === 'edit' && editsOver(channel, m.edits)) throw bad(tr('Это сообщение уже исправляли {n} {n|раз|раза|раз}: больше «{name}» не даёт', { name, n: m.edits }));
   const shut = offLimits(channel);
   if (shut !== null) throw bad(shut);
   const a = await findAccount(tx, m.channel, m.account);
   if (a?.archived_at) throw bad(tr('Подключение «{name}» отключено, и писать через него нельзя', { name: a.name }));
   if (o.robot && channel.oneByOne && !a?.robots) throw bad(tr('Процессам и программам нельзя писать через «{name}». Разрешить это может администратор в «Настройках», «Каналы»', { name }));
   const value = o.value ?? '';
-  if (o.kind === 'edit' && value.length > channel.limits.text) throw bad(tr('Сообщение слишком длинное для канала «{name}»: не больше {n} {n|знака|знаков|знаков}', { name, n: channel.limits.text }));
+  if (o.kind === 'edit' && textSize(value) > channel.limits.text) throw bad(tr('Сообщение слишком длинное для канала «{name}»: не больше {n} {n|знака|знаков|знаков}', { name, n: channel.limits.text }));
   await tx`delete from client_acts where message_id = ${m.id} and status in ('queued', 'failed') and kind = any(${o.kind === 'remove' ? ['remove', 'edit', 'react'] : [o.kind]})`;
   const [flying] = await tx`select 1 from client_acts where message_id = ${m.id} and kind = ${o.kind} and status = 'sending'`;
   // Нажали дважды или вернули как было.
