@@ -425,7 +425,21 @@ A process can start from a link in an email, on a website or in a chat.
 
 > There is also a client portal, a chat and a form for your website: **Settings**, “Client portal and website”.
 
-### Email and Telegram {#channels}
+### WhatsApp, Telegram and Instagram {#messengers}
+
+Where: **Settings**, **Channels**
+
+Clients write to your company’s regular number or account, and you answer them in CRM, in “Inbox”.
+
+1. WhatsApp: press **Connect** and point your phone at the code, as you do for WhatsApp on a computer.
+2. Telegram: a code as well. First you need two keys from the Telegram website, CRM shows where to get them.
+3. Instagram: enter the username and password of the account.
+
+> Before you sign in, you choose who can open the conversations. Nobody else will see them.
+
+> The connection is unofficial: a messenger can block the account. Mass mailings don’t go through it.
+
+### Email and the Telegram bot {#channels}
 
 Where: **Settings**, **Telegram** or **Email**
 

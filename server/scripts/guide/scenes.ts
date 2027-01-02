@@ -301,6 +301,7 @@ export const scenes = (t: Say, w: Words): Scene[] => {
         },
       ],
     },
+    { id: 'messengers', shots: [{ who: 'admin', open: '/settings/channels', size: [1240, 1260], clip: { of: ['#messenger-whatsapp', '#messenger-instagram'] }, marks: ['#messenger-whatsapp', '#messenger-telegram', '#messenger-instagram'] }] },
     { id: 'channels', shots: [{ who: 'admin', open: '/settings/telegram', size: [1240, 860], clip: inside, marks: ['.st-page section:nth-of-type(1)', '.st-page section:nth-of-type(2)'] }] },
     { id: 'agent', shots: [{ who: 'admin', open: '/settings/agents', size: [1240, 900], act: async (p) => { await p.click(press('Подключить')); await settle(p); await p.js(realAddress, 'https://crm.example.com/mcp'); }, clip: { of: '[role="dialog"]', pad: 0 }, marks: ['[role="dialog"] [role="radiogroup"]', '.agent-url', '[role="dialog"] .agent-steps'] }] },
     { id: 'theme', shots: [{ who: 'admin', open: '/settings/look', size: [1240, 1000], clip: inside, marks: ['section|' + t('Тема компании'), 'section|' + t('Цвет выделения'), 'section|' + t('Какие темы сотрудник может поставить себе')] }] },
