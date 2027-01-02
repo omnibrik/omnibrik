@@ -150,7 +150,7 @@ test('салон: не пришёл, отменил и услуга без пр�
 });
 
 /** Ожидание закончилось: наступил день, когда заявка продолжается сама. */
-const wake = async (s: Stand) => { await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind = 'time'`; await s.t.settle(); await s.t.settle(); };
+const wake = async (s: Stand) => { await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind = 'time'`; await s.rest(); };
 
 test('стоматология: приём, план лечения, оплата частями и этапы до конца', async () => {
   const s = await stand('dentistry', ['desk', 'owner']);
@@ -216,7 +216,7 @@ test('стоматология: приём, план лечения, оплат�
   const book = async (stage: string, who = anna.id) => {
     const at = (await s.free((await s.names('visits')).get('vi_at')!, { service: ache, who: doctor.id }, desk))[free++];
     const r = await desk.post(`/processes/${await s.process('visit_desk')}/start`, { data: { bd_client: [who], bd_service: [ache], bd_stage: [stage], bd_at: at } });
-    await s.t.settle();
+    await s.rest();
     return r.status === 200 ? (await s.rows('visits')).at(-1)! : null;
   };
   assert.equal(await book(steps[0].id, boris.id), null, 'чужой этап не выбрать');

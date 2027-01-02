@@ -14,7 +14,7 @@ const keep = async (s: Promise<Stand>): Promise<Stand> => { await clear(); const
 after(clear);
 
 /** Наступил день, до которого ждала заявка. */
-const wake = async (s: Stand) => { await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind = 'time'`; await s.t.settle(); await s.t.settle(); };
+const wake = async (s: Stand) => { await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind = 'time'`; await s.rest(); };
 const photo = (s: Stand, who: Client) => upload(s.t, who, 'фото.png', 'image/png');
 
 /** Свободное время сотрудника в поле базы, самое позднее из показанных: до него точно больше двух дней. */
@@ -161,7 +161,7 @@ test('ремонт: отказ с причиной, отмена во время
   await s.done(manager, 'договаривается о замере: Парковая 2', { rdl_said: 'go', rdl_who: foreman.id, rdl_at: await free(s, 'repair_objects', 'rob_measure', foreman) });
   const two = (await s.rows('repair_objects'))[1];
   await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and kind = 'time'`;
-  await s.t.settle();
+  await s.rest();
   await wake(s);
   assert.deepEqual([line.sent, await s.tasks(foreman)], [[], []], 'до выезда ещё далеко');
   await s.move('repair_objects', two.id, 'rob_measure', 20);
@@ -198,7 +198,7 @@ async function answer(s: Stand, fix = ''): Promise<string> {
   const [t] = await s.t.sql`select token, title from tasks where external is not null and status = 'open'`;
   const r = await s.t.app.inject({ method: 'POST', url: `/api/x/${t.token}`, headers: { 'x-crm': '1' }, payload: { data: fix ? { mmk_ok_said: 'fix', mmk_ok_fix: fix } : { mmk_ok_said: 'yes' } }, remoteAddress: '10.9.0.1' });
   assert.equal(r.statusCode, 200, r.body);
-  await s.t.settle();
+  await s.rest();
   return t.title;
 }
 

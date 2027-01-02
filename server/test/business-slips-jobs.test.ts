@@ -10,7 +10,7 @@ const clear = async () => { for (const s of stands.splice(0)) await s.close(); }
 const keep = async (s: Promise<Stand>): Promise<Stand> => { await clear(); const x = await s; stands.push(x); return x; };
 after(clear);
 const photo = (s: Stand, who: Client) => upload(s.t, who, 'фото.png', 'image/png');
-const wake = async (s: Stand) => { await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind = 'time'`; await s.t.settle(); await s.t.settle(); };
+const wake = async (s: Stand) => { await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind = 'time'`; await s.rest(); };
 const row = async (s: Stand, base: string, id: string): Promise<Data> => (await s.rows(base)).find((x) => x.id === id)!.data;
 const soon = (h: number): string => new Date(Math.floor(Date.now() / 60_000) * 60_000 + h * 3_600_000).toISOString();
 const titles = async (s: Stand, who: Client): Promise<string[]> => (await s.tasks(who)).map((x) => x.title);

@@ -6,7 +6,7 @@ import type { Plan } from '@crm/shared/config/doc';
 import { checkDef } from '@crm/shared/publish';
 import { NO_BASE } from '@crm/shared/rights';
 import { loadUser } from '../src/core/access.ts';
-import { registerChannel } from '../src/core/channels.ts';
+import { channelsIdle, registerChannel } from '../src/core/channels.ts';
 import { refreshLang } from '../src/core/lang.ts';
 import { dateTick } from '../src/modules/engine/dates.ts';
 import { eachIdle } from '../src/modules/engine/each.ts';
@@ -94,11 +94,13 @@ export class Stand {
     await this.rest();
   }
   close = () => this.t.close();
-  /** Дождаться фоновой работы. Шаг «Для каждой строки» идёт порциями и сам по себе, поэтому обычного ожидания ему мало. */
+  /** Дождаться фоновой работы. Шаг «Для каждой строки» идёт порциями, а сообщение клиенту уходит само, и процесс ждёт его судьбы: обычного ожидания им мало. */
   async rest(): Promise<void> {
     for (let i = 0; i < 100; i++) {
       await this.t.settle();
-      const [{ n }] = await this.t.sql`select count(*)::int as n from each_passes where status = 'run'`;
+      await channelsIdle();
+      const [{ n }] = await this.t.sql`select ((select count(*) from each_passes where status = 'run') + (select count(*) from outbox where done_at is null and run_at <= now())
+        + (select count(*) from client_messages where status in ('queued', 'sending') and next_at <= now()))::int as n`;
       if (!n) return;
       await eachIdle();
     }

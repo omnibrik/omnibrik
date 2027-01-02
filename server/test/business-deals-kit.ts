@@ -9,8 +9,7 @@ import type { Client } from './helpers.ts';
 /** Ожидание закончилось: наступило время, когда заявка продолжается сама. */
 export async function wake(s: Stand): Promise<void> {
   await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind in ('time', 'date')`;
-  await s.t.settle();
-  await s.t.settle();
+  await s.rest();
 }
 /** Наступил день, который стоит в поле. Дату передвигают задним числом, поэтому отметка о прошлом срабатывании этой строки стирается. */
 export async function due(s: Stand, base: string, id: string, field: string): Promise<void> {

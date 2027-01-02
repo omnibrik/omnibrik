@@ -232,7 +232,7 @@ test('запись к мастеру: ссылка, звонок, напомин
   assert.deepEqual(await s.broken(), []);
 });
 /** Ожидание закончилось: наступил день, когда заявка продолжается сама. */
-const wake = async (s: Stand) => { await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind = 'time'`; await s.t.settle(); await s.t.settle(); };
+const wake = async (s: Stand) => { await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null and isfinite(fire_at) and kind = 'time'`; await s.rest(); };
 const inWork = async (s: Stand): Promise<{ from: Date; due: Date }> => (await s.t.sql`select created_at as from, due_at as due from tasks where status = 'open' order by created_at desc limit 1`)[0] as never;
 
 test('новая заявка: час рабочего времени, не дозвонились, просили позже, зависла, стал клиентом', async () => {
@@ -337,7 +337,7 @@ test('отзыв просят у каждого, а недовольный по�
   assert.match(line.sent[0].text, /Укладка.+Будем рады и отзыву/);
   assert.deepEqual(await s.tasks(manager), []);
   await s.t.sql`update timers set fire_at = now() - interval '1 second' where done_at is null`;
-  await s.t.settle(); await s.t.settle();
+  await s.rest();
   assert.equal((await s.requests()).at(-1)!.result, 'Клиент не ответил');
   line.off();
 
