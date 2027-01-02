@@ -142,18 +142,26 @@ test('проверка «Мосты» ставит их кнопкой и на U
   assert.ok(steps.slice(steps.indexOf('async function box(')).includes("press('update', next)"));
 });
 
-test('чужим ключом команда не подписывает и файл не трогает', () => {
+test('чужим ключом команда не подписывает, а подписанный список второй раз ключа не просит', () => {
   const dir = mkdtempSync(resolve(import.meta.dirname, '.files-'));
   try {
     const at = resolve(dir, 'key.pem');
+    const out = resolve(dir, 'bridges.json');
     writeFileSync(at, newKey().secret.export({ type: 'pkcs8', format: 'pem' }));
-    const out = resolve(root, 'deploy/files/bridges.json');
-    const was = existsSync(out);
     // До ключа команда спрашивает GitHub. Без сети она остановится ещё раньше, и это тоже отказ.
-    const r = spawnSync(process.execPath, [resolve(root, 'server/scripts/release/bridges.ts')], { encoding: 'utf8', windowsHide: true, env: { ...process.env, NODE_TEST_CONTEXT: undefined, CRM_RELEASE_KEY: at } });
-    assert.equal(r.status, 1, r.stdout);
-    assert.match(r.stderr, /нет в RELEASE_KEYS|GitHub|fetch failed/);
-    assert.equal(existsSync(out), was);
+    const run = () => spawnSync(process.execPath, [resolve(root, 'server/scripts/release/bridges.ts')], { encoding: 'utf8', windowsHide: true, env: { ...process.env, NODE_TEST_CONTEXT: undefined, CRM_RELEASE_KEY: at, CRM_BRIDGES_OUT: out } });
+    const first = run();
+    assert.equal(first.status, 1, first.stdout);
+    assert.match(first.stderr, /нет в RELEASE_KEYS|GitHub|fetch failed/);
+    assert.equal(existsSync(out), false, 'недописанного списка не остаётся');
+    // Список, который уже подписал владелец, остаётся прежним до байта. Номер тот же: ключ и не нужен. В LIST уже следующий: чужим его не подписать.
+    const own = readFileSync(resolve(root, 'deploy/files/bridges.json'), 'utf8');
+    const same = (JSON.parse((JSON.parse(own) as { signed: string }).signed) as BridgeList).no === LIST.no;
+    writeFileSync(out, own);
+    const again = run();
+    if (!same) assert.equal(again.status, 1, again.stdout);
+    if (again.status) assert.match(again.stderr, same ? /GitHub|fetch failed/ : /нет в RELEASE_KEYS|GitHub|fetch failed/);
+    assert.equal(readFileSync(out, 'utf8'), own);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

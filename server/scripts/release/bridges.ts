@@ -55,7 +55,8 @@ export const LIST: Omit<BridgeList, 'at'> = {
 };
 
 const root = resolve(import.meta.dirname, '../../..');
-const OUT = resolve(root, 'deploy/files', BRIDGES_FILE);
+/** Куда записать список. Другое место нужно только проверкам. */
+const OUT = resolve(process.env.CRM_BRIDGES_OUT ?? resolve(root, 'deploy/files', BRIDGES_FILE));
 const releases = (l: Pick<BridgeList, 'nets'>): [BridgeNet, BridgeRelease][] => (Object.entries(l.nets) as [BridgeNet, BridgeRelease[]][]).flatMap(([net, all]) => all.map((r): [BridgeNet, BridgeRelease] => [net, r]));
 
 /** Подписывает и сразу читает тем же, чем прочтут CRM и служба: опечатка обнаружится здесь, а не на чужом сервере. */
