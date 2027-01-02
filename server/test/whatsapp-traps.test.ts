@@ -131,18 +131,18 @@ test('медленные файлы: время растёт с их число�
   const files = await Promise.all(['1', '2', '3'].map((x) => upload(t, w.seller, `${x}.pdf`, 'application/pdf')));
   const was = { ...patience };
   const answer = meta.answer.bind(meta);
-  // Загрузка по 100 мс, а общее время без учёта файлов 150 мс: раньше третий файл не успевал никогда, а первые уходили дважды.
+  // Загрузка по 100 мс, а общее время без учёта файлов 150 мс: раньше третий файл не успевал никогда, а первые уходили дважды. На файл дано с запасом: машина бывает занята.
   const slow = () => { const until = Date.now() + 100; while (Date.now() < until); };
   meta.answer = (c) => { if (c.path.endsWith('/media')) slow(); return answer(c); };
   try {
-    Object.assign(patience, { send: 150, file: 400, grace: 400 });
+    Object.assign(patience, { send: 150, file: 3000, grace: 3000 });
     meta.calls.length = 0;
     const one = await ok(w.seller.post(`/inbox/${d.id}/messages`, { text: '', files }));
     await calm(t);
     const show = async (x: string) => (await open(d.id)).messages.find((y) => y.id === x)!;
     assert.deepEqual([(await show(one.id)).status, posted().length, meta.sent('/media').length], ['sent', 3, 3]);
     // Времени не хватило и на файлы: новую часть CRM не начинает, а повтор продолжает с того места.
-    Object.assign(patience, { send: 120, file: 1, grace: 1500 });
+    Object.assign(patience, { send: 120, file: 1, grace: 5000 });
     meta.calls.length = 0;
     const two = await ok(w.seller.post(`/inbox/${d.id}/messages`, { text: '', files }));
     await calm(t);

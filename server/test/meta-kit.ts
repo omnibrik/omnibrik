@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { config } from '../src/config.ts';
 import { channelsIdle } from '../src/core/channels.ts';
 import { hookUrl, hookWord, metaIdle, type MetaChannel } from '../src/modules/meta/hooks.ts';
+import { answering } from './fake-http.ts';
 import type { TestApp } from './talk-kit.ts';
 
 export interface MetaCall {
@@ -115,7 +116,7 @@ const bodyOf = async (req: IncomingMessage): Promise<any> => {
 };
 export async function fakeMeta(): Promise<FakeMeta> {
   const meta = new FakeMeta();
-  const server = createServer(async (req, res) => {
+  const server = createServer(answering(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://x');
     const call: MetaCall = { method: req.method ?? 'GET', path: u.pathname.replace(/^\/(v\d+\.\d+\/)?/, ''), query: Object.fromEntries(u.searchParams), token: String(req.headers.authorization ?? '').replace('Bearer ', ''), body: await bodyOf(req) };
     meta.calls.push(call);
@@ -127,7 +128,7 @@ export async function fakeMeta(): Promise<FakeMeta> {
     const a = meta.answer(call);
     if (a.raw) return void res.writeHead(200, { 'content-type': a.raw.mime }).end(a.raw.body);
     res.writeHead(a.status ?? 200, { 'content-type': 'application/json' }).end(JSON.stringify(a.body));
-  });
+  }));
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   meta.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const was = { metaApi: config.metaApi, instagramApi: config.instagramApi, publicUrl: config.publicUrl };

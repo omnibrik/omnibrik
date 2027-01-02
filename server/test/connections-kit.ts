@@ -8,6 +8,7 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { AiStep, ToolStep } from '@crm/shared/process';
 import { ok, turn, type TestApp } from './bricks-kit.ts';
+import { answering } from './fake-http.ts';
 import { config } from '../src/config.ts';
 import { runTicks } from '../src/core/events.ts';
 import { aiQueue } from '../src/modules/connections/ai-step.ts';
@@ -29,7 +30,7 @@ export interface Stub {
 /** Местный сервер, адрес которого разрешён «файлом настроек сервера». */
 export async function serve(handle: (req: Seen, res: ServerResponse) => unknown): Promise<Stub> {
   const seen: Seen[] = [];
-  const server = createServer(async (req, res) => {
+  const server = createServer(answering(async (req, res) => {
     const parts: Buffer[] = [];
     for await (const p of req) parts.push(p as Buffer);
     const x: Seen = { method: req.method!, path: req.url!, headers: req.headers, body: Buffer.concat(parts).toString('utf8') };
@@ -41,7 +42,7 @@ export async function serve(handle: (req: Seen, res: ServerResponse) => unknown)
       if (!res.headersSent) res.writeHead(500);
       res.end();
     }
-  });
+  }));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
   config.innerHosts.push(host);

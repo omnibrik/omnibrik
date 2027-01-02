@@ -9,6 +9,7 @@ import { channelsIdle } from '../src/core/channels.ts';
 import { forgetPace, type TgConnection, type TgMessage, type TgUpdate, type TgUser } from '../src/modules/telegram/net.ts';
 import { queueIdle } from '../src/modules/telegram/queue.ts';
 import { updatesIdle } from '../src/modules/telegram/updates.ts';
+import { answering } from './fake-http.ts';
 import type { Client, TestApp } from './helpers.ts';
 
 export { publishDef, testApp, type Client, type TestApp } from './talk-kit.ts';
@@ -94,7 +95,7 @@ const bodyOf = async (req: IncomingMessage): Promise<Record<string, any>> => {
 export async function telegram(): Promise<Telegram> {
   const bots = new Map<string, FakeBot>();
   const files = new Map<string, Buffer>();
-  const server = createServer(async (req, res) => {
+  const server = createServer(answering(async (req, res) => {
     const send = (code: number, body: unknown) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     const fail = (code: number, description: string, parameters?: Record<string, number>) => send(code, { ok: false, error_code: code, description, ...(parameters ? { parameters } : {}) });
     const [, file, token, rest] = /^\/(file\/)?bot([^/]+)\/(.+)$/.exec(req.url ?? '') ?? [];
@@ -132,7 +133,7 @@ export async function telegram(): Promise<Telegram> {
       case 'sendDocument': return done({ message_id: bot.nextMessage(), date: 1, chat: { id: Number(params.chat_id), type: Number(params.chat_id) < 0 ? 'group' : 'private' }, text: params.text });
       default: return done(true);
     }
-  });
+  }));
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const was = config.telegramApi;
   config.telegramApi = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
