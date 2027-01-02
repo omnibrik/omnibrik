@@ -156,7 +156,8 @@ test('модуль, который падает раз за разом, выкл
   await work(t);
   const card = await ok(t.admin.get('/modules/test.broken'));
   assert.equal(card.state, 'off');
-  assert.match(card.stopped, /10 ошибок подряд.*nothing/);
+  // Двенадцать событий идут вместе: пока десятая ошибка выключает модуль, соседняя успевает случиться.
+  assert.match(card.stopped, /1[0-2] ошибок подряд.*nothing/);
   assert.ok((await runs(t, 'test.broken')).some((r) => /nothing/.test(r.error)));
   const notices = await t.sql<{ text: string }[]>`select text from notifications where text like '%«Проба» выключен%'`;
   assert.ok(notices.length > 0);
