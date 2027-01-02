@@ -4,7 +4,7 @@
 
 ## Update
 
-The system learns about a new version by itself. The people your company has chosen, usually the administrators, get a notification, and the menu shows the line “Update to 1.4.0”.
+The system learns about a new version by itself. The people your company has chosen, usually the administrators, get a notification, and the menu shows the line “Update to 1.5.0”.
 
 1. Press it. At the top of the window is **To do**, if something is needed from you, and below it **What’s new**.
 2. **Where to get the new version**. **Online, from GitHub**: the CRM downloads the file itself. **From a file**: if the server has no internet access, your computer downloads the file, then press **Upload it to the server**.

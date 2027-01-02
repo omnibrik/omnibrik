@@ -12,30 +12,32 @@ One script turns a clean server into a working CRM. It brings the database, the 
 ## Install
 
 ```sh
-curl -fLO https://github.com/omnibrik/omnibrik-crm/releases/download/v1.4.0/crm-1.4.0.tar
-tar -xf crm-1.4.0.tar install.sh
-sudo bash install.sh crm-1.4.0.tar
+curl -fLO https://github.com/omnibrik/omnibrik-crm/releases/download/v1.5.0/crm-1.5.0.tar
+tar -xf crm-1.5.0.tar install.sh
+sudo bash install.sh crm-1.5.0.tar
 sudo crm new main crm.example.com
 sudo crm check
 ```
 
 1. The first line downloads the release file. It is also on the [releases page](https://github.com/omnibrik/omnibrik-crm/releases).
-2. The second one takes the installer out of it. Until you run it, nothing has checked the installer itself, so take the file only from the place where its author published it. Compare the checksum too: `sha256sum crm-1.4.0.tar` shows the same as is written next to the file on the release page.
+2. The second one takes the installer out of it. Until you run it, nothing has checked the installer itself, so take the file only from the place where its author published it. Compare the checksum too: `sha256sum crm-1.5.0.tar` shows the same as is written next to the file on the release page.
 3. The script checks the signature of the release and installs everything it needs. Was it interrupted? Run it again, it will finish the rest.
 4. `crm new` creates the company and prints the address, the login and a temporary password. `main` is its name on the server, you can choose your own.
 5. `crm check` makes sure that the address opens, the inner port is closed from outside, client addresses are detected correctly and backups are being made.
 
-The installer speaks the language of the server. To choose another one, name it right away: `sudo CRM_LANG=en bash install.sh crm-1.4.0.tar`.
+The installer speaks the language of the server. To choose another one, name it right away: `sudo CRM_LANG=en bash install.sh crm-1.5.0.tar`.
 
 > Choose the address once. Passkeys (Face ID, fingerprint) and AI agent connections are tied to it. You can change it, but the passkeys will have to be added again and the agents connected once more.
 
 Then sign in and go through [The first day](admin/first-day.md).
 
-## What has been tested by version 1.4.0
+## What has been tested by version 1.5.0
 
 Before a release the whole path is run on a clean Ubuntu 24.04 with the real systemd, PostgreSQL, Caddy and firewall: the installation, a new company, `crm check`, a backup to a second place, a restore from it, an update with the button and with the command, going back to the previous version, a move in one file. The same goes for the real Docker: an update with the button, a restart, going back, a new image, starting on an empty machine from a backup.
 
 These checks run on one-off machines at GitHub. Two things that you will have are missing there: a real domain with a Let’s Encrypt certificate and data from years of work. So make the first installation on a trial server. Move your data when `crm check` has no remarks and a backup has been restored.
+
+WhatsApp, Telegram and Instagram are installed with the button there too, restarted and removed: on Ubuntu and in Docker. Those machines have no accounts, so signing in and messaging were tested separately, with real accounts on a trial server.
 
 ## Backups
 
