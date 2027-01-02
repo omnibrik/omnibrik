@@ -226,16 +226,16 @@ test('сервисный центр: вопрос по ссылке, приём,
   await s.done(receiver, 'отвечает о ремонте: iPhone 13', { fxk_said: 'talk', fxk_day: day(1) });
   assert.deepEqual([(await last(s, 'ws_repairs')).wr_status, (await s.rows('clients')).length], ['wait', 1]);
   await s.done(receiver, 'принимает в ремонт: iPhone 13', { fxk_came: 'later', fxk_moved: day(2) });
-  await s.done(receiver, 'принимает в ремонт: iPhone 13', { fxk_came: 'yes', fxi_serial: 'SN-1', fxi_looks: 'Скол справа, с чехлом', fxi_code: '4321', fxi_how: 'look', fxi_until: day(3) });
+  await s.done(receiver, 'принимает в ремонт: iPhone 13', { fxk_came: 'yes', fxi_serial: 'SN-1', fxi_looks: 'Скол справа, с чехлом', fxi_code: 'PIN 4321', fxi_how: 'look', fxi_until: day(3) });
   const one = (await s.rows('ws_repairs'))[0];
   assert.match(one.data.wr_name, /^№ \d+, iPhone 13$/);
   assert.deepEqual([one.data.wr_status, one.data.wr_serial, one.data.wr_until], ['new', 'SN-1', day(3)]);
-  // Код для включения не лежит открытым текстом, а телефона клиента мастер не видит.
-  assert.ok(!JSON.stringify(one.data).includes('4321'));
+  // Код для включения не лежит открытым текстом, а телефона клиента мастер не видит. Одних цифр мало: «4321» бывает и внутри случайного номера записи.
+  assert.ok(!JSON.stringify(one.data).includes('PIN 4321'));
   assert.deepEqual(await s.rows('ws_repairs', master), []);
   await s.done(master, 'осматривает: № ', { fxo_todo: 'Заменить экран', fxo_need: 'Экран iPhone 13' });
   const eyes = JSON.stringify([await s.rows('ws_repairs', master), await s.rows('clients', master)]);
-  assert.ok(eyes.includes('iPhone 13') && !eyes.includes('7010000003') && !eyes.includes('4321'), eyes);
+  assert.ok(eyes.includes('iPhone 13') && !eyes.includes('7010000003') && !eyes.includes('PIN 4321'), eyes);
   await s.done(receiver, 'считает цену ремонта', { fxo_work: 10_000_00, fxo_parts: 30_000_00, fxo_until: day(4) });
   await answer(s, { fxo_ok_said: 'yes' });
   // Запчасть нашлась на месте: ждать нечего.
