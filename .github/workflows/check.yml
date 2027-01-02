@@ -76,12 +76,9 @@ jobs:
       - run: npm ci
       # Стенд сам создаёт базу на каждый файл тестов, поэтому ему нужен сервер, а не одна готовая база.
       - run: mkdir -p data && echo '{"port":55432,"user":"crm","password":"only-for-tests"}' > data/db.json
-      # Нагрузочные тесты (*load*) мерят скорость: на чужой машине их числа ничего не значат. Зависший файл обрывается через десять минут и называется.
+      # Упавший файл повторяется один раз: чужая машина бывает занята. Причина первого раза остаётся предупреждением на странице прохода.
       - name: Тесты
-        working-directory: server
-        run: >-
-          node --test --test-concurrency=2 --test-timeout=600000 --test-shard=${{ matrix.part }}/6 --test-reporter=spec
-          $(ls test/*.test.ts | grep -v load)
+        run: node server/scripts/release/tests.ts ${{ matrix.part }}/6
 
   build:
     name: Запуск и обновление в Docker

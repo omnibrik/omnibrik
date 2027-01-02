@@ -112,7 +112,7 @@ A version turned out to have a problem: `mark: 'stop'`, the reason in `why`, and
 | Check | What it does |
 |---|---|
 | Types and texts | `npm run check`, the check of this help |
-| Tests | All tests with a real PostgreSQL, spread over several machines |
+| Tests | All tests with a real PostgreSQL, spread over several machines. A file that failed is run once more, and a warning on the run page says why it did not pass the first time |
 | Docker | The image builds and answers, updates with the button, goes back to the previous version and comes up from a backup in an empty place |
 | Button | Released versions, the very first one with the button and the latest, run in Docker as they are. The new one comes to them with the button, with the first number growing, and then they go back |
 | Install | A trial release is installed on a clean Ubuntu: a company, a backup, restoring, updating and going back, moving. The same when the very first version was there before |

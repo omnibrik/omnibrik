@@ -257,7 +257,8 @@ export async function openBrowser(o: { scale?: number; lang?: string } = {}): Pr
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }); } catch { /* временная папка, её уберёт система */ }
   };
   const file = join(dir, 'DevToolsActivePort');
-  for (let i = 0; i < 200; i++) {
+  // Занятая машина запускает браузер и полминуты. Закрылся сам: ждать нечего.
+  for (let i = 0; i < 1200 && child.exitCode === null; i++) {
     // Браузер ещё пишет этот файл, и Windows в этот миг его не отдаёт.
     let text = '';
     try { text = readFileSync(file, 'utf8'); } catch { /* ещё нет */ }
