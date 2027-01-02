@@ -156,6 +156,9 @@ test('пульс: память, версия, признаки из журнал
   await t.until('признак', () => t.pulse()?.signs.logout);
   await t.tell('/die');
   await t.until('новый запуск', () => t.pulse() && t.pulse()!.startedAt !== first);
+  // Первые секунды программа ещё почти ничего не заняла: «2 МБ» на странице обманули бы.
+  assert.equal(t.pulse()!.memory, 0);
+  if (process.platform === 'linux') await t.until('память известна', () => t.pulse()!.memory > 10);
   const falls = JSON.parse(readFileSync(resolve(t.dir, 'bridge/wa/falls.json'), 'utf8')) as { code: number }[];
   assert.deepEqual(falls.map((f) => f.code), [7]);
 });

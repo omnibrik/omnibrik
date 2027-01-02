@@ -180,7 +180,7 @@ function Code({ id, n, began, onBegin, onDone, onKeys, onOfficial }: { id: strin
       {start.error && !theirs && !start.error.fields.personal && <p className="form-error" role="alert">{start.error.message}</p>}
       <div className="dialog-actions">
         {going ? <button type="button" className="btn channel-stop" disabled={stop.isPending} onClick={() => stop.mutate()}>{tr('Остановить')}</button>
-          : login?.step === 'passkey' ? <><button type="button" className="btn" onClick={onDone}>{tr('Закрыть')}</button>{onOfficial && <button type="button" className="btn primary" onClick={onOfficial}>{tr('Подключить официально')}</button>}</> : <>{login?.fix === 'keys' && <button type="button" className="btn" onClick={onKeys}>{tr('Исправить ключи')}</button>}<button type="submit" className="btn primary" disabled={start.isPending}>{start.isPending ? tr('Просим код…') : fail ? tr('Показать новый код') : tr('Показать код')}</button></>}
+          : login?.step === 'passkey' ? <><button type="button" className="btn" onClick={onDone}>{tr('Закрыть')}</button>{onOfficial && <button type="button" className="btn primary" onClick={onOfficial}>{tr('Подключить официально')}</button>}</> : <>{login?.fix === 'keys' && <button type="button" className="btn" onClick={onKeys}>{tr('Исправить ключи')}</button>}<button type="submit" className="btn primary" disabled={start.isPending}>{start.isPending ? tr('Просим код…') : login?.fix ? tr('Попробовать ещё раз') : fail ? tr('Показать новый код') : tr('Показать код')}</button></>}
       </div>
     </form>
   );

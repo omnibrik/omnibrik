@@ -18,6 +18,8 @@ const run = JSON.parse(readFileSync(process.argv[2], 'utf8')) as BridgeRun;
 process.umask(0o007);
 /** Сам мост заканчивает начатое не дольше десяти секунд, остальное запас. */
 const LAST = 15_000;
+/** Только что запущенная программа заняла ещё пару мегабайт. Такое число обманет человека, поэтому сначала пульс о памяти молчит. */
+const SETTLE = 3000;
 /** Присмотр могут убить, например когда кончилась память. Мост должен уйти вместе с ним: иначе следующий присмотр запустил бы второй, с той же базой и тем же номером. На Ubuntu за этим следит и systemd, в Docker больше некому. Новых прав мост тоже не получит. */
 const TIED = process.platform === 'linux' && existsSync('/usr/bin/setpriv') ? ['/usr/bin/setpriv', '--pdeathsig', 'KILL', '--no-new-privs', '--'] : [];
 const signs: BridgePulse['signs'] = {};
@@ -90,7 +92,8 @@ while (!stopping) {
   bridge = child;
   let heard = Date.now();
   while (bridge === child) {
-    await quiet(write(run.pulse, { at: new Date().toISOString(), startedAt, version: run.version, memory: await memoryOf(child.pid ?? 0), signs } satisfies BridgePulse));
+    const memory = Date.now() - Date.parse(startedAt) < SETTLE ? 0 : await memoryOf(child.pid ?? 0);
+    await quiet(write(run.pulse, { at: new Date().toISOString(), startedAt, version: run.version, memory, signs } satisfies BridgePulse));
     const end = await Promise.race([code, sleep(run.every, null)]);
     if (stopping) break;
     if (end !== null) await fell(end);

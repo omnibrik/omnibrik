@@ -50,9 +50,9 @@ const write = (change: (f: BridgesFile) => void = () => {}) => {
 };
 const stands = (version: string, previous: string | null = null, on = true) => write((f) => void (f.nets.wa = { version, since: '2027-01-01T00:00:00.000Z', previous, on }));
 const job = (id: string, what: BridgeJob['do'], more: Partial<BridgeJob> = {}): BridgeJob => ({ id, net: 'wa', do: what, from: null, to: null, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), stage: 'wait', result: 'ok', error: null, by: null, ...more });
-const pulse = (alive: boolean, signs: object = {}) => {
+const pulse = (alive: boolean, signs: object = {}, memory = 47, startedAt = new Date().toISOString()) => {
   writeFileSync(at('state/bridge-wa.json'), JSON.stringify({ net: 'wa', bridge: '', crm: at('нет', 'crm.sock'), pulse: at('pulse.json'), needs: at('needs.json'), asToken: '', hsToken: '', shared: '', prefix: '' }));
-  writeFileSync(at('pulse.json'), JSON.stringify({ at: new Date(alive ? Date.now() : 0).toISOString(), startedAt: new Date().toISOString(), version: '0.2612.0', memory: 47, signs }));
+  writeFileSync(at('pulse.json'), JSON.stringify({ at: new Date(alive ? Date.now() : 0).toISOString(), startedAt, version: '0.2612.0', memory, signs }));
 };
 const page = (): Promise<BridgesPage> => ok(t.admin.get('/bridges'));
 const wa = async () => (await page()).bridges[0];
@@ -264,9 +264,17 @@ test('мост упал и поднялся раньше, чем CRM посмо�
   assert.equal(told, before, 'ничего не поменялось, и тревожить экраны незачем');
   await new Promise((done) => setTimeout(done, 5));
   // Запущен заново: для CRM он и не падал, но экран мог успеть показать «не работает».
-  pulse(true);
+  const since = new Date().toISOString();
+  pulse(true, {}, 0, since);
   await tick();
   assert.ok(told > before);
+  // Сколько он занимает, известно не сразу. Узнали: показываем, а не ждём, пока страницу откроют заново.
+  assert.equal((await wa()).memory, null);
+  const quiet = told;
+  pulse(true, {}, 47, since);
+  await tick();
+  assert.ok(told > quiet);
+  assert.equal((await wa()).memory, 47);
 });
 
 test('новая версия: о ней сказано один раз. Срочная и отозванная громче. Без человека ставится, только если разрешили, и один раз', async () => {

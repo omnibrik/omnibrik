@@ -11,7 +11,7 @@ import { tell } from '../../core/bus.ts';
 import { bad, conflict } from '../../core/errors.ts';
 import { companyZone } from '../../core/lang.ts';
 import type { Db, Sql } from '../../db.ts';
-import { doorOf, pulseOf } from '../bridges/state.ts';
+import { bridgesFile, doorOf, pulseOf } from '../bridges/state.ts';
 import { atomic } from '../engine/run.ts';
 import { BridgeError, command, isReady, manage } from './bridge.ts';
 import { grumble, userOf, type Wire } from './kit.ts';
@@ -31,6 +31,9 @@ const FORGOTTEN = /^M_NOT_FOUND$|\.LOGIN_(LOST|ALREADY_FINISHED)$/;
 /** Мост думает над ответом человека дольше: процесс, который его отправил, уже не дождётся. */
 const SENDING = 75_000;
 const LATE = phrase('Время входа вышло. Начните заново');
+const CUT = phrase('Вход прервался: программу моста в это время перезапустили или остановили. Когда она заработает, покажите код ещё раз');
+/** Посреди входа за мост взялась служба: сменили ключи, нажали «Перезапустить». Прощается мост безымянной ошибкой, и без этой проверки виноватым вышел бы сам мессенджер. */
+const isCut = (e: Entry): boolean => { const job = bridgesFile()?.job; return job?.net === e.net.id && Date.parse(job.startedAt) >= Date.parse(e.startedAt); };
 
 interface Entry {
   sql: Sql;
@@ -105,6 +108,7 @@ function failOf(e: Entry, x: unknown, asked: boolean, begun = asked): Next {
   const code = x instanceof BridgeError ? x.code : '';
   if (!code) grumble(e.net, tr('вход не закончился'), x);
   if (CANNOT.test(code)) return { step: e.net.strange };
+  if (isCut(e)) return { step: 'failed', why: CUT };
   // Мост забыл этот вход или держал его дольше положенного: для человека это одно и то же.
   const over = TIMED_OUT.test(code) || (asked && (FORGOTTEN.test(code) || (code === 'M_UNKNOWN' && Date.parse(e.startedAt) + e.net.loginLife - 30_000 < Date.now())));
   if (over) return asked ? { step: 'expired', why: LATE } : { step: 'expired' };

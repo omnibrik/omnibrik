@@ -290,7 +290,7 @@ export interface BridgePulse {
   at: string;
   startedAt: string;
   version: string;
-  /** Память моста, МБ. */
+  /** Память моста, МБ. 0: ещё не известна, он только что запустился. */
   memory: number;
   /** Когда это было в последний раз. */
   signs: Partial<Record<BridgeSign, string>>;

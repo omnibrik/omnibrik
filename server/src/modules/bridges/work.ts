@@ -139,7 +139,7 @@ async function hear(sql: Sql): Promise<void> {
 // ——— Что заметила сама CRM ———
 
 const fell = new Map<BridgeNet, number>();
-/** Каким мост видят экраны: с какого времени работает, пусто: не работает. */
+/** Каким мост видят экраны: с какого времени работает и известна ли его память. Пусто: не работает. */
 const shown = new Map<BridgeNet, string>();
 /** Мост должен работать, а не работает. Или работает, но CRM молчала так долго, что часть сообщений потерялась. */
 async function watch(sql: Sql): Promise<void> {
@@ -151,7 +151,7 @@ async function watch(sql: Sql): Promise<void> {
     const k = known.nets[net] ?? {};
     const alive = beats(pulse);
     // Упал и поднялся между двумя взглядами: экран мог успеть показать «не работает», а другого повода обновиться у него не будет.
-    const now = alive ? pulse.startedAt : '';
+    const now = alive ? `${pulse.startedAt} ${pulse.memory > 0}` : '';
     if (shown.get(net) !== now) {
       shown.set(net, now);
       push('all', 'messengers');

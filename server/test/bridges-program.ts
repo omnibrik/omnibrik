@@ -1,6 +1,6 @@
 // Программа моста для сквозных проверок (bridges-path-kit.ts): поддельный мост из messengers-kit.ts отдельным процессом. Настройку, ключи и запреты берёт там же, где настоящий, номера помнит в своей базе.
 // Что «случилось в мессенджере», рассказывает проверка: по второму сокету, рядом с сокетом моста.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { BridgeDoor, BridgeNet } from '@crm/shared/upgrade/bridges';
 import { FakeBridge } from './messengers-kit.ts';
@@ -22,7 +22,11 @@ if (existsSync(db)) {
   b.rooms = new Set(was.rooms);
   b.told = new Map(was.told);
 }
-const save = () => writeFileSync(db, JSON.stringify({ logins: [...b.logins], rooms: [...b.rooms], told: [...b.told] }));
+// Целиком или никак: мост останавливают в любой миг, и с недописанной базой он больше не запустился бы.
+const save = () => {
+  writeFileSync(`${db}.new`, JSON.stringify({ logins: [...b.logins], rooms: [...b.rooms], told: [...b.told] }));
+  renameSync(`${db}.new`, db);
+};
 // Настоящий пишет в свой журнал и лишнее: наружу присмотр такого не пропускает.
 console.log(JSON.stringify({ level: 'info', message: `Loaded config ${JSON.stringify(cfg.network)}` }));
 await b.start();

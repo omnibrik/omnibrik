@@ -36,8 +36,8 @@ export function Going({ job }: { job: NonNullable<BridgeView['job']> }) {
 export const HelpOn = ({ channel }: { channel: string }) => <Link className="link" href={`/help/${netWords(channel).help}?at=${encodeURIComponent(slug(tr('Если не работает')))}`}>{tr('Что проверить')}</Link>;
 /** Рядом уже работает другой мост: сколько памяти свободно, стоит посмотреть до установки. */
 export const Room = ({ b }: { b: BridgeView }) => b.version === null && b.room && !b.job ? (b.room.free < b.room.most
-  ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('На сервере свободно {free} МБ памяти. Обычно программе хватает 50–60 МБ, но занять она может до {most}. Если памяти не хватит, медленнее станет вся CRM.', b.room)}</span></p>
-  : <p className="hint">{tr('На сервере свободно {free} МБ памяти. Программе обычно хватает 50–60 МБ, а больше {most} ей не дадут.', b.room)}</p>) : null;
+  ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('На сервере свободно {free} МБ памяти. Обычно программе хватает 100 МБ, но занять она может до {most}. Если памяти не хватит, медленнее станет вся CRM.', b.room)}</span></p>
+  : <p className="hint">{tr('На сервере свободно {free} МБ памяти. Программе обычно хватает 100 МБ, а больше {most} ей не дадут.', b.room)}</p>) : null;
 /** Чья это программа. Лицензию и исходники именно этой версии просит показать сама лицензия. */
 export function About({ b }: { b: BridgeView }) {
   const p = b.program;
