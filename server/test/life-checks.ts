@@ -117,8 +117,8 @@ export async function compare(w: World): Promise<void> {
   for (const r of requests) {
     const steps = defs.get(`${r.process_id}:${r.version}`) ?? [];
     if (steps.some((s) => s.kind === 'action' && /^payroll\./.test(s.action))) continue;
-    // Шаг, на котором заявка стоит с ошибкой, денег не провёл.
-    const stuck = (r.state.tokens as Row[]).filter((t) => t.wait === 'error').map((t) => t.step);
+    // Шаг, на котором заявка стоит с ошибкой, денег не провёл. Остановился сразу, как на отключённом счёте: посещение не записано (visit 0), и вычитать нечего.
+    const stuck = (r.state.tokens as Row[]).filter((t) => t.wait === 'error' && t.visit).map((t) => t.step);
     const passed = (kinds: string[]) => steps.reduce((n, s) => n + (s.kind === 'money' && kinds.includes(s.op) ? (r.state.visits[s.id] ?? 0) - (stuck.includes(s.id) ? 1 : 0) : 0), 0);
     const [want, have] = [passed(['income', 'expense']), byRequest.get(r.id)?.length ?? 0];
     if (want !== have) say(`№ ${r.no} «${names.get(r.process_id)}» (${r.status}): шагов с деньгами пройдено ${want}, операций ${have}`);
@@ -231,7 +231,8 @@ export async function seen(w: World): Promise<void> {
   for (const d of w.doors.splice(0)) {
     const was = before.get(d.who)!.works;
     if (was && d.who.works && d.status === 401 && w.L.calm()) w.say(`${d.who.login} работает, а ${d.url} не узнал его`);
-    if (!was && !d.who.works && d.status !== 401) w.say(`${d.who.login} уволен, а ${d.url} ответил ${d.status}`);
+    // Оборвали базу: узнать человека нечем, и отвечает 500. В спокойное время такой ответ замечает сам вызов в life-world.ts.
+    if (!was && !d.who.works && d.status !== 401 && d.status !== 0 && d.status < 500) w.say(`${d.who.login} уволен, а ${d.url} ответил ${d.status}`);
   }
 }
 
