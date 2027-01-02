@@ -4,7 +4,7 @@ import { after, test } from 'node:test';
 import { zoned } from '@crm/shared/zone';
 import { companyZone } from '../src/core/lang.ts';
 import { day, ok, phone, Stand, type Data } from './business-kit.ts';
-import type { Client } from './helpers.ts';
+import { noIds, type Client } from './helpers.ts';
 import { upload } from './talk-kit.ts';
 
 const stands: Stand[] = [];
@@ -22,7 +22,7 @@ const free = async (s: Stand, base: string, field: string, who: Client, n = -1):
 /** Не позже завтрашнего дня: напоминание накануне уже не нужно. Своим людям можно назначить любое время, не только из списка. */
 const soon = (h = 20): string => new Date(Math.floor(Date.now() / 60_000) * 60_000 + h * 3_600_000).toISOString();
 /** Что человек видит в заявке, вместе с историей. Пробелы внутри чисел убраны: 10 000 и 1000000 ищут одинаково. */
-const seen = async (who: Client, id: string): Promise<string> => JSON.stringify(await ok(who.get(`/requests/${id}`))).replace(/(?<=\d)[\s\u00a0\u202f](?=\d)/g, '');
+const seen = async (who: Client, id: string): Promise<string> => noIds(await ok(who.get(`/requests/${id}`))).replace(/(?<=\d)[\s\u00a0\u202f](?=\d)/g, '');
 const status = async (s: Stand, base: string, field: string): Promise<string[]> => (await s.rows(base)).map((r) => r.data[field]);
 
 // ——— Ремонт ———

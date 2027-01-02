@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 // Приложение загружается первым: модули ссылаются на него по кругу.
-import { testApp, type Client, type Reply, type TestApp } from './helpers.ts';
+import { noIds, testApp, type Client, type Reply, type TestApp } from './helpers.ts';
 import { emptyDef, type ProcessDef, type Step } from '@crm/shared/process';
 import { everything } from '@crm/shared/fields';
 import { FULL_BASE, NO_BASE } from '@crm/shared/rights';
@@ -333,7 +333,7 @@ test('временный пароль и секрет не попадают ни
   const answers = await Promise.all(['/secrets', '/settings', '/directory', '/audit?limit=200', '/audit/values'].map((url) => t.admin.get(url)));
   for (const r of answers) {
     assert.equal(r.status, 200);
-    for (const part of ['ОченьТайно', '98765', made.password, reset.password]) assert.ok(!JSON.stringify(r.body).includes(part));
+    for (const part of ['ОченьТайно', '98765', made.password, reset.password]) assert.ok(!noIds(r.body).includes(part));
   }
   assert.equal(await traces('ОченьТайно'), '');
   assert.deepEqual(answers[0].body.map((s: object) => Object.keys(s)), [['name', 'createdAt', 'author', 'usedIn']]);

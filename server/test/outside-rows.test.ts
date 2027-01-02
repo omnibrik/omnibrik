@@ -4,6 +4,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { emptyDef, type FormField } from '@crm/shared/process';
 import { newPortalProcess } from '@crm/shared/portal';
 import { NOBODY } from './guard-kit.ts';
+import { noIds } from './helpers.ts';
 import { draft, enter, fakeSender, forgetLimits, kit, makeBase, nextIp, ok, publish, step, testApp, type Browser, type TestApp } from './portal-kit.ts';
 
 let t: TestApp;
@@ -85,7 +86,8 @@ test('Везде, где форму заполняет человек без в�
     assert.deepEqual(list.body.rows.map((r: any) => [r.id, r.title, r.about.map((x: any) => x.name)]), [[R.cut, 'Стрижка', ['Цена', 'Минуты']], [R.nail, 'Маникюр', ['Цена', 'Минуты']]], name);
     assert.match(list.body.rows[0].about[0].text, /1\s?500/, name);
     const text = JSON.stringify([page, list.body]);
-    for (const secret of ['Внутренняя', 'личная-тайна', '700', '2010000009', k.master.id, shop.id, shop.f.Цена, KIND.hair, 'Мастер Тайнов']) assert.ok(!text.includes(secret), `${name}: наружу ушло ${secret}`);
+    for (const secret of ['Внутренняя', 'личная-тайна', '2010000009', k.master.id, shop.id, shop.f.Цена, KIND.hair, 'Мастер Тайнов']) assert.ok(!text.includes(secret), `${name}: наружу ушло ${secret}`);
+    assert.ok(!noIds(text).includes('700'), `${name}: наружу ушла закрытая цена`);
     assert.deepEqual((await d.pick({ field: 'what', q: 'мани' })).body.rows.map((r: any) => r.title), ['Маникюр'], name);
     assert.deepEqual((await d.pick({ field: 'what', q: 'тайна' })).body.rows, [], `${name}: поиск по закрытому полю ничего не находит`);
     assert.equal((await d.pick({ field: 'client' })).status, 404, name);

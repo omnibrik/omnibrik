@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { day, ok, Stand, type Data } from './business-kit.ts';
-import type { Client } from './helpers.ts';
+import { noIds, type Client } from './helpers.ts';
 import { upload } from './talk-kit.ts';
 
 const stands: Stand[] = [];
@@ -15,7 +15,7 @@ const row = async (s: Stand, base: string, id: string): Promise<Data> => (await 
 const soon = (h: number): string => new Date(Math.floor(Date.now() / 60_000) * 60_000 + h * 3_600_000).toISOString();
 const titles = async (s: Stand, who: Client): Promise<string[]> => (await s.tasks(who)).map((x) => x.title);
 /** Всё, что человек видит в заявке. Пробелы внутри чисел убраны. */
-const seen = async (who: Client, id: string): Promise<string> => JSON.stringify(await ok(who.get(`/requests/${id}`))).replace(/(?<=\d)[\s\u00a0\u202f](?=\d)/g, '');
+const seen = async (who: Client, id: string): Promise<string> => noIds(await ok(who.get(`/requests/${id}`))).replace(/(?<=\d)[\s\u00a0\u202f](?=\d)/g, '');
 
 test('ремонт: счёт за этап один, последний ли это этап, спрашивают, пауза не теряет срок, отказ снимает всё', async () => {
   const s = await keep(Stand.of('repair', ['manager', 'foreman', 'owner'], { examples: false }));

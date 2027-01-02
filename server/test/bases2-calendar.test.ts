@@ -7,7 +7,7 @@ import { toIcs } from '@crm/shared/ics';
 import { NO_RULE } from '@crm/shared/signin';
 import { publish, start } from './bricks-kit.ts';
 import { kit, ok, where, type Made } from './bases2-kit.ts';
-import { testApp, type Client, type TestApp } from './helpers.ts';
+import { noIds, testApp, type Client, type TestApp } from './helpers.ts';
 
 let t: TestApp;
 let k: ReturnType<typeof kit>;
@@ -107,7 +107,7 @@ test('скрытых полей, закрытых видов и баз в кал
   const path = await link(u, { tasks: false, views: [calls, rich, own] });
   assert.equal(ok(await u.get('/calendar')).views.length, 2);
   const seen = await open(path);
-  assert.ok(!seen.text.includes('7654321') && !seen.text.includes('77123'), seen.text);
+  assert.ok(!seen.text.includes('7654321') && !noIds(seen.text).includes('77123'), seen.text);
   assert.equal(titles(seen.text).length, 2);
   // Сумму закрыли: вид с условием по ней молчит, иначе по нему узнавалось бы, что сумма больше ста.
   await k.grant('lead', phones.id, { ...all, hidden: [phones.f['Сумма']] });

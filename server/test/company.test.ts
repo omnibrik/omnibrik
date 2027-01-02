@@ -8,6 +8,7 @@ import { runTicks } from '../src/core/events.ts';
 import { connect } from '../src/db.ts';
 import { newsTick } from '../src/modules/company/news.ts';
 import { forget } from '../src/modules/company/settings.ts';
+import { noIds } from './helpers.ts';
 import { publishDef, testApp, upload, type Client, type TestApp } from './talk-kit.ts';
 
 let t: TestApp;
@@ -214,9 +215,7 @@ test('«Кто есть кто»: телефон открывает сам че�
   const card = async () => (await ok(boris.get('/company/people'))).find((p: { id: string }) => p.id === anna.id);
   let c = await card();
   assert.deepEqual([c.contacts.map((x: { text: string }) => x.text), c.birthday, c.leadId], [['Тестировщик'], '03-05', lead.id]);
-  // id убираем: в нём эти цифры могут сложиться случайно.
-  const shown = JSON.stringify(c).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '');
-  assert.ok(!/1994|7010001122|700/.test(shown), 'года, телефона и ставки в ответе нет');
+  assert.ok(!/1994|7010001122|700/.test(noIds(c)), 'года, телефона и ставки в ответе нет');
   await ok(anna.put('/company/me', { field: 'st_phone', shown: true }));
   await ok(anna.put('/company/me', { field: 'birthday', shown: false }));
   c = await card();

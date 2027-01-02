@@ -27,6 +27,14 @@ test('значения полей приводятся к виду для хра
   assert.deepEqual(v('phone', '+1 (201) 555-12-34'), { ok: true, value: '+12015551234' });
   assert.equal(v('url', 'javascript:alert(1)').ok, false);
   assert.deepEqual(v('list', 'активен', { options: [{ id: 'a', label: 'Активен' }] }), { ok: true, value: 'a' });
+  // Процесс положил в список составное значение, например файл: в причине отказа нет «[object Object]».
+  const options = [{ id: 'a', label: 'Активен' }, { id: 'b', label: 'Закрыт' }];
+  for (const [type, raw] of [['list', { id: '1' }], ['list', [{ id: '1' }]], ['multi', { id: '1' }], ['multi', ['a', { id: '1' }]], ['currency', { code: 'USD' }]] as const) {
+    const r = v(type, raw, { options });
+    assert.match(r.ok ? 'принято' : r.error, /^Выберите /, `${type} ${JSON.stringify(raw)}`);
+  }
+  assert.deepEqual(v('multi', ['a', 'Закрыт'], { options }), { ok: true, value: ['a', 'b'] });
+  assert.deepEqual(v('list', 'нет такого', { options }), { ok: false, error: 'Нет варианта «нет такого»' });
   assert.equal(holds('ne', undefined, 'a'), true);
   assert.equal(holds('eq', undefined, false), true);
 });

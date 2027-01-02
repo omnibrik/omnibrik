@@ -81,6 +81,9 @@ async function sweep(root: Sql): Promise<void> {
   }
 }
 
+/** Ответ без номеров записей: в случайном номере бывают любые цифры, и проверка «суммы 5000 здесь нет» изредка падала бы сама собой. */
+export const noIds = (x: unknown): string => (typeof x === 'string' ? x : JSON.stringify(x)).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '');
+
 /** empty: система без начального наполнения, как перед мастером первого запуска. */
 export async function testApp(o: { empty?: boolean } = {}): Promise<TestApp> {
   const name = `crm_test_${randomBytes(5).toString('hex')}`;

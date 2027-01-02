@@ -299,6 +299,8 @@ export type Parsed = { ok: true; value: Json | undefined } | { ok: false; error:
 const good = (value: Json | undefined): Parsed => ({ ok: true, value });
 /** Сразу на языке того, кто вводит: причина часто попадает внутрь другой фразы или в список, где её уже никто не переведёт. */
 const bad = (error: string): Parsed => ({ ok: false, error: tr(error) });
+/** Составное значение, например файл: в причину отказа его словами не впишешь. */
+const compound = (v: Json): boolean => typeof v === 'object' && (!Array.isArray(v) || v.some((x) => typeof x === 'object'));
 
 /**
  * Приводит введённое значение к виду для хранения.
@@ -354,7 +356,7 @@ export function parseValue(field: FieldDef, raw: Json | undefined, data?: RowDat
     }
     case 'currency': {
       const s = String(v).trim().toUpperCase();
-      return isCurrency(s) || !currencyList().length ? good(s) : bad(tr('Валюты «{n}» нет в списке', { n: s }));
+      return isCurrency(s) || !currencyList().length ? good(s) : bad(compound(v) ? 'Выберите валюту' : tr('Валюты «{n}» нет в списке', { n: s }));
     }
     case 'date': {
       // Вместе с первым днём брони человек снаружи присылает выбранное место: «день|место».
@@ -376,14 +378,14 @@ export function parseValue(field: FieldDef, raw: Json | undefined, data?: RowDat
     case 'list': {
       const s = String(v).trim();
       const o = field.options?.find((x) => x.id === s) ?? field.options?.find((x) => x.label.toLowerCase() === s.toLowerCase());
-      return o ? good(o.id) : bad(tr('Нет варианта «{n}»', { n: s }));
+      return o ? good(o.id) : bad(compound(v) ? 'Выберите из списка' : tr('Нет варианта «{n}»', { n: s }));
     }
     case 'multi': {
       const items = Array.isArray(v) ? v.map(String) : String(v).split(/[;,]/).map((x) => x.trim()).filter(Boolean);
       const out: string[] = [];
       for (const s of items) {
         const o = field.options?.find((x) => x.id === s) ?? field.options?.find((x) => x.label.toLowerCase() === s.toLowerCase());
-        if (!o) return bad(tr('Нет варианта «{n}»', { n: s }));
+        if (!o) return bad(compound(v) ? 'Выберите из списка' : tr('Нет варианта «{n}»', { n: s }));
         if (!out.includes(o.id)) out.push(o.id);
       }
       return good(out.length ? out : undefined);

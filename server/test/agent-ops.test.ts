@@ -7,7 +7,7 @@ import { ASK_KINDS, fullAccess } from '@crm/shared/operations';
 import { receive, registerChannel } from '../src/core/channels.ts';
 import { agent, testApp, type AgentClient, type TestApp } from './agent-kit.ts';
 import { makeBase } from './api-kit.ts';
-import type { Client } from './helpers.ts';
+import { noIds, type Client } from './helpers.ts';
 import { publishDef } from './talk-kit.ts';
 
 let t: TestApp;
@@ -177,7 +177,7 @@ test('журнал: кто что менял, без значений; исто�
   const people = await read('journal.find', { about: 'people', search: 'Анна' });
   assert.ok(people.items.length > 0);
   // Временный пароль и сумма премии в журнал агенту не попадают.
-  assert.doesNotMatch(JSON.stringify([pay, people]), /5000|500000|password_hash/);
+  assert.doesNotMatch(noIds([pay, people]), /5000|500000|password_hash/);
   await write('rows.update', { base: 'Лиды проверки', items: [{ row: (await read('rows.find', { base: 'Лиды проверки', search: 'Третий' })).items[0].id, fields: { Название: 'Третий, уточнённый' } }] });
   const { items: [found] } = await read('rows.find', { base: 'Лиды проверки', search: 'уточнённый' });
   const history = await read('rows.history', { row: found.id });
