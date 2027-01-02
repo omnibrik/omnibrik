@@ -83,7 +83,7 @@ function Said({ m }: { m: ClientMessage }) {
   return <><p className="chat-tag">{tag}</p>{rest.length > 0 && <MessageText text={rest.join('\n')} />}</>;
 }
 
-export function Bubble({ m, way, onReply, onFind }: { m: ClientMessage; /** Каналов или номеров несколько: подписываем каждое сообщение. */ way?: string; onReply?: () => void; /** Перейти к сообщению, на которое отвечали. */ onFind?: (id: string) => void }) {
+export function Bubble({ m, way, held, onReply, onFind }: { m: ClientMessage; /** Ждёт, потому что отправку остановили. Почему, сказано над полем ответа. */ held?: boolean; /** Каналов или номеров несколько: подписываем каждое сообщение. */ way?: string; onReply?: () => void; /** Перейти к сообщению, на которое отвечали. */ onFind?: (id: string) => void }) {
   const d = useDirectory();
   const channels = useChannels();
   const [editing, setEditing] = useState(false);
@@ -125,7 +125,7 @@ export function Bubble({ m, way, onReply, onFind }: { m: ClientMessage; /** Ка
         {!m.incoming && <span>{m.userId ? d.user(m.userId)?.name : call ? '' : m.byPhone ? tr('С телефона') : tr('Процесс')}</span>}
         <time dateTime={m.at} title={clock(m.at)}>{hour(m.at)}</time>
         {m.editedAt && !m.removed && <small title={clock(m.editedAt)}>{tr('изменено')}</small>}
-        {I && !call && !m.removed && <span className="chat-status" data-status={unsure ? 'unsure' : m.status}><I size={14} aria-hidden="true" /> {unsure ? tr('Не подтверждено⟨сообщение⟩') : tr(CLIENT_STATUS[m.status])}</span>}
+        {I && !call && !m.removed && <span className="chat-status" data-status={unsure ? 'unsure' : m.status}><I size={14} aria-hidden="true" /> {unsure ? tr('Не подтверждено⟨сообщение⟩') : held ? tr('Ждёт отправки') : tr(CLIENT_STATUS[m.status])}</span>}
         {(answers || acts) && <span className="chat-acts">
           {answers && <button type="button" className="link" onClick={onReply}>{tr('Ответить')}</button>}
           {acts && <span className="chat-more"><Actions m={m} emojis={channels.find(m.channel)?.reactions ?? USUAL_REACTIONS} onEdit={() => setEditing(true)} /></span>}
@@ -133,7 +133,7 @@ export function Bubble({ m, way, onReply, onFind }: { m: ClientMessage; /** Ка
       </footer>
       {m.act && (m.act.error === null ? <p className="hint" role="status">{tr(WAITS[m.act.kind])}</p> : <p className="form-error" role="alert">{tr(FAILED[m.act.kind], { error: m.act.error })}</p>)}
       {unsure && <p className="chat-unsure" role="alert">{m.error ?? tr('Неизвестно, дошло ли сообщение.')}</p>}
-      {m.error && !m.removed && !unsure && <p className="form-error" role={failed ? 'alert' : undefined}>{failed ? m.error : tr('{error}. Сообщение уйдёт само, как только получится', { error: m.error })}</p>}
+      {m.error && !m.removed && !unsure && !held && <p className="form-error" role={failed ? 'alert' : undefined}>{failed ? m.error : tr('{error}. Сообщение уйдёт само, как только получится', { error: m.error })}</p>}
       {failed && <button type="button" className="btn small" disabled={again.isPending} onClick={() => again.mutate()}><RotateCcw size={14} /> {tr('Повторить')}</button>}
     </article>
   );

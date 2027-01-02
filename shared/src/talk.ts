@@ -489,6 +489,8 @@ export interface ContactView {
   closed: string | null;
   /** Что знать до ответа: «Запрос на переписку. Ответите, и он будет принят». */
   hint?: string;
+  /** Отправка через это подключение остановлена: ответ написать можно, но он ждёт. id и name: подключение, waiting: сколько сообщений ждёт во всех его диалогах. */
+  paused?: { id: string; name: string; why: string; waiting: number };
   /** Окно ответа закрыто, но сервис примет одобренный шаблон. */
   template: boolean;
 }

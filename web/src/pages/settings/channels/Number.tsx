@@ -72,7 +72,7 @@ export function NumberCard({ a, c, n, b, onEdit, onEnter, onPersonal, onLeft }: 
   ];
   const text = n.outdated && b && !b.next ? words.outdated : n.why ?? (n.state === 'on' || n.state === 'new' ? null : a.error);
   return (
-    <Account a={a} c={c} onEdit={onEdit} state={numberState(n, a)} phone={n.nick || n.name ? '' : n.phone} cold={n.cold} more={more}
+    <Account a={a} c={c} onEdit={onEdit} state={numberState(n, a)} phone={n.nick || n.name ? '' : n.phone} cold={n.cold} idle={enters || n.state === 'shut'} more={more}
       why={n.missed && (n.state === 'on' || !text) ? <Missed id={n.id} text={text ?? missedText(n)} onPull={pull} /> : <>
         {text && (n.state === 'on' || n.state === 'wait' || n.state === 'shut' ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{text}</span></p> : <p className="form-error" role="alert">{text}</p>)}
         {rest && <p className="mail-note">{tr('Вход откроется {time}. Раньше CRM не пробует: {name} может принять это за взлом.', { time: rest, name: words.name })}</p>}

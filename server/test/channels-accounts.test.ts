@@ -68,8 +68,11 @@ test('подключить, проверить, остановить и откл
   await settle(t);
   a = await view(id);
   assert.deepEqual([a.paused, a.waiting], ['Отправку остановил администратор', 1]);
-  assert.equal((await open(d.dialogId)).messages.at(-1)!.error, 'Отправку остановил администратор');
+  const held = await open(d.dialogId);
+  assert.equal(held.messages.at(-1)!.error, 'Отправку остановил администратор');
+  assert.deepEqual(held.contacts[0].paused, { id, name: a.name, why: 'Отправку остановил администратор', waiting: 1 }, 'причину видно и в самой переписке');
   await ok(t.admin.post(`/channels/accounts/${id}/resume`));
+  assert.equal((await open(d.dialogId)).contacts[0].paused, undefined);
   await settle(t);
   assert.equal((await open(d.dialogId)).messages.at(-1)!.status, 'sent');
   // Отключили: ключа больше нет, переписка на месте, писать нельзя, вернуть можно.

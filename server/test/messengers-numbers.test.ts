@@ -263,6 +263,7 @@ test('вход остановили, коды кончились, нужен к�
   await step('passkey');
   assert.equal((await t.sql`select login from messenger_accounts where account_id = ${id}`)[0].login.data, undefined);
   await ok(t.admin.del(`/channels/accounts/${id}`));
+  assert.ok(!(await ok<ChannelsPage>(t.admin.get('/channels'))).gone.some((g) => g.id === id), 'ни разу не входил: возвращать нечего');
 });
 
 test('тот же номер подключили заново под другим названием: переписка перешла, права не расширились, тревоги нет', async () => {
@@ -477,6 +478,7 @@ test('отключение: номер выходит, контакты теле
   const people = async () => (await t.sql`select count(*)::int as n from messenger_people where id = ${ghostOf(chatOf(4))}`)[0].n;
   await ok(t.admin.del(`/channels/accounts/${one}`));
   assert.equal(b.logins.has(userOf(one)), false);
+  assert.ok((await ok<ChannelsPage>(t.admin.get('/channels'))).gone.some((g) => g.id === one), 'с перепиской вернуть можно');
   assert.equal(await people(), 1, 'работает ещё один номер: контакты общие');
   const two = (await t.sql`select account_id from messenger_accounts where phone = ${TWO}`)[0].account_id as string;
   await ok(t.admin.del(`/channels/accounts/${two}`));

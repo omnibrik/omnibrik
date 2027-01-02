@@ -151,6 +151,8 @@ export interface Channel {
     same?: (tx: Db, data: Record<string, string>) => Promise<string | null>;
     /** Что показать о подключении: номер, срок ключа, последнее сообщение. */
     facts?: (db: Db, a: Account) => Promise<AccountFact[]>;
+    /** Подключение отключили, а оно так ни разу и не заработало: переписки нет, возвращать нечего, и в «Отключены» его не показывают. */
+    blank?: (db: Db, a: Account) => Promise<boolean>;
     /** Кто просится подключиться со своей стороны, и что сделать, когда администратор согласился или отказал. accept возвращает id подключения. */
     asks?: (db: Db) => Promise<AccountAsk[]>;
     accept?: (tx: Db, id: string, o: { userId: string }) => Promise<string>;

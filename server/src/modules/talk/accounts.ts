@@ -122,7 +122,9 @@ async function page(db: Db): Promise<ChannelsPage> {
     // Подтвердить такую просьбу всё равно нельзя. Покажут способ, покажутся и просьбы: сами они никуда не деваются.
     if (c.connect?.asks && (await hiddenWay(db, c.id)) === null) asks.push(...(await c.connect.asks(db)));
   }
-  const gone = rows.filter((a) => a.archived_at && getChannel(a.channel)).sort((a, b) => b.archived_at!.getTime() - a.archived_at!.getTime());
+  const gone: Account[] = [];
+  for (const a of rows) if (a.archived_at && getChannel(a.channel) && !(await getChannel(a.channel)!.connect?.blank?.(db, a))) gone.push(a);
+  gone.sort((a, b) => b.archived_at!.getTime() - a.archived_at!.getTime());
   return { messengers: await messengers(db), official: await showsOfficial(db), channels, accounts, readers: await inboxReaders(db), gone: gone.map((a) => ({ id: a.id, channel: a.channel, name: a.name, at: a.archived_at!.toISOString() })), asks };
 }
 const EMPTY: AccountView = { id: null, channel: '', account: '', name: '', data: {}, secrets: [], roleIds: [], teamIds: [], first: false, firstDaily: 20, robots: false, perMinute: 20, reads: 'answer', status: 'ok', error: null, errorAt: null, checkedAt: null, paused: null, waiting: 0, facts: [] };

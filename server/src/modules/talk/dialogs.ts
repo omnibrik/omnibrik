@@ -10,7 +10,7 @@ import { emptyDef, textRefs } from '@crm/shared/process';
 import { can, inboxScope, isAdmin, reachOf, upOf } from '@crm/shared/rights';
 import { cutText, fileWords, safeLink, type ActKind, type ClientMessage, type ClientRow, type ContactView, type DialogCard, type FirstWay, type InboxSettings, type MessageLink } from '@crm/shared/talk';
 import { scopeSql, type SessionUser } from '../../core/access.ts';
-import { chooseDoor, doorSql, isClosed, isShut, lostKeys, opensTo, writerOf, type Account } from '../../core/accounts.ts';
+import { chooseDoor, doorSql, isClosed, isShut, lostKeys, opensTo, pausedText, writerOf, type Account } from '../../core/accounts.ts';
 import { actInTime, editsDone, editsOver } from '../../core/channel-acts.ts';
 import { refusal, type How, type Place } from '../../core/channel-rules.ts';
 import { DOWN, findRows, firstChannels, getChannel, isUnsure, loadInbox, plainAddress, whyText, type Channel } from '../../core/channels.ts';
@@ -94,7 +94,7 @@ export const toCard = (d: DialogRow, ways: Pick<DialogCard, 'channels' | 'doors'
 
 /** Адреса клиента и можно ли сюда сейчас написать. how: кто собирается писать. */
 export async function contactsOf(db: Db, dialogId: string, how: How = {}): Promise<ContactView[]> {
-  const list = await db<(Place & { id: string; address: string; name: string; label: string; phone: string | null; account_name: string | null; paused: boolean })[]>`select c.id, c.channel, c.account, c.address, c.name, c.label, c.phone, c.last_in_at, c.until, a.name as account_name
+  const list = await db<(Place & { id: string; address: string; name: string; label: string; phone: string | null; account_id: string | null; account_name: string | null; paused_at: Date | null; paused_why: Phrase | null })[]>`select c.id, c.channel, c.account, c.address, c.name, c.label, c.phone, c.last_in_at, c.until, a.id as account_id, a.name as account_name, a.paused_at, a.paused_why
     from contacts c left join channel_accounts a on a.channel = c.channel and a.account = c.account where c.dialog_id = ${dialogId} order by c.last_in_at desc nulls last, c.created_at`;
   const names = await doorNames(db);
   const out: ContactView[] = [];
@@ -102,7 +102,9 @@ export async function contactsOf(db: Db, dialogId: string, how: How = {}): Promi
     const sends = !!getChannel(c.channel)?.send;
     const no = sends ? await refusal(db, c, how) : null;
     const hint = sends && !no ? await getChannel(c.channel)?.hint?.(db, c.id) : null;
-    out.push({ id: c.id, channel: c.channel, address: c.address, name: c.name, label: c.label, phone: c.phone ?? '', account: c.account_name ?? '', ...(names.has(wayKey(c)) ? { several: true } : {}), sends, until: c.until?.toISOString() ?? null, closed: no?.text ?? null, ...(hint ? { hint } : {}), template: !!no?.template });
+    const why = sends && !no ? pausedText(c) : null;
+    const [held] = why === null ? [] : await db<{ n: number }[]>`select count(*) as n from client_messages m join contacts x on x.id = m.contact_id where m.status = 'queued' and x.channel = ${c.channel} and x.account = ${c.account}`;
+    out.push({ id: c.id, channel: c.channel, address: c.address, name: c.name, label: c.label, phone: c.phone ?? '', account: c.account_name ?? '', ...(names.has(wayKey(c)) ? { several: true } : {}), sends, until: c.until?.toISOString() ?? null, closed: no?.text ?? null, ...(hint ? { hint } : {}), ...(why !== null ? { paused: { id: c.account_id!, name: c.account_name ?? '', why, waiting: Number(held.n) } } : {}), template: !!no?.template });
   }
   return out;
 }

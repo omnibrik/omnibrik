@@ -17,6 +17,7 @@ import { useChannels } from './channels';
 import { Composer, type ComposerHandle } from './Composer';
 import { useReply, type Saved } from './drafts';
 import { clock, dayName, hour, MessageText } from './parts';
+import { Paused } from './Paused';
 import { TemplateForm } from './TemplateForm';
 import { useTyping } from './typing';
 import { isPicture, Pictures } from './Viewer';
@@ -210,6 +211,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
         {contact?.until && !contact.closed && <small title={tr('Обычным сообщением можно ответить до {at}', { at: clock(contact.until) })}>{phone ? (isNextDay(contact.until) ? tr('до завтра, {time}', { time: hour(contact.until) }) : tr('до {time}', { time: clock(contact.until) })) : tr('Ответить до {at}', { at: clock(contact.until) })}</small>}
       </p>
       {contact?.closed && <p className="chat-note" role="status">{contact.closed}</p>}
+      {contact?.paused && <Paused p={contact.paused} />}
       {contact?.hint && !contact.closed && <p className="chat-note chat-ask" role="status"><MailQuestion size={15} aria-hidden="true" /> {contact.hint}</p>}
       {start?.wait ? <p className="chat-note" role="status">{start.wait}</p> : start && (start.template ? <p className="chat-note">{tr('Клиент ещё не писал сюда: первым уйдёт только одобренный шаблон')}</p> : channel.oneByOne && <p className="chat-note">{tr('Вы пишете первыми. Пишите только тем, кто вас ждёт: за одинаковые сообщения незнакомым людям сервис блокирует аккаунт')}</p>)}
     </>
@@ -242,7 +244,7 @@ export function ClientChat({ id, url, target, dialogId, contacts, messages, note
               <Fragment key={'m' in x ? x.m.id : x.n.id}>
                 {(!i || dayName(line[i - 1].at) !== day) && <p className="chat-day"><time dateTime={x.at.slice(0, 10)}>{day}</time></p>}
                 {'m' in x && x.m.id === newFrom && <p className="chat-new" role="separator">{tr('Новые')}</p>}
-                {'m' in x ? <Bubble m={x.m} way={wayOf(x.m)} onReply={quotable(x.m) ? () => { set({ reply: { id: x.m.id, contactId: x.m.contactId, text: cutText(x.m.text, 200) || fileWords(x.m.files) } }); box.current?.focus(); } : undefined} onFind={onFind} /> : <Note n={x.n} />}
+                {'m' in x ? <Bubble m={x.m} way={wayOf(x.m)} held={x.m.status === 'queued' && contacts.some((c) => c.id === x.m.contactId && !!c.paused)} onReply={quotable(x.m) ? () => { set({ reply: { id: x.m.id, contactId: x.m.contactId, text: cutText(x.m.text, 200) || fileWords(x.m.files) } }); box.current?.focus(); } : undefined} onFind={onFind} /> : <Note n={x.n} />}
               </Fragment>
             );
           })}

@@ -62,6 +62,7 @@ const open = (sql: Sql, net: Net): void => registerChannel({
   connect: {
     fields: fields(net), obstacle: () => bridgesOff()?.text ?? null, check: (_sql, a) => check(sql, net, a), facts: (db, a) => facts(db, net, a),
     options: async () => Object.fromEntries(numberFields(net.id).map((id) => [id, Object.entries(NUMBER_FIELDS[id].options).map(([value, label]) => ({ value, label: tr(label) }))])),
+    blank: async (db, a) => !!(await db`select 1 from messenger_accounts m where m.account_id = ${a.id} and m.own = '' and not exists (select 1 from contacts c where c.channel = ${a.channel} and c.account = ${a.account})`).length,
     // Поменялись только правила самого номера: связь прежняя, и проверять её заново незачем.
     changed: async (tx, a) => { const n = await findNumber(tx, a.id); if (n?.state === 'on') await accountWorks(tx, a); },
     off: async (_sql, a) => {

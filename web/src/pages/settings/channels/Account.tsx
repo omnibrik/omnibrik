@@ -6,7 +6,8 @@ import type { AccountView, ChannelsPage } from '@crm/shared/talk';
 import { api, useGet, useSend } from '../../../app/api';
 import { useDirectory } from '../../../app/session';
 import { Brand } from '../../../ui/Brand';
-import { ConfirmButton, Pill } from '../../../ui/kit';
+import { Pill } from '../../../ui/kit';
+import { Resume } from '../../talk/Paused';
 
 export const PAGE = ['/channels', '/inbox/channels', '/messengers', '/bridges'];
 export type Kind = ChannelsPage['channels'][number];
@@ -33,12 +34,12 @@ export function Unseen({ roleIds, teamIds }: { roleIds: string[]; teamIds: strin
 }
 
 /** Всё после onEdit нужно номеру через мост: состояние у него своё, а кнопок и сведений больше. */
-export function Account({ a, c, busy, onCheck, onEdit, state = stateOf(a, c), why, phone, cold, first, last, more = [] }: {
+export function Account({ a, c, busy, onCheck, onEdit, state = stateOf(a, c), why, phone, cold, idle, first, last, more = [] }: {
   a: AccountView; c: Kind; busy?: boolean; onCheck?: () => void; onEdit: () => void;
-  state?: State; why?: ReactNode; phone?: string; /** До какого времени сервис просил не писать незнакомым. */ cold?: string; first?: ReactNode; last?: ReactNode; more?: { name: string; text: ReactNode }[];
+  state?: State; why?: ReactNode; phone?: string; /** До какого времени сервис просил не писать незнакомым. */ cold?: string; /** Ещё не подключён или вышел: отправлять нечего, и останавливать тоже. */ idle?: boolean; first?: ReactNode; last?: ReactNode; more?: { name: string; text: ReactNode }[];
 }) {
   const d = useDirectory();
-  const turn = useSend((on: boolean) => api.post(`/channels/accounts/${a.id}/${on ? 'resume' : 'pause'}`), { refresh: PAGE });
+  const stop = useSend(() => api.post(`/channels/accounts/${a.id}/pause`), { refresh: PAGE });
   const open = [...a.roleIds.map((id) => d.role(id)?.name), ...a.teamIds.map((id) => d.team(id)?.name)].filter(Boolean).join(', ');
   return (
     <li className="mail-box" id={`account-${keyOf(a)}`}>
@@ -62,9 +63,8 @@ export function Account({ a, c, busy, onCheck, onEdit, state = stateOf(a, c), wh
         {first}
         {c.checks && onCheck && <button type="button" className="btn" disabled={busy || lacks(a, c)} onClick={onCheck}>{busy ? tr('Проверяем…') : tr('Проверить')}</button>}
         <button type="button" className="btn" onClick={onEdit}>{lacks(a, c) ? tr('Вписать ключ') : tr('Изменить')}</button>
-        {a.id && (a.paused
-          ? <ConfirmButton calm title={tr('Включить отправку через «{name}»?', { name: a.name })} text={a.waiting ? tr('Сразу уйдёт то, что ждало: {n} {n|сообщение|сообщения|сообщений}. Убедитесь, что это не рассылка.', { n: a.waiting }) : tr('Убедитесь, что причина остановки устранена.')} confirm={tr('Включить')} onConfirm={() => turn.mutate(true)}>{tr('Включить отправку')}</ConfirmButton>
-          : <button type="button" className="btn" disabled={turn.isPending} onClick={() => turn.mutate(false)}>{tr('Остановить отправку')}</button>)}
+        {a.id && (a.paused ? <Resume id={a.id} name={a.name} waiting={a.waiting} />
+          : !idle && !lacks(a, c) && <button type="button" className="btn" disabled={stop.isPending} onClick={() => stop.mutate()}>{tr('Остановить отправку')}</button>)}
         {last}
       </div>
     </li>
