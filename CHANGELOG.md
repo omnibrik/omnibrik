@@ -4,6 +4,41 @@ This is written for the people who work with CRM, not for programmers. The same 
 
 A version number has three parts. The third one grows: fixes, install them without a second thought. The second one grows: there are new features. The first one grows: the version needs attention, read the “To do” section.
 
+## 1.5.0, 2027-01-03
+
+Clients write to a regular WhatsApp number or to a Telegram or Instagram account, and you reply right in the CRM, in the Inbox. The connection is unofficial: the messenger may block the number or the account. That’s why the CRM first shows a warning and asks you to agree.
+
+### New
+- WhatsApp, Telegram and Instagram from the company’s regular numbers and accounts. You sign in to WhatsApp and Telegram with a code on the screen, like on a computer, and to Instagram with a username and password. The phone keeps working, and replies from it are visible in the conversation too. Connect them here: “Settings”, “Channels”.
+- What you’re risking. WhatsApp and Instagram don’t allow this kind of connection. Telegram accepts third-party programs but watches them more closely. The number or the account may be blocked forever, and we won’t be able to get it back. Connect a work one that your company is ready to lose.
+- Nobody can send bulk messages through these numbers and accounts, not even processes. Writing first is off until you allow it, and then there is a daily limit. Processes and AI agents also reply only if you allow it, and only to those who wrote within the last 24 hours.
+- You choose which roles and teams can open each number. Groups and old conversations don’t get into the CRM. You can leave out chats with family and friends too: enter them before you sign in, or remove them later with the “Personal” button.
+- The connection is kept by a separate third-party program, a bridge. You install it with a button: the server downloads it from its authors and compares it with the version we have checked. Each messenger has its own program. It usually needs about 100 MB of memory but can take up to 400. You update it with a button too, and if the new one doesn’t work, the previous one comes back.
+- A bridge works on a server where the CRM was installed with one command, and in Docker. It needs an Intel or AMD processor. If the CRM runs from your own folder or on Windows, a bridge can’t be installed: instead of the button you’ll see why.
+- Telegram needs two keys, App api_id and App api_hash. Every company gets its own on the Telegram website. It’s free, and the CRM shows what to press step by step.
+- In Instagram the first message from a new person sometimes doesn’t reach the CRM and stays on the phone, in “Requests”. Look there once a day. If the CRM notices a missing message it warns you, but it doesn’t always notice. The “Get the conversation” button takes the latest messages by the person’s @username.
+- You can correct a sent message or delete it for the client while the messenger itself allows it, and react to what the client wrote. This works in WhatsApp, Telegram and Instagram, and in the Telegram bot too. The website chat and the client portal have no reactions, and emails can’t be changed.
+- In WhatsApp, Telegram and Instagram you can see that a message was read and that the client is typing. Clients also see that you have read their messages once you reply. Calls are noted in the conversation, and they can only be answered on the phone.
+- You can reply by voice: record a message with the microphone button, listen to it and send it. For this the CRM address has to start with https. Pictures open full screen and you can go through them, and videos play right in the conversation.
+- Channels now have color logos, so you can see at once where a client is writing from.
+- What’s new is shown in bold, and every employee has their own count: it includes your conversations and those nobody has taken. The number is in the menu. Want to come back to a conversation later? “Mark as unread”.
+- Search looks in closed conversations too and opens a conversation right at the message it found. The “Filter” button is next to it: by channel, number and employee, unread only or those with an unsent message.
+- You can insert a saved reply from the keyboard: type “/” and a word from it. Everyone chooses for themselves what sends a reply, Enter or Ctrl + Enter: Inbox, the “Sound and keys” button.
+- Passing a conversation on? Leave a note for your coworker. The client won’t see it.
+- Next to the conversation you see the client’s other requests too, and what is linked to them in the rest of the tables, for example deals. And when you merge two conversations with the same person, you can merge the client records at once.
+- You can pause sending through a number, and replies will wait. Above the reply box it says that sending is paused and why. If too many messages go out within a minute, the CRM pauses it by itself and notifies the administrator.
+- A process started by another service understands messages from a shop or a website form as they are. Catch one sample and choose what goes where. You can skip messages you don’t need, keep repeats from starting a second request and check the sender. The log shows what came and what was not accepted. There is an example in the help: “Orders from an online shop”.
+
+### Changed
+- There is a sound when a client writes. It is heard by whoever handles the conversation or, if nobody has taken it, by everyone who can open it. To turn it off for yourself: Inbox, the “Sound and keys” button. To turn it off for the whole company: “Settings”, “Rules”.
+
+### To do
+- Does your CRM run in Docker, and do you need WhatsApp, Telegram or Instagram? After the update build the image again once, in the folder with `compose.yml`: `git pull`, `docker compose build --pull` and `docker compose up -d`. Your data stays in place. If your database password is still the one from the example, change it first: the help explains how, on the page “Docker on a server”. Everyone else doesn’t need to do anything.
+
+### Fixed
+- Phone numbers and emails hidden from a role in the client table were visible to it in the Inbox. Now they are hidden there too. A role that has no access to the client table at all still sees them: otherwise it’s impossible to tell who is writing. You can change this here: “Settings”, “Rules”.
+- If a reply to a client was not sent, the conversation still disappeared from the “Unanswered” tab. Now it goes back there.
+
 ## 1.4.0, 2027-01-02
 
 You no longer have to start from scratch. The system now has two catalogs: whole ready-made businesses and single processes. Pick the closest one and adjust it to your needs.
