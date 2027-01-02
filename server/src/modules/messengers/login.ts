@@ -30,6 +30,8 @@ const STEP_BACK = /\.LOGIN_STEP_CANCELLED$/;
 const CANNOT = /\.MISSING_CLIENT_CAPABILITY$/;
 /** Мост этот вход забыл: его перезапустили или вход уже закончен. */
 const FORGOTTEN = /^M_NOT_FOUND$|\.LOGIN_(LOST|ALREADY_FINISHED)$/;
+/** Мост запустили заново, пока человек вписывал ответ: прежнего входа в нём уже нет. */
+const RESTARTED = /^M_NOT_FOUND$|\.LOGIN_LOST$/;
 /** Вход остановили мы сами. */
 const STOPPED = /\.LOGIN_CANCELLED$/;
 const LATE = phrase('Время входа вышло. Начните заново');
@@ -156,7 +158,7 @@ function failOf(e: Entry, x: unknown, asked: boolean, begun = asked): Next {
   const code = x instanceof BridgeError ? x.code : '';
   if (!code) grumble(e.net, tr('вход не закончился'), x);
   if (CANNOT.test(code)) return { step: e.net.strange };
-  if (isCut(e)) return { step: 'failed', why: CUT };
+  if (isCut(e)) return { step: 'failed', why: e.net.words.cut ?? CUT };
   // Мост забыл этот вход или держал его дольше положенного: для человека это одно и то же.
   const over = TIMED_OUT.test(code) || (asked && (FORGOTTEN.test(code) || (code === 'M_UNKNOWN' && Date.parse(e.startedAt) + e.net.loginLife - 30_000 < Date.now())));
   if (over) return asked ? { step: 'expired', why: LATE } : { step: 'expired' };
@@ -302,6 +304,8 @@ async function deliver(e: Entry, was: Sending, signal: AbortSignal): Promise<voi
   const { at } = was;
   const back = was.values === null;
   const again = !!net.reask && !back;
+  /** Ответ отправляем впервые. Услышав его, мост вход не узнал: дальше моста пароль не ушёл, и гадать, вошла ли CRM, незачем. */
+  let first = !back && Object.keys(was.values!).length > 0;
   const end = Date.parse(was.sentAt) + net.answerWait;
   let x: Wire;
   for (;;) {
@@ -312,6 +316,8 @@ async function deliver(e: Entry, was: Sending, signal: AbortSignal): Promise<voi
     } catch (no) {
       // Сервер останавливается: шаг идёт в мосте и без нас, и следующий процесс его переспросит.
       if (signal.aborted) return;
+      if (again && first && no instanceof BridgeError && RESTARTED.test(no.code)) return void (await step(e, { step: 'failed', why: net.words.cut ?? CUT, retry: 'free' }, at.key));
+      first = false;
       if (again && isLost(no) && Date.now() < end) {
         // Остановили, начали заново или нас опередили: спрашивать больше не о чем.
         if (!(await stillAsks(e, at.key))) return;
@@ -494,10 +500,13 @@ export async function stopLogin(sql: Sql, net: Net, id: string): Promise<void> {
 export async function loginTick(sql: Sql, net: Net, door: BridgeDoor): Promise<void> {
   const list = await sql<{ id: string; login: Login }[]>`select account_id as id, login from messenger_accounts where net = ${net.id} and login ->> 'step' = any(${[...LOGIN_GOING]})`;
   for (const [id, r] of running) if (r.net === net && !list.some((x) => x.id === id && x.login.startedAt === r.startedAt)) r.stop.abort();
+  const born = list.some((x) => x.login.step === 'form') ? Date.parse((await pulseOf(net.id))?.startedAt ?? '') : NaN;
   for (const { id, login: l } of list) {
     const e: Entry = { sql, net, door, id, startedAt: l.startedAt };
     const going = running.get(id);
     const over = Date.parse(l.startedAt) + net.loginLife < Date.now();
+    // Мост запустили заново, пока форма была на экране: этого входа в нём уже нет. Говорим сразу, а не после того, как человек наберёт пароль.
+    if (l.step === 'form' && !over && born > Date.parse(l.startedAt)) { await step(e, { step: 'failed', why: net.words.cut ?? CUT, retry: 'free' }, l.at?.key); continue; }
     // Человек заполняет форму, а прошлый вход тем временем удался: доводим до конца его.
     const prior = l.step === 'form' && !over && !going ? priorOf(net, l) : undefined;
     if (prior) hold(e, async () => void (await takePrior(e, l, prior.sentAt)));

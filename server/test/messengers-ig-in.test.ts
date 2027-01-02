@@ -157,7 +157,8 @@ test('повторы узнаются по времени, а не по текс
   await until(w.t, async () => c.list.every((m) => m.given));
   await settle(w.t);
   assert.equal((await words('5003')).length, 5);
-  assert.equal((await sql`select count(*)::int as n from files f where not exists (select 1 from client_files x where x.file_id = f.id)`)[0].n, 0, 'лишних файлов не осталось');
+  // Вместе с этим чатом мост заново отдаёт и остальные: их файлы ложатся в хранилище и тут же стираются.
+  await until(w.t, async () => (await sql`select count(*)::int as n from files f where not exists (select 1 from client_files x where x.file_id = f.id)`)[0].n === 0);
 });
 
 test('тот же аккаунт подключили заново отдельным подключением: «Берём с…» прежнее, и старое не появилось', async () => {

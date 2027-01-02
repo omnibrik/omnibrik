@@ -138,6 +138,8 @@ export interface Words {
   silent: (code: string, begun: boolean) => { why: Phrase; fix?: 'keys'; retry?: 'later' };
   /** Сервис не дал войти: код ошибки моста. retry: LoginView.retry. */
   refused: (code: string) => { why: Phrase; fix?: 'keys'; retry?: 'later' };
+  /** Программу моста посреди входа перезапустили или остановили. Нет слов: вход здесь по коду, и нужен новый код. */
+  cut?: Phrase;
   /** Вошёл другой аккаунт. */
   other: (old: Self, now: Self) => Phrase;
   /** Вошли заново, а сообщений за время перерыва сервис не отдаст. from, to: даты. */

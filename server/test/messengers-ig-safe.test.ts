@@ -250,6 +250,8 @@ test('CRM обновляли, и мост повторит сообщение п
   // Отметку поставили без CRM, а сообщения нет и тогда, когда мост должен был его повторить.
   b.seed('6100', { name: 'Старый запрос' }, ['Давно писал'], { request: true });
   await b.request(OWN, { chat: '6122', name: 'Лида', nick: 'lida', text: 'Ау' }, { late: true });
+  // Настоящий сокет открыт раньше отметки и сам обходит сеть раз в три секунды: о своей отметке он рассудил бы по-своему, и проверка зависела бы от мига, когда он это сделал.
+  await closeLines(sql);
   const opened = Date.now() + 600;
   await sleep(marking.wait + 100);
   await watchRequests(sql, ig, opened);
@@ -257,6 +259,7 @@ test('CRM обновляли, и мост повторит сообщение п
   await sleep(opened + 600 + marking.wait + 200 - Date.now());
   await watchRequests(sql, ig, opened);
   assert.ok(await missed());
+  await messengersTick(sql);
 });
 
 test('первое сообщение это большое видео: пока оно качается, тревоги нет, а если не дошло, она будет', async () => {

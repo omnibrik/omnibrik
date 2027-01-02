@@ -12,6 +12,7 @@ import { MyWays } from './Mine';
 import { useCodes, useProof } from './ask';
 import { SecondStep } from './SecondStep';
 
+/** Окно появляется и посреди чужого дела, например за шаг до имени и пароля Instagram: чей пароль нужен, говорим прямо. */
 function ProofForm({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [second, setSecond] = useState<SecondAsk | null>(null);
@@ -25,7 +26,7 @@ function ProofForm({ onDone }: { onDone: () => void }) {
   return (
     <form className="form" onSubmit={(e: FormEvent) => { e.preventDefault(); e.stopPropagation(); send.mutate(); }}>
       <label className="input-field">
-        <span>{tr('Пароль')}</span>
+        <span>{tr('Пароль, с которым вы входите в CRM')}</span>
         <input className="input" type="password" autoComplete="current-password" autoFocus required value={password} onChange={(e) => setPassword(e.target.value)} aria-invalid={!!error || undefined} />
         {error && <small className="form-error" role="alert">{error.message}</small>}
       </label>

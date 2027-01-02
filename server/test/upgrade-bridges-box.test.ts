@@ -164,9 +164,12 @@ test('помощника убили посреди обновления мост
 
 test('присмотр убили посреди работы с мостом: записать падение некому, но мост поднимают, не дожидаясь всего срока', linux, async () => {
   const id = begin({ do: 'update', version: '0.2701.0' });
-  await until('новая версия запущена', () => state()?.job?.stage === 'wait' && pulse()?.version === '0.2701.0');
+  // Пульс присмотр пишет сразу, а мост называет своего присмотра, только когда запустится сам: до этого в файле прежний, которого уже нет.
+  const watcher = () => json<{ parent: number }>(at('data/system/bridge-data/wa/seen.json'))?.parent ?? 0;
+  const alive = (pid: number) => { try { return !!pid && process.kill(pid, 0); } catch { return false; } };
+  await until('новая версия запущена', () => state()?.job?.stage === 'wait' && pulse()?.version === '0.2701.0' && alive(watcher()));
   const { startedAt } = pulse()!;
-  process.kill(json<{ parent: number }>(at('data/system/bridge-data/wa/seen.json'))!.parent, 'SIGKILL');
+  process.kill(watcher(), 'SIGKILL');
   await until('её подняли снова', () => pulse()?.version === '0.2701.0' && pulse()!.startedAt !== startedAt, 18);
   assert.equal(state()!.job?.id, id, 'работа ещё идёт');
   await until('служба закончила', () => state()?.last.wa?.id === id);

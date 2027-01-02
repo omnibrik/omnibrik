@@ -141,26 +141,59 @@ test('мост перезапустили посреди входа: вошед�
   b.early = null;
   assert.deepEqual([b.tries, outs()], [1, 0]);
   await ok(w.t.admin.post(`/messengers/${id}/logout`, {}));
-  Object.assign(b, { asked: [], forgot: false });
+  Object.assign(b, { asked: [], forgot: false, lose: 1 });
   n = await form(id);
-  b.forgot = true;
+  b.early = async () => { b.logins.clear(); b.forgot = true; };
   await ok(send(id, n.login!.key!));
   assert.match((await step(id, 'failed')).login!.why!, /вошла ли CRM, неизвестно/);
+  b.early = null;
   const [m] = await w.t.sql`select refused, rest_until from messenger_accounts where account_id = ${id}`;
   assert.deepEqual([m.refused, m.rest_until, outs()], [0, null, 0], 'это не отказ');
   b.forgot = false;
   await ok(w.t.admin.del(`/channels/accounts/${id}`));
 });
 
+test('мост перезапустили, пока человек вписывал пароль: до Instagram он не дошёл, и вход можно начать сразу', async () => {
+  const id = await made('Форма устарела');
+  const n = await form(id);
+  b.forgot = true;
+  await ok(send(id, n.login!.key!));
+  const { login } = await step(id, 'failed');
+  assert.match(login!.why!, /^Вход прервался: программу моста в это время перезапустили.+войдите снова$/);
+  assert.equal(login!.retry, 'free', 'гадать, вошла ли CRM, и ждать незачем');
+  assert.deepEqual([b.tries, outs()], [0, 0]);
+  b.forgot = false;
+  assert.ok((await form(id)).login!.key, 'новый вход начинается сразу');
+  await drop(id);
+});
+
+test('мост запустили заново, пока форма открыта: о прерванном входе говорим сразу, а не после пароля', async () => {
+  const id = await made('Обновили CRM');
+  const n = await form(id);
+  await sleep(3500);
+  assert.equal((await numberView(w.t, id)).login?.step, 'form', 'мост прежний, и форма ждёт человека сколько нужно');
+  Object.assign(b, { starts: Date.now() });
+  const { login } = await step(id, 'failed');
+  assert.match(login!.why!, /^Вход прервался: программу моста в это время перезапустили/);
+  assert.equal(login!.retry, 'free');
+  assert.equal((await send(id, n.login!.key!)).status, 409, 'пароль в такую форму уже не отправить');
+  assert.deepEqual([b.tries, outs()], [0, 0]);
+  const next = await form(id);
+  await sleep(3500);
+  assert.equal((await numberView(w.t, id)).login?.key, next.login!.key, 'новая форма этого моста остаётся');
+  await drop(id);
+});
+
 test('чем кончился прошлый вход, неизвестно, и человек нажал «Войти» снова: аккаунт уже внутри, второго входа нет', async () => {
   Object.assign(patience, { ask: 200, again: 50 });
   const id = await made('Дважды');
   const n = await form(id);
-  // Оба процесса потеряли вход, а мост его закончил.
-  b.forgot = true;
+  // Ответ потерян, мост перезапустили, и вошедший аккаунт он показал не сразу.
+  b.lose = 1;
+  b.early = async () => { b.logins.clear(); b.forgot = true; };
   await ok(send(id, n.login!.key!));
   await step(id, 'failed');
-  b.forgot = false;
+  Object.assign(b, { early: null, forgot: false });
   b.logins.set(userOf(id), { phone: OWN, state: 'CONNECTED', profile: { name: 'Магазин', username: 'shop' } });
   b.asked = [];
   await ok(w.t.admin.post(`/messengers/${id}/login`, { agree: 1 }));

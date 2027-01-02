@@ -124,7 +124,7 @@ function Left({ login: l, turns }: { login: LoginView; turns?: string }) {
   );
 }
 
-/** began: вход начали в этом окне. Прошлый, который закончился до него, не показываем. */
+/** began: вход начали в этом окне или оно застало его на ходу. Прошлый, который закончился до него, не показываем. */
 function Code({ id, n, began, onBegin, onDone, onKeys, onOfficial }: { id: string; n: NumberView; began: boolean; onBegin: () => void; onDone: () => void; onKeys: () => void; onOfficial?: () => void }) {
   const me = useMe();
   const d = useDirectory();
@@ -221,6 +221,9 @@ function Steps({ channel, id, n, b, problem, taken, onMade, onClose, onOfficial 
   };
   /** Последний шаг может смениться вопросом моста: заголовок называет то, что на экране сейчас. */
   const l = step === 'code' && n?.login?.by === me.id ? n.login : null;
+  /** Окно открыли заново, когда вход уже шёл (например, обновили страницу): чем он кончится, нужно сказать и здесь. */
+  const mine = !!l && LOGIN_GOING.includes(l.step);
+  useEffect(() => { if (mine) setBegan(true); }, [mine]);
   const name = step === 'code' && n?.state === 'on' ? tr('Готово') : l?.step === 'form' && l.form ? l.form.title : l?.step === 'wait' || l?.step === 'sending' ? tr('Подтверждение входа') : names(channel.id)[step];
   return (
     <>

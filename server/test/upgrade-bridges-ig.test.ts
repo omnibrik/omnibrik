@@ -118,3 +118,38 @@ test('отметки о «Запросах»: одна на сообщение, 
   assert.ok(!/^(debug|trace) /m.test(t.log()) && !/Creating Matrix room|No message requests/.test(t.log()), t.log());
   assert.match(t.log(), /^error Failed to fetch message requests \| error: HTTP status 429$/m);
 });
+
+/** Кусок настоящего образца mautrix-instagram 0.2612.0: у сетевой части и у списков отступ не кратен четырём. */
+const SAMPLE = `# Network-specific config options
+network:
+    # Should media be proxied too?
+    proxy_media: false
+    # Thread backfill settings for syncing older conversations
+    thread_backfill:
+      # Number of batches (pages) to backfill (-1 for unlimited, 0 to disable)
+      batch_count: 0
+      batch_delay: 2s
+
+bridge:
+    # Should the bridge set names and avatars of private chat portals?
+    private_chat_portal_meta: true
+    permissions:
+        "*": relay
+        "example.com": user
+logging:
+    min_level: debug
+    writers:
+        - type: stdout
+          format: pretty-colored # or json
+`;
+test('образец настроек моста читается целиком, и незнакомая мосту настройка CRM не проходит молча', async () => {
+  const { settingsIn, unknownTo } = (await import(new URL('../../.github/scripts/settings.mjs', import.meta.url).href)) as { settingsIn: (text: string) => [string, string][]; unknownTo: (config: object, sample: string) => string[] };
+  assert.deepEqual(settingsIn(SAMPLE).filter(([, x]) => x), [
+    ['network.proxy_media', 'false'], ['network.thread_backfill.batch_count', '0'], ['network.thread_backfill.batch_delay', '2s'], ['bridge.private_chat_portal_meta', 'true'], ['bridge.permissions.*', 'relay'], ['bridge.permissions.example.com', 'user'],
+    ['logging.min_level', 'debug'], ['logging.writers.type', 'stdout'], ['logging.writers.format', 'pretty-colored'],
+  ]);
+  const ours = { network: { proxy_media: false, thread_backfill: { batch_count: 0 } }, bridge: { private_chat_portal_meta: false, permissions: { 'crm.local': 'user' } }, logging: { min_level: 'debug', writers: [{ type: 'stdout', format: 'json' }] } };
+  assert.deepEqual(unknownTo(ours, SAMPLE), []);
+  // Авторы переименовали: наше «имён в описании чата не надо» мост пропустил бы молча.
+  assert.deepEqual(unknownTo(ours, SAMPLE.replace('private_chat_portal_meta', 'dm_portal_meta')), ['bridge.private_chat_portal_meta']);
+});

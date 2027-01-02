@@ -15,6 +15,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { client, need, passwordIn, step } from './client.mjs';
+import { settingsIn, unknownTo } from './settings.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const [act, ...args] = process.argv.slice(2);
@@ -173,22 +174,21 @@ async function watched(net, version) {
   const lost = words.filter((x) => !program.includes(x));
   need(!lost.length, `Слова журнала, за которыми следит присмотр, в ${version} прежние${lost.length ? `. Пропали: ${lost.join('; ')}` : ''}`);
 }
+/** Образец настроек, как его печатает сама программа. */
+function sampleOf(net, version) {
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-'));
+  const at = join(dir, 'sample.yaml');
+  execFileSync(`/opt/crm/bridges/${net}/${version}/${programOf(net)}`, ['-e', '-c', at], { cwd: dir, stdio: 'ignore' });
+  return readFileSync(at, 'utf8');
+}
+/** Незнакомую настройку программа пропускает молча: переименуют её авторы, и мост, например, снова начнёт присылать имена людей из старых чатов. */
+function knows(net, name, version) {
+  const lost = unknownTo(JSON.parse(readFileSync(`/var/lib/crm-bridge/${name}-${net}/config.json`, 'utf8')), sampleOf(net, version));
+  need(!lost.length, `Программа знает каждую настройку, которую ей вписывает CRM${lost.length ? `. Не знает: ${lost.join(', ')}` : ''}`);
+}
 /** Какие настройки появились, пропали или сменились у самих авторов: новое умолчание может тихо включить лишнее. Описаний из их файла не берём. */
 function settings(net, versions) {
-  const dir = mkdtempSync(join(tmpdir(), 'bridge-'));
-  const read = (v) => {
-    const at = join(dir, `${v}.yaml`);
-    execFileSync(`/opt/crm/bridges/${net}/${v}/${programOf(net)}`, ['-e', '-c', at], { cwd: dir, stdio: 'ignore' });
-    const path = [];
-    return new Set(readFileSync(at, 'utf8').split('\n').flatMap((line) => {
-      const m = /^( *)([\w.-]+):\s*(.*?)\s*(?:\s#.*)?$/.exec(line);
-      if (!m) return [];
-      path.length = m[1].length / 4;
-      path[m[1].length / 4] = m[2];
-      return m[3] ? [`${path.filter(Boolean).join('.')}: ${m[3]}`] : [];
-    }));
-  };
-  const [a, b] = versions.map(read);
+  const [a, b] = versions.map((v) => new Set(settingsIn(sampleOf(net, v)).flatMap(([at, value]) => (value ? [`${at}: ${value}`] : []))));
   const text = [...[...b].filter((x) => !a.has(x)).map((x) => `+ ${x}`), ...[...a].filter((x) => !b.has(x)).map((x) => `- ${x}`)].join('\n');
   console.log(text || '    Настройки у авторов не поменялись');
   if (process.env.BRIDGE_DIFF) writeFileSync(process.env.BRIDGE_DIFF, text);
@@ -218,6 +218,7 @@ async function walk(at, name, file, net, versions) {
   step('Чужая программа отделена от CRM');
   await shut(net, name, unit, user);
   config(net, name);
+  knows(net, name, first);
   await watched(net, first);
   step(`Вход ${end}`);
   await code(net, crm, pass);
@@ -227,6 +228,7 @@ async function walk(at, name, file, net, versions) {
     bridge('update', '--list', file);
     await on(next);
     settings(net, [first, next]);
+    knows(net, name, next);
     await watched(net, next);
     await code(net, crm, pass);
     bridge('back');
