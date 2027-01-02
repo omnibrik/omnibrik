@@ -37,7 +37,7 @@ export const HelpOn = ({ channel }: { channel: string }) => <Link className="lin
 /** Рядом уже работает другой мост: сколько памяти свободно, стоит посмотреть до установки. */
 export const Room = ({ b }: { b: BridgeView }) => b.version === null && b.room && !b.job ? (b.room.free < b.room.most
   ? <p className="mail-warn" role="status"><TriangleAlert size={16} /><span>{tr('На сервере свободно {free} МБ памяти. Обычно программе хватает {usual} МБ, но занять она может до {most}. Если памяти не хватит, медленнее станет вся CRM.', b.room)}</span></p>
-  : <p className="hint">{tr('На сервере свободно {free} МБ памяти. Программе обычно хватает {usual} МБ, а больше {most} ей не дадут.', b.room)}</p>) : null;
+  : <p className="hint">{tr('На сервере свободно {free} МБ памяти. Программе обычно хватает {usual} МБ.', b.room)}</p>) : null;
 /** Чья это программа. Лицензию и исходники именно этой версии просит показать сама лицензия. */
 export function About({ b }: { b: BridgeView }) {
   const p = b.program;

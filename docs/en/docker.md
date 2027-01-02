@@ -109,15 +109,17 @@ The command prints a one-time password, removes the second step and closes the e
 
 Two of them work there: the service as `root` and the CRM itself as the `node` user. The CRM only asks for an update or a backup, and the service checks the signature and does the work. So a CRM that has been broken into cannot replace its own program or erase the backups.
 
-Have you connected [WhatsApp from a regular number](admin/whatsapp.md), or [Telegram](admin/telegram.md) or [Instagram](admin/instagram.md) from a regular account? Then there is a third one: a third-party bridge program running as the `crmb` user. If you connect several messengers, there is a program for each of them with the same user, and they can read each other’s data. On Ubuntu the users are different. A bridge cannot see the company’s files, the key or the database password. It is not in the image: it is downloaded from its authors when someone installs it with the button. It shares a network with the CRM and the database, and there is nothing to close it with inside the container. So while the database password is still the one from the example, the bridge program cannot be installed: everyone knows that password.
+Have you connected [WhatsApp from a regular number](admin/whatsapp.md), or [Telegram](admin/telegram.md) or [Instagram](admin/instagram.md) from a regular account? Then there is a third one: a third-party bridge program running as the `crmb` user. If you connect several messengers, there is a program for each of them with the same user, and they can read each other’s data. On Ubuntu the users are different. A bridge has no memory limit in Docker, on Ubuntu it is 400 MB. The program usually needs 100. A bridge cannot see the company’s files, the key or the database password. It is not in the image: it is downloaded from its authors when someone installs it with the button. It shares a network with the CRM and the database, and there is nothing to close it with inside the container. So while the database password is still the one from the example, the bridge program cannot be installed: everyone knows that password.
 
-Did the button say that the image was built earlier? Build it again, your data stays in place:
+Does the **Channels** page say that the image was built earlier? Build it again in the folder with `compose.yml`, your data stays in place:
 
 ```sh
 git pull
 docker compose build --pull
 docker compose up -d
 ```
+
+Have you updated the CRM with the button while the image is still the earlier one? For the first 15 minutes this page answers that the service is still checking whether the program can be installed here.
 
 ### A bridge without access to GitHub
 

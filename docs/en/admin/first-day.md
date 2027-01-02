@@ -41,7 +41,8 @@ Look at this page on the second day: a backup should already be in the list. It 
 
 - Import clients from Excel: [Tables and fields](tables.md)
 - Take a ready process from the catalog or build your own: [Processes](processes.md)
-- Connect email and Telegram: [Channels](channels.md)
+- Connect email and a Telegram bot: [Channels](channels.md)
+- Connect the company’s WhatsApp, Telegram and Instagram: [which way to choose](messengers.md)
 - Hand the setup over to an AI agent: [AI agents](../agents.md)
 - Decide who may approve what for themselves: [Company rules](rules.md)
 - Choose the first day of the week, the look of dates, the paper and the country of phone numbers: [Name, hours and the habits of your country](general.md)

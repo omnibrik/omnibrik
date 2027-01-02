@@ -22,6 +22,7 @@ import { savepoint } from '../engine/run.ts';
 import { PICK_TABLES } from '../engine/values.ts';
 import { addressCover } from '../guard/address.ts';
 import { loadRules } from '../health/rules.ts';
+import { numberOpenTo } from '../processes/shut.ts';
 import { humanValues, whoIs } from './names.ts';
 
 export interface HookRow {
@@ -134,8 +135,9 @@ async function build(db: Db, hook: HookRow, e: EventRow): Promise<Record<string,
     };
   }
   if (e.event === 'message.received') {
-    const [m] = await db`select m.kind, m.text, m.call, m.request_id, c.channel, c.name, c.address, c.label, coalesce(c.phone, '') as phone from client_messages m join contacts c on c.id = m.contact_id where m.id = ${id}`;
-    if (!m) return null;
+    const [m] = await db`select m.kind, m.text, m.call, m.request_id, c.channel, c.account, c.name, c.address, c.label, coalesce(c.phone, '') as phone from client_messages m join contacts c on c.id = m.contact_id where m.id = ${id}`;
+    // Номер закрыли или подключили уже после веб-хука: его сообщения тому, кто веб-хук настроил, не открыты.
+    if (!m || !(await numberOpenTo(db, hook.created_by, m.channel, m.account))) return null;
     const seen = (await addressCover(db)).contact({ channel: m.channel, address: m.address, name: m.name, label: m.label, phone: m.phone });
     return { id, dialog: e.data.dialog, url: link(`/inbox/${e.data.dialog}`), ...(details ? { kind: m.kind, channel: m.channel, name: seen.name, address: seen.label || seen.address, phone: seen.phone || null, text: m.text, request: m.request_id, ...(m.call ? { call: { state: m.call.state, seconds: m.call.seconds, missed: m.call.missed } } : {}) } : {}) };
   }

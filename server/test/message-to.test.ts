@@ -12,6 +12,8 @@ import { draft, each, finished, makeBase, ok, publish, start, testApp, turn, unt
 import { loadUser } from '../src/core/access.ts';
 import { ChannelError, receive, registerChannel } from '../src/core/channels.ts';
 import { exprEnv } from '../src/core/rates.ts';
+import { channelsNow } from '../src/modules/talk/ready.ts';
+import { PROCESS_ABOUT } from '../src/modules/config/schema.ts';
 import { loadWorld } from '../src/modules/processes/world.ts';
 import { addBox, mailServer } from './mail-kit.ts';
 
@@ -102,11 +104,37 @@ test('писать некуда: без ветки заявка встаёт к�
     const w = await loadWorld(t.sql, (await loadUser(t.sql, t.admin.id))!.access);
     assert.equal(w.talkReady, (await t.sql`select 1 from mailboxes limit 1`).length > 0);
     const say = (s: Step) => checkDef({ ...emptyDef(), form: form(), steps: [s] }, { ...w, talkReady: false }).issues;
-    assert.ok(!say(write({ to: 'data.client' })).some((x) => /первым пока нечем/.test(x.text)), 'у шага без ветки замечаний не прибавилось');
+    assert.ok(!say(write({ to: 'data.client' })).some((x) => /первыми пока нечем/.test(x.text)), 'у шага без ветки замечаний не прибавилось');
     assert.match(say(write({ to: 'data.client', branches: fork() })).map((x) => `${x.warn}: ${x.text}`).join(), /true: .*по ветке «Не вышло»/);
   } finally {
     ready = true;
   }
+});
+
+test('«Клиент написал»: канал не подключён, и заявки оттуда не начнутся. Это замечание, а публиковать можно', async () => {
+  const access = (await loadUser(t.sql, t.admin.id))!.access;
+  const from = (channels: string[]): ProcessDef => ({ ...emptyDef(), start: { kind: 'client', channels, words: [], on: 'first', baseId: null }, steps: [note('hello')] });
+  const said = async (channels: string[]) => {
+    const list = await channelsNow(t.sql);
+    return checkDef(from(channels), { ...(await loadWorld(t.sql, access)), channel: (id) => list.find((c) => c.id === id) }).issues;
+  };
+  assert.deepEqual([await said([]), await said(['probe'])], [[], []], 'готовые процессы каналов не называют, а рабочий канал молчит');
+  const two = await said(['whatsapp', 'whatsapp_bridge', 'нет такого']);
+  assert.deepEqual(two.map((x) => [x.stepId, x.warn]), [['start', true], ['start', true], ['start', true]]);
+  assert.match(two.map((x) => x.text).join('\n'), /«WhatsApp»[^\n]*\n[^\n]*«WhatsApp, неофициально»[^\n]*\n[^\n]*«нет такого»/, 'официальный и обычный названы по-разному');
+  await publish(t, from(['whatsapp']));
+  const [a] = await t.sql<{ id: string }[]>`insert into channel_accounts (channel, account, name) values ('whatsapp_bridge', 'start-1', 'Отдел продаж') returning id`;
+  try {
+    assert.equal((await said(['whatsapp_bridge'])).length, 1, 'номер завели, но ещё не вошли');
+    await t.sql`insert into messenger_accounts (account_id, net, state, own) values (${a.id}, 'wa', 'on', '1')`;
+    assert.deepEqual(await said(['whatsapp_bridge']), []);
+  } finally {
+    await t.sql`delete from channel_accounts where id = ${a.id}`;
+  }
+  // ИИ-агенту и тому, кто пишет файл настройки, подсказаны настоящие id: по «заявки из WhatsApp» легко вписать официальный, которого здесь нет.
+  for (const id of ['telegram', 'whatsapp_bridge', 'telegram_bridge', 'instagram_bridge', 'messengers.list']) assert.ok(PROCESS_ABOUT['client.channels'].includes(id), id);
+  // Проверка на экране каналов может ещё не знать: тогда она о них молчит.
+  assert.deepEqual(checkDef(from(['whatsapp']), { ...(await loadWorld(t.sql, access)), channel: undefined }).issues, []);
 });
 
 test('ответа ждут от того, кому написали, и ветки не мешают ожиданию', async () => {

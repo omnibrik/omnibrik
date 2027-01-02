@@ -52,7 +52,7 @@ Either way a backup is made and checked every night, and a new version is instal
 - **Processes**: tasks, approvals, conditions, loops over records, waiting, documents, requests to other services, code in a sandbox. Versions, a dry run and monitoring.
 - **Roles and permissions** down to a record and a field, visibility rules inside each process, encrypted secrets, two-step sign-in, an audit log.
 - **Finance**: accounts, currencies, budget, payroll runs, commissions and levels.
-- **Clients**: one inbox for email, Telegram and website chat, a client portal, booking by link.
+- **Clients**: one inbox for email, WhatsApp, Telegram, Instagram and website chat, a client portal, booking by link.
 - **The company**: chats, announcements, a knowledge base, shifts, reports.
 - **On a phone**: an icon on the home screen, a bar at the bottom, drafts that survive a lost connection.
 - **Any country**: the company chooses the first day of the week, the look of dates, paper, local phone numbers and currencies.

@@ -1,6 +1,7 @@
 // «Настройки → Телеграм»: боты и их меню, группы, что бот пишет и кто из сотрудников привязан.
 import { Check, Plus, Send, TriangleAlert, X } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'wouter';
 import { locale, tr } from '@crm/shared/i18n';
 import { ALWAYS, NOTICES, type NoticeKind } from '@crm/shared/notices';
 import { BOT_KINDS, GROUP_EVENTS, type BotCheck, type BotView, type GroupView, type TelegramChoices, type TelegramPage, type TelegramSettings } from '@crm/shared/telegram';
@@ -94,6 +95,7 @@ export default function Telegram() {
   const { data: choices } = useGet<TelegramChoices>('/telegram/choices');
   const me = useMe();
   const users = useCan('users');
+  const settings = useCan('settings');
   const [edit, setEdit] = useState<BotView | 'new' | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
@@ -115,6 +117,7 @@ export default function Telegram() {
     <div className="settings-parts tg">
       <section>
         <h2>{tr('Боты')}</h2>
+        {settings && <p className="hint">{tr('Клиенты пишут не боту, а на обычный аккаунт компании?')} <Link className="link" href="/settings/channels">{tr('Подключите его в «Каналах»')}</Link></p>}
         {data.bots.length ? (
           <ul className="tg-cards">
             {data.bots.map((b) => <Bot key={b.id} bot={b} check={{ ...(results[b.id] ?? { busy: false }), run: () => run.mutate(b.id) }} onEdit={() => setEdit(b)} onMenu={() => setMenu(b.id)} />)}

@@ -12,7 +12,7 @@ import { registerConfigPart, type ApplyContext } from '../config/registry.ts';
 
 const key = z.string().max(80).nullable().default(null);
 const rule = z.object({
-  channels: z.array(z.string().max(40)).default([]).describe('Каналы. Например telegram, mail; пусто: любой'),
+  channels: z.array(z.string().max(40)).default([]).describe('Каналы. Например mail, telegram, whatsapp_bridge (WhatsApp с обычного номера), telegram_bridge, instagram_bridge; пусто: любой'),
   words: z.array(z.string().min(1).max(100)).default([]).describe('Слова. Хватит одного из них в сообщении; пусто: любой текст'),
   to: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('owner') }), z.object({ kind: z.literal('role'), role: z.string() }), z.object({ kind: z.literal('team'), team: z.string() }),

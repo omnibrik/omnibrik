@@ -26,6 +26,8 @@ Who sees what inside a request is decided in the process itself: [Who sees what 
 
 > Secrets are decrypted with the file `secret.key` in the server’s data folder. Lose it, and nobody can read them again. Copy it together with the database.
 
+Have you connected WhatsApp, Telegram or Instagram [from a regular number or account](messengers.md)? Its sign-in is kept on the same server, separately from the database, and isn’t included in backups. Anyone who gets into the server itself can write to clients on behalf of the company.
+
 ## So that nobody walks away with the table
 
 - Give the permission to export to few people.

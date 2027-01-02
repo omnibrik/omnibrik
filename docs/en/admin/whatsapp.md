@@ -27,7 +27,7 @@ If in doubt, ask a lawyer: your company is responsible for conversations with cl
 
 ## Connect
 
-1. **Settings**, **Channels**, WhatsApp. Click **Connect** next to **From a regular number**.
+1. **Settings**, **Channels**, WhatsApp. Click **Connect** next to **From a regular number**. It says **Coming soon** instead of the button? Then there’s no verified program for this server yet.
 2. Read the warning and agree. The CRM remembers who agreed and when, and won’t ask again even if you continue tomorrow.
 3. Name the number and choose who can open it. Nobody else sees the conversations, even if they can see the whole Inbox. Administrators see everything anyway, so choose the role that replies to clients: it needs access to the Inbox. Passed a conversation to a coworker who can’t open the number? They see that conversation in full, and the CRM warns about it before you pass it.
 4. **Install**. The CRM downloads the bridge program, compares it with the verified one and starts it. It usually takes a couple of minutes, and you can close the window.
@@ -43,8 +43,8 @@ We don’t offer sign-in with a code sent to the phone number: there the program
 The conversation looks like any other, with “unofficial” next to the channel.
 
 - Text, files, voice messages, replies to a particular message, reactions, editing (15 minutes) and deleting (two days) work in both directions. You can see that a message was delivered and read.
-- Someone replied from the phone? The message appears in the CRM marked **From the phone**, and the conversation stops waiting for a reply.
-- A client calls: a record stays in the conversation. You can only answer the call on the phone.
+- Someone replied from the phone? The message appears in the CRM marked **From the phone**, and the conversation stops waiting for a reply. An automatic reply the phone sent by itself within a couple of seconds doesn’t count as an answer.
+- A client calls: a record stays in the conversation. You can only answer the call on the phone. WhatsApp doesn’t say how the call ended. So the record says “How it ended is unknown”, and it’s better to call back if nobody on your side answered it.
 - View-once photos and videos can be seen only on the phone, the CRM keeps a mark.
 - **Not confirmed** means that WhatsApp didn’t say whether the message got through. Click **Retry**: if it did, the client won’t get a second one.
 
@@ -107,7 +107,7 @@ The reason is on the card. For anything serious, the administrator gets a notifi
 | What it says | What to do |
 |---|---|
 | **The connection is coming back** | Nothing: it usually takes seconds. If it isn’t back in 15 minutes, you’ll get a notification. Check the internet on the server and on the phone |
-| **Sign in again** | The button on the card, and the code again. This happens if the CRM was removed from “Linked devices” or the phone was offline for a long time |
+| **Sign in again** | The button on the card, and the code again. This happens if the CRM was removed from “Linked devices” or the phone was offline for a long time. Look at the messages from the gap on the phone |
 | **The number is restricted** | Open WhatsApp on the phone: it says for how long. Don’t write through the CRM until then. Blocked completely? Contact WhatsApp support from the app |
 | **The bridge program isn’t running** | **Restart** on the program’s card. Didn’t help: `sudo crm bridge main wa` on the server and `sudo crm logs main wa`. Docker doesn’t have these commands, the log is in `docker compose logs crm` |
 | The bridge program didn’t install | Wait a minute and try again. Didn’t help: check that the server has enough free memory and open the log: `sudo crm logs main wa`, in Docker `docker compose logs crm`. The reason is in the last lines |

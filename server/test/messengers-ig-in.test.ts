@@ -346,6 +346,21 @@ test('«Забрать»: чат CRM уже знает, но в нём было 
   assert.equal((await sql`select 1 from messenger_people where nick in ('tot_samy', 'pusto', 'old_ask')`).length, 0);
 });
 
+test('автоответ телефона ответом не считается, а быстрый ответ из старой переписки, которую забрали, считается', async () => {
+  const waits = async (chat: string) => !!(await detail(chat)).waitingSince;
+  await b.says(OWN, { chat: '5090', name: 'Лида', nick: 'lida', text: 'Сколько стоит?' });
+  await b.says(OWN, { chat: '5090', me: true, text: 'Здравствуйте! Мы скоро ответим' });
+  assert.equal(await waits('5090'), true);
+  const [{ take_from: from }] = await w.t.sql`select take_from from messenger_accounts where account_id = ${shop}`;
+  await w.t.sql`update messenger_accounts set take_from = now() - interval '1 day' where account_id = ${shop}`;
+  const at = Date.now() - 10 * 60_000;
+  b.seed('5091', { name: 'Рая', nick: 'raya' }, [{ chat: '5091', text: 'Вы открыты?', ts: at }, { chat: '5091', me: true, text: 'Да', ts: at + 3000 }], { request: true });
+  await ok<PulledChat>(w.seller.post(`/messengers/${shop}/pull`, { nick: 'raya' }));
+  await until(w.t, async () => (await words('5091')).length === 2);
+  assert.equal(await waits('5091'), false);
+  await w.t.sql`update messenger_accounts set take_from = ${from} where account_id = ${shop}`;
+});
+
 // ——— Звонки ———
 
 test('звонок: начало и конец это одна запись, пропущенный ждёт ответа, разговор нет', async () => {

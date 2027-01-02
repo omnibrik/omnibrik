@@ -26,7 +26,7 @@ Clients write to a regular WhatsApp number or to a Telegram or Instagram account
 - You can insert a saved reply from the keyboard: type “/” and a word from it. Everyone chooses for themselves what sends a reply, Enter or Ctrl + Enter: Inbox, the “Sound and keys” button.
 - Passing a conversation on? Leave a note for your coworker. The client won’t see it.
 - Next to the conversation you see the client’s other requests too, and what is linked to them in the rest of the tables, for example deals. And when you merge two conversations with the same person, you can merge the client records at once.
-- You can pause sending through a number, and replies will wait. Above the reply box it says that sending is paused and why. If too many messages go out within a minute, the CRM pauses it by itself and notifies the administrator.
+- You can pause sending through a number, and replies will wait. Above the reply box it says that sending is paused and why. If too many messages are written within a minute, the CRM pauses it by itself and notifies the administrator. Replies that have piled up go out in turn.
 - A process started by another service understands messages from a shop or a website form as they are. Catch one sample and choose what goes where. You can skip messages you don’t need, keep repeats from starting a second request and check the sender. The log shows what came and what was not accepted. There is an example in the help: “Orders from an online shop”.
 
 ### Changed
@@ -38,6 +38,7 @@ Clients write to a regular WhatsApp number or to a Telegram or Instagram account
 ### Fixed
 - Phone numbers and emails hidden from a role in the client table were visible to it in the Inbox. Now they are hidden there too. A role that has no access to the client table at all still sees them: otherwise it’s impossible to tell who is writing. You can change this here: “Settings”, “Rules”.
 - If a reply to a client was not sent, the conversation still disappeared from the “Unanswered” tab. Now it goes back there.
+- An employee allowed to change settings could point someone else’s webhook, with data closed to them, to their own address. This is no longer possible.
 
 ## 1.4.0, 2027-01-02
 

@@ -16,7 +16,7 @@ import { big, client, need, NEWS, numbers, passwordIn, step, withNews } from './
 
 /** Переменные BOX_… нужны, чтобы пройти сам этот сценарий без Docker. */
 const root = resolve(process.env.BOX_ROOT ?? resolve(import.meta.dirname, '../..'));
-const KEY = join(tmpdir(), 'crm-box-key.pem');
+const KEY = process.env.CRM_TRIAL_KEY ?? join(tmpdir(), 'crm-box-key.pem');
 /** Какие выпуски CRM считает своими. */
 const TRUST = 'shared/src/upgrade/keys.ts';
 const AT = process.env.BOX_URL ?? 'http://localhost:4000';

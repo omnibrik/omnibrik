@@ -14,6 +14,7 @@ import { say } from '../../../ui/toast';
 import { day, size } from '../system/words';
 import { PAGE, Unseen, type Kind } from './Account';
 import { KeysForm } from './Keys';
+import { nothingToInstall } from './later';
 import { accountName, netWords, oddPerson, restOf, rulesOf, startOf } from './nets';
 import { About, Going, HelpOn, Room, useAskBridge, useBridges, useLook } from './Program';
 import { Question } from './Question';
@@ -70,7 +71,7 @@ function Who({ channel, taken, onMade }: { channel: Kind; taken: string[]; onMad
         ]}
         extra={{ some: (
           <>
-            <div className="input-field"><span>{tr('Роли')}</span><Chips options={d.roles.map((r) => ({ value: r.id, label: r.name, color: r.color }))} value={roleIds} onChange={(v) => { setRoles(v); setNobody(false); }} /></div>
+            <div className="input-field"><span>{tr('Роли')}</span><Chips label={tr('Роли')} options={d.roles.map((r) => ({ value: r.id, label: r.name, color: r.color }))} value={roleIds} onChange={(v) => { setRoles(v); setNobody(false); }} /></div>
             {d.teams.length > 0 && <div className="input-field"><span>{tr('Команды')}</span><Picker multiple label={tr('Команды')} placeholder={tr('Не выбраны')} value={teamIds} options={d.teams.map((t) => ({ value: t.id, label: t.name }))} onChange={(v) => { setTeams(v); setNobody(false); }} /></div>}
             {nobody && empty && <p className="form-error" role="alert">{tr('Выберите хотя бы одну роль или команду')}</p>}
             <Unseen roleIds={roleIds} teamIds={teamIds} />
@@ -203,9 +204,9 @@ function Steps({ channel, id, n, b, problem, taken, onMade, onClose, onOfficial 
   /** Ключи не подошли: вернулись их исправить. */
   const [fixing, setFixing] = useState(false);
   const [began, setBegan] = useState(false);
-  // Ставить пока нечего: за ключами раньше времени не отправляем, сначала нужна сама программа.
-  const early = b.version === null && !b.next && !b.job;
-  const step: Step = !agreed ? 'warn' : !id || !n ? 'who' : fixing || (b.app === null && !early) ? 'keys' : b.state !== 'on' ? 'program' : 'code';
+  // Ставить пока нечего: сначала говорим об этом. Соглашаться с риском, выбирать роли и идти за ключами рано.
+  const early = nothingToInstall(b);
+  const step: Step = early ? 'program' : !agreed ? 'warn' : !id || !n ? 'who' : fixing || b.app === null ? 'keys' : b.state !== 'on' ? 'program' : 'code';
   const [plan] = useState((): Step[] => [...(agreed ? [] : ['warn' as const]), ...(id ? [] : ['who' as const]), ...(b.app === null ? ['keys' as const] : []), ...(b.state === 'on' ? [] : ['program' as const]), 'code']);
   const at = plan.indexOf(step);
   const title = useRef<HTMLHeadingElement>(null);
@@ -227,7 +228,7 @@ function Steps({ channel, id, n, b, problem, taken, onMade, onClose, onOfficial 
   const name = step === 'code' && n?.state === 'on' ? tr('Готово') : l?.step === 'form' && l.form ? l.form.title : l?.step === 'wait' || l?.step === 'sending' ? tr('Подтверждение входа') : names(channel.id)[step];
   return (
     <>
-      <h3 ref={title} tabIndex={-1} className="channel-step">{plan.length > 1 && at >= 0 && <small>{tr('Шаг {n} из {of}', { n: at + 1, of: plan.length })}</small>} {name}</h3>
+      <h3 ref={title} tabIndex={-1} className="channel-step">{!early && plan.length > 1 && at >= 0 && <small>{tr('Шаг {n} из {of}', { n: at + 1, of: plan.length })}</small>} {name}</h3>
       {body[step]()}
     </>
   );

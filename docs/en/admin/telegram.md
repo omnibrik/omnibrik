@@ -61,7 +61,7 @@ The conversation looks like any other, with “unofficial” next to the channel
 - Text, files, voice messages, replies to a particular message, reactions and editing (two days) work in both directions.
 - Telegram doesn’t say whether a message was delivered: “sent” is followed by “read”.
 - Deleted a message here? It disappears for both sides, and there’s no time limit.
-- Someone replied from the phone? The message appears in the CRM marked **From the phone**, and the conversation stops waiting for a reply.
+- Someone replied from the phone? The message appears in the CRM marked **From the phone**, and the conversation stops waiting for a reply. An automatic reply the phone sent by itself within a couple of seconds doesn’t count as an answer.
 - A client calls: a record stays in the conversation. You can only answer the call on the phone. Sometimes Telegram doesn’t say how the call ended. Then the record says so, “How it ended is unknown”, and it’s better to call back.
 - Disappearing messages are deleted in the CRM too. Telegram’s rules require it, so there’s no choice here.
 - View-once photos, secret chats and stories can only be seen on the phone. A poll is shown in the CRM as text, and you vote on the phone.

@@ -46,7 +46,7 @@ To let a visitor choose a service or a flat from your table, allow it in the fie
 
 **Settings**, **Channels**. Here you see all the numbers and accounts clients write to: who can use them, whether they work and how many messages are waiting to be sent.
 
-- A number can be opened only to selected roles or teams. Even people who can see all of **Inbox** will not see the conversations of such a number. But a conversation passed to an employee opens to them in full.
+- A number can be opened only to selected roles or teams. Even people who can see all of **Inbox** will not see the conversations of such a number. But a conversation passed to an employee opens to them in full. A process that starts with **A client wrote** and a webhook get messages from such a number only if they were published or set up by an administrator or by someone who can use the number. Is the process already published? The administrator only needs to change something in it, for example the name, and publish it again.
 - If a number stops working, the administrator gets a notification. Messages wait in the queue and go out when the connection returns.
 - **Pause sending** puts a number on hold: client messages arrive, replies wait. In the conversation, a note above the reply box says that sending is paused and why. An administrator turns it back on there or on the number’s card.
 - A disconnected number stays on the same page, in the **Disconnected** section. **Restore** continues the same conversations.
@@ -56,7 +56,7 @@ Some channels write from an ordinary company account. Messengers block such a nu
 - there are no bulk mailings through them, not even from a process;
 - employees write first only if you have allowed it, and within a daily limit. A client who has been silent for a long time counts as new too: on the same page you decide how many days that is;
 - processes and AI agents reply only if you have allowed it, and only to those who wrote within the last day;
-- if too many messages go out in a minute, sending pauses and you get a notification.
+- if too many messages are written in a minute, sending pauses and you get a notification. Replies that piled up while there was no connection or sending was paused go out in turn.
 
 The same rules apply to the **Retry** button of a message that wasn’t sent.
 

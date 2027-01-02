@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { ChoicesReply } from '@crm/shared/choices';
-import type { ChannelsPage } from '@crm/shared/talk';
+import type { ChannelsPage, ChannelView } from '@crm/shared/talk';
+import type { BridgesPage, BridgeView } from '@crm/shared/upgrade/bridges';
+import { isLater, nothingToInstall } from '../../web/src/pages/settings/channels/later.ts';
 import { shownWays } from '../../web/src/pages/settings/channels/ways.ts';
 import { config } from '../src/config.ts';
 import { makeRole } from './api-kit.ts';
@@ -94,6 +96,67 @@ test('владелец сервера оставил только официал
   } finally {
     config.messengers = was;
   }
+});
+
+test('правило раздачи и «Клиент написал»: из двух одинаковых каналов виден тот, который здесь можно подключить', async () => {
+  const list = async () => ok(await t.admin.get<ChannelView[]>('/inbox/channels')) as ChannelView[];
+  /** Так канал подписан на экране: channels.title. */
+  const title = (c: ChannelView) => [c.name, c.oneByOne ? c.note : ''].filter(Boolean).join(', ');
+  const shown = async () => (await list()).filter((c) => !c.hidden);
+  const rule = async (value: boolean) => ok(await t.admin.put('/choices/officialWays', { value }));
+  const has = async (id: string) => (await shown()).some((c) => c.id === id);
+  const officials = ['whatsapp', 'telegram_business', 'instagram'];
+  await rule(false);
+  assert.deepEqual((await list()).filter((c) => c.hidden).map((c) => c.id).sort(), [...officials].sort());
+  for (const id of ['whatsapp_bridge', 'telegram_bridge', 'instagram_bridge', 'telegram', 'mail', 'site']) assert.ok(await has(id), id);
+  await rule(true);
+  const titles = (await shown()).map(title);
+  assert.equal(new Set(titles).size, titles.length, `одинаковых подписей быть не должно: ${titles.join(' | ')}`);
+  await rule(false);
+  // Подключили: канал виден и без правила, и про него больше не говорят «не подключён».
+  const state = async (id: string) => { const c = (await list()).find((x) => x.id === id)!; return [!!c.hidden, !!c.off]; };
+  assert.deepEqual([await state('whatsapp'), await state('whatsapp_bridge'), await state('mail'), await state('telegram')], [[true, true], [false, true], [false, true], [false, true]]);
+  const made = await t.sql<{ id: string }[]>`insert into channel_accounts (channel, account, name) values ('whatsapp', 'ways-1', 'Официальный'), ('whatsapp_bridge', 'ways-2', 'Обычный') returning id`;
+  // Номер мастер заводит до входа. Окно закрыли на середине: канал выбрать можно, но сообщений оттуда ещё не бывает.
+  assert.deepEqual([await state('whatsapp'), await state('whatsapp_bridge')], [[false, false], [false, true]], 'в номер ещё не вошли');
+  await t.sql`insert into messenger_accounts (account_id, net) values (${made[1].id}, 'wa')`;
+  assert.deepEqual(await state('whatsapp_bridge'), [false, true], 'согласились с риском и ушли');
+  // Вошли, а связь потом пропала: это поломка, о ней говорят иначе.
+  await t.sql`update messenger_accounts set state = 'out', own = '1' where account_id = ${made[1].id}`;
+  assert.deepEqual([await state('whatsapp'), await state('whatsapp_bridge'), await state('instagram_bridge')], [[false, false], [false, false], [false, true]]);
+  config.messengers = 'official';
+  try {
+    assert.deepEqual([await state('whatsapp'), await state('whatsapp_bridge')], [[false, false], [false, true]], 'номер подключён, но владелец сервера такие закрыл, и сообщений оттуда не будет');
+  } finally {
+    config.messengers = was;
+  }
+  await t.sql`update channel_accounts set archived_at = now() where id = any(${made.map((x) => x.id)}::uuid[])`;
+  assert.deepEqual([await state('whatsapp'), await state('whatsapp_bridge')], [[true, true], [false, true]], 'отключённое не считается');
+  // Владелец сервера закрыл обычные аккаунты: предлагать нужно официальные.
+  config.messengers = 'official';
+  try {
+    assert.deepEqual([await has('whatsapp'), await has('whatsapp_bridge')], [true, false]);
+  } finally {
+    config.messengers = was;
+  }
+});
+
+test('ставить нечего: «Скоро» вместо кнопки, а без списка мастер сразу говорит почему', () => {
+  const bridge = (p: Partial<BridgeView>) => ({ channel: 'whatsapp_bridge', version: null, next: null, job: null, ...p }) as BridgeView;
+  const page = (b: BridgeView, list: Partial<BridgesPage['list']> = {}, off: BridgesPage['off'] = null): BridgesPage => ({ off, list: { no: 7, checkedAt: '2027-01-02T00:00:00Z', error: null, ...list }, bridges: [b] });
+  const later = (p: BridgesPage) => isLater(p, 'whatsapp_bridge');
+  const next = { version: '1', date: '2027-01-01', bytes: 1, urgent: false, why: null };
+  // У WhatsApp и Instagram ключей нет, поля app у них не бывает. Раньше «Скоро» видел только Телеграм.
+  assert.equal(later(page(bridge({}))), true, 'список есть, а для этого сервера в нём ничего');
+  assert.equal(later(page(bridge({ app: null }))), true);
+  assert.equal(later(page(bridge({}), { error: 'Адрес выпусков не ответил' })), true, 'список пришёл вместе с CRM, и связь ему не нужна');
+  assert.equal(later(page(bridge({}), { no: null, error: 'Проверенных версий здесь пока не опубликовали' })), false, 'списка нет: причину скажет мастер');
+  assert.equal(later(page(bridge({}), { no: null, checkedAt: null })), false, 'ещё не спрашивали');
+  assert.equal(later(page(bridge({ next }))), false);
+  assert.equal(later(page(bridge({ version: '1' }))), false);
+  assert.equal(later(page(bridge({}), {}, { id: 'arch', text: 'нет' })), false, 'причину уже пишет сама карточка');
+  assert.equal(isLater(undefined, 'whatsapp_bridge'), false);
+  assert.deepEqual([nothingToInstall(bridge({})), nothingToInstall(bridge({ next })), nothingToInstall(bridge({ version: '1' })), nothingToInstall(bridge({ job: { do: 'install', stage: 'loading', text: '', startedAt: '' } }))], [true, false, false, false]);
 });
 
 test('кому подключение открывают зря, страница знает заранее: переписку увидит тот, у кого есть «Входящие», сам или по другой роли', async () => {

@@ -22,6 +22,8 @@ export interface SightWorld {
   client: Record<string, PortalShow> | null;
   /** Чем процесс может написать первым: письмом и сообщением клиенту. Это нужно шагам, а не полям, но знает об этом тоже только сервер. */
   sends?: { mail: boolean; talk: boolean };
+  /** Номера, закрытые от того, кто публикует: по их сообщениям процесс заявок не начнёт. Таких нет: пусто. */
+  shut?: { channel: string; name: string }[];
   /** Правила комиссий: вместе с ними процесс может заплатить людям дважды. Нет ни одного включённого: пусто. */
   pay?: PayWorld;
 }
@@ -73,6 +75,8 @@ export function sightIssues(def: ProcessDef, world: PublishWorld): Issue[] {
     if (doubt) warn(at(f), doubt);
     if (doubt && delicate(f, world.sight?.rules) === 'secret' && f.type !== 'secret') warn(at(f), tr('«{name}» лежит в базе обычным текстом. Для паролей и кодов есть тип поля «Секрет»: он хранится зашифрованным', { name: f.name }));
   }
+  const { start } = def;
+  if (start.kind === 'client') for (const x of world.sight?.shut ?? []) if (!start.channels.length || start.channels.includes(x.channel)) warn('start', tr('По сообщениям из «{name}» заявки начинаться не будут: это подключение вам не открыто. Пусть процесс опубликует администратор или тот, кому оно открыто', { name: x.name }));
   if (!any) return out;
 
   const near = (id: string) => fields.find((f) => f.id === id);

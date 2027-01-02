@@ -9,12 +9,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { tr } from '@crm/shared/i18n';
 import type { BridgesFile } from '@crm/shared/upgrade/bridges';
 import { RELEASE_KEYS } from '@crm/shared/upgrade/keys';
-import { BACKUP_ID } from '@crm/shared/upgrade/system';
+import { BACKUP_ID, compareVersions } from '@crm/shared/upgrade/system';
 import { bad, conflict } from '../../server/src/core/errors.ts';
 import { PLATFORM } from '../../server/src/modules/system/release.ts';
 import { bridgeUnit } from './bridge-files.ts';
 import { bridgesOn } from './bridges.ts';
-import { awayCalls, awayList, basesOf, BACKUPS, CLOSED, envOf, ETC, isFar, RELEASES, SITE, siteSchema, SITES, userOf, VAR, type Site } from './files.ts';
+import { awayCalls, awayList, basesOf, BACKUPS, CLOSED, envOf, ETC, isFar, RELEASES, SITE, siteSchema, SITES, TOOL, userOf, VAR, type Site } from './files.ts';
 import { get, put, type Hands } from './hands.ts';
 import { holdInner, runInner, type InnerCall } from './inner.ts';
 
@@ -113,6 +113,23 @@ export async function answers(site: Site, seconds: number): Promise<boolean> {
   return false;
 }
 
+// ——— Программа самой службы ———
+
+const UNITS = ['crm@.service', 'crm-tend@.service', 'crm-tend@.path', 'crm-tend@.timer', 'crm-bridge@.service'];
+/** Файлы systemd и Caddy из этой версии программы. Зовётся при установке и после каждого обновления: они тоже меняются. */
+export async function placeUnits(from = TOOL): Promise<void> {
+  for (const u of UNITS) await put(`/etc/systemd/system/${u}`, await readFile(`${from}/deploy/files/${u}`), 0o644);
+  await systemctl('daemon-reload');
+}
+/** Кладёт программу из проверенного архива для всех копий сразу и ставит её инструментом, если она новее. */
+export async function useTool(version: string): Promise<void> {
+  const now = (await quiet('/usr/bin/readlink', [TOOL]))?.split('/').at(-1);
+  if (now && compareVersions(version, now) <= 0) return;
+  // Ссылка меняется последней: по ней видно, что остальное уже на месте, и после сбоя попытка повторится.
+  await placeUnits(`${RELEASES}/${version}`);
+  await relink(TOOL, `releases/${version}`);
+}
+
 // ——— Мосты вместе с CRM ———
 
 export const bridgesFile = (site: string): Promise<BridgesFile | null> => get<BridgesFile>(`${VAR}/${site}/state/bridges.json`);
@@ -197,7 +214,12 @@ export async function handsOf(s: Site): Promise<Hands> {
     async start() {
       await quiet('/usr/bin/systemctl', ['reset-failed', unit(s.name)]);
       await systemctl('start', unit(s.name));
-      if (await answers(s, 120)) return startBridges(s.name);
+      if (await answers(s, 120)) {
+        // Мост живёт под присмотром из программы службы. Меняем её до его запуска: иначе новый присмотр ждал бы ещё одного перезапуска, а Instagram частых не прощает.
+        // Не вышло: удачное обновление это не отменяет, команда crm попробует ещё раз.
+        await versionOf(s.name).then(useTool).catch((e) => console.error(String(e)));
+        return startBridges(s.name);
+      }
       const why = await quiet('/usr/bin/journalctl', ['-u', unit(s.name), '-n', '20', '--no-pager', '-o', 'cat']);
       console.error(why ?? '');
       throw conflict('CRM запустилась, но не отвечает. Последние строки её журнала записаны в журнале службы');

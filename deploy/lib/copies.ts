@@ -22,13 +22,6 @@ import { put, State } from './hands.ts';
 import { answers, baseExists, createBase, folder, handsOf, idsOf, isActive, isThere, listSites, loadSite, locked, psql, quiet, releasesHere, relink, saveSite, sh, startBridges, stopBridges, systemctl, unit, versionOf } from './linux.ts';
 
 const HBA_DIR = `/etc/postgresql/18/main/${HBA}`;
-const UNITS = ['crm@.service', 'crm-tend@.service', 'crm-tend@.path', 'crm-tend@.timer', 'crm-bridge@.service'];
-
-/** Файлы systemd и Caddy из этой версии программы. Зовётся при установке и после каждого обновления: они тоже меняются. */
-export async function placeUnits(): Promise<void> {
-  for (const u of UNITS) await put(`/etc/systemd/system/${u}`, await readFile(`${TOOL}/deploy/files/${u}`), 0o644);
-  await systemctl('daemon-reload');
-}
 /** Настройки копии во всех местах, где они нужны. */
 async function apply(s: Site): Promise<void> {
   const { gid } = await idsOf(userOf(s.name));
@@ -256,11 +249,4 @@ export async function importSite(name: string, file: string): Promise<{ job: Job
   return { job: await restore(h, { backup: meta.id }), url };
 }
 
-/** Кладёт программу из проверенного архива для всех копий сразу и ставит её инструментом, если она новее. */
-export async function useTool(version: string): Promise<void> {
-  const now = (await quiet('/usr/bin/readlink', [TOOL]))?.split('/').at(-1);
-  if (now && compareVersions(version, now) <= 0) return;
-  await relink(TOOL, `releases/${version}`);
-  await placeUnits();
-}
 export const fingerprint = async (file: string): Promise<string> => createHash('sha256').update(await readFile(file)).digest('hex');

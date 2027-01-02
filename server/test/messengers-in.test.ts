@@ -246,7 +246,7 @@ test('ключ API, которому открыты только «Входящ�
 });
 
 test('ответ с телефона: пометка, а клиент больше не ждёт', async () => {
-  const q = await b.says(OWN, { chat: chatOf(6), name: 'Жанна', text: 'Вы работаете?' });
+  const q = await b.says(OWN, { chat: chatOf(6), name: 'Жанна', text: 'Вы работаете?', ts: Date.now() - 60_000 });
   await b.says(OWN, { chat: chatOf(6), me: true, content: { msgtype: 'm.text', body: 'Да, до шести', 'm.relates_to': { 'm.in_reply_to': { event_id: q } } } });
   const { detail, messages } = await talk(chatOf(6));
   assert.equal(detail.waitingSince, null);
@@ -255,6 +255,26 @@ test('ответ с телефона: пометка, а клиент больш
   const [e] = await w.t.sql`select id from messenger_events where message_id = ${messages[1].id}`;
   await b.reads(OWN, chatOf(6), e.id);
   assert.equal((await talk(chatOf(6))).messages[1].status, 'read');
+});
+
+test('автоответ телефона ответом не считается: клиент ждёт, пока не ответит человек', async () => {
+  const chat = chatOf(61);
+  const at = Date.now() - 60_000;
+  const phone = (text: string, after: number) => b.says(OWN, { chat, me: true, text, ts: at + after });
+  const waits = async () => !!(await talk(chat)).detail.waitingSince;
+  await b.says(OWN, { chat, name: 'Лев', text: 'Сколько стоит доставка?', ts: at });
+  await phone('Здравствуйте! Мы скоро ответим', 1000);
+  await phone('Мы работаем с 9 до 18', 2000);
+  assert.equal(await waits(), true);
+  assert.ok((await ok(w.t.admin.get('/inbox?tab=waiting'))).items.some((x: { name: string }) => x.name === 'Лев'));
+  assert.deepEqual((await talk(chat)).messages.map((m) => !!m.byPhone), [false, true, true], 'в переписке оба видны');
+  // Клиент писал дальше, пока ему набирали ответ.
+  await b.says(OWN, { chat, text: 'Алло?', ts: at + 29_000 });
+  // Телефон говорит одно и то же на каждое сообщение: это по-прежнему не ответ.
+  await phone('Мы работаем с 9 до 18', 30_000);
+  assert.equal(await waits(), true);
+  await phone('Пять тысяч', 31_000);
+  assert.equal(await waits(), false);
 });
 
 test('клиент правит, удаляет, ставит и снимает отклик; компания делает то же с телефона', async () => {
@@ -311,6 +331,10 @@ test('звонок: запись в диалоге, и ждать ли отве�
   await ring(10);
   r = await talk(chatOf(10));
   assert.ok(r.messages[0].call?.missed && r.detail.waitingSince);
+  // Ответили на него с телефона или нет, WhatsApp не говорит: пропущенным не называем.
+  assert.equal(r.messages[0].call.unsure, true);
+  await settle(w.t);
+  assert.ok((await w.t.sql`select text from notifications where link = ${`/inbox/${r.id}`}`).some((x) => x.text === 'Звонок, который мог остаться без ответа: Карим'));
   await ok(w.t.admin.patch(`/channels/accounts/${number}`, { data: { vanish: 'wipe', calls: 'off' } }));
   const before = await dialogs();
   await ring(11);

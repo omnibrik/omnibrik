@@ -471,8 +471,11 @@ export async function mergeDialogs(tx: Db, from: string, into: string): Promise<
   const waiting = [a.waiting_since, b.waiting_since].filter((x): x is Date => !!x).sort((x, y) => x.getTime() - y.getTime())[0] ?? null;
   await tx`update dialogs set row_id = ${b.row_id ?? a.row_id}, assignee_id = ${b.assignee_id ?? a.assignee_id}, assigned_at = ${b.assigned_at ?? a.assigned_at}, team_id = ${b.team_id ?? a.team_id},
     status = ${a.status === 'open' || b.status === 'open' ? 'open' : 'closed'}, waiting_since = ${waiting}, last_at = ${last.last_at}, last_text = ${last.last_text}, last_out = ${last.last_out}, in_at = greatest(in_at, (select in_at from dialogs where id = ${from})) where id = ${into}`;
+  // Прежнего диалога больше нет, а уведомления и открытые страницы ведут на него. Второй номер в теме говорит странице, откуда перейти: follow в web/src/app/api.ts.
+  const told = await tx<{ user_id: string }[]>`update notifications set link = replace(link, ${from}, ${into}) where link like ${`/inbox/${from}%`} returning user_id`;
   await tx`delete from dialogs where id = ${from}`;
-  await emit(tx, 'push', { userIds: 'all', topic: `inbox:${into}` });
+  if (told.length) await emit(tx, 'push', { userIds: [...new Set(told.map((n) => n.user_id))], topic: 'notifications' });
+  await emit(tx, 'push', { userIds: 'all', topic: `inbox:${into}:${from}` });
 }
 
 /**
@@ -489,11 +492,8 @@ async function joinDialogs(tx: Db, old: { id: string; dialog_id: string; channel
   let shut = false;
   for (const c of others) shut ||= await isShut(tx, c.channel, c.account);
   const parted = near.some((c) => c.dialog_id === from) && (twoCards || shut);
-  if (parted) {
-    const mine = tx`(select m.contact_id from client_messages m where m.request_id = r.id and m.dialog_id = ${from} order by m.at desc, m.id desc limit 1) = ${old.id}`;
-    await tx`update timers t set payload = payload || jsonb_build_object('dialogId', ${into}::text) from requests r where r.id = t.request_id and t.done_at is null and t.kind = 'reply' and t.payload ->> 'dialogId' = ${from} and ${mine}`;
-    await tx`update requests r set dialog_id = ${into} where dialog_id = ${from} and ${mine}`;
-  } else {
+  if (parted) await moveRequests(tx, old.id, from, into);
+  else {
     await mergeDialogs(tx, from, into);
     // Ответственный пришёл из прежнего диалога, а рядом переписка, которая ему не открыта: пусть новый диалог возьмёт тот, кому можно.
     if (!b.assignee_id && a.assignee_id) {
@@ -506,6 +506,30 @@ async function joinDialogs(tx: Db, old: { id: string; dialog_id: string; channel
   // Какая карточка верная, знает только человек.
   if (twoCards) await emit(tx, 'client_cards', { dialogId: into, rowIds: [b.row_id!, a.row_id!] } satisfies CardsEvent);
   return parted;
+}
+/** Заявки и ожидания, которые вели разговор через этот адрес. Сами сообщения ещё в диалоге from. */
+async function moveRequests(tx: Db, contactId: string, from: string, into: string): Promise<void> {
+  const mine = tx`(select m.contact_id from client_messages m where m.request_id = r.id and m.dialog_id = ${from} order by m.at desc, m.id desc limit 1) = ${contactId}`;
+  await tx`update timers t set payload = payload || jsonb_build_object('dialogId', ${into}::text) from requests r where r.id = t.request_id and t.done_at is null and t.kind = 'reply' and t.payload ->> 'dialogId' = ${from} and ${mine}`;
+  await tx`update requests r set dialog_id = ${into} where dialog_id = ${from} and ${mine}`;
+}
+/**
+ * Писали по @имени тому, с кем уже говорили (openAddress в modules/talk/dialogs.ts), а имя теперь у другого человека. У него будет свой диалог, и карточка, по которой писали, уходит к нему.
+ * Прежний владелец имени остаётся со своей перепиской и, если ждал ответа, ждёт дальше.
+ */
+async function partNick(tx: Db, old: { id: string; dialog_id: string; label: string; last_in_at: Date | null; until: Date | null }, name: string): Promise<void> {
+  const from = old.dialog_id;
+  const [d] = await tx<{ id: string }[]>`insert into dialogs (name, row_id, assignee_id, assigned_at, team_id) select ${name || old.label}, row_id, assignee_id, assigned_at, team_id from dialogs where id = ${from} returning id`;
+  await moveRequests(tx, old.id, from, d.id);
+  await tx`update client_messages set dialog_id = ${d.id} where contact_id = ${old.id}`;
+  await tx`update contacts set dialog_id = ${d.id}, last_in_at = null, until = null where id = ${old.id}`;
+  await recount(tx, from, d.id, old.id);
+  // Прежнему владельцу могли ответить, пока сообщение было в пути: тогда он уже не ждёт. А новый ещё ничего не писал, и ждать ему нечего.
+  await tx`update dialogs set row_id = null, waiting_since = coalesce(waiting_since, (select min(m.waited_since) from client_messages m where m.contact_id = ${old.id}
+    and not exists (select 1 from client_messages x where x.dialog_id = ${from} and not x.incoming and x.status <> 'failed' and x.at > m.at))) where id = ${from}`;
+  await tx`update client_messages set waited_since = null where contact_id = ${old.id}`;
+  await emit(tx, 'push', { userIds: 'all', topic: `inbox:${from}` });
+  Object.assign(old, { dialog_id: d.id, last_in_at: null, until: null });
 }
 /** Сообщения одного адреса ушли из диалога from в диалог into: кто ждёт ответа и что было последним, теперь считается заново у обоих. */
 async function recount(tx: Db, from: string, into: string, contactId: string): Promise<void> {
@@ -539,6 +563,8 @@ export async function changeAddress(tx: Db, c: { channel: string; account?: stri
   const taken = from === to ? undefined : list.find((x) => x.address === to);
   const phone = c.phone ? phoneFrom(c.phone, rule) : null;
   const more = { name: clean(c.name, 200), label: clean(c.label, 200) };
+  // По самому @имени клиент написать не может: время его слов стоит здесь, только если адрес завёл openAddress рядом с прежним.
+  if (from !== to && from.startsWith('nick:') && old.last_in_at && taken?.dialog_id !== old.dialog_id) await partNick(tx, old as never, more.name);
   if (!taken) await tx`update contacts set address = ${to}, name = coalesce(nullif(${more.name}, ''), name), label = coalesce(nullif(${more.label}, ''), label), phone = coalesce(${phone}, phone) where id = ${old.id}`;
   else {
     const parted = old.dialog_id !== taken.dialog_id && (await joinDialogs(tx, old as never, taken.dialog_id));
@@ -768,7 +794,8 @@ export async function setStatus(tx: Db, s: News): Promise<boolean> {
   const back = s.status === 'failed' ? !s.part && ['delivered', 'read'].includes(m.status) : RANK.indexOf(s.status) <= RANK.indexOf(m.status);
   if (!back) {
     const error = s.status === 'failed' ? clean(s.error, 500) || tr('Канал не доставил сообщение') : null;
-    await tx`update client_messages set status = ${s.status}, error = ${error}, why = ${error === null ? null : tx.json(phraseOf(error) as never)} where id = ${m.id}`;
+    // Отправку отменили, а сообщение всё-таки дошло: в переписке оно снова видно, и удалить его можно у клиента.
+    await tx`update client_messages set status = ${s.status}, error = ${error}, why = ${error === null ? null : tx.json(phraseOf(error) as never)}, removed_at = ${m.status === 'failed' && !error ? null : tx`removed_at`} where id = ${m.id}`;
     if (s.status === 'failed') {
       // Об этом сообщении уже сказали: меняется только причина.
       if (m.status !== 'failed') await emit(tx, 'client_failed', { messageId: m.id });
@@ -834,6 +861,8 @@ interface Lane {
   account: string;
 }
 const laneOf = (x: Lane): string => JSON.stringify([x.channel, x.account]);
+/** Счёт подключения в таблице hits. channel: сколько ушло за эту минуту, channel-stood: until у него минута после того, как очередь в последний раз стояла. */
+const hitOf = (name: 'channel' | 'channel-stood', x: Lane): string => `${name}:${x.channel}:${x.account}`.slice(0, 300);
 const busy = new Map<string, { lane: string; work: Promise<void> }>();
 /** Ждёт начатые отправки: нужна тестам и остановке сервера. */
 export const channelsIdle = async (): Promise<void> => void (await Promise.all([...busy.values()].map((x) => x.work)));
@@ -874,6 +903,27 @@ export interface Failure {
 }
 /** Отложенное ждёт не дольше срока, который выбрала компания: виноват ключ, предел сервиса или наш сервер, клиенту всё равно. */
 export const tooOld = async (db: Db, since: Date): Promise<boolean> => since.getTime() < Date.now() - (await choiceOf(db, 'holdHours')) * 3_600_000;
+/** С какого времени сообщение ждёт. Пока очередь уходит по пределу за минуту, срок считается заново: meta.inTurn. m: таблица client_messages. */
+const waitsFrom = (db: Db) => db`greatest(m.created_at, (m.meta ->> 'inTurn')::timestamptz)`;
+const IN_TURN = mark('Сообщений накопилось много, и они уходят по очереди');
+/**
+ * Сколько сообщений только что написали: так узнаём рассылку. Накопленное, пока очередь стояла, не в счёт: остановку снял человек, а обрыв связи и просьба сервиса подождать рассылкой не бывают.
+ * Отправленное с телефона через очередь не шло, попыток у него нет.
+ */
+const justWritten = async (db: Db, x: Lane): Promise<number> => (await db<{ n: number }[]>`select count(*)::int as n from client_messages m join contacts c on c.id = m.contact_id where c.channel = ${x.channel} and c.account = ${x.account} and not m.incoming and (m.attempts > 0 or m.status in ('queued', 'sending'))
+  and m.created_at > greatest(now() - interval '1 minute', (select until - interval '1 minute' from hits where key = ${hitOf('channel-stood', x)}))`)[0].n;
+/** Предел за минуту кончился, а на рассылку это не похоже. Всё, что ждёт в очереди подключения, ждёт следующей минуты, и первым снова пойдёт самое старое. Срок ожидания, который уже вышел, это не продлевает. */
+async function nextMinute(sql: Sql, id: string, x: Lane): Promise<void> {
+  const text = tr(IN_TURN);
+  await record(sql, async (tx) => {
+    const hours = await choiceOf(tx, 'holdHours');
+    await tx`update client_messages set status = 'queued', attempts = attempts - 1 where id = ${id} and status = 'sending'`;
+    const list = await tx<{ was: string | null }[]>`with x as (select m.id, m.error from client_messages m join contacts c on c.id = m.contact_id where c.channel = ${x.channel} and c.account = ${x.account} and m.status = 'queued' and (m.id = ${id} or (m.attempts = 0 and m.next_at <= now())) for update of m skip locked)
+      update client_messages m set error = ${text}, why = ${tx.json({ text: IN_TURN })}, next_at = coalesce((select until from hits where key = ${hitOf('channel', x)}), now()),
+        meta = case when ${waitsFrom(tx)} < now() - make_interval(hours => ${hours}) then m.meta else m.meta || jsonb_build_object('inTurn', now()) end from x where m.id = x.id returning x.error as was`;
+    if (list.some((m) => m.was !== text)) await emit(tx, 'push', { userIds: 'all', topic: 'inbox' });
+  });
+}
 const NO_LINK = mark('Нет связи с каналом');
 export function failureOf(e: unknown, channel: string, attempts: number): Failure {
   const known = e instanceof ChannelError ? e : null;
@@ -895,7 +945,7 @@ async function record(sql: Sql, work: (tx: Db) => Promise<void>): Promise<void> 
 async function deliver(sql: Sql, id: string): Promise<void> {
   // Отметка ставится до отправки: второй процесс сервера это сообщение уже не возьмёт.
   const [m] = await sql`with x as (select id from client_messages where id = ${id} and status = 'queued' and next_at <= now() for update skip locked)
-    update client_messages m set status = 'sending', attempts = attempts + 1, next_at = now() + interval '3 minutes' from x where m.id = x.id returning m.*`;
+    update client_messages m set status = 'sending', attempts = attempts + 1, next_at = now() + interval '3 minutes' from x where m.id = x.id returning m.*, ${waitsFrom(sql)} as since`;
   if (!m) return;
   const [c] = await sql`select * from contacts where id = ${m.contact_id}`;
   const channel = channels.get(c.channel);
@@ -904,7 +954,7 @@ async function deliver(sql: Sql, id: string): Promise<void> {
   const finish = (to: Finish) => settle(sql, m as never, c as never, to);
   try {
     if (!channel?.send) throw new ChannelError(tr('Канал отключён'), { fatal: true });
-    if (!channel.patient && (await tooOld(sql, m.created_at))) {
+    if (!channel.patient && (await tooOld(sql, m.since))) {
       // Ждало из-за ключа: что с ним делать, знает администратор, а не тот, кто отвечал клиенту.
       const broken = await findAccount(sql, c.channel, c.account);
       const why: Phrase | string = broken?.status === 'error' ? DOWN(broken.name) : (m.why ?? m.error ?? '');
@@ -914,8 +964,12 @@ async function deliver(sql: Sql, id: string): Promise<void> {
     const a = channel.oneByOne ? await sql.begin((tx) => ensureAccount(tx, c.channel, c.account, [tr(channel.name), c.account].filter(Boolean).join(', '))) : await findAccount(sql, c.channel, c.account);
     if (a?.archived_at) throw new ChannelError(tr('Подключение «{name}» отключено, и писать через него нельзя', { name: a.name }), { fatal: true });
     // Считаем сообщения, а не попытки: то, что сервис попросил повторить, рассылкой не становится. Человек нажал «Повторить»: это снова новое, и created_at у него другой.
-    const fresh = !!a && channel.oneByOne && (await nthTime(sql, `channel-message:${id}:${m.created_at.getTime()}`, 86_400)) === 1;
-    if (a && fresh && (await nthTime(sql, `channel:${c.channel}:${c.account}`, 60)) > a.per_minute) {
+    const counted = `channel-message:${id}:${m.created_at.getTime()}`;
+    const fresh = !!a && channel.oneByOne && (await nthTime(sql, counted, 86_400)) === 1;
+    if (a && fresh && (await nthTime(sql, hitOf('channel', c as never), 60)) > a.per_minute) {
+      // Оно не ушло и в свою минуту считается заново: иначе остаток очереди прошёл бы без предела.
+      await sql`delete from hits where key = ${counted}`;
+      if ((await justWritten(sql, c as never)) <= a.per_minute) return await nextMinute(sql, id, c as never);
       await pauseAccount(sql, a, phrase('За минуту ушло больше сообщений, чем разрешено этому подключению: {n}. Проверьте, что это не рассылка, и включите отправку снова', { n: a.per_minute }));
       throw new ChannelError(tr('Отправка остановлена'), { retryAfter: 0 });
     }
@@ -955,13 +1009,18 @@ async function settle(sql: Sql, m: { id: string; dialog_id: string }, c: { chann
   const flying = late ? ['sending', 'failed', 'queued'] : ['sending'];
   await record(sql, async (tx) => {
     if (!failure) {
-      if (sent.address) await changeAddress(tx, { channel: c.channel, account: c.account, from: c.address, to: sent.address, label: sent.label, name: sent.name, phone: sent.phone });
+      if (sent.address) {
+        await changeAddress(tx, { channel: c.channel, account: c.account, from: c.address, to: sent.address, label: sent.label, name: sent.name, phone: sent.phone });
+        // По настоящему адресу этот человек уже мог ждать ответа: это сообщение и есть ответ. Не дойдёт: stillWaits вернёт его в «Без ответа». А отказ иногда приходит раньше этой записи.
+        const [live] = await tx`update client_messages m set waited_since = coalesce(m.waited_since, case when d.waiting_since <= m.at then d.waiting_since end) from dialogs d where m.id = ${id} and d.id = m.dialog_id and m.status <> 'failed' returning 1 as ok`;
+        if (live) await answeredBy(tx, id);
+      }
       await dropEcho(tx, id, sent.externalId);
       // Номер запоминаем, даже если о судьбе сообщения канал успел рассказать раньше: setStatus({ id }).
       await tx`update client_messages m set external_id = case when ${sent.externalId ?? null}::text is null or exists (select 1 from client_messages x where x.contact_id = m.contact_id and x.external_id = ${sent.externalId ?? null} and x.id <> m.id) then external_id else ${sent.externalId ?? null} end where id = ${id}`;
       if (sent.later) await tx`update client_messages set next_at = now() + make_interval(mins => ${sent.later}), error = null where id = ${id} and status = 'sending'`;
       else {
-        const [now] = await tx`update client_messages set status = ${sent.status ?? 'sent'}, error = null where id = ${id} and status = any(${flying}) and removed_at is null returning id, request_id, step_id`;
+        const [now] = await tx`update client_messages set status = ${sent.status ?? 'sent'}, error = null, removed_at = case when status = 'failed' then null else removed_at end where id = ${id} and status = any(${flying}) returning id, request_id, step_id`;
         if (now) await gone(tx, now as never, late);
       }
     }
@@ -975,12 +1034,13 @@ async function settle(sql: Sql, m: { id: string; dialog_id: string }, c: { chann
 }
 
 /** Подключение не отправляет: его сообщения ждут с понятной причиной и попыток не тратят. Срок ожидания решает компания. */
-async function holdBack(sql: Sql, ids: string[], why: Phrase): Promise<void> {
+async function holdBack(sql: Sql, lane: Lane, ids: string[], why: Phrase): Promise<void> {
   const text = told(why);
   await sql.begin(async (tx) => {
     const hours = await choiceOf(tx, 'holdHours');
+    await tx`insert into hits (key, n, until) values (${hitOf('channel-stood', lane)}, 1, now() + interval '1 minute') on conflict (key) do update set until = excluded.until`;
     const list = await tx<{ id: string; status: string; dialog_id: string; was: string | null }[]>`with x as (select id, error from client_messages where id = any(${ids}::uuid[]) and status = 'queued' for update skip locked)
-      update client_messages m set error = ${text}, why = ${tx.json(why as never)}, next_at = now() + make_interval(secs => ${HOLD}), status = case when m.created_at < now() - make_interval(hours => ${hours}) then 'failed' else 'queued' end from x where m.id = x.id returning m.id, m.status, m.dialog_id, x.error as was`;
+      update client_messages m set error = ${text}, why = ${tx.json(why as never)}, next_at = now() + make_interval(secs => ${HOLD}), status = case when ${waitsFrom(tx)} < now() - make_interval(hours => ${hours}) then 'failed' else 'queued' end from x where m.id = x.id returning m.id, m.status, m.dialog_id, x.error as was`;
     for (const m of list) {
       if (m.status === 'failed') await emit(tx, 'client_failed', { messageId: m.id });
       if (m.status === 'failed' || m.was !== text) await emit(tx, 'push', { userIds: 'all', topic: `inbox:${m.dialog_id}` });
@@ -1003,7 +1063,7 @@ export async function channelTick(sql: Sql): Promise<void> {
         and not exists (select 1 from client_messages x where x.contact_id = m.contact_id and x.status in ('queued', 'sending') and x.id < m.id and x.id <> all(${[...stray]}::uuid[]))) q where n <= ${MOST} order by next_at, id`;
   for (const list of Map.groupBy(due, laneOf).values()) {
     const why = await standing(sql, list[0]);
-    if (why !== null) await holdBack(sql, list.map((m) => m.id), why);
+    if (why !== null) await holdBack(sql, list[0], list.map((m) => m.id), why);
     else for (const m of list) begin(m.id, m, () => deliver(sql, m.id));
   }
   await deliverActs(sql);

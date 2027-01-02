@@ -6,6 +6,8 @@ import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { around, search, slug, target, topicsOf, type Help } from '../../web/src/pages/help/pages.ts';
 import { topicOf } from '../../web/src/pages/help/topics.ts';
+// @ts-expect-error: скрипт проверки словаря написан без типов
+import { collect } from '../scripts/lang/collect.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const read = (lang: string): Help => {
@@ -34,6 +36,21 @@ test('поиск понимает обычные слова и не ломает
   for (const q of ['', ' ', '(', '$^', '[a-', 'абракадабра']) assert.deepEqual(search(ru, q), [], q);
 });
 
+test('мессенджеры находятся и по-русски, с любым окончанием', () => {
+  for (const q of ['инстаграм', 'Инстаграме', 'инста', 'инсту']) assert.deepEqual(search(ru, q).map((f) => f.topic.id), search(ru, 'Instagram').map((f) => f.topic.id), q);
+  for (const q of ['ватсап', 'вотсап', 'вацап', 'ватсапп', 'вотсапе']) assert.deepEqual(search(ru, q).map((f) => f.topic.id), search(ru, 'WhatsApp').map((f) => f.topic.id), q);
+  for (const [q, page] of [['подключить инстаграм', 'admin/instagram'], ['подключить ватсап', 'admin/whatsapp']]) assert.ok(search(ru, q).slice(0, 3).some((f) => f.topic.id === page), q);
+  // Соседние слова остаются собой.
+  assert.ok(!search(ru, 'инструкция').some((f) => /^Instagram/.test(f.text)) && search(ru, 'инструкция').length > 0);
+  assert.ok(around('Подключите Instagram', 'инстаграм').includes('Instagram'), 'и выделяются');
+});
+
+test('«Каналы» в настройках находят и те, кто пишет названия по-русски', () => {
+  const line = readFileSync(resolve(root, 'web/src/pages/settings/tabs.ts'), 'utf8').split('\n').find((x) => x.includes("path: '/settings/channels'"))!;
+  const words = /words: mark\('([^']+)'\)/.exec(line)![1];
+  for (const q of ['телеграм', 'инстаграм', 'инста', 'директ', 'ватсап', 'вотсап', 'вацап', 'мессенджеры', 'whatsapp', 'instagram', 'писать первым']) assert.ok(words.includes(q), q);
+});
+
 test('найденный раздел открывается по своему заголовку', () => {
   const found = search(ru, 'настроить копии')[0];
   assert.equal(found.topic.id, 'admin/first-day');
@@ -43,6 +60,13 @@ test('найденный раздел открывается по своему �
 
 test('найденное слово выделяется целиком', () => {
   assert.deepEqual(around('Отпуска и отпуск', 'отпуск'), ['', 'Отпуска', ' и ', 'отпуск', '']);
+});
+
+test('к читающему обращаются без мужского рода: «напишите первыми»', () => {
+  const wrong = /(напи(сать|шите)|писать|пишете)( \S+)? первым(?!и)|первым написать/i;
+  const pages = ru.topics.map((t) => [t.id, `${t.title}\n${ru.text(t.id)}`]);
+  const texts = [...(collect().keys as Map<string, { file: string }[]>)].map(([key, at]) => [at[0].file, key]);
+  assert.deepEqual([...pages, ...texts].flatMap(([from, text]) => { const m = wrong.exec(text); return m ? [`${from}: ${m[0]}`] : []; }), []);
 });
 
 test('ссылки: свои страницы внутри, остальное на странице проекта', () => {

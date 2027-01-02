@@ -1,11 +1,13 @@
 import { QueryClient, useMutation, useQuery, type UseQueryOptions } from '@tanstack/react-query';
 import { useMemo, useRef } from 'react';
+import { navigate } from 'wouter/use-browser-location';
 import { lang, tr } from '@crm/shared/i18n';
 import { isAway } from '../pages/settings/signin/idle';
 import { askProof, proofs, turned } from '../pages/settings/signin/ask';
 import { ringClient } from '../pages/talk/bell';
 import { showCall } from '../pages/talk/call';
 import { hideTyping, showTyping } from '../pages/talk/typing';
+import { afterBack } from '../ui/back';
 import { say } from '../ui/toast';
 import { landed } from '../ui/unsaved';
 import { gone } from './gone';
@@ -154,9 +156,23 @@ export function useSend<V = void, T = unknown>(send: (value: V) => Promise<T>, o
   });
 }
 
+/** Два диалога стали одним, и прежнего больше нет. Начатый ответ и открытая страница переходят в тот, что остался. Черновики кладёт pages/talk/drafts.ts. */
+function follow(from: string, into: string): void {
+  const read = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? '{}'); } catch { return {}; } };
+  for (const key of Object.keys(localStorage).filter((k) => k.startsWith('crm-talk:') && k.endsWith(`:client:${from}`))) {
+    const to = key.replace(from, into);
+    const [was, now] = [read(key), read(to)];
+    // Ответ могли начать в обоих: не теряем ни один.
+    localStorage.setItem(to, JSON.stringify({ text: [now.text, was.text].filter(Boolean).join('\n\n'), files: [...(now.files ?? []), ...(was.files ?? [])], reply: now.reply ?? was.reply ?? null, subject: now.subject || was.subject }));
+    localStorage.removeItem(key);
+    dispatchEvent(new Event('crm-draft'));
+  }
+  if (location.pathname === `/inbox/${from}`) afterBack(() => navigate(`/inbox/${into}`, { replace: true }));
+}
+
 /** Что обновить, когда сервер прислал событие. Темы описаны в server/src/core/events.ts. */
 function onLive(topic: string) {
-  const [name, id] = topic.split(':');
+  const [name, id, was] = topic.split(':');
   if (name === 'notifications') void refresh('/notifications', '/me');
   if (name === 'tasks') void refresh('/tasks', '/requests', '/learning');
   if (name === 'talk') void refresh(`/talk/requests/${id}`, `/talk/rows/${id}`, `/talk/chats/${id}`, `/talk/news/${id}`);
@@ -165,6 +181,7 @@ function onLive(topic: string) {
   if (name === 'company') void refresh('/company/people', '/company/me', '/settings/company');
   if (name === 'knowledge') void refresh('/knowledge');
   if (name === 'inbox') {
+    if (was) follow(was, id);
     if (id) hideTyping(id);
     void refresh('/inbox');
   }

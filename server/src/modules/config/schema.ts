@@ -158,7 +158,7 @@ export const PROCESS_ABOUT: Record<string, string> = live({
   'total.order': 'Для first и last: ключ поля, по которому определить порядок. Не указан: по дате создания строки',
   'total.filter': 'Какие строки считать. Пустое условие: все',
   rates: 'Набор курсов, по которому складываются суммы в разных валютах: { setId: адрес набора или null для основного }. null: разные валюты не складываются, шаг остановится с понятным текстом',
-  'client.channels': 'Каналы, например telegram; пусто: любой',
+  'client.channels': 'Откуда ждать сообщений, id каналов: telegram бот Телеграма, whatsapp_bridge WhatsApp с обычного номера, telegram_bridge и instagram_bridge обычные аккаунты, mail почта, site чат на сайте. Какие подключены, показывает messengers.list. Пусто: отовсюду',
   'client.words': 'Запустить, если в сообщении есть одно из слов; пусто: любой текст',
   'client.on': 'first: только начало диалога, any: любое сообщение, пока у клиента нет открытой заявки этого процесса',
   'client.baseId': 'Адрес базы клиентов: тогда строка клиента доступна как row.<поле>. Само сообщение доступно как client.text, client.name, client.channel, client.address, client.files',

@@ -116,7 +116,7 @@ If it’s unknown whether a message got through, CRM doesn’t repeat it: a pers
 
 ## Disconnect and restore
 
-**Edit**, **Disconnect**: the keys are erased. The conversations stay, but you can’t write through this connection any more. It moves to the **Disconnected** section at the bottom of the page. Press **Restore** and enter the keys again: clients stay in their conversations.
+If you signed in to the number or account with a code or a password, the **Disconnect** button is right on its card. For the others press **Edit**, then **Disconnect**: the keys are erased. The conversations stay, but you can’t write through this connection any more. It moves to the **Disconnected** section on the same page. Press **Restore** and enter the keys or sign in again: clients stay in their conversations.
 
 Connecting the same number or account as a new one? CRM recognizes it and continues the earlier conversations, so a client doesn’t get a second one. If they weren’t open to everyone, they stay that way.
 

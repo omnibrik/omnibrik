@@ -1,5 +1,6 @@
 # Мосты это чужие программы, через которые работают WhatsApp и другие мессенджеры с обычного номера. В проекте их нет: сервер покупателя скачивает их у авторов по нашему подписанному списку.
 # Раз в неделю: цел ли список и работает ли последняя версия авторов рядом с CRM, от установки до кода на экране. Номера здесь нет, поэтому войти до конца нельзя. Телеграму нужны ещё и ключи приложения, здесь они выдуманные: с ними проверяется всё, кроме самого кода. Instagram кода не показывает, вход доходит до формы с именем и паролем, и вписывать в неё здесь ничего нельзя.
+# Ставят, выключают и убирают мост и кнопкой: на Ubuntu так работает служба crm-tend@ со своими запретами, а в Docker другого пути и нет. Перед выпуском запускают руками: docs/ru/develop/release.md.
 # Отдельно от check.yml намеренно: чужие серверы не должны запирать выпуск CRM. Саму программу не сохраняем ни во вложения, ни в кэш.
 name: Мосты
 on:
@@ -74,8 +75,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          openssl genpkey -algorithm ed25519 -out "$CRM_TRIAL_KEY"
+          # Список уходит вместе с программой, как в настоящем выпуске: по нему ставит кнопка. Второй экземпляр для команды crm.
+          node .github/scripts/bridges.mjs sign "$NET" "$VERSIONS" deploy/files/bridges.json
+          cp deploy/files/bridges.json "$RUNNER_TEMP/bridges.json"
           npm run release -- "$(grep -m1 -oE '^## \[?[0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md | grep -oE '[0-9.]+$')" --trial
-          node .github/scripts/bridges.mjs sign "$NET" "$VERSIONS" "$RUNNER_TEMP/bridges.json"
       # На машинах GitHub уже стоит своя база, на сервере хозяина её нет.
       - run: sudo apt-get purge -yq 'postgresql*'
       - name: Поставить CRM и мост, войти так далеко, как можно без аккаунта, обновить, вернуть, убрать
@@ -99,10 +103,43 @@ jobs:
       tg: ${{ steps.issue.outputs.tg }}
       ig: ${{ steps.issue.outputs.ig }}
 
+  docker:
+    name: Мосты в Docker
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CRM_TRIAL_KEY: ${{ github.workspace }}/../trial.pem
+      NETS: ${{ needs.list.outputs.nets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # Ключ и список должны попасть в образ, поэтому их готовят до сборки. С паролем базы из примера мост не ставится, нужен свой.
+      - name: Одноразовый ключ, подписанный им список и свой пароль базы
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node .github/scripts/box.mjs key
+          node .github/scripts/bridges.mjs signall deploy/files/bridges.json
+          echo "CRM_DB_PASSWORD=$(openssl rand -hex 24)" > .env
+      - run: docker compose up --detach --build --wait --wait-timeout 600
+      - name: Поставить кнопкой, войти так далеко, как можно без аккаунта, проверить запреты, перезапустить, убрать
+        run: node .github/scripts/bridges.mjs box
+      # Журнал моста печатать можно: телефонов, имён и кодов присмотр в него не пускает.
+      - if: failure()
+        run: docker compose logs --tail 300
+
   tell:
     name: Заявка владельцу
-    needs: [list, try]
-    if: always() && needs.list.result == 'success' && (needs.try.outputs.wa || needs.try.outputs.tg || needs.try.outputs.ig)
+    needs: [list, try, docker]
+    # В Docker мосты не заработали: писать «прошёл проверку» рано.
+    if: always() && needs.list.result == 'success' && needs.docker.result == 'success' && (needs.try.outputs.wa || needs.try.outputs.tg || needs.try.outputs.ig)
     strategy:
       matrix:
         include: ${{ fromJSON(needs.list.outputs.nets) }}

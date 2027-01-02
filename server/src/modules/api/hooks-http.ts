@@ -4,12 +4,14 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { tr } from '@crm/shared/i18n';
 import type { Filter } from '@crm/shared/fields';
+import { same } from '@crm/shared/config/doc';
 import { HOOK_EVENT_IDS, hookAbout, type DeliveryView, type HookEvent, type HookView } from '@crm/shared/operations';
 import { baseGrant, can, inboxScope, isAdmin, processGrant } from '@crm/shared/rights';
 import type { ProcessDef } from '@crm/shared/process';
 import { requestFields } from '@crm/shared/tree';
 import { read } from '../../core/read.ts';
 import { need, type SessionUser } from '../../core/access.ts';
+import { opensTo, type Door } from '../../core/accounts.ts';
 import { config } from '../../config.ts';
 import { AppError, bad, conflict, forbidden, missing } from '../../core/errors.ts';
 import { audit } from '../../core/events.ts';
@@ -19,6 +21,7 @@ import type { Db } from '../../db.ts';
 import { filterSchema, openBase, rowsWhere } from '../bases/common.ts';
 import { needNoSecretValue } from '../bases/secrets.ts';
 import { network } from '../engine/http.ts';
+import { shutNumbers } from '../processes/shut.ts';
 import { newSecret, oldSecrets, type HookRow } from './hooks.ts';
 
 const uuid = z.guid('Не найдено');
@@ -49,8 +52,13 @@ async function checkUrl(raw: string): Promise<void> {
 }
 const about = (events: HookEvent[], what: ReturnType<typeof hookAbout>) => events.some((e) => hookAbout(e) === what);
 
-/** Получатель видит все события выбранных баз и процессов, поэтому настроить их может тот, кому они и так открыты целиком. */
-async function checkSight(db: Db, u: SessionUser, b: Pick<Body, 'events' | 'bases' | 'processes' | 'filter' | 'fields' | 'personal' | 'details'>): Promise<void> {
+/** Ящики, закрытые от этого человека. */
+const shutBoxes = async (db: Db, u: SessionUser): Promise<{ name: string }[]> => (await db<(Door & { name: string })[]>`select name, role_ids, team_ids from mailboxes where archived_at is null order by name`).filter((x) => !opensTo(x, u.access));
+/**
+ * Получатель видит все события выбранных баз и процессов, поэтому настроить их может тот, кому они и так открыты целиком.
+ * going: сообщения и раньше уходили туда же. Тогда о закрытых ящиках не спрашиваем: при старом веб-хуке этой проверки не было, и он должен работать дальше.
+ */
+async function checkSight(db: Db, u: SessionUser, b: Pick<Body, 'events' | 'bases' | 'processes' | 'filter' | 'fields' | 'personal' | 'details'>, going = false): Promise<void> {
   if (about(b.events, 'base')) {
     const list = await db<{ id: string; name: string }[]>`select id, name from bases where archived_at is null ${b.bases ? db`and id = any(${b.bases}::uuid[])` : db``}`;
     if (b.bases && list.length < new Set(b.bases).size) throw missing(tr('Одной из выбранных баз больше нет'));
@@ -65,7 +73,13 @@ async function checkSight(db: Db, u: SessionUser, b: Pick<Body, 'events' | 'base
     const closed = list.find((x) => processGrant(u.access, x.id, x.kind_id).watch !== 'all');
     if (closed) throw forbidden(tr('В процессе «{name}» вам открыты не все заявки, поэтому его события отправлять нельзя', { name: closed.name }));
   }
-  if (about(b.events, 'inbox') && inboxScope(u.access) !== 'all') throw forbidden(tr('Чтобы отправлять события о сообщениях, вам нужен доступ ко всей переписке'));
+  if (about(b.events, 'inbox')) {
+    if (inboxScope(u.access) !== 'all') throw forbidden(tr('Чтобы отправлять события о сообщениях, вам нужен доступ ко всей переписке'));
+    const [number] = await shutNumbers(db, u.access);
+    if (number) throw forbidden(tr('Подключение «{name}» вам не открыто, поэтому события о сообщениях отправлять нельзя. Попросите администратора настроить этот веб-хук', { name: number.name }));
+    const [box] = going ? [] : await shutBoxes(db, u);
+    if (box) throw forbidden(tr('Ящик «{name}» вам не открыт, поэтому события о сообщениях отправлять нельзя. Попросите администратора настроить этот веб-хук', { name: box.name }));
+  }
   if (about(b.events, 'people') && !can(u.access, 'users')) throw forbidden(tr('Чтобы отправлять события о людях, вам нужно право управлять сотрудниками'));
   if (b.personal && !can(u.access, 'personal')) throw forbidden(tr('Личные поля вам не открыты, поэтому отправлять их нельзя'));
   if (!b.filter && !b.fields.length) return;
@@ -85,6 +99,17 @@ async function checkSight(db: Db, u: SessionUser, b: Pick<Body, 'events' | 'base
   if (!b.personal && open.some((f) => f.personal && b.fields.includes(f.id))) throw bad(tr('Среди выбранных полей есть личные. Отметьте отдельно, что их можно отправлять'), { personal: tr('Нужна отдельная отметка') });
 }
 
+interface Sent { event: HookEvent; base?: string | null; process?: string | null }
+/** Что есть в теле, когда подробностей и полей нет: id, ссылка и вид события. */
+const BARE = ['id', 'base', 'process', 'request', 'dialog', 'task', 'status', 'url', 'by'];
+/** Открыто ли человеку то, что уже ушло. Базу и процесс берём из самой отправки: у веб-хука их с тех пор могли поменять. */
+async function sentSight(db: Db, u: SessionUser): Promise<(x: Sent) => boolean> {
+  if (isAdmin(u.access)) return () => true;
+  const kinds = new Map((await db<{ id: string; kind_id: string }[]>`select id, kind_id from processes`).map((p) => [p.id, p.kind_id]));
+  const talk = inboxScope(u.access) === 'all' && !(await shutNumbers(db, u.access)).length && !(await shutBoxes(db, u)).length;
+  const sees = { base: (x: Sent) => !!x.base && baseGrant(u.access, x.base).view === 'all', process: (x: Sent) => !!x.process && kinds.has(x.process) && processGrant(u.access, x.process, kinds.get(x.process)!).watch === 'all', inbox: () => talk, people: () => can(u.access, 'users') };
+  return (x) => sees[hookAbout(x.event)](x);
+}
 const settingsOf = (h: HookRow): Body => ({ name: h.name, url: h.url, events: h.events, bases: h.base_ids, processes: h.process_ids, filter: h.filter as Body['filter'], details: h.details, fields: h.fields, personal: h.personal, active: h.active });
 
 export default async function hooks(app: FastifyInstance) {
@@ -129,10 +154,18 @@ export default async function hooks(app: FastifyInstance) {
     if (b.url !== old.url) await checkUrl(b.url);
     await sql.begin(async (tx) => {
       const h = await load(tx, id, true);
+      const was = settingsOf(h);
+      const going = b.url === was.url && b.details === was.details && same([...new Set(b.events)].toSorted(), was.events.toSorted());
       // Выключить чужой веб-хук может любой, у кого открыты настройки. Всё остальное требует доступа к данным, которые он отправляет.
-      if (Object.keys(sent).join() !== 'active' || b.active) await checkSight(tx, u, b);
+      if (b.active || !same({ ...b, active: was.active }, was)) await checkSight(tx, u, b, going);
+      // Всё, что лежит в очереди и в журнале, можно отправить ещё раз, и уйдёт оно уже на новый адрес.
+      if (b.url !== was.url) {
+        const gone = await tx<Sent[]>`select distinct event, body::jsonb #>> '{data,base}' as base, body::jsonb #>> '{data,process}' as process from webhook_deliveries where hook_id = ${id} and event <> 'test' and (body::jsonb -> 'data') - ${BARE}::text[] <> '{}'`;
+        if (gone.length && !gone.every(await sentSight(tx, u))) throw forbidden(tr('Через этот веб-хук уже уходили данные, которые вам не открыты, поэтому сменить ему адрес нельзя. Попросите администратора или добавьте свой веб-хук'));
+      }
       const on = b.active && !h.active;
-      await tx`update webhooks set ${tx(columns(tx, b))}, stopped = ${b.active ? null : h.stopped}, fails = ${on ? 0 : h.fails}, failing_since = ${on ? null : h.failing_since}, rest_until = ${on || b.url !== h.url ? null : h.rest_until} where id = ${id}`;
+      await tx`update webhooks set ${tx(columns(tx, b))}, stopped = ${b.active ? null : h.stopped}, fails = ${on ? 0 : h.fails}, failing_since = ${on ? null : h.failing_since}, rest_until = ${on || b.url !== h.url ? null : h.rest_until},
+        created_by = ${going ? h.created_by : u.id} where id = ${id}`;
       await audit(tx, { userId: u.id, action: 'change', entity: 'webhook', entityId: id, title: b.name, data: { events: b.events, details: b.details, fields: b.fields, personal: b.personal, active: b.active } });
     });
     return { ok: true };
@@ -157,7 +190,7 @@ export default async function hooks(app: FastifyInstance) {
     const secret = newSecret();
     return sql.begin(async (tx) => {
       const h = await load(tx, id, true);
-      await checkSight(tx, u, settingsOf(h));
+      await checkSight(tx, u, settingsOf(h), true);
       // Прежний прочитать нечем: файл secret.key на сервере сменился. Тогда новый секрет действует сразу.
       const old = (readable(h.secret) ? [openSecret(h.secret), ...oldSecrets(h)].slice(0, 3) : [secret]).join(' ');
       const [x] = await tx<{ old_until: Date }[]>`update webhooks set old_secret = ${sealSecret(old)}, old_until = now() + interval '1 day', secret = ${sealSecret(secret)} where id = ${id} returning old_until`;
@@ -196,16 +229,21 @@ export default async function hooks(app: FastifyInstance) {
     const q = read(z.object({ hook: uuid.optional(), state: z.enum(['waiting', 'ok', 'failed']).optional(), before: uuid.optional() }), req.query);
     const list = await sql`select d.*, h.active from webhook_deliveries d join webhooks h on h.id = d.hook_id where h.archived_at is null ${q.hook ? sql`and d.hook_id = ${q.hook}` : sql``}
       ${q.state === 'waiting' ? sql`and d.state in ('waiting', 'sending')` : q.state ? sql`and d.state = ${q.state}` : sql``} ${q.before ? sql`and d.id < ${q.before}` : sql``} order by d.id desc limit 51`;
-    // В теле могут быть значения из баз: их видит только тот, кому эти базы открыты.
+    // В теле могут быть значения из баз и слова клиентов: их видит только тот, кому открыто и то, что веб-хук отправляет сейчас, и то, что в этой отправке.
     const open = new Map<string, boolean>();
     for (const id of new Set(list.map((d) => d.hook_id as string))) {
       const [h] = await sql<HookRow[]>`select * from webhooks where id = ${id}`;
-      open.set(id, await checkSight(sql, u, settingsOf(h)).then(() => true, (e) => { if (e instanceof AppError) return !h.details && !h.fields.length; throw e; }));
+      open.set(id, await checkSight(sql, u, settingsOf(h)).then(() => true, (e) => { if (e instanceof AppError) return false; throw e; }));
     }
+    const sees = await sentSight(sql, u);
+    const shown = (d: (typeof list)[number]): boolean => {
+      const { data } = JSON.parse(d.body) as { data: Record<string, string> };
+      return d.event === 'test' || Object.keys(data).every((k) => BARE.includes(k)) || (open.get(d.hook_id)! && sees({ event: d.event, base: data.base, process: data.process }));
+    };
     return {
       more: list.length > 50,
       items: list.slice(0, 50).map((d) => ({
-        id: d.id, hookId: d.hook_id, event: d.event, state: d.state === 'sending' ? 'waiting' : d.state, attempts: d.attempts, createdAt: d.created_at.toISOString(), nextAt: d.state === 'waiting' && d.active ? d.next_at.toISOString() : null, sentAt: d.sent_at?.toISOString() ?? null, status: d.status, error: d.error, body: open.get(d.hook_id) ? d.body : '',
+        id: d.id, hookId: d.hook_id, event: d.event, state: d.state === 'sending' ? 'waiting' : d.state, attempts: d.attempts, createdAt: d.created_at.toISOString(), nextAt: d.state === 'waiting' && d.active ? d.next_at.toISOString() : null, sentAt: d.sent_at?.toISOString() ?? null, status: d.status, error: d.error, body: shown(d) ? d.body : '',
       })),
     };
   });

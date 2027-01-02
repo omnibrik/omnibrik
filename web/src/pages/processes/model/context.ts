@@ -14,6 +14,7 @@ import type { AiState } from '@crm/shared/ai';
 import { buildsCalculators, can, isAdmin } from '@crm/shared/rights';
 import type { PaperItem } from '@crm/shared/papers';
 import type { ServiceInfo } from '@crm/shared/service';
+import type { ChannelView } from '@crm/shared/talk';
 import { allSteps, requestFields } from '@crm/shared/tree';
 import { processValues, stepNumbers, type ValueInfo } from '@crm/shared/values';
 import { api, useGet } from '../../../app/api';
@@ -65,6 +66,7 @@ export function useLookups(processId?: string, def?: ProcessDef, fresh = false):
   const builds = can(me.access, 'processes') || can(me.access, 'settings') || items.some((p) => p.grant.edit);
   const services = useGet<ServiceInfo[]>(builds ? '/connections/tools' : null).data;
   const papers = useGet<PaperItem[]>(builds ? '/papers' : null).data;
+  const channels = useGet<ChannelView[]>(builds ? '/inbox/channels' : null).data;
   // Сколько людей увидят поле и где ещё берут его значение: это знает только сервер, и отвечает он тому, кто меняет процесс.
   const erased = def ? requestFields(def).filter((f) => f.see?.later?.do === 'erase').map((f) => f.id).join(',') : '';
   const own = items.some((p) => p.id === processId && p.grant.edit);
@@ -97,6 +99,7 @@ export function useLookups(processId?: string, def?: ProcessDef, fresh = false):
       baseKey: (id) => d.base(id)?.key,
       ...(services ? { service: (id: string) => services.find((s) => s.id === id) } : {}),
       ...(papers ? { paper: (id: string) => papers.find((p) => p.id === id) } : {}),
+      ...(channels ? { channel: (id: string) => channels.find((c) => c.id === id) } : {}),
       ...(ai ? { aiOn: ai.enabled, aiReady: ai.ready, aiMoney: ai.money, mayGive: (target: string, ref: Ref) => ai.permits.some((p) => p.target === target && p.ref === ref) } : {}),
       // null: калькулятор сейчас знает только сервер, он и проверит.
       calculator: (id, version) => {
@@ -106,7 +109,7 @@ export function useLookups(processId?: string, def?: ProcessDef, fresh = false):
       },
     };
     return { d, items, actions, calculators, services: services ?? NONE, world: { ...world, our: d.companyFields } };
-  }, [d, items, actions, calculators, services, papers, ai, sight, loaded, pinned, me.access, processId, fresh]);
+  }, [d, items, actions, calculators, services, papers, channels, ai, sight, loaded, pinned, me.access, processId, fresh]);
 }
 
 const stepName = (l: Lookups): NonNullable<Parameters<typeof processValues>[1]['stepName']> => (s) => {

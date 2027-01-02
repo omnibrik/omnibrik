@@ -22,6 +22,8 @@ import { listServices, loadPermits } from '../connections/store.ts';
 import { sendersFor } from '../mail/boxes.ts';
 import { sightWorld } from '../guard/fields.ts';
 import { paperInfos } from '../papers/world.ts';
+import { channelsNow } from '../talk/ready.ts';
+import { shutToAuthor } from './shut.ts';
 
 export async function loadWorld(db: Db, access: Access, processId?: string): Promise<PublishWorld & { outputs: (id: string) => FieldDef[] | undefined }> {
   const bases = await db<{ id: string; key: string | null; name: string; title_field: string | null }[]>`select id, key, name, title_field from bases where archived_at is null`;
@@ -50,10 +52,11 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
   const byBase = new Map(bases.map((b) => [b.id, fields.filter((f) => f.base_id === b.id).map(toField)]));
   const services = await listServices(db);
   const boxes = await sendersFor(db, access);
+  const channels = await channelsNow(db);
   const ai = await aiState(db);
   const papers = await paperInfos(db, access);
   const stored = own ? requestFields(own.draft).filter((f) => f.see?.later?.do === 'erase').map((f) => f.id) : [];
-  const sight = await sightWorld(db, processId, stored);
+  const sight = { ...(await sightWorld(db, processId, stored)), ...(await shutToAuthor(db, access.userId)) };
 
   // Куда ведёт ответ ИИ через другие процессы. Процессы запускают друг друга и по кругу, поэтому начатый разбор не повторяется.
   const once = <T>(empty: T, find: (p: ProcessDef) => T) => {
@@ -85,6 +88,7 @@ export async function loadWorld(db: Db, access: Access, processId?: string): Pro
     paper: (id) => papers.get(id),
     mailReady: config.sandbox || boxes.length > 0,
     talkReady: config.sandbox || (await firstChannels(db, { robot: true, plain: true })).length > 0,
+    channel: (id) => channels.find((c) => c.id === id),
     aiOn: ai.enabled,
     aiReady: ai.ready,
     mayGive: await loadPermits(db, processId),

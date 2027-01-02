@@ -84,7 +84,7 @@ function Message({ m, onReply, actions = [], closed, spot }: { m: TalkMessage; o
 
 const EMPTY: Record<TalkPlace, () => string> = {
   requests: () => tr('Пока никто не писал. Сообщение увидят все, кому открыта заявка, а клиент его не увидит.'), rows: () => tr('Пока никто не писал. Сообщение увидят все, кому открыта эта строка.'),
-  chats: () => tr('Сообщений пока нет. Напишите первым.'), news: () => tr('Комментариев пока нет.'),
+  chats: () => tr('Сообщений пока нет. Напишите первыми.'), news: () => tr('Комментариев пока нет.'),
 };
 export type TalkPlace = 'requests' | 'rows' | 'chats' | 'news';
 export function Discussion({ kind, id, spot, onLatest, actions, top, label }: {

@@ -33,6 +33,7 @@ import { addressCover, HIDDEN_NAME, namesFor } from '../guard/address.ts';
 import { contactsOf, dialogForRequest, dialogsSql, doorNames, fillTemplate, firstFor, messagesOf, newRow, openAddress, openDialog, PAGE, rowOf, seesMessage, similarRows, titleSql, titlesOf, toCard, waysOf, waysSql, type DialogRow } from './dialogs.ts';
 import { clientValues, teamCrowd } from './events.ts';
 import { addNote, linkedOf, notesOf, twinsOf } from './notes.ts';
+import { channelsNow } from './ready.ts';
 import { extrasOf, freshSql, markSeen, NOTHING, seenAll } from './unread.ts';
 
 const uuid = z.guid('Не найдено');
@@ -160,7 +161,7 @@ export default async function inbox(app: FastifyInstance) {
   });
   app.get('/inbox/channels', async (req) => {
     me(req);
-    return listChannels();
+    return channelsNow(sql);
   });
   app.get('/inbox/:id', async (req): Promise<DialogDetail> => {
     const u = needInbox(req);
@@ -424,7 +425,7 @@ export default async function inbox(app: FastifyInstance) {
         return send(tx, u, own, { ...b, contactId: at.contactId }, id);
       }
       const dialogId = await dialogForRequest(tx, id, { dialogId: r.dialog_id ?? null, rowId: r.row_id, userId });
-      if (!dialogId) throw bad('Писать некуда: клиент ещё не писал, а в его строке нет адреса, на который можно написать первым');
+      if (!dialogId) throw bad('Писать некуда: клиент ещё не писал, а в его строке нет адреса, на который можно написать первыми');
       const [fresh] = await tx<DialogRow[]>`select * from dialogs where id = ${dialogId} for update`;
       return send(tx, u, fresh, b, id);
     });

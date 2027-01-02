@@ -14,6 +14,7 @@ import { ConfirmButton, Empty, Loading, Pill } from '../../../ui/kit';
 import { ChoiceGroupList, useChoices } from '../Choices';
 import { Account, keyOf, PAGE, stateOf, titleOf, type Kind, type State } from './Account';
 import { AccountDialog } from './AccountDialog';
+import { isLater } from './later';
 import { LeftDialog, NumberCard, numberState, type Left } from './Number';
 import { PersonalDialog } from './Personal';
 import { Program, useBridges } from './Program';
@@ -76,7 +77,7 @@ function Messenger({ m, accounts, state, later, tucked, onAdd }: { m: MessengerV
               {w.obstacle && w.state === 'ready' && <p className="mail-warn"><TriangleAlert size={16} /><span>{w.obstacle}</span></p>}
               {w.state === 'off' ? <p className="hint">{w.official || none ? tr('На этом сервере мессенджеры выключены') : tr('На этом сервере разрешены только официальные подключения')}</p>
                 : lacks ? null
-                : soon ? <p className="hint">{w.channel === null || w.state === 'soon' ? tr('Ещё не готово. Появится в следующих версиях.') : tr('Программу для этого способа мы ещё проверяем. Как только проверим, здесь появится кнопка «Подключить».')}</p>
+                : soon ? <p className="hint">{w.channel === null || w.state === 'soon' ? tr('Ещё не готово. Появится в следующих версиях.') : tr('Проверенной программы для этого сервера ещё нет. Как только она будет, здесь появится кнопка «Подключить». У сервера процессор ARM? Программы для таких мы пока не проверяли.')}</p>
                 : shut ? tucked && <p className="hint">{tr('Можно попробовать официальное подключение. Как его показать, написано внизу страницы.')}</p>
                 : w.page ? <Link className="btn" href={w.page}>{tr('Настроить')}</Link>
                 : <button type="button" className={w.official || mine.length ? 'btn' : 'btn primary'} onClick={() => onAdd(w.channel!)}><Plus size={16} /> {mine.length ? tr('Подключить ещё') : tr('Подключить')}</button>}
@@ -134,8 +135,6 @@ export default function Channels() {
   const adds = data.channels.filter((c) => c.connects && !own.has(c.id));
   const rule = rules?.values.officialWays === true;
   const { messengers, only, hidden, tucked } = shownWays(data, rule);
-  /** Проверенной программы для этой сети ещё нет, и ключи просить рано. Список просто не скачался: об этом скажет мастер. */
-  const later = (channel: string): boolean => { const b = bridges?.bridges.find((x) => x.channel === channel); return !!b && b.app !== undefined && b.version === null && !b.next && !b.job && !bridges!.off && !bridges!.list.error && bridges!.list.checkedAt !== null; };
   /** Официальный способ того же мессенджера, если его здесь видно и можно подключить. */
   const officialOf = (channel: string) => messengers.find((m) => m.ways.some((w) => w.channel === channel))?.ways.find((w) => w.official && w.channel && w.state === 'ready')?.channel ?? null;
   const official = enter && officialOf(enter.channel);
@@ -166,7 +165,7 @@ export default function Channels() {
       <section>
         <h2>{tr('Что можно подключить')}</h2>
         <p className="hint">{tr('Клиенты пишут на номера и аккаунты компании, а сотрудники отвечают прямо во «Входящих» и в заявках.')}</p>
-        <ul className="mail-boxes">{messengers.map((m) => <Messenger key={m.id} m={m} accounts={data.accounts} state={state} later={later} tucked={tucked.includes(m.id)} onAdd={add} />)}</ul>
+        <ul className="mail-boxes">{messengers.map((m) => <Messenger key={m.id} m={m} accounts={data.accounts} state={state} later={(channel) => isLater(bridges, channel)} tucked={tucked.includes(m.id) && bridges?.off?.id !== 'checking'} onAdd={add} />)}</ul>
         {adds.length > 0 && (
           <div className="channel-adds">
             {adds.map((c) => (

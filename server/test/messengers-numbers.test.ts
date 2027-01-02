@@ -11,6 +11,7 @@ import { config } from '../src/config.ts';
 import { patience } from '../src/modules/messengers/login.ts';
 import { watchWaits } from '../src/modules/messengers/numbers.ts';
 import { closeLines, messengersTick, sweep } from '../src/modules/messengers/serve.ts';
+import { makeRole } from './api-kit.ts';
 import { ok, settle, world, type World } from './channels-kit.ts';
 import type { Client } from './helpers.ts';
 import { connectNumber, enter, FakeBridge, ghostOf, numberView, roomOf, until, userOf } from './messengers-kit.ts';
@@ -155,6 +156,45 @@ test('человек из «Личного» уже писал: сначала �
   assert.deepEqual([await list(), (await look(chatOf(12))).messages.length], [0, 1]);
   assert.deepEqual(await put({ wipe: true }), { added: 1 });
   assert.deepEqual([await list(), await dialogOf(chatOf(12))], [1, undefined]);
+});
+
+test('стереть можно только открытую себе переписку и только подтвердив вход, а журнал помнит, через какой номер она шла', async () => {
+  const { t } = w;
+  const settings = { object: 'cap', id: 'settings', rights: true };
+  await makeRole(t, 'Настройщик', [settings]);
+  await makeRole(t, 'Настройщик с Входящими', [settings, { object: 'inbox', id: '*', rights: { scope: 'all' } }]);
+  const [blind, reader] = [await t.user({ roles: ['Настройщик'] }), await t.user({ roles: ['Настройщик с Входящими'] })];
+  await ok(t.admin.patch(`/channels/accounts/${one}`, { roleIds: [w.sales] }));
+  for (const n of [20, 21, 22]) await b.says(ONE, { chat: chatOf(n), name: `Важный ${n}`, text: 'Договор' });
+  const left = async () => (await t.sql<{ n: number }[]>`select count(*)::int as n from client_messages m join contacts c on c.id = m.contact_id where c.address = any(${[20, 21, 22].map(chatOf)})`)[0].n;
+  const listed = async () => (await t.sql`select 1 from messenger_skip where phone = any(${[20, 21, 22].map(person)})`).length;
+  const url = `/messengers/${one}/personal`;
+  // Одному диалог передали: он открыт, а соседний нет.
+  await t.sql`update dialogs set assignee_id = ${reader.id} where id = ${(await dialogOf(chatOf(21)))!}`;
+  for (const who of [blind, reader]) {
+    const mine = who === reader ? { name: 'Важный 21', phone: `+${person(21)}` } : { name: '', phone: `+${person(21)}` };
+    assert.deepEqual(await ok(who.post(url, { phones: [`+${person(20)}`, `+${person(21)}`] })), { added: 0, known: [{ name: '', phone: `+${person(20)}` }, mine] }, 'чужая переписка имени не выдаёт');
+    const no = await who.post(url, { phones: [`+${person(21)}`, `+${person(20)}`], wipe: true });
+    assert.deepEqual([no.status, no.body.error?.message], [403, 'Здесь есть переписка, которая вам не открыта. Стереть её может тот, кому она видна, или администратор']);
+  }
+  assert.equal((await blind.post('/messengers/personal', { dialogId: await dialogOf(chatOf(20)), wipe: true })).status, 404);
+  assert.deepEqual([await left(), await listed()], [3, 0], 'ничего не стёрто и не записано');
+  // Вход был давно: стереть нельзя и администратору, а просто больше не брать можно.
+  await t.sql`update sessions set proved_at = now() - interval '10 days'`;
+  for (const r of [t.admin.post(url, { phones: [`+${person(20)}`], wipe: true }), t.admin.post('/messengers/personal', { dialogId: await dialogOf(chatOf(20)), wipe: true })]) assert.deepEqual([(await r).status, (await r).body.error?.code], [403, 'prove']);
+  await ok(t.admin.post('/messengers/personal', { dialogId: await dialogOf(chatOf(22)), wipe: false }));
+  await t.sql`update sessions set proved_at = now()`;
+  assert.deepEqual([await left(), await listed()], [3, 1]);
+
+  const gone = [(await dialogOf(chatOf(20)))!, (await dialogOf(chatOf(21)))!];
+  await ok(reader.post(url, { phones: [`+${person(21)}`], wipe: true }));
+  await ok(t.admin.post('/messengers/personal', { dialogId: gone[0], wipe: true }));
+  assert.equal(await left(), 1);
+  const { name } = await account(one);
+  const log = await t.sql<{ user_id: string; action: string; entity: string; title: string }[]>`select user_id, action, entity, title from audit_log where entity_id = any(${gone}) order by id`;
+  assert.deepEqual(log.map((x) => ({ ...x })), [reader, t.admin].map((u) => ({ user_id: u.id, action: 'erase', entity: 'dialog', title: name })));
+  assert.equal((await t.sql`select 1 from audit_log where action = 'delete' and entity = 'channel' and entity_id = ${one}`).length, 0, 'номер никто не отключал');
+  await ok(t.admin.patch(`/channels/accounts/${one}`, { roleIds: [] }));
 });
 
 test('контакты телефона: поиск по имени и номеру, отметки «в списке» и «есть во Входящих»', async () => {

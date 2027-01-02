@@ -1,17 +1,19 @@
 // Чаты, которые не берём: группы, статусы, каналы, чат с собой, служебные собеседники и «Личное», которое выбрал человек.
 // О каждом помнит и мост: иначе ради каждого сообщения группы он снова спрашивал бы о ней у сервиса.
 import { locale, mark, tr } from '@crm/shared/i18n';
-import { nickOf, type AddPersonal, type PersonalChat, type PhoneContact } from '@crm/shared/messengers';
+import { nickOf, type AddedPersonal, type AddPersonal, type PersonalChat, type PhoneContact } from '@crm/shared/messengers';
 import { phoneKey } from '@crm/shared/phones';
 import type { BridgeDoor } from '@crm/shared/upgrade/bridges';
+import type { SessionUser } from '../../core/access.ts';
 import { forgetContact } from '../../core/channel-acts.ts';
-import { bad, conflict } from '../../core/errors.ts';
-import { emit } from '../../core/events.ts';
+import { bad, conflict, forbidden } from '../../core/errors.ts';
+import { audit, emit } from '../../core/events.ts';
 import { loadPhoneRule } from '../../core/phones.ts';
 import type { Db, Sql } from '../../db.ts';
 import { doorOf } from '../bridges/state.ts';
 import { atomic } from '../engine/run.ts';
-import { HIDDEN_NAME, type AddressCover } from '../guard/address.ts';
+import { addressCover, HIDDEN_NAME, type AddressCover } from '../guard/address.ts';
+import { dialogsSql } from '../talk/dialogs.ts';
 import { command } from './bridge.ts';
 import { grumble } from './kit.ts';
 import { channels, type Kind, type Net } from './nets/index.ts';
@@ -54,7 +56,7 @@ interface Target {
   nick: string;
   name: string;
 }
-type Place = Pick<Num, 'id' | 'account' | 'net' | 'own'>;
+type Place = Pick<Num, 'id' | 'name' | 'account' | 'net' | 'own'>;
 interface Talk {
   id: string;
   dialog_id: string;
@@ -65,6 +67,9 @@ interface Talk {
 /** Переписка с этим человеком, которая уже здесь. */
 const talksOf = (db: Db, a: Place, t: Target) => db<Talk[]>`select id, dialog_id, name, label, phone from contacts where channel = ${a.net.channel} and account = ${a.account} and (address = ${t.chat} or (${t.phone} <> '' and (phone = ${t.phone} or address = ${`phone:${t.phone}`}))
   or (${t.nick} <> '' and (address = ${`nick:${t.nick}`} or address in (select r.chat from messenger_rooms r join messenger_people p on p.id = r.peer where r.account_id = ${a.id} and lower(p.nick) = ${t.nick}))))`;
+/** Какие из этих переписок открыты человеку. lock: между проверкой и стиранием диалог не передадут другому. */
+const openTo = async (db: Db, u: SessionUser, ids: string[], lock = false): Promise<Set<string>> =>
+  new Set((await db<{ id: string }[]>`select d.id from dialogs d where d.id = any(${ids}::uuid[]) and ${dialogsSql(db, u).where} order by d.id ${lock ? db`for update of d` : db``}`).map((d) => d.id));
 /** Чат в «Личном»: подходит и по номеру чата, и по телефону, и по @имени. c: таблица contacts. */
 const skipped = (db: Db) => db`exists (select 1 from messenger_skip s where s.account_id::text = c.account and ((s.chat <> '' and s.chat = c.address) or (s.phone <> '' and (s.phone = c.phone or 'phone:' || s.phone = c.address)) or (s.nick <> '' and 'nick:' || s.nick = c.address)))`;
 export const PERSONAL = mark('Этот чат убрали в «Личное»: ответ сюда не придёт. Напишите с телефона или попросите администратора вернуть чат');
@@ -76,12 +81,12 @@ async function stopWaiting(tx: Db, ids: string[]): Promise<void> {
     where d.id = any(${ids}::uuid[]) returning d.id`;
   for (const { id } of list) await emit(tx, 'push', { userIds: 'all', topic: `inbox:${id}` });
 }
-/** Записывает и возвращает чаты, о которых ещё не знает мост. wipe: стереть и то, что уже пришло. */
-async function add(tx: Db, a: Place, list: Target[], o: { wipe: boolean; userId: string }): Promise<{ added: number; chats: string[] }> {
+/** Записывает и возвращает чаты, о которых ещё не знает мост. wipe: стереть и то, что уже пришло. Стёртого не вернуть, поэтому закрытая от человека переписка останавливает всё целиком. */
+async function add(tx: Db, a: Place, list: Target[], o: { wipe: boolean; u: SessionUser }): Promise<{ added: number; chats: string[] }> {
   const chats: string[] = [];
   let added = 0;
   for (const t of list) {
-    const [made] = await tx`insert into messenger_skip (account_id, kind, chat, phone, nick, name, user_id) values (${a.id}, 'personal', ${t.chat}, ${t.phone}, ${t.nick}, ${t.name}, ${o.userId}) on conflict do nothing returning 1 as ok`;
+    const [made] = await tx`insert into messenger_skip (account_id, kind, chat, phone, nick, name, user_id) values (${a.id}, 'personal', ${t.chat}, ${t.phone}, ${t.nick}, ${t.name}, ${o.u.id}) on conflict do nothing returning 1 as ok`;
     if (made) added++;
     if (t.chat) chats.push(t.chat);
     const rooms = await tx<{ id: string; chat: string }[]>`select r.id, r.chat from messenger_rooms r left join messenger_people p on p.id = r.peer where r.account_id = ${a.id} and (r.chat = ${t.chat} or (${t.phone} <> '' and p.phone = ${t.phone}) or (${t.nick} <> '' and lower(p.nick) = ${t.nick}))`;
@@ -92,9 +97,13 @@ async function add(tx: Db, a: Place, list: Target[], o: { wipe: boolean; userId:
       }
     }
     const talks = await talksOf(tx, a, t);
-    if (!o.wipe) await stopWaiting(tx, [...new Set(talks.map((c) => c.dialog_id))]);
+    const dialogs = [...new Set(talks.map((c) => c.dialog_id))];
+    if (!o.wipe) await stopWaiting(tx, dialogs);
     else {
+      if ((await openTo(tx, o.u, dialogs, true)).size < dialogs.length) throw forbidden('Здесь есть переписка, которая вам не открыта. Стереть её может тот, кому она видна, или администратор');
       for (const c of talks) await forgetContact(tx, c.id);
+      // Имени клиента здесь нет: его как раз стирали. По названию номера видно, откуда была переписка.
+      for (const id of dialogs) await audit(tx, { userId: o.u.id, action: 'erase', entity: 'dialog', entityId: id, title: a.name });
       await tx`delete from messenger_events where room_id = any(${rooms.map((r) => r.id)})`;
     }
   }
@@ -118,10 +127,10 @@ export async function peopleIn(db: Db, net: Net, list: string[], field: string):
 }
 const target = (net: Net, x: Who, name = ''): Target => ({ ...x, chat: x.phone && net.chatOfPhone(x.phone), name });
 /** Те, кого вписали до входа: их сообщения не попадут в CRM с первой минуты. */
-export const addPeople = async (tx: Db, a: Place, list: Who[], userId: string): Promise<void> => void (await add(tx, a, list.map((x) => target(a.net, x)), { wipe: false, userId }));
+export const addPeople = async (tx: Db, a: Place, list: Who[], u: SessionUser): Promise<void> => void (await add(tx, a, list.map((x) => target(a.net, x)), { wipe: false, u }));
 
 /** known: с этими людьми уже переписывались, а что делать с перепиской, не сказано. Тогда ничего не меняется. */
-export async function addPersonal(sql: Sql, a: Place, x: AddPersonal, userId: string): Promise<{ added: number; chats: string[]; known?: Talk[] }> {
+export async function addPersonal(sql: Sql, a: Place, x: AddPersonal, u: SessionUser): Promise<AddedPersonal & { chats: string[] }> {
   const { net } = a;
   const named = [...(await peopleIn(sql, net, x.phones ?? [], 'phones')), ...(await peopleIn(sql, net, x.nicks ?? [], 'nicks'))];
   const nameOf = (p: Contact): string => net.person(p.profile).name;
@@ -135,14 +144,22 @@ export async function addPersonal(sql: Sql, a: Place, x: AddPersonal, userId: st
       : { chat: p.chat ?? net.chatOf(p.id), phone: p.phone ?? '', nick: '', name: nameOf(p) || labelOf(net, p.id) })).filter((t) => t.chat);
     const list = [...named.map(known), ...picked];
     if (x.wipe === undefined) {
-      const talks = (await Promise.all(list.map((t) => talksOf(tx, a, t)))).flat();
-      if (talks.length) return { added: 0, chats: [], known: talks };
+      const talks = (await Promise.all(list.map(async (t, i) => (await talksOf(tx, a, t)).map((c) => ({ c, t, typed: i < named.length }))))).flat();
+      if (talks.length) {
+        const [open, cover] = [await openTo(tx, u, talks.map((k) => k.c.dialog_id)), await addressCover(tx, u)];
+        const plus = (phone: string | null) => (phone ? `+${phone}` : '');
+        return { added: 0, chats: [], known: talks.map(({ c, t, typed }) => {
+          if (open.has(c.dialog_id)) { const { name, label, phone } = cover.contact({ ...c, channel: net.channel, address: '', phone: plus(c.phone) }); return { name: name || label, phone }; }
+          // Закрытая переписка имени не выдаёт: в ответ только то, что человек вписал сам или выбрал из контактов телефона.
+          return typed ? { name: '', phone: plus(t.phone), ...(t.nick ? { nick: t.nick } : {}) } : seenBy(cover, net, { name: t.name, phone: plus(t.phone), nick: null });
+        }) };
+      }
     }
-    return add(tx, a, list, { wipe: !!x.wipe, userId });
+    return add(tx, a, list, { wipe: !!x.wipe, u });
   });
 }
 /** «Убрать из CRM и больше не брать» из самого диалога: все его чаты этого канала. address: чат, а если писали первыми и чата ещё нет, то phone:цифры или nick:имя. */
-export async function addDialog(tx: Db, a: Place, address: string, o: { wipe: boolean; userId: string }): Promise<{ added: number; chats: string[] }> {
+export async function addDialog(tx: Db, a: Place, address: string, o: { wipe: boolean; u: SessionUser }): Promise<{ added: number; chats: string[] }> {
   const { net } = a;
   const [, by, who = ''] = /^(phone|nick):(.+)$/.exec(address) ?? [];
   if (by) return add(tx, a, [target(net, by === 'phone' ? { phone: who, nick: '' } : { phone: '', nick: who.toLowerCase() })], o);

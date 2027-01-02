@@ -158,7 +158,7 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
         <Toggle on={closed} onChange={setClosed}>{tr('Открыть только выбранным')}</Toggle>
         {closed && (
           <>
-            <div className="input-field"><span>{tr('Роли')}</span><Chips options={d.roles.map((r) => ({ value: r.id, label: r.name, color: r.color }))} value={rules.roleIds} onChange={(roleIds) => set({ roleIds })} />{line('roleIds')}</div>
+            <div className="input-field"><span>{tr('Роли')}</span><Chips label={tr('Роли')} options={d.roles.map((r) => ({ value: r.id, label: r.name, color: r.color }))} value={rules.roleIds} onChange={(roleIds) => set({ roleIds })} />{line('roleIds')}</div>
             <div className="input-field"><span>{tr('Команды')}</span><Picker multiple label={tr('Команды')} placeholder={tr('Не выбраны')} value={rules.teamIds} options={d.teams.map((t) => ({ value: t.id, label: t.name }))} onChange={(teamIds) => set({ teamIds })} />{line('teamIds')}</div>
             <Unseen roleIds={rules.roleIds} teamIds={rules.teamIds} />
             <p className="hint">{rules.roleIds.length + rules.teamIds.length ? tr('Переписку этого подключения не увидят даже те, кому открыты все «Входящие». Администратор видит всё, а тот, кому передали диалог, увидит этот диалог целиком.') : tr('Никто не выбран: подключение останется открыто всем, у кого есть «Входящие».')}</p>
@@ -174,7 +174,7 @@ export function AccountDialog({ channel, account, asks, onClose, onMade }: { cha
             <div className="input-field">
               <span>{tr('Сколько сообщений в минуту считать обычным')}</span>
               <NumberField label={tr('Сообщений в минуту')} min={1} max={1000} value={rules.perMinute} onChange={(perMinute) => set({ perMinute })} />
-              <small className="hint">{tr('Уйдёт больше: отправка остановится, а вы получите уведомление. Ответы подождут в очереди.')}</small>
+              <small className="hint">{tr('Напишут больше: отправка остановится, а вы получите уведомление. Ответы подождут в очереди.')}</small>
             </div>
           </>
         )}

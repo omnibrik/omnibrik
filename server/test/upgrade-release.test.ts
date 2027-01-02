@@ -7,7 +7,8 @@ import { after, before, test } from 'node:test';
 import { compareVersions, isFix, NEWS_FILES, newsFor, parseNews, sameNews } from '@crm/shared/upgrade/system';
 import { put } from '../../deploy/lib/hands.ts';
 import { needPath, needWhole, openRelease, readFeed, unpack, writeFeed } from '../src/modules/system/release.ts';
-import { needPages } from '../scripts/release/make.ts';
+import { LIST, signBridges } from '../scripts/release/bridges.ts';
+import { needBridges, needPages } from '../scripts/release/make.ts';
 import { packRelease, type Pack } from '../scripts/release/pack.ts';
 import { newKey } from './upgrade-kit.ts';
 
@@ -104,6 +105,19 @@ test('команды установки на всех страницах наз�
   const [, version] = /releases\/download\/v(\d+\.\d+\.\d+)\/crm-\1\.tar/.exec(readFileSync(resolve(import.meta.dirname, '../../docs/ru/server.md'), 'utf8'))!;
   needPages(version);
   assert.throws(() => needPages('99.0.0'), /называют не 99\.0\.0: docs\/ru\/server\.md, docs\/en\/server\.md, deploy\/README\.ru\.md, deploy\/README\.md/);
+});
+
+test('выпуск без подписанного списка мостов не собирается: с ним новые версии мостов не поставил бы никто', async () => {
+  const list = async (no: number, key = own) => signBridges({ ...LIST, no, at: '2027-01-01' }, key.secret);
+  await needBridges(await list(LIST.no), [own.open]);
+  await needBridges(await list(LIST.no + 1), [own.open]);
+  for (const text of [null, 'мусор', await list(LIST.no, alien)]) await assert.rejects(needBridges(text, [own.open]), /bridges\.ts --send/);
+  await assert.rejects(needBridges(await list(LIST.no, alien), [own.open]), /Подпись списка мостов не сходится/);
+  // LIST дописали, а подписать заново забыли.
+  await assert.rejects(needBridges(await list(LIST.no), [own.open], LIST.no + 1), new RegExp(`Подписан список мостов ${LIST.no}, а в LIST уже ${LIST.no + 1}\\. Запустите`));
+  // В пробной сборке и в проверках проекта этого файла может не быть.
+  const source = readFileSync(resolve(import.meta.dirname, '../scripts/release/make.ts'), 'utf8');
+  assert.match(source, /if \(!trial\) \{\s*needPages\(version\);[^}]*await needBridges\(/);
 });
 
 test('список изменений на двух языках: одни и те же версии, разделы и число пунктов', () => {

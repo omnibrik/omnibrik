@@ -50,6 +50,15 @@ export async function takeProfile(sql: Sql, net: Net, id: string, key: string, v
   await sql`insert into messenger_people (id, profile, phone, nick, bot) values (${id}, ${sql.json({ [key]: value ?? null } as never)}, ${phone}, ${said.nick || null}, ${said.bot})
     on conflict (id) do update set profile = messenger_people.profile || excluded.profile, phone = coalesce(excluded.phone, messenger_people.phone),
       nick = ${key === IDS ? sql`excluded.nick` : sql`messenger_people.nick`}, bot = ${key === BOT ? sql`excluded.bot` : sql`messenger_people.bot`}, seen_at = least(messenger_people.seen_at, now()), updated_at = now()`;
+  if (key === IDS && said.nick) await takeNick(sql, net, id, said.nick);
+  await relabel(sql, net, id);
+}
+/** @имя у сети одно на всех: раз оно у этого человека, у прежнего владельца его больше нет. Иначе в списке было бы двое с одним именем, а сообщение по нему ушло бы не тому. */
+async function takeNick(sql: Sql, net: Net, id: string, nick: string): Promise<void> {
+  for (const x of await sql<{ id: string }[]>`update messenger_people set nick = null where lower(nick) = ${nick.toLowerCase()} and id <> ${id} and id ~ ${net.ghost.source} returning id`) await relabel(sql, net, x.id);
+}
+/** С человеком переписываются: в диалоге появится то, что о нём известно сейчас. */
+async function relabel(sql: Sql, net: Net, id: string): Promise<void> {
   const rooms = await sql<{ chat: string; account: string }[]>`select r.chat, a.account from messenger_rooms r join channel_accounts a on a.id = r.account_id where r.peer = ${id}`;
   for (const r of rooms) {
     await atomic(sql, async (tx) => {

@@ -5,12 +5,15 @@ import { after, before, test } from 'node:test';
 import type { Branch, MessageStep, NotifyStep, Step } from '@crm/shared/process';
 import type { AccountView, ChannelsPage, DialogDetail, RequestClient, RowContact } from '@crm/shared/talk';
 import { noRights } from '@crm/shared/operations';
+import { checkDef } from '@crm/shared/publish';
 import { placesOf } from '../src/modules/access/places.ts';
 import { channelsIdle, ChannelError, getChannel, registerChannel, removeChannel, sendVia } from '../src/core/channels.ts';
+import { loadUser } from '../src/core/access.ts';
 import { sealSecret } from '../src/core/security.ts';
 import { chatContact } from '../src/modules/papers/consent.ts';
-import { makeKey, useToken } from './api-kit.ts';
-import { each, finished, publish, start, until } from './bricks-kit.ts';
+import { loadWorld } from '../src/modules/processes/world.ts';
+import { makeKey, makeRole, useToken } from './api-kit.ts';
+import { draft, each, finished, publish, start, until } from './bricks-kit.ts';
 import { connectOne, LIMITS, net, ok, says, settle, world, type World } from './channels-kit.ts';
 import { file, put } from './plugins-kit.ts';
 import { testApp, type TestApp } from './talk-kit.ts';
@@ -113,6 +116,50 @@ test('подключение открыто не всем: чужие не ви�
   assert.ok((await placesOf(t.sql, w.sales)).some((x) => x.includes('Только продажи')), 'роль нельзя удалить, пока она названа в подключении');
   await ok(t.admin.patch(`/channels/accounts/${id}`, { roleIds: [] }));
   assert.equal((await w.other.get('/inbox?search=Секретный')).body.items.length, 1, 'открыли всем');
+});
+
+test('процесс «Клиент написал» видит закрытый номер, только если его опубликовал тот, кому номер открыт', async () => {
+  const processes = { object: 'cap', id: 'processes', rights: true };
+  const own = await makeRole(t, 'Автор при директоре', [processes]);
+  await makeRole(t, 'Автор процессов', [processes]);
+  const [author, insider, boss] = [await t.user({ roles: ['Автор процессов'] }), await t.user({ roles: ['Автор при директоре'] }), await t.user({ roles: ['admin'] })];
+  const number = await connectOne(t, 'own', 'Номер директора', { roleIds: [own] });
+  const [{ id: box }] = await t.sql<{ id: string }[]>`insert into mailboxes (name, address, login, smtp, role_ids) values ('Директор', 'boss@example.com', 'boss', ${t.sql.json({ host: 'smtp.example.com', port: 465, tls: 'ssl' })}, ${[own]}) returning id`;
+  const of = new Map<string, string>();
+  for (const who of [author, insider, boss]) {
+    const { id } = await draft(t, { start: { kind: 'client', channels: [], words: ['проверка номера'], on: 'any', baseId: null }, steps: [note('seen')] });
+    await t.sql`update processes set created_by = ${who.id} where id = ${id}`;
+    await ok(who.post(`/processes/${id}/publish`, { rev: 1 }));
+    of.set(id, who === author ? 'author' : who === insider ? 'insider' : 'boss');
+  }
+  const started = async (channel: string, account: string, address: string) => {
+    const d = await says(t, { channel, account, address, externalId: address, text: 'Это проверка номера' });
+    await settle(t);
+    return (await t.sql<{ id: string }[]>`select process_id as id from requests where dialog_id = ${d.dialogId}`).map((r) => of.get(r.id)).sort();
+  };
+  const everyone = ['author', 'boss', 'insider'];
+  assert.deepEqual(await started('own', number, 'door-1'), ['boss', 'insider']);
+  assert.deepEqual(await started('plain', '', 'door-2'), everyone);
+  assert.deepEqual(await started('mail', box, 'door-3@example.com'), everyone, 'письма закрытого ящика процессы берут, как и раньше');
+  await t.sql`update users set status = 'dismissed' where id = ${boss.id}`;
+  assert.deepEqual(await started('own', number, 'door-4'), ['boss', 'insider'], 'администратор уволился, а заявки идут');
+  await ok(t.admin.patch(`/channels/accounts/${number}`, { roleIds: [] }));
+  assert.deepEqual(await started('own', number, 'door-5'), everyone);
+
+  // О закрытых номерах автор узнаёт до публикации. Отключённый не в счёт.
+  await ok(t.admin.patch(`/channels/accounts/${number}`, { roleIds: [own] }));
+  const shut = async (who: { id: string }) => ((await loadWorld(t.sql, (await loadUser(t.sql, who.id))!.access)).sight as { shut?: { channel: string; name: string }[] }).shut?.filter((x) => x.name === 'Номер директора');
+  assert.deepEqual([await shut(author), await shut(insider), await shut(t.admin)], [[{ channel: 'own', name: 'Номер директора' }], undefined, undefined]);
+  const [mine] = [...of].find(([, who]) => who === 'author')!;
+  const remarks = async (channels: string[]) => {
+    const world = await loadWorld(t.sql, (await loadUser(t.sql, author.id))!.access, mine);
+    return checkDef({ ...world.live!, start: { kind: 'client', channels, words: [], on: 'any', baseId: null } }, { ...world, sight: await ok(author.get(`/processes/${mine}/sight`)) }).issues.filter((i) => i.text.includes('Номер директора'));
+  };
+  const said = { stepId: 'start', warn: true, text: 'По сообщениям из «Номер директора» заявки начинаться не будут: это подключение вам не открыто. Пусть процесс опубликует администратор или тот, кому оно открыто' };
+  assert.deepEqual([await remarks([]), await remarks(['own']), await remarks(['plain'])], [[said], [said], []], 'замечание видно до публикации, и оно не запрет');
+  await ok(t.admin.del(`/channels/accounts/${number}`));
+  assert.deepEqual(await shut(author) ?? [], []);
+  await t.sql`delete from mailboxes where id = ${box}`;
 });
 
 test('канал «по одному»: рассылки нет ни у кого, процессу и программе нужно разрешение и свежее сообщение', async () => {
@@ -290,6 +337,71 @@ test('слишком много сообщений за минуту: отпра
   await settle(t);
   await settle(t);
   assert.equal(gone(), 4);
+});
+
+test('накопившиеся ответы уходят по очереди и рассылкой не считаются, срок ожидания их в это время не снимает', async () => {
+  const id = await connectOne(t, 'own', 'Накопилось', { perMinute: 3 });
+  const dialogs: string[] = [];
+  for (let i = 0; i < 9; i++) dialogs.push((await says(t, { channel: 'own', account: id, address: `late-${i}`, externalId: `late-${i}` })).dialogId);
+  const mine = t.sql`contact_id in (select id from contacts where account = ${id}) and not incoming`;
+  const counts = async () => { const [x] = await t.sql`select count(*) filter (where status = 'sent')::int as gone, count(*) filter (where status = 'queued')::int as waits, count(*) filter (where status = 'failed')::int as failed from client_messages where ${mine}`; return [x.gone, x.waits, x.failed]; };
+  const answer = (d: string, text: string) => ok(w.seller.post(`/inbox/${d}/messages`, { text }));
+  const minute = async () => {
+    await t.sql`update hits set until = now() - interval '1 second' where key = ${`channel:own:${id}`}`;
+    await t.sql`update client_messages set next_at = now() where status = 'queued'`;
+    await settle(t);
+  };
+  const age = (time: string) => t.sql`update client_messages set created_at = now() - ${time}::interval where ${mine} and status = 'queued'`;
+  net.sent.length = 0;
+  // Отправку останавливали: за это время набралось больше предела, и срок ожидания почти вышел.
+  await ok(t.admin.post(`/channels/accounts/${id}/pause`));
+  await answer(dialogs[0], 'Первое');
+  for (const d of dialogs.slice(0, 7)) await answer(d, 'Ответ');
+  await settle(t);
+  await age('23 hours 59 minutes');
+  await ok(t.admin.post(`/channels/accounts/${id}/resume`));
+  await settle(t);
+  assert.deepEqual([await counts(), (await view(id)).paused], [[3, 5, 0], null]);
+  const errors = (await Promise.all(dialogs.slice(0, 7).map((d) => open(d)))).flatMap((d) => d.messages).filter((m) => m.status === 'queued').map((m) => m.error);
+  assert.deepEqual([errors.length, ...new Set(errors)], [5, 'Сообщений накопилось много, и они уходят по очереди']);
+  // Свежий ответ посреди очереди отправку не останавливает.
+  await answer(dialogs[7], 'Свежий');
+  await settle(t);
+  assert.deepEqual([await counts(), (await view(id)).paused], [[3, 6, 0], null]);
+  // Срок вышел, и связь моргнула, но очередь всё это время шла.
+  await age('25 hours');
+  net.alive[id] = 'Нет связи с телефоном';
+  await t.sql`update client_messages set next_at = now() where status = 'queued'`;
+  await settle(t);
+  assert.deepEqual(await counts(), [3, 6, 0]);
+  delete net.alive[id];
+  await minute();
+  assert.deepEqual(await counts(), [6, 3, 0]);
+  await minute();
+  assert.deepEqual([await counts(), (await view(id)).paused], [[9, 0, 0], null]);
+  assert.deepEqual(net.sent.filter((m) => m.address === 'late-0').map((m) => m.text), ['Первое', 'Ответ']);
+  // Сервер стоял больше суток: то, что уже просрочено, очередь не оживляет.
+  await minute();
+  for (const d of dialogs.slice(0, 5)) await answer(d, 'До остановки сервера');
+  await age('2 hours');
+  await t.sql`update client_messages set created_at = now() - interval '25 hours' where id = (select max(id::text)::uuid from client_messages where ${mine})`;
+  await settle(t);
+  await minute();
+  assert.deepEqual(await counts(), [13, 0, 1]);
+  assert.match((await open(dialogs[4])).messages.at(-1)!.error!, /^Сообщение ждало отправки слишком долго/);
+  // А это рассылка. Человек посмотрел и разрешил: остаток уходит по очереди, и второй раз за ту же минуту отправка не встаёт.
+  await minute();
+  for (const d of dialogs.slice(0, 5)) await answer(d, 'Скидки');
+  await settle(t);
+  assert.match((await view(id)).paused!, /За минуту ушло больше сообщений/);
+  assert.deepEqual(await counts(), [16, 2, 1]);
+  await ok(t.admin.post(`/channels/accounts/${id}/resume`));
+  await settle(t);
+  await answer(dialogs[8], 'Ответ клиенту');
+  await settle(t);
+  assert.deepEqual([await counts(), (await view(id)).paused], [[16, 3, 1], null]);
+  await minute();
+  assert.deepEqual(await counts(), [19, 0, 1]);
 });
 
 test('скрытый телефон не виден ни в подписи, ни в имени, ни в поиске, ни в шапке заявки', async () => {

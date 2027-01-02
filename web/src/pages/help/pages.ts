@@ -42,9 +42,11 @@ export function target(from: string, href: string): { page: string; at: string }
 // ——— Поиск ———
 
 const plain = (s: string): string => s.toLowerCase().replaceAll('ё', 'е');
+/** Мессенджеры в справке названы так, как пишут их сами, а ищут их и по-русски. */
+const KNOWN: [RegExp, string][] = [[/^инст(аграм.*|[аеуы]|ой)$/, 'instagram'], [/^(в[ао]|уо)т?[сц]апп?.{0,3}$/, 'whatsapp']];
 /** Без окончания: «отпуска» находит «отпуск». Для справки точный разбор слова не нужен. */
 const stem = (w: string): string => (w.length > 7 ? w.slice(0, -3) : w.length > 6 ? w.slice(0, -2) : w.length > 4 ? w.slice(0, -1) : w);
-export const wordsOf = (q: string): string[] => plain(q).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1).map(stem);
+export const wordsOf = (q: string): string[] => plain(q).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1).map((w) => stem(KNOWN.find(([like]) => like.test(w))?.[1] ?? w));
 /** Текст без разметки. */
 const unmarked = (s: string): string => s.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|`/g, '').trim();
 const bare = (s: string): string => unmarked(s.replace(/^\s*(?:[-*]|\d+\.|>)\s+/, '').replace(/^\||\|$/g, '').replaceAll('|', ' · '));

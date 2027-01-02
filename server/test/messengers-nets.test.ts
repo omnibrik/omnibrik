@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { phrase } from '@crm/shared/i18n';
 import { AGREEMENTS, type LoginView, type MessengersPage, type NumberView } from '@crm/shared/messengers';
-import type { DialogDetail } from '@crm/shared/talk';
+import type { ChannelsPage, DialogDetail } from '@crm/shared/talk';
 import { databaseUrl, root } from '../src/config.ts';
 import { hold } from '../src/core/bus.ts';
 import { connect, migrate, migrationFiles } from '../src/db.ts';
@@ -17,7 +17,7 @@ import { wa } from '../src/modules/messengers/nets/wa.ts';
 import { forgetIdle } from '../src/modules/messengers/people.ts';
 import { ok, settle, world, type World } from './channels-kit.ts';
 import type { Client } from './helpers.ts';
-import { connectNumber, FakeBridge, ghostOf, numberView, roomOf, until, userOf } from './messengers-kit.ts';
+import { connectNumber, enter, FakeBridge, ghostOf, numberView, roomOf, until, userOf } from './messengers-kit.ts';
 
 // ——— Пробная сеть: аккаунт это внутренний номер, людей знают и по @имени, после кода бывает пароль ———
 
@@ -427,6 +427,35 @@ test('мост не отвечает о контактах: чужие всё р
   await a.start();
   await forgetIdle(t.sql, wa, a.door, seen);
   assert.deepEqual([(await people(a.ghost(chatWa(5)))).length, (await people(a.ghost(chatWa(71)))).length], [1, 0]);
+});
+
+test('WhatsApp вышел, и через пять часов вошли заново: сказано, за какое время смотреть сообщения в телефоне', async () => {
+  const { t } = w;
+  const id = await connectNumber(t, a, 'Склад', '70000000003');
+  await a.tell(userOf(id), 'BAD_CREDENTIALS', { error: 'wa-logged-out' });
+  await until(t, async () => (await numberView(t, id)).state === 'out');
+  await t.sql`update messenger_accounts set since = now() - interval '5 hours' where account_id = ${id}`;
+  a.logins.delete(userOf(id));
+  const back = await enter(t, a, id, '70000000003');
+  assert.equal(back.login!.step, 'done');
+  assert.match(back.login!.why!, /^Связи не было с .* до .*\. Сообщения за это время WhatsApp сюда не отдаст: посмотрите их в телефоне$/);
+  await drop(id);
+  assert.ok((await ok<ChannelsPage>(t.admin.get('/channels'))).gone.some((g) => g.id === id), 'в этот номер входили: его можно вернуть');
+});
+
+test('подключение завели, а войти в него не успели: после отключения в «Отключены» его нет', async () => {
+  const { t } = w;
+  const made = async () => (await ok<{ id: string }>(t.admin.post('/channels/accounts', { channel: 'whatsapp_bridge', name: 'Из файла', data: { vanish: 'wipe', calls: 'wait' } }))).id;
+  const gone = async (id: string) => (await ok<ChannelsPage>(t.admin.get('/channels'))).gone.some((g) => g.id === id);
+  const id = await made();
+  assert.equal((await t.sql`select 1 from messenger_accounts where account_id = ${id}`).length, 0, 'так его заводят файл настройки и ИИ-агент');
+  await drop(id);
+  assert.equal(await gone(id), false);
+  const begun = await made();
+  await ok(t.admin.post(`/messengers/${begun}/login`, { agree: 1 }));
+  await until(t, async () => (await login(begun)).qr);
+  await drop(begun);
+  assert.equal(await gone(begun), false, 'вход начали и бросили');
 });
 
 test('отключили последний номер одной сети: люди другой на месте', async () => {

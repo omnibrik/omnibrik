@@ -380,7 +380,7 @@ export default async function routes(app: FastifyInstance) {
     if (!bot?.hook_hash || typeof given !== 'string' || !sameHash(tokenHash(given), bot.hook_hash)) throw new AppError(404, 'missing', 'Такого адреса нет');
     const u = req.body as TgUpdate | null;
     if (typeof u !== 'object' || u === null || !Number.isSafeInteger(u.update_id)) throw bad('Неверный запрос');
-    await takeUpdate(sql, bot, u);
+    await takeUpdate(sql, bot, u, given);
     return { ok: true };
   });
 }

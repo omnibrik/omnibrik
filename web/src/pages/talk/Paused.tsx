@@ -11,7 +11,7 @@ export function Resume({ id, name, waiting, className }: { id: string; name: str
   const on = useSend(() => api.post(`/channels/accounts/${id}/resume`), { refresh: ['/channels', '/inbox', '/messengers'], done: tr('Отправка включена') });
   return (
     <ConfirmButton calm className={className} disabled={on.isPending} title={tr('Включить отправку через «{name}»?', { name })}
-      text={waiting ? tr('Сразу уйдёт то, что ждало: {n} {n|сообщение|сообщения|сообщений}. Убедитесь, что это не рассылка.', { n: waiting }) : tr('Убедитесь, что причина остановки устранена.')}
+      text={waiting ? tr('Уйдёт то, что ждало: {n} {n|сообщение|сообщения|сообщений}. Если их много, то не сразу, а по очереди. Убедитесь, что это не рассылка.', { n: waiting }) : tr('Убедитесь, что причина остановки устранена.')}
       confirm={tr('Включить')} onConfirm={() => on.mutate()}>{tr('Включить отправку')}</ConfirmButton>
   );
 }

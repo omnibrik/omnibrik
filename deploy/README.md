@@ -98,7 +98,7 @@ For Telegram write `tg` instead of `wa`, for Instagram `ig`.
 - The CRM crashed: the bridge is not restarted, it holds messages that are not delivered yet. If the CRM stays silent for more than 15 minutes, the bridge stops by itself and waits for it.
 - Backups do not include the number and session keys. After moving to another server the number or the account is connected again. The Telegram application keys move together with the database.
 - To allow official connections only: `crm set main --env CRM_MESSENGERS=official`. None at all: `off`. The bridge stops, its data stays.
-- In Docker the bridge needs an image built with this version or later: `docker compose build --pull`, then `docker compose up -d`. It cannot be installed when the CRM runs from a folder: there is nothing there to separate somebody else's program from the CRM.
+- In Docker the bridge needs an image built with this version or later. In the folder with `compose.yml`: `git pull`, then `docker compose build --pull`, then `docker compose up -d`. A bridge has no memory limit there. It cannot be installed when the CRM runs from a folder: there is nothing there to separate somebody else's program from the CRM.
 
 ## The administrator cannot sign in
 
@@ -114,8 +114,8 @@ For Telegram write `tg` instead of `wa`, for Instagram `ig`.
 | `/var/lib/crm/main/data` | The company’s files and the encryption key |
 | `/var/lib/crm/main/state` | The state of the update service. The CRM only reads it |
 | `/var/backups/crm/main` | Backups |
-| `/opt/crm/bridges/wa`, `/opt/crm/bridges/tg` | Bridge programs by version, with the license and a link to the source |
-| `/var/lib/crm-bridge/main-wa`, `/var/lib/crm-bridge/main-tg` | Number and session keys and bridge settings. Only the bridge can read them |
+| `/opt/crm/bridges/wa`, `/opt/crm/bridges/tg`, `/opt/crm/bridges/ig` | Bridge programs by version, with the license and a link to the source |
+| `/var/lib/crm-bridge/main-wa`, `/var/lib/crm-bridge/main-tg`, `/var/lib/crm-bridge/main-ig` | Number and session keys and bridge settings. Only the bridge can read them |
 
 The CRM has no right to install programs. It puts a request into a folder, and a separate service, `crm-tend@main`, running as root, checks the signature itself and does the work. So breaking into the CRM does not let anyone replace its program or delete the three latest backups.
 
@@ -125,9 +125,10 @@ For the owner of the project.
 
 1. Once: `node server/scripts/release/make.ts key`. The command creates a key in `~/.crm-release` and writes its public part into `shared/src/upgrade/keys.ts` by itself, commit that file. Copy the key to a separate drive. Lose it, and there will be nothing to update the installed systems with. If a stranger gets it, they will be able to update those systems instead of you.
 2. Write what is new in plain words in two files: `CHANGELOG.md` in English and `CHANGELOG.ru.md` in Russian. They must have the same version, the same sections and the same number of items, otherwise the release is not built. An administrator sees the list in their own language. The third number grows with fixes, the second with new features, the first when a version needs attention.
-3. `npm run release -- 1.4.0`. The command checks the texts, the types and all the tests, takes a snapshot of a “company” on the new version for future checks, builds the archive and signs it. The result is in the `releases` folder.
-4. Commit the snapshot and put the archive on a trial server.
-5. `npm run release -- 1.4.0 --send`. The command pushes `main`, puts the archive and `versions.json` into a draft release on GitHub and sets the tag. GitHub checks everything once more, builds the Docker image and opens the release by itself: from that minute every CRM sees it.
+3. Sign and publish [the list of bridges](#the-list-of-bridges): `node server/scripts/release/bridges.ts --send`, then `git add deploy/files/bridges.json` and a commit. Without it the release is not built. Merge everything into `main` without a tag, run the “Мосты” (Bridges) check on GitHub and wait until it is green.
+4. `npm run release -- 1.4.0`. The command checks the texts, the types and all the tests, takes a snapshot of a “company” on the new version for future checks, builds the archive and signs it. The result is in the `releases` folder.
+5. Commit the snapshot and put the archive on a trial server.
+6. `npm run release -- 1.4.0 --send`. The command pushes `main`, puts the archive and `versions.json` into a draft release on GitHub and sets the tag. GitHub checks everything once more, builds the Docker image and opens the release by itself: from that minute every CRM sees it.
 
 The version number stands only at the top of `CHANGELOG.md`; do not change it in `package.json`. All the steps in order: [Releasing a version](../docs/en/develop/release.md).
 

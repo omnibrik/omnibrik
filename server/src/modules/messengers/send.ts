@@ -91,16 +91,23 @@ async function openChat(sql: Sql, door: BridgeDoor, n: Num, whom: string, who: W
   await sql`update messenger_rooms set state = (state - 'lost') || '{"ours": true}' where id = ${room.id}`;
   return room;
 }
-async function roomFor(sql: Sql, door: BridgeDoor, n: Num, address: string): Promise<Room> {
+/** id: сообщение CRM, которое отправляем. */
+async function roomFor(sql: Sql, door: BridgeDoor, n: Num, address: string, id: string): Promise<Room> {
   const [, by, who = ''] = /^(phone|nick):(.+)$/.exec(address) ?? [];
   const [digits, nick] = [by === 'phone' ? who : '', by === 'nick' ? who.toLowerCase() : ''];
-  const [r] = await sql<{ id: string; lost: boolean }[]>`select r.id, r.state ? 'lost' as lost from messenger_rooms r left join messenger_people p on p.id = r.peer where r.account_id = ${n.id} and (r.chat = ${(digits && n.net.chatOfPhone(digits)) || address} or (${digits} <> '' and p.phone = ${digits}) or (${nick} <> '' and lower(p.nick) = ${nick})) order by r.created_at desc limit 1`;
+  const [r] = await sql<{ id: string; lost: boolean; begun: boolean }[]>`select r.id, r.state ? 'lost' as lost, exists (select 1 from messenger_events e where e.message_id = ${id} and e.room_id = r.id) as begun from messenger_rooms r left join messenger_people p on p.id = r.peer where r.account_id = ${n.id} and (r.chat = ${(digits && n.net.chatOfPhone(digits)) || address} or (${digits} <> '' and p.phone = ${digits}) or (${nick} <> '' and lower(p.nick) = ${nick})) order by r.created_at desc limit 1`;
   const room = r && (await loadRoom(sql, r.id));
   if (room?.personal || (!room && (await isPersonal(sql, n.id, { chat: address, phone: digits, nick })))) throw new ChannelError(tr(PERSONAL), { fatal: true });
   // Сервис попросил не писать незнакомым: отвечаем только там, где уже говорили.
-  if (ahead(n.cold_until) && !(room && (await hasTalk(sql, room.id)))) throw new ChannelError(n.net.words.cold?.why(n.cold_until) ?? n.net.words.notOpened(), { fatal: true });
-  if (room && !r.lost) return room;
-  if (by) return openChat(sql, door, n, n.net.whom(address), { chat: '', phone: digits, nick });
+  const known = async (x: Room | null | undefined) => { if (ahead(n.cold_until) && !(x && (await hasTalk(sql, x.id)))) throw new ChannelError(n.net.words.cold?.why(n.cold_until) ?? n.net.words.notOpened(), { fatal: true }); };
+  await known(room);
+  // @имя мог забрать другой человек, а CRM об этом не узнала. Чьё оно сейчас, знает только сервис: чат, который здесь помнят под этим именем, берём сразу, только если сообщение уже начали туда отправлять.
+  if (room && !r.lost && (!nick || r.begun)) return room;
+  if (by) {
+    const now = await openChat(sql, door, n, n.net.whom(address), { chat: '', phone: digits, nick });
+    await known(now);
+    return now;
+  }
   // Карточки человека может уже не быть, а телефон из неё остался в переписке.
   const [c] = room ? [] : await sql<{ phone: string | null }[]>`select phone from contacts where channel = ${n.channel} and account = ${n.account} and address = ${address}`;
   return openChat(sql, door, n, n.net.whom(address), { chat: address, phone: room?.person.phone || (c?.phone ?? ''), nick: room?.person.nick ?? '' });
@@ -219,7 +226,7 @@ async function push(sql: Sql, door: BridgeDoor, n: Num, room: string, e: Push): 
 export async function send(sql: Sql, net: Net, m: Outgoing): Promise<Sent> {
   const door = await needDoor(net);
   const n = await numberFor(sql, net, m.account);
-  const room = await roomFor(sql, door, n, m.address);
+  const room = await roomFor(sql, door, n, m.address, m.id);
   const parts = await partsOf(net, m, !!net.bare && !!m.files.length && (await textFirst(sql, m, room)));
   // Цитата только из этого же чата: иначе клиент получил бы слова постороннего человека.
   const [quoted] = m.replyTo ? await sql`select 1 from messenger_events where id = ${m.replyTo} and room_id = ${room.id} and type = 'message'` : [];

@@ -9,7 +9,7 @@ import { ig } from '../src/modules/messengers/nets/ig.ts';
 import { aacLength } from '../src/modules/messengers/send.ts';
 import { ok, settle, world, type World } from './channels-kit.ts';
 import { connectInsta, FakeInsta, INFO } from './messengers-ig-kit.ts';
-import { numberView, roomOf, until, type Wire } from './messengers-kit.ts';
+import { numberView, roomOf, until, userOf, type Wire } from './messengers-kit.ts';
 import { upload } from './talk-kit.ts';
 
 const b = new FakeInsta();
@@ -137,6 +137,10 @@ test('«Повторить» уходит с тем же числом: дошл�
 });
 
 test('каждый отказ моста: что с сообщением, что с аккаунтом, и повторяет ли CRM сама', async () => {
+  // Раз в десять секунд CRM сама спрашивает мост о связи, и его «на связи» стёрло бы отказ раньше, чем на него посмотрит проверка.
+  const login = b.logins.get(userOf(shop))!;
+  const { state } = login;
+  login.state = '';
   for (const [what, want] of Object.entries({
     silent: [true, 'on'], closed: [true, 'on'], late: [true, 'on'], request: [true, 'on'], graphql: [true, 'on'], odd: [true, 'on'], rejected: [false, 'on'], gone: [false, 'on'],
     out: [false, 'out'], challenge: [false, 'limited'], checkpoint: [false, 'limited'], consent: [false, 'limited'], suspended: [false, 'limited'],
@@ -156,6 +160,7 @@ test('каждый отказ моста: что с сообщением, что
     // Связь у моста прежняя: о закрытом аккаунте он расскажет сам, а здесь возвращаем как было.
     await w.t.sql`update messenger_accounts set state = 'on', error = null`;
   }
+  login.state = state;
 });
 
 test('аккаунт был не на связи: сообщение уходит само, и человеку делать нечего', async () => {

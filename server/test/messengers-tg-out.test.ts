@@ -151,6 +151,27 @@ test('Телеграм просит подождать: короткое ожи�
   await calm();
 });
 
+test('Телеграм просил весь аккаунт подождать, и ответов набралось больше предела: уходят по очереди, отправка не остановлена', async () => {
+  const list = [];
+  for (let i = 70; i < 75; i++) list.push(await hello(i));
+  await ok(w.t.admin.patch(`/channels/accounts/${shop}`, { perMinute: 3 }));
+  await w.t.sql`update messenger_accounts set quiet_until = now() + interval '20 minutes' where account_id = ${shop}`;
+  for (const d of list) await reply(d.id, { text: 'Дождались' });
+  await settle(w.t);
+  const gone = () => b.got.filter((e) => e.content?.body === 'Дождались').length;
+  const next = async () => { await w.t.sql`update hits set until = now() - interval '1 second' where key = ${`channel:telegram_bridge:${shop}`}`; await w.t.sql`update client_messages set next_at = now() where status = 'queued'`; };
+  assert.equal(gone(), 0);
+  await calm();
+  await next();
+  await until(w.t, async () => gone() >= 3);
+  await settle(w.t);
+  assert.equal(gone(), 3);
+  assert.equal((await w.t.sql`select paused_at from channel_accounts where id = ${shop}`)[0].paused_at, null);
+  await next();
+  await until(w.t, async () => gone() === 5);
+  await ok(w.t.admin.patch(`/channels/accounts/${shop}`, { perMinute: 1000 }));
+});
+
 test('отказы Телеграма названы словами, английских кодов в известных случаях нет', async () => {
   const d = await hello(5);
   for (const [code, text] of [
@@ -292,6 +313,60 @@ test('у клиента есть и телефон, и @имя: ищем по и
   b.phones.set('12025550108', 'user:508');
   await ok(t.admin.post(`/rows/${other}/contact`, { channel: 'telegram_bridge', account: shop, text: 'Здравствуйте' }));
   await until(t, async () => got('user:508').length);
+});
+
+test('@имя забрал другой человек, а CRM об этом не узнала: первое сообщение уходит тому, чьё оно сейчас, и чужая переписка к нему не попадает', async () => {
+  const { t, clients, F } = w;
+  const nick = (await ok(t.admin.post(`/bases/${clients}/fields`, { name: 'Имя в Телеграме', type: 'text' }))).id;
+  await ok(t.admin.put('/inbox/settings', { baseId: clients, phoneField: F.phone, emailField: F.email, nickField: nick, assign: { mode: 'manual' } }));
+  const row = async (name: string, x: string) => (await ok(t.admin.post(`/bases/${clients}/rows`, { data: { [F.name]: name, [nick]: x } }))).row.id as string;
+  const write = (id: string, text: string) => ok<{ dialogId: string }>(t.admin.post(`/rows/${id}/contact`, { channel: 'telegram_bridge', account: shop, text }));
+  // Мост о новых именах знает, а CRM он об этом не сказал.
+  const moved = (chat: string, to: string, x: string) => { b.told.set(b.ghost(chat), `Прежний||${x}_old|`); b.told.set(b.ghost(to), `Новый||${x}|`); };
+  const old = await hello(61, { nick: 'anna_shop' });
+  moved(old.chat, 'user:561', 'anna_shop');
+  const anna = await row('Новая Анна', '@anna_shop');
+  await write(anna, 'Ваш договор');
+  await until(t, async () => got('user:561').length);
+  await settle(t);
+  assert.deepEqual([got(old.chat).length, got('user:561')[0].content.body], [0, 'Ваш договор']);
+  const fresh = (await dialogOf('user:561'))!;
+  const [was, now] = [await look(old.id), await look(fresh)];
+  assert.deepEqual([now.row?.id, now.messages.map((m) => m.text), now.contacts.length], [anna, ['Ваш договор'], 1]);
+  assert.deepEqual([was.row, was.messages.map((m) => m.text), was.contacts.length, !!was.waitingSince], [null, ['Здравствуйте'], 1, true], 'прежняя Анна осталась при своём и ждёт ответа');
+  // Диалог прежнего владельца имени связан с его карточкой: по имени из чужой карточки его не берём вовсе.
+  const linked = await hello(62, { nick: 'olga_shop' });
+  const olga = await row('Прежняя Ольга', '');
+  await ok(t.admin.post(`/inbox/${linked.id}/row`, { rowId: olga }));
+  moved(linked.chat, 'user:562', 'olga_shop');
+  const { dialogId } = await write(await row('Новая Ольга', '@olga_shop'), 'Это вам');
+  assert.notEqual(dialogId, linked.id);
+  await until(t, async () => got('user:562').length);
+  assert.deepEqual([got(linked.chat).length, (await look(linked.id)).row?.id], [0, olga]);
+  // Имя не меняли: это тот же человек, и ответ ушёл в его прежний диалог.
+  const same = await hello(63, { nick: 'petr_shop' });
+  assert.equal((await write(await row('Пётр', '@petr_shop'), 'Снова мы')).dialogId, same.id);
+  await until(t, async () => got(same.chat).length);
+  const d = await until(t, async () => { const x = await look(same.id); return x.contacts.length === 1 && x; });
+  assert.deepEqual([d.messages.map((m) => m.text), d.contacts[0].label, d.row?.title], [['Здравствуйте', 'Снова мы'], '@petr_shop', 'Пётр']);
+  // Тот же человек, а карточек у него две: адреса сходятся в прежнем диалоге, и клиент ответ получил.
+  const twice = await hello(64, { nick: 'ivan_shop' });
+  await ok(t.admin.post(`/inbox/${twice.id}/row`, { rowId: await row('Иван', '') }));
+  await write(await row('Иван ещё раз', '@ivan_shop'), 'Ответ');
+  const one = await until(t, async () => { const x = await look(twice.id); return x.messages.length === 2 && x; });
+  assert.deepEqual([one.row?.title, one.contacts.length, one.waitingSince], ['Иван', 1, null]);
+  // Пока сообщение по имени ждало отправки, прежнему владельцу имени ответили в его диалоге: он больше не ждёт.
+  const both = await hello(65, { nick: 'lena_shop' });
+  moved(both.chat, 'user:565', 'lena_shop');
+  await t.sql`update messenger_accounts set quiet_until = now() + interval '20 minutes' where account_id = ${shop}`;
+  await write(await row('Новая Лена', '@lena_shop'), 'Новой');
+  await reply(both.id, { text: 'Прежней' });
+  await settle(t);
+  await calm();
+  await t.sql`update client_messages set next_at = now() where status = 'queued'`;
+  await until(t, async () => got(both.chat).length && got('user:565').length);
+  await until(t, async () => dialogOf('user:565'));
+  assert.deepEqual([got(both.chat)[0].content.body, got('user:565')[0].content.body, (await look(both.id)).waitingSince], ['Прежней', 'Новой', null]);
 });
 
 test('бот и тот, кого убрали в «Личное»: чат не открывается, и причина названа', async () => {

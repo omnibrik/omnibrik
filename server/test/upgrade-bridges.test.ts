@@ -4,6 +4,7 @@ import { cpSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'no
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { told } from '@crm/shared/i18n';
+import { bridgeSays } from '../../deploy/lib/bridge-linux.ts';
 import { readyBridge, serveBridge, tendBridges, type BridgeHands } from '../../deploy/lib/bridges.ts';
 import { signText } from '../src/modules/system/release.ts';
 import { bridgeBench, entry, fakeBridge, packList, PRIVATE, type BridgeBench } from './upgrade-bridges-kit.ts';
@@ -175,6 +176,47 @@ test('обновление: прежняя программа остаётся, 
   assert.deepEqual([back.result, back.to, t.state().nets.wa!.version, t.state().nets.wa!.previous], ['ok', '0.2612.0', '0.2612.0', null], t.log());
   assert.deepEqual([t.runs()!.runs.at(-1), readdirSync(resolve(t.dir, 'programs/wa'))], ['0.2612.0', ['0.2612.0']]);
   assert.match((await t.ask('back')).error!.text, /Прежней версии моста на сервере нет/);
+});
+
+test('прежнюю версию отозвали: вернуться к ней нельзя, а без списка на сервере возврат работает', async () => {
+  await installed();
+  t.give(2, [entry('0.2701.0', v2), entry('0.2612.0', v1, { mark: 'stop' })], { '0.2701.0': v2 });
+  assert.equal((await t.ask('update', '0.2701.0')).result, 'ok', t.log());
+  t.did.length = 0;
+  const no = await t.ask('back');
+  assert.deepEqual([no.result, no.error!.text, t.state().nets.wa!.version, t.did], ['failed', 'Эту версию моста больше не ставят: с ней нашли неполадки', '0.2701.0', []], 'работающий мост не тронули');
+  // Сервер без интернета: списка нет или он испорчен, а вернуться там нужнее всего.
+  writeFileSync(resolve(t.dir, 'data/bridges/bridges.json'), 'мусор');
+  const back = await t.ask('back');
+  assert.deepEqual([back.result, t.state().nets.wa!.version], ['ok', '0.2612.0'], t.log());
+});
+
+test('сменилась программа службы: мост запускается под новым присмотром, но только пока CRM его слышит', async () => {
+  await installed();
+  const was = t.seen().parent;
+  const asked: string[] = [];
+  t.b.outdated = async (net) => { asked.push(net); return true; };
+  t.did.length = 0;
+  await t.crm.close();
+  await tendBridges(t.h, t.b);
+  assert.deepEqual([t.did, t.pulse() !== null], [[], true], 'CRM лежит: непереданное держит мост, останавливать его нельзя');
+  await t.crm.open();
+  await tendBridges(t.h, t.b);
+  assert.deepEqual([t.did, asked], [['stop', 'start 0.2612.0'], ['wa', 'wa']]);
+  await t.until('мост под новым присмотром', () => t.pulse() && t.seen().parent !== was);
+  t.b.outdated = async () => false;
+  t.did.length = 0;
+  await tendBridges(t.h, t.b);
+  assert.deepEqual(t.did, [], 'под нынешним его не трогают');
+  await t.ask('stop');
+  t.b.outdated = async () => true;
+  t.did.length = 0;
+  await tendBridges(t.h, t.b);
+  assert.deepEqual(t.did, [], 'выключенный человеком так и стоит');
+});
+
+test('crm bridge: программа ждёт CRM под живым присмотром, и это не «работает»', () => {
+  assert.deepEqual([[true, true, 200], [true, true, 0], [true, true, 503], [true, false, 0], [false, false, 0]].map(([on, active, code]) => bridgeSays(on as boolean, active as boolean, code as number)), ['работает', 'запущен, но пока не отвечает', 'запущен, но пока не отвечает', 'включён, но не работает', 'выключен']);
 });
 
 for (const [how, why] of [['crash', /сразу закрывается/], ['mute', /не отвечает/], ['lost', /не вернулись на связь/]] as const) test(`новая версия ${{ crash: 'падает', mute: 'молчит', lost: 'не вернула номера' }[how]}: возвращается прежняя с нынешними данными`, async () => {

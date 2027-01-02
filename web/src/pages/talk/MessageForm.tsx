@@ -6,7 +6,7 @@ import { fillText, textRefs, type MessageStep, type Start } from '@crm/shared/pr
 import type { InboxSettings, ReadyTemplate } from '@crm/shared/talk';
 import { useGet } from '../../app/api';
 import { useCan, useDirectory } from '../../app/session';
-import { Chips, Field, Radios, Segmented, Select, TextField, Toggle } from '../../ui/kit';
+import { Field, Radios, Segmented, Select, TextField, Toggle } from '../../ui/kit';
 import { useCtx } from '../processes/builder/context';
 import { DueRow, FailField } from '../processes/builder/fields';
 import { RevealField } from '../processes/builder/RevealField';
@@ -14,7 +14,7 @@ import { RefField, RefTags, TemplateField, ValueMenu } from '../processes/builde
 import { newField } from '../processes/model/edit';
 import { useStore } from '../processes/store';
 import { useChannels } from './channels';
-import { Words } from './Settings';
+import { ChannelChips, Words } from './Settings';
 import { templateHint, TemplateLook } from './TemplateForm';
 
 /** База клиентов из настроек «Входящих». */
@@ -102,14 +102,16 @@ export function ClientStart({ start, onChange }: { start: ClientStartDef; onChan
   const channels = useChannels();
   const settings = useCan('settings');
   const base = useClientBase();
-  const writes = channels.list.filter((c) => c.sends || start.channels.includes(c.id));
+  /** Ещё ни один не подключён. Список не загрузился: говорить об этом рано. */
+  const none = channels.list.length > 0 && !channels.list.some((c) => c.sends && !c.off);
   return (
     <>
       <Radios label={tr('На какое сообщение')} value={start.on} onChange={(on) => onChange({ ...start, on })}
         options={[{ value: 'first', label: tr('Начало переписки'), hint: tr('Клиент написал впервые или после закрытия диалога') }, { value: 'any', label: tr('Любое сообщение'), hint: tr('Пока у клиента нет открытой заявки этого процесса') }]} />
       <div className="input-field">
         <span>{tr('Откуда пишет. Не выбрано: отовсюду')}</span>
-        {writes.length ? <Chips options={writes.map((c) => ({ value: c.id, label: c.name }))} value={start.channels} onChange={(v) => onChange({ ...start, channels: v })} /> : <p className="hint">{tr('Каналы ещё не подключены: заявки начнутся, когда появится первый.')}</p>}
+        <ChannelChips label={tr('Откуда пишет')} sends value={start.channels} onChange={(v) => onChange({ ...start, channels: v })} />
+        {none && !start.channels.length && <p className="hint">{tr('Каналы ещё не подключены: заявки начнутся, когда появится первый.')}</p>}
       </div>
       <div className="input-field"><span>{tr('Слова в сообщении. Пусто: любые')}</span><Words label={tr('Слова в сообщении')} value={start.words} onChange={(words) => onChange({ ...start, words }, 'words')} /></div>
       {base ? start.baseId !== base && <button type="button" className="link" onClick={() => onChange({ ...start, baseId: base })}>{tr('Подключить базу «{name}», чтобы брать данные клиента', { name: d.base(base)?.name ?? '…' })}</button>

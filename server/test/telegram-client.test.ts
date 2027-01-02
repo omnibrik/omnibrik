@@ -5,8 +5,10 @@ import type { FormField, ProcessDef, Step } from '@crm/shared/process';
 import type { ChannelView } from '@crm/shared/talk';
 import type { GroupView, TelegramPage } from '@crm/shared/telegram';
 import { config } from '../src/config.ts';
+import { loadBot } from '../src/modules/telegram/bots.ts';
 import { forgetClients } from '../src/modules/telegram/client.ts';
-import { telegramReadTick } from '../src/modules/telegram/updates.ts';
+import { freshHook } from '../src/modules/telegram/hook.ts';
+import { forgetHooks, telegramReadTick } from '../src/modules/telegram/updates.ts';
 import { calm, connect, link, ok, Phone, publishDef, telegram, testApp, type Client, type FakeBot, type Telegram, type TestApp } from './telegram-kit.ts';
 import { upload } from './talk-kit.ts';
 
@@ -135,6 +137,112 @@ test('веб-хук верит только секретному заголов�
   await ok(t.admin.patch(`/telegram/bots/${shopId}`, { mode: 'poll' }));
   assert.equal(shop.hook, null);
   assert.equal((await send(shopId, set.params.secret_token, update(78))).statusCode, 404);
+});
+
+test('веб-хук, который поставила прежняя версия, обновляется сам. Оборвалась связь: бот слышит клиентов и дальше', async (c) => {
+  const WAS = ['message', 'callback_query', 'my_chat_member'];
+  const sets = () => shop.calls.filter((x) => x.method === 'setWebhook').length;
+  const hash = async () => (await t.sql`select hook_hash from telegram_bots where id = ${shopId}`)[0].hook_hash as Buffer;
+  const send = async (n: number) => (await t.app.inject({ method: 'POST', url: `/api/telegram/hook/${shopId}`, headers: { 'x-telegram-bot-api-secret-token': shop.hook!.secret }, payload: { update_id: n, message: { message_id: n, date: 1, chat: { id: 601, type: 'private' }, from: { id: 601, first_name: 'Клиент' }, text: `через хук ${n}` } } })).statusCode;
+  /** Часовая уборка: она же сверяет веб-хуки. */
+  let hours = 0;
+  const hour = async (done: () => unknown) => {
+    c.mock.timers.enable({ apis: ['Date'], now: Date.now() + ++hours * 3_700_000 });
+    await telegramReadTick(t.sql);
+    c.mock.timers.reset();
+    for (const end = Date.now() + 5000; !(await done()); await new Promise((r) => setTimeout(r, 20))) assert.ok(Date.now() < end, 'веб-хук не сверили');
+  };
+  const asked = (n: number) => () => shop.calls.filter((x) => x.method === 'getWebhookInfo').length >= n;
+  config.secureCookies = true;
+  try {
+    await ok(t.admin.patch(`/telegram/bots/${shopId}`, { mode: 'hook' }));
+  } finally {
+    config.secureCookies = false;
+  }
+  // Слово остаётся прежним и у нас, и у Телеграма: вернут прежнюю версию вместе с её базой, и бот услышит клиентов.
+  shop.hook!.updates = WAS;
+  forgetHooks();
+  const [word, first] = [shop.hook!.secret, await hash()];
+  assert.equal(await send(201), 200);
+  for (const end = Date.now() + 5000; !shop.hook!.updates!.includes('edited_message'); await new Promise((r) => setTimeout(r, 20))) assert.ok(Date.now() < end, 'веб-хук не сверили');
+  assert.deepEqual([shop.hook!.secret, first.equals(await hash())], [word, true]);
+  // Уже новый: второй раз не трогаем. Прежний, но слова сейчас нет: ждём сообщения.
+  for (const list of [shop.hook!.updates, WAS]) {
+    shop.hook!.updates = list;
+    const [n, infos] = [sets(), shop.calls.filter((x) => x.method === 'getWebhookInfo').length];
+    await hour(asked(infos + 1));
+    assert.equal(sets(), n);
+  }
+
+  // Запрос до Телеграма не дошёл: у него прежнее слово, значит, и у нас.
+  const bot = async () => loadBot(t.sql, shopId);
+  shop.hook!.updates = WAS;
+  const before = await hash();
+  shop.refuse.push({ method: 'setWebhook', code: 0, description: '', hang: true });
+  await assert.rejects(freshHook(t.sql, await bot()));
+  assert.ok(before.equals(await hash()));
+  assert.equal(await send(202), 200);
+  shop.refuse.push({ method: 'setWebhook', code: 429, description: 'Too Many Requests', parameters: { retry_after: 1 } });
+  await assert.rejects(freshHook(t.sql, await bot()));
+  assert.equal(await send(203), 200);
+
+  // Дошёл, а ответ потерялся: слово у Телеграма уже новое.
+  const real = globalThis.fetch;
+  const lose = (also: string[] = []) => {
+    let lost = false;
+    globalThis.fetch = (async (x: string, o: RequestInit) => {
+      const cut = new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } });
+      if (lost && also.some((m) => String(x).endsWith(m))) throw cut;
+      const r = await real(x, o);
+      if (!String(x).endsWith('/setWebhook')) return r;
+      lost = true;
+      throw cut;
+    }) as typeof fetch;
+  };
+  try {
+    lose();
+    await freshHook(t.sql, await bot());
+    assert.equal(await send(204), 200);
+    // Связь пропала совсем: что у Телеграма, неизвестно. Остаётся новое слово: не дошло оно, и через час список событий это покажет.
+    shop.hook!.updates = WAS;
+    lose(['/getWebhookInfo']);
+    await assert.rejects(freshHook(t.sql, await bot()));
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.equal(await send(205), 200);
+
+  // Два процесса сразу: слово меняет один.
+  shop.hook!.updates = WAS;
+  const same = await bot();
+  const was = sets();
+  await Promise.all([freshHook(t.sql, same), freshHook(t.sql, same)]);
+  assert.equal(sets(), was + 1);
+  assert.equal(await send(206), 200);
+  // Базу восстановили из копии: слово в ней прежнее, у Телеграма новое. Об этом говорят его последняя ошибка и ждущие сообщения. Не ответил сам сервер: слово ни при чём.
+  await t.sql`update telegram_bots set hook_hash = ${before} where id = ${shopId}`;
+  assert.equal(await send(207), 404);
+  let error = 'Connection timed out';
+  globalThis.fetch = (async (x: string, o: RequestInit) => {
+    const r = await real(x, o);
+    return String(x).endsWith('/getWebhookInfo') ? Response.json({ ok: true, result: { ...(await r.json() as { result: object }).result, pending_update_count: 1, last_error_message: error } }) : r;
+  }) as typeof fetch;
+  try {
+    const [n, infos] = [sets(), shop.calls.filter((x) => x.method === 'getWebhookInfo').length];
+    await freshHook(t.sql, await bot());
+    assert.deepEqual([sets() - n, shop.calls.filter((x) => x.method === 'getWebhookInfo').length - infos], [0, 1]);
+    error = 'Wrong response from the webhook: 404 Not Found';
+    await hour(async () => (await send(207)) === 200);
+  } finally {
+    globalThis.fetch = real;
+  }
+  // Бота забрал другой сервис: молча не отнимаем.
+  shop.hook = { url: 'https://other.example/hook', secret: 'x', updates: WAS };
+  await freshHook(t.sql, await bot());
+  assert.equal(shop.hook.url, 'https://other.example/hook');
+  await wait();
+  assert.equal((await t.sql`select 1 from client_messages where text like 'через хук 20_'`).length, 7);
+  await ok(t.admin.patch(`/telegram/bots/${shopId}`, { mode: 'poll' }));
 });
 
 // ——— Клиент ———

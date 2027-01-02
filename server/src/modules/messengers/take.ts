@@ -53,8 +53,8 @@ function placeText(c: Wire): string {
  */
 async function contentOf(tx: Db, net: Net, door: BridgeDoor, type: string, given: Wire, calls: NumberRules['calls'], who: Between, again = false): Promise<Said | null> {
   const act = given['com.beeper.action_message'];
-  // О конце звонка одни сети говорят сразу, другие вторым событием: до него неизвестно, ответили ли.
-  if (act?.type === 'call') return calls === 'off' ? null : { text: '', file: null, call: net.hangup ? { state: 'ringing', missed: false } : { state: 'ended', missed: calls === 'wait' } };
+  // О конце звонка одни сети говорят вторым событием, а другие не говорят вовсе: ответили на него с телефона или нет, CRM не знает и пропущенным не называет.
+  if (act?.type === 'call') return calls === 'off' ? null : { text: '', file: null, call: net.hangup ? { state: 'ringing', missed: false } : { state: 'ended', missed: calls === 'wait', unsure: calls === 'wait' } };
   // «Включил таймер», «передал историю»: это о самом чате, а не слова человека.
   if (act) return null;
   if (String(given.body ?? '').includes(door.prefix)) return hidden(net.words.only);
@@ -162,7 +162,7 @@ export async function takeEvent(sql: Sql, door: BridgeDoor, room: Room, e: Came)
       const quoted = await eventAt(tx, room.id, link?.['m.in_reply_to']?.event_id);
       const p = room.person;
       const r = await receive(tx, {
-        ...place, label: p.label, name: p.name, text: said.text, files: said.file ? [said.file] : [], externalId: id, at: e.at, out, ...(said.call ? { call: said.call } : {}),
+        ...place, label: p.label, name: p.name, text: said.text, files: said.file ? [said.file] : [], externalId: id, at: e.at, out, auto: out && (await isAuto(tx, room, e.at, said.text)), ...(said.call ? { call: said.call } : {}),
         ...(quoted?.whole ? { replyTo: [quoted.whole] } : {}), ...(p.phone ? { confirmed: { phone: `+${p.phone}` } } : {}), meta: { ...(out ? { byPhone: true } : {}), ...(said.hidden ? { hidden: 'phone' } : {}), ...(said.words ? { words: { ...said.words } } : {}), ...(said.link ? { link: { ...said.link } } : {}) } as unknown as Record<string, Json>,
       });
       await tx`update messenger_events set message_id = ${r.messageId} where id = ${id}`;
@@ -192,6 +192,19 @@ export async function takeEvent(sql: Sql, door: BridgeDoor, room: Room, e: Came)
 const isNext = async (tx: Db, room: Room, id: string, at: Date): Promise<boolean> =>
   at > room.made && (room.made.getTime() < Date.now() - FIRST || (await tx`select 1 from messenger_events where room_id = ${room.id} and type = 'message' and id <> ${id} limit 1`).length > 0);
 
+/** Приветствие и «мы закрыты» телефон отправляет сам, почти сразу, а мост приносит их как обычный ответ с телефона. Человек за пять секунд не успеет прочитать вопрос и набрать ответ. */
+const AUTO = 5000;
+/**
+ * Ответил телефон, а не человек: клиент по-прежнему ждёт. Считаем от первых слов, на которые ещё не ответили: автоответов бывает два подряд, а клиент пишет и тогда, когда ему уже набирают ответ.
+ * Те же слова второй раз, пока клиент ждёт, тоже говорит телефон: он отвечает так на каждое сообщение.
+ * Написанное до того, как чат появился в CRM, мост взял из старой переписки («Забрать переписку»): спешить там было некуда, и это ответ. CLOCKS: первое сообщение нового человека тоже чуть старше своего чата.
+ */
+async function isAuto(tx: Db, room: Room, at: Date, text: string): Promise<boolean> {
+  if (room.net.past && at.getTime() < room.made.getTime() - CLOCKS) return false;
+  const [x] = await tx<{ at: Date | null; again: boolean | null }[]>`select min(m.at) filter (where m.incoming) as at, bool_or(not m.incoming and m.meta ? 'byPhone' and m.text <> '' and m.text = ${text}) as again
+    from contacts c join dialogs d on d.id = c.dialog_id join client_messages m on m.dialog_id = d.id and m.contact_id = c.id and m.created_at >= d.waiting_since where c.channel = ${room.net.channel} and c.account = ${room.account} and c.address = ${room.chat}`;
+  return !!x.again || (!!x.at && at.getTime() - x.at.getTime() < AUTO);
+}
 const betweenOf = (room: Room, out: boolean): Between => ({ out, mine: room.mine.toLowerCase(), theirs: room.person.nick.toLowerCase() });
 /** Вид события о начале звонка: по нему находят запись, которую дополнит его конец. */
 const CALL = 'call';

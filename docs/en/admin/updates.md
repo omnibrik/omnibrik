@@ -55,6 +55,8 @@ A backup is made every night. It holds the database, the files and the key, so y
 
 **Restore** returns the whole system to the day of the backup. Do you need one deleted record or table? It is in the trash, there is no need to restore everything.
 
+A backup doesn’t include sign-ins to WhatsApp, Telegram and Instagram [from a regular number or account](messengers.md). Have you moved to a new server or restored the system there? Install the program on the **Channels** page and sign in again: clients stay in their earlier conversations.
+
 Neither a person nor an AI agent can delete the three latest good backups, the three latest scheduled ones and the backup of the previous version from the CRM. Anything else deleted here stays on the second place for another week.
 
 ## What you decide

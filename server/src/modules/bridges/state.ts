@@ -42,9 +42,12 @@ export async function pulseOf(net: BridgeNet): Promise<BridgePulse | null> {
 
 /** Что рассказала о мостах служба: что стоит, чем она занята, можно ли здесь ставить. null: службы нет, или после обновления CRM она ещё не просыпалась. Без ожидания: этим же отвечает Channel.connect.obstacle. */
 export const bridgesFile = (): BridgesFile | null => written<BridgesFile>(BRIDGES_FILE);
+/** Коробка (deploy/lib/box.ts) держит своё внутри папки данных, служба Ubuntu рядом с ней. Коробка из прежнего образа после кнопки «Обновить» просыпается через 15 минут, и до того неизвестно, умеет ли образ мосты. */
+const inBox = (): boolean => resolve(config.systemDir) === resolve(config.dataDir, 'system/state');
 /** Почему здесь мост не поставить. null: можно. Последнее слово за службой: про образ, папку и процессор знает она. */
 export function bridgesOff(): { id: BridgesOff; text: string } | null {
-  const id: BridgesOff | null = config.sandbox ? 'copy' : config.messengers !== 'all' ? 'closed' : managed() ? (bridgesFile()?.off ?? null) : 'plain';
+  const file = bridgesFile();
+  const id: BridgesOff | null = config.sandbox ? 'copy' : config.messengers !== 'all' ? 'closed' : !managed() ? 'plain' : file ? file.off : inBox() ? 'checking' : null;
   return id && { id, text: config.messengers === 'off' && id === 'closed' ? tr('На этом сервере мессенджеры выключены. Так решил тот, кто его настраивал.') : BRIDGES_OFF[id] };
 }
 /** Чего не брать и сколько номеров должно вернуться после обновления. Файл заменяется целиком: служба не прочтёт половину. */

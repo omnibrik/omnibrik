@@ -292,7 +292,7 @@ registerOperation({
   },
 });
 registerOperation({
-  id: 'messages.start', title: mark('Написать клиенту первым'), about: mark('Начинает диалог с клиентом из строки базы: по телефону или почте, которые в ней записаны. Уходит настоящему человеку. Без channel ответ перечислит подходящие каналы.'), scope: 'inbox', kind: 'write', effect: 'clients', words: mark('новое сообщение клиенту из базы ватсап телеграм письмо first message whatsapp telegram email'),
+  id: 'messages.start', title: mark('Написать клиенту первыми'), about: mark('Начинает диалог с клиентом из строки базы: по телефону или почте, которые в ней записаны. Уходит настоящему человеку. Без channel ответ перечислит подходящие каналы.'), scope: 'inbox', kind: 'write', effect: 'clients', words: mark('новое сообщение клиенту из базы ватсап телеграм письмо first message whatsapp telegram email'),
   input: z.object({ row: z.guid().describe('id строки клиента'), channel: z.string().max(200).optional().describe('Канал, id'), account: z.string().max(200).optional().describe('С какого нашего номера: название. Нужно, если их у канала несколько'), text: z.string().trim().max(100_000).default('').describe('Текст'), template: messageTemplate.optional() }), example: { row: '0199f1c0-0000-7000-8000-000000000000', channel: 'whatsapp', text: 'Здравствуйте! Ваш заказ готов.' },
   output: z.object({ dialog: z.string().describe('id диалога') }), trace: (out, q) => ({ dialog: out.dialog, row: q.row }),
   run: async (q, ctx) => {
@@ -301,7 +301,7 @@ registerOperation({
     if (c.dialogId && !c.channels.some((x) => x.id === q.channel)) throw conflict(tr('С этим клиентом уже есть диалог {id}: пишите в него через messages.send', { id: c.dialogId }));
     if (!c.channels.length) throw conflict(tr('Написать некуда: в строке нет телефона или почты, до которых достаёт подключённый канал'));
     if (!q.channel) throw bad(tr('Укажите channel. Подходят: {list}', { list: [...new Set(c.channels.map((x) => `${x.id} (${x.name})`))].join(', ') }));
-    if (!c.channels.some((x) => x.id === q.channel)) throw bad(tr('Через «{name}» первым написать нельзя. Подходят: {list}', { name: q.channel, list: [...new Set(c.channels.map((x) => `${x.id} (${x.name})`))].join(', ') }));
+    if (!c.channels.some((x) => x.id === q.channel)) throw bad(tr('Через «{name}» первыми написать нельзя. Подходят: {list}', { name: q.channel, list: [...new Set(c.channels.map((x) => `${x.id} (${x.name})`))].join(', ') }));
     const ours = c.channels.filter((x) => x.id === q.channel && x.accountName);
     if (ours.length > 1 && !q.account) throw bad(tr('Укажите account. Подходят: {list}', { list: ours.map((x) => x.accountName).join(', ') }));
     const from = q.account ? choose(ours.map((x) => ({ id: x.account, name: x.accountName })), q.account, tr('Подключения «{name}» нет', { name: q.account })) : ours[0] && { id: ours[0].account };

@@ -116,7 +116,7 @@ async function write(run: Run, token: Token, step: MessageStep): Promise<void> {
   const files = step.files.map((ref) => run.values.look(ref)).filter((x) => clientShow(x.field) === 'full').flatMap((x) => [x.value ?? []].flat() as string[]);
   // Внутри «Для каждой строки» письмо уходит клиенту этой строки, а не тому, с кем связана вся заявка.
   const dialogId = await dialogOf(run, step);
-  if (!dialogId) throw nowhere('Писать некуда: клиент ещё не писал, а в его строке нет адреса, на который можно написать первым');
+  if (!dialogId) throw nowhere('Писать некуда: клиент ещё не писал, а в его строке нет адреса, на который можно написать первыми');
   const template = step.template && (await reserve(run, step.template, dialogId));
   const { id } = await queueMessage(run.db, { dialogId, ...(template ? { text: '', ...template } : { text, files, sealed: full !== text ? full : null }), userId: null, requestId: run.id, stepId: step.id, many: toMany(run) });
   for (const g of template ? [] : given) if (g.id) await handOut(run.db, run.id, { sealedId: g.id, field: g.name, way: 'message', messageId: id }) && await run.log('handout', tr('«{field}» выдано клиенту в сообщении', { field: g.name }), { stepId: step.id });

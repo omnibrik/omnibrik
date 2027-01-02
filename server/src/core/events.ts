@@ -33,7 +33,7 @@ export async function audit(db: Db, e: AuditEntry): Promise<void> {
 
 // ——— Живые обновления в браузере ———
 
-/** topic: notifications, tasks, rows:<baseId>, request:<id>, processes. Клиент по нему обновляет данные. */
+/** topic: notifications, tasks, rows:<baseId>, request:<id>, processes, inbox:<dialogId> или inbox:<dialogId>:<диалог, который в него влился>. Клиент по нему обновляет данные. */
 interface Live {
   userIds: string[] | 'all';
   topic: string;

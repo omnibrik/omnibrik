@@ -20,6 +20,7 @@ import { Values } from '../engine/values.ts';
 import { addressCover, namesFor } from '../guard/address.ts';
 import { letterValues } from '../mail/boxes.ts';
 import { mailOf } from '../mail/meta.ts';
+import { numberOpenTo } from '../processes/shut.ts';
 import { stepFailed, stepSent, takeReply } from './step.ts';
 import { ring } from './unread.ts';
 
@@ -78,6 +79,9 @@ async function startByClient(tx: Db, m: Row, opened: boolean, robot = false): Pr
     if (start.on === 'first' && !opened) continue;
     // Пока заявка этого процесса открыта, новые сообщения относятся к ней.
     if (start.on === 'any' && (await tx`select 1 from requests where dialog_id = ${m.dialog_id} and process_id = ${id} and status in ('active', 'error') limit 1`).length) continue;
+    // Номер открыт не всем: его сообщения процесс видит, только если их видит тот, кто опубликовал эту версию.
+    const [by] = await tx<{ published_by: string | null }[]>`select published_by from process_versions where process_id = ${id} and version = ${p.version}`;
+    if (!(await numberOpenTo(tx, by.published_by, m.channel, m.account))) continue;
     const team = d.team_id ?? d.person_team;
     const teamId = p.def.teams ? (team && p.def.teams.includes(team) ? team : (p.def.teams[0] ?? null)) : team;
     const run = await startAuto(tx, p, {

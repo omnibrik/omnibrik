@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { day, ok, phone, Stand } from './business-kit.ts';
 import { receive } from '../src/core/channels.ts';
+import { BUILTIN } from '../src/modules/config/templates/index.ts';
 import { figures, screens, wake } from './business-deals-kit.ts';
+import { connectOne, net, openFakes, says } from './channels-kit.ts';
 import { fileOf, makeDoc, pdfText } from './papers-kit.ts';
 
 const stands: Stand[] = [];
@@ -138,4 +140,26 @@ test('документы внутри шаблонов: менеджер печ�
   docs = await print(s, party);
   assert.deepEqual(Object.keys(docs).sort(), ['Договор на праздник', 'Смета и счёт на праздник']);
   for (const text of Object.values(docs)) { same(text, 'Вера', 'Ведущий', '400', '900'); assert.ok(!/333|Фейерверк/.test(text), 'ни наших расходов, ни того, что убрали'); }
+});
+
+test('рассылка через обычный номер мессенджера не уходит, и система говорит об этом до установки и после отправки', async () => {
+  // Совет «подключите мессенджер» вёл к номеру, через который рассылок нет ни у кого.
+  for (const id of ['mailing', 'newsletter', 'subscriptions']) {
+    const b = BUILTIN.find((x) => x.id === id)!;
+    const text = JSON.stringify([b.about, b.lacks, b.parts().sections]);
+    assert.ok(!/почт[ау] или мессенджер/.test(text), id);
+    assert.match(text, /обычный номер/, id);
+  }
+  const s = await open('mailing');
+  const { manager, owner } = s.as;
+  openFakes();
+  const account = await connectOne(s.t, 'own', 'Наш WhatsApp', { robots: true });
+  await s.add('clients', { cl_name: 'Анна', cl_phone: '+77010000001', cl_agree: true });
+  await says(s.t as never, { channel: 'own', account, address: 'chat-1', externalId: 'in-1', name: 'Анна', confirmed: { phone: '+77010000001' } } as never);
+  await s.rest();
+  await s.start('mailing', { mlg_name: 'Весна', mlg_who: 'all', mlg_topic: 'news', mlg_text: 'Мы открылись' }, manager);
+  await s.decide(owner, 'разрешает рассылку «Весна»', true);
+  await s.rest();
+  assert.equal(net.sent.length, 0);
+  assert.ok((await s.notices(manager)).some((x) => /никому не дошла.*обычный номер/.test(x)), JSON.stringify(await s.notices(manager)));
 });

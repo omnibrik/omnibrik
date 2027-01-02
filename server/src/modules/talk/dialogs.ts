@@ -387,10 +387,16 @@ export async function openAddress(tx: Db, rowId: string, to: FirstAddress, o: { 
   const account = to.account || (await accountFor(tx, to.channel, o));
   await tx`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([to.channel, account, to.address])}, 1))`;
   // Клиент мог писать сам: тогда у него в канале уже есть свой внутренний номер, а телефон или ник канал назвал.
-  const [contact] = await tx<{ id: string; dialog_id: string }[]>`select id, dialog_id from contacts where channel = ${to.channel} and account = ${account} and (address = ${to.address} or phone = ${to.address.startsWith('phone:') ? to.address.slice(6) : null} or lower(label) = ${to.address.startsWith('nick:') ? `@${to.address.slice(5).toLowerCase()}` : null}) order by address = ${to.address} desc, last_in_at desc nulls last limit 1`;
+  // @имя ещё не человек: его мог забрать другой, а CRM об этом не узнала. Диалог, который уже связан с чужой карточкой, по одному имени не берём.
+  const sure = tx`c.address = ${to.address} or coalesce(c.phone = ${to.address.startsWith('phone:') ? to.address.slice(6) : null}, false)`;
+  const [contact] = await tx<{ id: string; dialog_id: string; sure: boolean }[]>`select c.id, c.dialog_id, ${sure} or coalesce(d.row_id = ${rowId}, false) as sure from contacts c join dialogs d on d.id = c.dialog_id where c.channel = ${to.channel} and c.account = ${account}
+    and (${sure} or (lower(c.label) = ${to.address.startsWith('nick:') ? `@${to.address.slice(5).toLowerCase()}` : null} and coalesce(d.row_id, ${rowId}) = ${rowId})) order by c.address = ${to.address} desc, sure desc, c.last_in_at desc nulls last limit 1`;
   if (contact) {
     await tx`update dialogs set row_id = coalesce(row_id, ${rowId}) where id = ${contact.dialog_id}`;
-    return { dialogId: contact.dialog_id, contactId: contact.id };
+    if (contact.sure) return { dialogId: contact.dialog_id, contactId: contact.id };
+    // Чьё это имя сейчас, скажет сервис: пишем по имени в том же диалоге. Человек тот же: адреса сойдутся. Другой: у него будет свой диалог, см. partNick в core/channels.ts. Ответы по-прежнему идут на прежний адрес: его время новее.
+    const [c] = await tx<{ id: string }[]>`insert into contacts (dialog_id, channel, account, address, label, apart, last_in_at, until) select dialog_id, channel, account, ${to.address}, ${to.label}, apart, coalesce(last_in_at, 'epoch') - interval '1 millisecond', until from contacts where id = ${contact.id} returning id`;
+    return { dialogId: contact.dialog_id, contactId: c.id };
   }
   // Подключение открыто не всем: его переписка не должна оказаться в общем диалоге этого клиента.
   const apart = await isShut(tx, to.channel, account);

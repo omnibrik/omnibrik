@@ -181,7 +181,26 @@ function storyOf(url: string): string | null {
   const [first, owner = ''] = pathOf(url);
   return first !== 'stories' ? null : /^\d+$/.test(owner) ? '' : owner.toLowerCase();
 }
-const linkTo = (url: string): Link => ({ url, name: OPEN, ...(storyOf(url) === null ? {} : { note: SEEN }) });
+/** Чужую ссылку Instagram подменяет своей, которая на неё и ведёт: https://l.instagram.com/?u=… */
+const DETOUR = /^l\.(instagram|facebook)\.com$/i;
+function goal(url: string): string {
+  let to = url;
+  for (let n = 0; n < 5; n++) {
+    const at = URL.parse(to);
+    const next = at && DETOUR.test(at.hostname) ? at.searchParams.get('u') : null;
+    if (!next || !/^https?:\/\//i.test(next)) break;
+    to = next;
+  }
+  return to;
+}
+/** Адрес прислал клиент, а кнопку рисует CRM, поэтому Instagram она называет только сам Instagram: иначе сотрудник ввёл бы пароль на поддельной странице. */
+function linkTo(given: string): { link?: Link } {
+  const url = goal(given);
+  const site = URL.parse(url)?.hostname;
+  if (!site) return {};
+  const own = /(^|\.)instagram\.com$/i.test(site) && !DETOUR.test(site);
+  return { link: { url, name: own ? OPEN : phrase('Открыть {site}', { site }), ...(storyOf(url) === null ? {} : { note: SEEN }) } };
+}
 /** Чужая публикация, пересланная без слов: мост показывает её снимком со своей подписью. */
 function sharedAs(c: Wire, url: string, who: Between): { tag: Phrase; file: string } {
   const owner = storyOf(url);
@@ -202,22 +221,22 @@ function plain(type: string, given: Wire, who: Between): Plain {
   if (c.url !== undefined && type !== 'm.sticker' && MEDIA[c.msgtype]) {
     // Подписи к файлу у Instagram не бывает, а имя файла это кусок адреса.
     c.filename = c.body = `${MEDIA[c.msgtype]}${/\.[a-z0-9]{1,5}$/i.exec(String(given.body ?? ''))?.[0] ?? ''}`;
-    if (shared || c[TITLE] !== undefined) return { c, ...sharedAs(c, shared, who), ...(shared ? { link: linkTo(shared) } : {}) };
+    if (shared || c[TITLE] !== undefined) return { c, ...sharedAs(c, shared, who), ...linkTo(shared) };
     // Голосовое приходит под видом видео.
     return c['org.matrix.msc3245.voice'] && /^video\/mp4/.test(String(c.info?.mimetype ?? '')) ? { c: { ...c, filename: 'audio.m4a', body: 'audio.m4a' }, mime: 'audio/mp4' } : { c };
   }
   if (c.msgtype !== 'm.text') return { c };
   const title = c[TITLE] !== undefined;
   const href = title ? /<a href="(https?:\/\/[^"]+)"/.exec(String(c.formatted_body ?? ''))?.[1]?.replaceAll('&amp;', '&') : undefined;
-  if (title) return { c, ...(href ? { link: linkTo(href) } : {}) };
-  const url = String((Array.isArray(c['com.beeper.linkpreviews']) ? (c['com.beeper.linkpreviews'] as Wire[]) : [])[0]?.matched_url ?? '');
+  if (title) return { c, ...linkTo(href ?? '') };
+  const url = goal(String((Array.isArray(c['com.beeper.linkpreviews']) ? (c['com.beeper.linkpreviews'] as Wire[]) : [])[0]?.matched_url ?? ''));
   const owner = url ? storyOf(url) : null;
   // Цитата в разметке это слова Instagram, в body их нет.
   delete c.formatted_body;
-  if (owner === null) return { c, ...(url && !String(c.body ?? '').includes(url) ? { link: linkTo(url) } : {}) };
+  if (owner === null) return { c, ...(String(c.body ?? '').includes(url) ? {} : linkTo(url)) };
   const [self, writer, answer] = who.out ? [who.theirs, who.mine, mark('Ответ на историю клиента')] : [who.mine, who.theirs, mark('Ответ на вашу историю')];
   // Своего имени ещё не знаем: чужой считаем только историю самого пишущего.
-  return { c, tag: !owner || owner === self || (!self && owner !== writer) ? phrase(answer) : phrase('Пересланная история'), link: linkTo(url) };
+  return { c, tag: !owner || owner === self || (!self && owner !== writer) ? phrase(answer) : phrase('Пересланная история'), ...linkTo(url) };
 }
 
 // ——— Слова ———

@@ -92,7 +92,7 @@ The conversation looks like any other, with “unofficial” next to the channel
 - A message can be edited for 15 minutes and no more than five times. Deleted it here? It disappears for both sides, and there’s no time limit.
 - Instagram doesn’t say whether a message was delivered: “sent” is followed by “read”.
 - A reply to your story, a mention, and other people’s posts and reels are labeled, with an **Open in Instagram** link next to them. If you open someone’s story, its author may see it.
-- Someone replied from the phone? The message appears in the CRM marked **From the phone**, and the conversation stops waiting for a reply.
+- Someone replied from the phone? The message appears in the CRM marked **From the phone**, and the conversation stops waiting for a reply. An automatic reply the phone sent by itself within a couple of seconds doesn’t count as an answer.
 - A client calls: a record stays in the conversation. You can only answer the call on the phone.
 - View-once photos are opened on the phone. A message that disappeared in Instagram is deleted in the CRM too.
 

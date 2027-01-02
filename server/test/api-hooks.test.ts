@@ -10,6 +10,7 @@ import { drain, runTicks } from '../src/core/events.ts';
 import { hooksIdle, PAUSES, sign } from '../src/modules/api/hooks.ts';
 import { network } from '../src/modules/engine/http.ts';
 import { receive } from '../src/core/channels.ts';
+import { connectOne, openFakes, says } from './channels-kit.ts';
 import { publishDef } from './talk-kit.ts';
 
 interface Got {
@@ -217,6 +218,69 @@ test('заявки, задачи, сообщения и люди', async () => {
   const people = at('/people').map((g) => JSON.parse(g.body));
   assert.deepEqual(people.map((p) => p.type).sort(), ['message.received', 'person.dismissed', 'person.hired'], 'об агенте не сообщаем');
   assert.ok(!JSON.stringify(people).includes('Новый Сотрудник') && !JSON.stringify(people).includes('12001112233'));
+});
+
+test('закрытый номер: его сообщения получает веб-хук только того, кому номер открыт, а почта ходит как раньше', async () => {
+  openFakes();
+  const reads = [{ object: 'cap', id: 'settings', rights: true }, { object: 'inbox', id: '*', rights: { scope: 'all' } }];
+  await makeRole(t, 'Настройка и переписка', reads);
+  const sales = await makeRole(t, 'Отдел продаж', reads);
+  const [maker, seller, boss] = [await t.user({ roles: ['Настройка и переписка'] }), await t.user({ roles: ['Отдел продаж'] }), await t.user({ roles: ['admin'] })];
+  const body = (path: string) => ({ name: path, url: url + path, events: ['message.received'], details: true });
+  const made = async (who: typeof maker, path: string) => { const r = await who.post('/webhooks', body(path)); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.id as string; };
+  const wrote = async (channel: string, account: string, text: string) => { await says(t, { channel, account, address: `${text}@example.com`, externalId: text, text, name: 'Клиент' }); await flush(); };
+  const texts = (path: string) => at(path).map((g) => JSON.parse(g.body).data.text);
+
+  // Веб-хуки завели, когда закрытого ещё не было.
+  const old = await made(maker, '/maker');
+  const ours = await made(seller, '/seller');
+  const all = await made(boss, '/boss');
+  const number = await connectOne(t, 'own', 'Номер директора', { roleIds: [sales] });
+  const [{ id: box }] = await t.sql<{ id: string }[]>`insert into mailboxes (name, address, login, smtp, role_ids) values ('Бухгалтерия', 'bills@example.com', 'bills', ${t.sql.json({ host: 'smtp.example.com', port: 465, tls: 'ssl' })}, ${[sales]}) returning id`;
+  await wrote('own', number, 'closed');
+  await wrote('plain', '', 'open');
+  await wrote('mail', box, 'letter');
+  assert.deepEqual(texts('/maker'), ['open', 'letter'], 'номер закрыт от автора веб-хука, а письма закрытого ящика уходили и до обновления');
+  assert.deepEqual([texts('/seller'), texts('/boss')], [['closed', 'open', 'letter'], ['closed', 'open', 'letter']]);
+
+  // Завести новый, сменить адрес и прочитать уже отправленное такому человеку нельзя.
+  const no = await maker.post('/webhooks', body('/maker2'));
+  assert.deepEqual([no.status, no.body.error.message], [403, 'Подключение «Номер директора» вам не открыто, поэтому события о сообщениях отправлять нельзя. Попросите администратора настроить этот веб-хук']);
+  for (const r of [maker.patch(`/webhooks/${all}`, { url: `${url}/mine` }), maker.patch(`/webhooks/${old}`, { url: `${url}/mine` }), maker.post(`/webhooks/${all}/secret`)]) assert.equal((await r).status, 403);
+  const shown = async (who: typeof maker) => (await who.get(`/webhooks/deliveries?hook=${all}`)).body.items.some((d: { body: string }) => d.body.includes('closed'));
+  assert.deepEqual([await shown(maker), await shown(seller)], [false, true]);
+  // Выключить чужой веб-хук может любой с настройками. Окно присылает все поля сразу.
+  const settings = async (id: string) => { const { name, url, events, bases, processes, filter, details, fields, personal, active } = (await t.admin.get('/webhooks')).body.find((h: { id: string }) => h.id === id); return { name, url, events, bases, processes, filter, details, fields, personal, active }; };
+  assert.equal((await maker.patch(`/webhooks/${ours}`, { ...(await settings(ours)), active: false })).status, 200);
+
+  // Уже отправленное лежит в журнале и может уйти ещё раз. Человек без «Входящих» меняет чужому веб-хуку события на безобидные: ни прочитать прежнее, ни увести его на свой адрес это не помогает.
+  await makeRole(t, 'Одни настройки', reads.slice(0, 1));
+  const setter = await t.user({ roles: ['Одни настройки'] });
+  const harmless = { events: ['row.created'], bases: [] };
+  const stolen = await setter.patch(`/webhooks/${all}`, { ...harmless, url: `${url}/mine` });
+  assert.deepEqual([stolen.status, stolen.body.error?.message], [403, 'Через этот веб-хук уже уходили данные, которые вам не открыты, поэтому сменить ему адрес нельзя. Попросите администратора или добавьте свой веб-хук']);
+  assert.equal((await setter.patch(`/webhooks/${all}`, harmless)).status, 200);
+  assert.deepEqual([await shown(setter), await shown(maker), await shown(seller), (await setter.patch(`/webhooks/${all}`, { url: `${url}/mine` })).status], [false, false, true, 403]);
+  const own = (await setter.post('/webhooks', { name: 'Свой', url: `${url}/mine`, ...harmless })).body.id;
+  assert.equal((await setter.patch(`/webhooks/${own}`, { url: `${url}/mine2` })).status, 200, 'свой веб-хук меняется как раньше');
+  assert.equal((await boss.patch(`/webhooks/${all}`, { events: ['message.received'] })).status, 200);
+
+  // Остался только закрытый ящик. Прежний веб-хук можно переименовать, включить и сменить ему секрет, а новый завести нельзя.
+  await t.sql`update channel_accounts set archived_at = now() where id = ${number}`;
+  assert.equal((await maker.patch(`/webhooks/${old}`, { active: false })).status, 200);
+  for (const r of [maker.patch(`/webhooks/${old}`, { ...(await settings(old)), name: 'Прежний', active: true }), maker.post(`/webhooks/${old}/secret`)]) assert.equal((await r).status, 200);
+  const late = await maker.post('/webhooks', body('/maker2'));
+  assert.deepEqual([late.status, late.body.error.message], [403, 'Ящик «Бухгалтерия» вам не открыт, поэтому события о сообщениях отправлять нельзя. Попросите администратора настроить этот веб-хук']);
+  await t.sql`update channel_accounts set archived_at = null where id = ${number}`;
+
+  // Кто решил, куда и что уходит, по тому и смотрим: администратор сменил адрес, и закрытое пошло.
+  assert.equal((await boss.patch(`/webhooks/${old}`, { name: 'Ещё раз' })).status, 200);
+  await wrote('own', number, 'closed-2');
+  assert.ok(!texts('/maker').includes('closed-2'), 'новое название закрытого не открывает');
+  assert.equal((await boss.patch(`/webhooks/${old}`, { url: `${url}/moved` })).status, 200);
+  await t.sql`update users set status = 'dismissed' where id = ${boss.id}`;
+  await wrote('own', number, 'closed-3');
+  assert.deepEqual([texts('/moved'), texts('/boss').at(-1)], [['closed-3'], 'closed-3'], 'администратор уволился, а работа компании не встала');
 });
 
 test('документ настройки: выгрузка и применение на пустую систему дают то же самое', async () => {

@@ -48,6 +48,14 @@ test('подпись диалога: @имя, потом телефон, пот�
   assert.equal((await look(chatOf(1))).name, 'Анна');
 });
 
+test('@имя перешло к другому человеку, и он написал сам: у прежнего владельца его больше нет', async () => {
+  await says(41, { name: 'Анна', text: 'Я первая', nick: 'One_Nick', phone: '12025550141' });
+  await says(42, { name: 'Другая', text: 'Я вторая', nick: 'one_nick' });
+  const label = async (n: number) => (await look(chatOf(n))).contacts[0].label;
+  assert.deepEqual([await label(41), await label(42)], ['+12025550141', '@one_nick']);
+  assert.equal((await w.t.sql`select 1 from messenger_people where lower(nick) = 'one_nick'`).length, 1);
+});
+
 test('пересланное, ответ на историю и на чужой чат: английских слов нет, настоящий текст цел', async () => {
   const fwd = (x: string, inner: string) => text(`Forwarded message from ${x}\n\n${inner.split('\n').map((l) => `> ${l}`).join('\n')}`, `Forwarded message from <a href="https://matrix.to/#/@telegram_5:crm.local">${x}</a><br><blockquote data-telegram-forward>${inner}</blockquote>`);
   for (const [what, want] of [
@@ -304,7 +312,7 @@ test('мост долго стоял: чат нового человека ес�
 
 test('ответ с телефона: пометка, и клиент больше не ждёт; цитата из этого чата остаётся цитатой', async () => {
   const chat = chatOf(31);
-  const id = await says(31, { text: 'Во сколько закрываетесь?' });
+  const id = await says(31, { text: 'Во сколько закрываетесь?', ts: Date.now() - 60_000 });
   assert.equal(await waits(chat), true);
   await says(31, { me: true, ...text('В девять', undefined, { 'm.relates_to': { 'm.in_reply_to': { event_id: id } } }) });
   const m = await last(chat);

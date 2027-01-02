@@ -1,12 +1,12 @@
 // Руки службы мостов на Ubuntu: свой пользователь, своя служба systemd, свои папки. Сам ход работы в bridges.ts.
-import { lchown, readFile, rm } from 'node:fs/promises';
+import { lchown, readFile, readlink, realpath, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { tr } from '@crm/shared/i18n';
 import { archOf, BRIDGES, type BridgeNet } from '@crm/shared/upgrade/bridges';
 import { allows, bridgeName, bridgeUnit, bridgeUser, dnsOf, siteConf } from './bridge-files.ts';
 import { bridgesOn, type BridgeHands } from './bridges.ts';
 import type { Finding } from './check.ts';
-import { OPT, userOf, VAR, type Site } from './files.ts';
+import { OPT, TOOL, userOf, VAR, type Site } from './files.ts';
 import { put } from './hands.ts';
 import { crmHears, knock, READY } from './knock.ts';
 import { bridgesFile, folder, forgetIds, idsOf, listSites, quiet, sh, systemctl } from './linux.ts';
@@ -66,6 +66,12 @@ export function bridgeHands(s: Site): BridgeHands {
       await systemctl('daemon-reload');
     },
     logs: (net) => `sudo crm logs ${s.name} ${net}`,
+    async outdated(net) {
+      const pid = Number(await quiet('/usr/bin/systemctl', ['show', '-p', 'MainPID', '--value', bridgeUnit(s.name, net)]));
+      // У каждой версии свой Node, поэтому по нему видно, из какой папки запущен присмотр.
+      const node = pid ? await readlink(`/proc/${pid}/exe`).catch(() => null) : null;
+      return !!node && !node.startsWith(`${await realpath(TOOL)}/`);
+    },
     async others(net) {
       const near = (await listSites()).filter((x) => x.name !== s.name);
       return (await Promise.all(near.map((x) => bridgesFile(x.name)))).flatMap((f) => [f?.nets[net]?.version, f?.nets[net]?.previous, ...(f?.job?.net === net ? [f.job.from, f.job.to] : [])]).filter((v) => typeof v === 'string');
@@ -95,6 +101,8 @@ export async function purgeBridges(s: Site): Promise<void> {
   }
 }
 
+/** Строка для crm bridge. Служба жива и тогда, когда сама программа стоит: присмотр ждёт CRM сколько угодно. code: ответ моста на READY. */
+export const bridgeSays = (on: boolean, active: boolean, code: number): string => active ? (code === 200 ? tr('работает') : tr('запущен, но пока не отвечает')) : on ? tr('включён, но не работает') : tr('выключен');
 /** Строки для crm check. Моста нет: и говорить не о чем. */
 export async function checkBridges(s: Site): Promise<Finding[]> {
   const state = await bridgesFile(s.name);

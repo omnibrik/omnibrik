@@ -82,6 +82,8 @@ The **Webhooks** tab, **Add webhook**. Enter the address of your program, choose
 
 Events: a record created, changed or deleted; a request started, finished or stuck; a task created or done; a message from a client; an employee hired or dismissed.
 
+Messages from a number that is not open to everyone go only to webhooks set up by an administrator or by someone who can use that number.
+
 By default only the kind of event and an id arrive, and your program asks for the details through the API with its own key. This way nothing extra leaves the system, even if the address is wrong.
 
 ```json

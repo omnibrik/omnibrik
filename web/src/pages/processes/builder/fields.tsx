@@ -168,7 +168,7 @@ export function FailField({ step }: { step: MessageStep | MailStep }) {
           patch(step.id, { branches: v === 'branch' ? [newBranch(tr('Отправлено'), null), newBranch(tr('Не вышло'), null)] : undefined });
           if (lost) say(tr('Ветки удалены вместе с шагами'), () => useStore.getState().undo());
         }} />
-      {step.kind === 'message' && !step.branches && ctx.world.talkReady === false && writesFirst(ctx.def, step) && <p className="hint">{tr('Написать клиенту первым пока нечем: заявка здесь остановится. Почту и другие каналы подключает администратор в «Настройках». Или добавьте ветку «Не вышло»')}</p>}
+      {step.kind === 'message' && !step.branches && ctx.world.talkReady === false && writesFirst(ctx.def, step) && <p className="hint">{tr('Написать клиенту первыми пока нечем: заявка здесь остановится. Почту и другие каналы подключает администратор в «Настройках». Или добавьте ветку «Не вышло»')}</p>}
     </Field>
   );
 }

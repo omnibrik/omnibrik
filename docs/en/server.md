@@ -152,7 +152,7 @@ The server cannot reach GitHub? Download the file `mautrix-whatsapp-amd64` from 
 
 The Telegram bridge needs keys: enter them on the **Channels** page first, otherwise the command refuses and says why. The Instagram bridge needs no keys.
 
-Every bridge has its own user, a memory limit of 400 MB and no open ports. The company’s files, the database and the internal network are closed to it. If the CRM goes down, the bridge waits for it and passes on the messages it has received. The sign-ins of numbers and accounts are in `/var/lib/crm-bridge`, in the folders `main-wa`, `main-tg` and `main-ig`, and are not included in a backup: after a move you sign in again.
+Every bridge has its own user, a memory limit of 400 MB and no open ports. The company’s files, the database and the internal network are closed to it. If the CRM goes down, the bridge waits for it for about 15 minutes and passes on the messages it has received. If the CRM is down for longer, some messages may not arrive, and the CRM warns about that. The sign-ins of numbers and accounts are in `/var/lib/crm-bridge`, in the folders `main-wa`, `main-tg` and `main-ig`, and are not included in a backup: after a move you sign in again.
 
 ## Server settings
 

@@ -11,7 +11,7 @@ import { oneAddress } from './mail.ts';
 import type { PaperInfo } from './papers.ts';
 import { toolFields, type ServiceInfo } from './service.ts';
 import { sameSlot, serviceProblem, slotProblem, stayProblem } from './slots.ts';
-import { guideProblems } from './talk.ts';
+import { guideProblems, type ChannelView } from './talk.ts';
 import { allSteps, branchesOf, closesAfter, endsHere, fieldsOfStep, locate, NOT_IN_LOOP, requestFields, startBaseId } from './tree.ts';
 import { DECISION, doerStep, DONE_BY, doneBy, isLoopResult, OUR_NAME } from './values.ts';
 
@@ -55,6 +55,8 @@ export interface World extends MoveWorld {
   mailReady?: boolean;
   /** Подключён ли хоть один канал, которым можно написать клиенту первым. */
   talkReady?: boolean;
+  /** Канал переписки и подключён ли он: ChannelView. undefined: такого нет. Нет функции: знает только сервер. */
+  channel?: (id: string) => Pick<ChannelView, 'name' | 'note' | 'oneByOne' | 'off'> | undefined;
   /** Шаблон документа. problems: что мешает автору процесса им пользоваться. undefined: такого нет. Нет функции: знает только сервер. */
   paper?: (id: string) => PaperInfo | undefined;
   /** Включён ли ИИ внутри CRM. */
@@ -602,7 +604,7 @@ export function validate(def: ProcessDef, world: World): Issue[] {
         if (s.to === '') add(s.id, tr('Не выбрано, кому написать'));
         else checkRef(s.id, s.to);
         checkSent(s);
-        if (world.talkReady === false && !s.template && writesFirst(def, s) && ready(s)) add(s.id, tr('Написать клиенту первым пока нечем, поэтому заявки пойдут по ветке «Не вышло». Почту и другие каналы подключает администратор в «Настройках»'), true);
+        if (world.talkReady === false && !s.template && writesFirst(def, s) && ready(s)) add(s.id, tr('Написать клиенту первыми пока нечем, поэтому заявки пойдут по ветке «Не вышло». Почту и другие каналы подключает администратор в «Настройках»'), true);
         break;
       case 'mail': {
         checkOperand(s.id, s.to, tr('кому отправить письмо'));
@@ -711,6 +713,12 @@ export function validate(def: ProcessDef, world: World): Issue[] {
   if (def.start.kind === 'schedule') checkSchedule(def.start);
   if (def.start.kind === 'webhook') checkHook(def.start);
   if ((def.start.kind === 'client' || def.start.kind === 'mail') && def.start.baseId && !startBase) add('start', tr('Выбранной базы клиентов больше нет'));
+  if (def.start.kind === 'client' && world.channel) {
+    for (const id of def.start.channels) {
+      const c = world.channel(id);
+      if (!c || c.off) add('start', tr('Канал «{name}» не подключён, и заявки оттуда не начнутся. Подключает его администратор в «Настройках», «Каналы»', { name: !c ? id : c.oneByOne && c.note ? `${c.name}, ${c.note}` : c.name }), true);
+    }
+  }
   if (def.start.kind === 'mail') {
     checkFilter('start', def.start.filter);
     const box = def.start.mailboxId ? world.mailbox?.(def.start.mailboxId) : undefined;

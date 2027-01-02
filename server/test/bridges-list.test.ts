@@ -1,9 +1,10 @@
 // Мосты, то, что одинаково знают CRM, служба и экран: подписанный список, какую версию ставить, просьба к службе, запреты для моста.
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { AGREEMENTS, MESSENGERS, NUMBER_FIELDS, numberRules, usualNumberRules } from '@crm/shared/messengers';
-import { appFile, appLacks, archOf, beats, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, bridgesToSign, needsApp, netOf, readBridgeApp, readBridgeAsk, readBridgeList, readBridgeNeeds, type BridgeAsk, type BridgeNet } from '@crm/shared/upgrade/bridges';
+import { appFile, appLacks, archOf, beats, BRIDGE_MEMORY, bridgeFor, bridgeIn, bridgeRefusal, BRIDGES, bridgesToSign, needsApp, netOf, readBridgeApp, readBridgeAsk, readBridgeList, readBridgeNeeds, type BridgeAsk, type BridgeNet } from '@crm/shared/upgrade/bridges';
 import { signText } from '../src/modules/system/release.ts';
 
 const key = () => {
@@ -64,6 +65,13 @@ test('служба понимает только точную просьбу', (
   const { version: _version, ...plain } = ask;
   assert.deepEqual(readBridgeAsk({ ...plain, do: 'stop' }), { ...plain, do: 'stop' });
   for (const x of [{ ...ask, url: 'https://evil.test' }, plain, { ...ask, do: 'stop' }, { ...ask, net: '../etc' }, { ...ask, net: 'toString' }, { ...plain, do: 'constructor' }, { ...ask, version: '../1' }, { ...ask, id: 'x' }, { ...ask, kind: 'update' }, { ...ask, by: 'a\nb' }, null, [], 'install']) assert.equal(readBridgeAsk(x), null);
+});
+
+test('предел памяти обещан там, где его ставит служба: в Docker его нет', () => {
+  const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+  assert.match(read('deploy/files/crm-bridge@.service'), new RegExp(`^MemoryMax=${BRIDGE_MEMORY}M$`, 'm'));
+  assert.ok(!/ей не дадут/.test(read('web/src/pages/settings/channels/Program.tsx')), 'эту страницу видят и в Docker');
+  assert.match(read('docs/ru/docker.md'), new RegExp(`Предела памяти у моста в Docker нет, на Ubuntu он ${BRIDGE_MEMORY} МБ`));
 });
 
 test('список запретов читается как чужой файл', () => {

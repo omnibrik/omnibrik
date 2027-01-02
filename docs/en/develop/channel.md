@@ -125,7 +125,7 @@ Set `oneByOne: true` on a channel that writes from an ordinary company account: 
 | An employee, if the client has never written or has been silent for a long time | With an administrator’s permission and within a daily limit |
 | An employee replies | Always |
 
-If more messages go out in a minute than the connection allows, sending pauses and the administrator is notified. Sign-in and consent codes are not sent through such a channel.
+If more messages are written in a minute than the connection allows, sending pauses and the administrator is notified. Messages that piled up while the connection was down or paused go out at the allowed rate every minute, without a pause. Sign-in and consent codes are not sent through such a channel.
 
 Do not add a second check next to it: declare the property, and if a new rule is needed, write it in `refusal`.
 

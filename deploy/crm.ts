@@ -12,14 +12,15 @@ import { AppError, bad } from '../server/src/core/errors.ts';
 import '../server/src/core/lang.ts';
 import { needSign, openRelease } from '../server/src/modules/system/release.ts';
 import { bridgeUnit, READY_NETS, wordsFor } from './lib/bridge-files.ts';
-import { bridgeHands } from './lib/bridge-linux.ts';
+import { bridgeHands, bridgeSays } from './lib/bridge-linux.ts';
 import { BridgeState, mendBridges, readyBridge, serveBridge } from './lib/bridges.ts';
 import { checkSite } from './lib/check.ts';
-import { changeSite, createSite, exportSite, halt, importSite, KEEP_DAYS, keepSite, launch, placeUnits, purge, purgeOld, removeSite, restartSite, sweepReleases, useTool, type NewSite } from './lib/copies.ts';
+import { changeSite, createSite, exportSite, halt, importSite, KEEP_DAYS, keepSite, launch, purge, purgeOld, removeSite, restartSite, sweepReleases, type NewSite } from './lib/copies.ts';
 import { BACKUPS, isFar, needPlace, needUrl, postgresFile, processesFor, TOOL, VAR, type Site } from './lib/files.ts';
 import { backup, exists, repair, restore, undoData, update } from './lib/flow.ts';
 import { State } from './lib/hands.ts';
-import { cores, handsOf, isActive, listSites, loadSite, locked, memoryMb, onlyAway, onOtherDisk, quiet, releasesHere, unit, versionOf } from './lib/linux.ts';
+import { knock, READY } from './lib/knock.ts';
+import { cores, handsOf, isActive, listSites, loadSite, locked, memoryMb, onlyAway, onOtherDisk, placeUnits, quiet, releasesHere, unit, useTool, versionOf } from './lib/linux.ts';
 import { loadRules, tend } from './lib/tend.ts';
 
 // У хозяина сервера могут стоять строгие права для новых файлов, тогда программу не прочла бы сама CRM. Закрытые файлы называют свои права сами.
@@ -134,15 +135,15 @@ async function updateOne(s: Site, only = false): Promise<boolean> {
 
 const BRIDGE_DOES: readonly string[] = ['install', 'start', 'stop', 'restart', 'update', 'back', 'remove'] satisfies BridgeDo[];
 async function showBridges(s: Site, nets: readonly BridgeNet[]): Promise<void> {
-  const h = await handsOf(s);
-  const state = await new BridgeState(h, bridgeHands(s)).load();
+  const [h, b] = [await handsOf(s), bridgeHands(s)];
+  const state = await new BridgeState(h, b).load();
   for (const net of nets) {
     const now = state.nets[net];
     const [name, last] = [BRIDGES[net].program, state.last[net]];
     if (!now) say(tr('{site}: мост {name} не поставлен', { site: s.name, name }));
     else {
-      const works = (await quiet('/usr/bin/systemctl', ['is-active', bridgeUnit(s.name, net)])) === 'active';
-      say(`${s.name}: ${name} ${now.version}, ${works ? tr('работает') : now.on ? tr('включён, но не работает') : tr('выключен')}${now.previous ? `, ${tr('прежняя версия {version}', { version: now.previous })}` : ''}`);
+      const active = (await quiet('/usr/bin/systemctl', ['is-active', bridgeUnit(s.name, net)])) === 'active';
+      say(`${s.name}: ${name} ${now.version}, ${bridgeSays(now.on, active, active ? await knock(b.at(net).door.bridge, READY) : 0)}${now.previous ? `, ${tr('прежняя версия {version}', { version: now.previous })}` : ''}`);
     }
     if (state.job?.net === net) say(`  ${tr('служба им занята')}`);
     else if (last?.error) say(`  ${tr(last.error.text, last.error.params)}`);

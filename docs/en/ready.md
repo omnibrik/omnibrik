@@ -315,7 +315,7 @@ News and offers go only to those who agreed, each with their own name. Before se
 
 - Also for: News and offers for clients, Event invitations, Win back those who haven’t been in for a while.
 - Processes: Message to all clients, Client replied “stop”.
-- What is missing: You need email or a messenger: otherwise there is nowhere to send. In a messenger you can only write to people who have written to you. The system doesn’t know whether a message was read.
+- What is missing: You need email or a Telegram bot: otherwise there is nowhere to send. The bot only writes to people who have written to it first. Bulk messages don’t go through a regular WhatsApp number or a regular Telegram or Instagram account: they get blocked for that. The system doesn’t know whether a message was read.
 
 ### Advance and dismissal
 

@@ -113,7 +113,7 @@ test('где мост не поставить: причина на страни�
   for (const r of [junior.get('/bridges'), junior.post('/bridges/look'), ask({ do: 'install' }, junior)]) assert.equal((await r).status, 403);
   assert.equal((await t.admin.post('/bridges/x/ask', { do: 'install' })).status, 404);
   const cases: [string, () => void, RegExp][] = [
-    ['plain', () => void (config.systemDir = ''), /без службы на сервере/], ['folder', () => write((f) => void (f.off = 'folder')), /запущена из папки/], ['image', () => write((f) => void (f.off = 'image')), /docker compose build --pull/],
+    ['plain', () => void (config.systemDir = ''), /без службы на сервере/], ['folder', () => write((f) => void (f.off = 'folder')), /запущена из папки/], ['image', () => write((f) => void (f.off = 'image')), /в папке с compose\.yml: git pull, потом docker compose build --pull, потом docker compose up -d/],
     ['arch', () => write((f) => void (f.off = 'arch')), /процессора/], ['closed', () => void (config.messengers = 'official'), /только официальные/], ['closed', () => void (config.messengers = 'off'), /мессенджеры выключены/], ['copy', () => void (config.sandbox = true), /пробной копии/],
   ];
   for (const [id, set, like] of cases) {
@@ -133,6 +133,22 @@ test('где мост не поставить: причина на страни�
     else assert.equal(way.state, 'off');
   }
   assert.deepEqual(asks(), []);
+});
+
+test('Docker: пока служба после обновления не сказала, можно ли здесь ставить мосты, подключение не предлагают. На Ubuntu ждать нечего', async () => {
+  // Так лежат данные и состояние у коробки: deploy/lib/box.ts. Служба Ubuntu держит их рядом, и просьба разбудит её сразу.
+  const box = at('data/system/state');
+  mkdirSync(box, { recursive: true });
+  config.systemDir = box;
+  const p = await page();
+  assert.equal(p.off?.id, 'checking');
+  assert.match(p.off!.text, /ещё проверяет.*15 минут/);
+  assert.match(why(await ask({ do: 'install' })), /ещё проверяет/);
+  writeFileSync(resolve(box, 'bridges.json'), JSON.stringify(file));
+  assert.equal((await page()).off, null);
+  config.systemDir = at('state');
+  rmSync(at('state/bridges.json'));
+  assert.equal((await page()).off, null, 'Ubuntu');
 });
 
 test('список: чужая подпись, старый номер и пустое место не проходят, хороший виден сразу, о компании не спрашивают ничего', async () => {
@@ -310,6 +326,19 @@ test('новая версия: о ней сказано один раз. Сро�
   assert.deepEqual([(await wa()).failed?.do, (await wa()).failed?.version], ['update', '0.2613.0']);
   assert.match((await notices()).at(-1)!, /^WhatsApp\. Обновить программу моста: не вышло\. Мост запускается/);
   assert.equal((await ask({ do: 'update' })).status, 200, 'а человек может');
+});
+
+test('прежняя версия отозвана: кнопки возврата нет, и просьбу CRM не примет. Списка нет: вернуться можно', async () => {
+  stands('0.2613.0', '0.2612.0');
+  assert.equal((await wa()).previous, '0.2612.0');
+  publish(2, [entry('0.2613.0', v13), entry('0.2612.0', v12, { mark: 'stop' })]);
+  await ok(t.admin.post('/bridges/look'));
+  assert.equal((await wa()).previous, null);
+  const r = await ask({ do: 'back' });
+  assert.deepEqual([r.status, why(r)], [400, 'Эту версию моста больше не ставят: с ней нашли неполадки']);
+  assert.deepEqual(asks(), []);
+  await t.sql`delete from settings where key = 'bridges'`;
+  assert.equal((await ask({ do: 'back' })).status, 200);
 });
 
 test('ИИ-агент: видит мост и номера, ставит и перезапускает, номер заводит настройкой, а войти в него просит человека', async () => {

@@ -29,6 +29,8 @@ All the code is visible, and you can change it and install it for free. In the s
 
 For a program that talks to the CRM only through its open doors, you choose the license. These doors are the `crm` object in module code, the API, webhooks and MCP. You may sell your modules too.
 
+The bridges that connect WhatsApp, Telegram and Instagram from a regular number or account are other people’s programs under AGPL-3.0. They aren’t part of the CRM: your server downloads them from their authors when an administrator asks for it. More in [`NOTICE.md`](../../NOTICE.md).
+
 ## Warranty
 
 The system comes as it is. Check calculations, make backups and do not rely on it where a mistake is dangerous to people.

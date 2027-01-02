@@ -50,6 +50,8 @@ export interface BridgeHands {
   keep: (net: BridgeNet, on: boolean) => Promise<void>;
   /** Убирает то, что сделала setup, и данные. */
   forget: (net: BridgeNet) => Promise<void>;
+  /** Присмотр работает из прежней программы службы: её сменили, а он об этом не знает. Нет в Docker: там при обновлении останавливают и мост. */
+  outdated?: (net: BridgeNet) => Promise<boolean>;
   /** Версии, которыми пользуются другие копии CRM на этом сервере. */
   others: (net: BridgeNet) => Promise<string[]>;
   /** Команда, которая показывает журнал моста: её назовут человеку, если программа не поднялась. */
@@ -68,7 +70,7 @@ const WAITS = { start: 120, update: 300, calm: 30 };
 /** Те же слова, что у BRIDGES_OFF, но без перевода: во фразу ложится исходный текст. */
 const OFF: Record<NonNullable<BridgesFile['off']>, string> = {
   folder: mark('Здесь мост не поставить: CRM запущена из папки, и отделить от неё чужую программу нечем'),
-  image: mark('Образ Docker собран раньше, чем появились мосты. Соберите его заново: docker compose build --pull, потом docker compose up -d'),
+  image: mark('Образ Docker собран раньше, чем появились мосты. Соберите его заново в папке с compose.yml: git pull, потом docker compose build --pull, потом docker compose up -d'),
   arch: mark('Для процессора этого сервера моста нет'),
   closed: mark('На этом сервере разрешены только официальные подключения: так решает CRM_MESSENGERS'),
   password: mark('Сначала смените пароль базы, CRM_DB_PASSWORD: сейчас он обычный, его знают все, а программа моста работает рядом с базой. Как это сделать: docs/ru/docker.md, «Сменить пароль базы»'),
@@ -490,6 +492,9 @@ async function back(w: Work): Promise<BridgeJob> {
   const { b, job } = w;
   const now = await needToRun(w, true);
   if (!now.previous || !(await isHere(resolve(w.at.programs, now.previous)))) throw bad(tr('Прежней версии моста на сервере нет'));
+  // Списка может не быть: возврат нужен и серверу без интернета. Отказываем, только когда отзыв виден.
+  const old = bridgeIn(await listFor(w).catch(() => null), job.net, now.previous);
+  if (old?.mark === 'stop') throw bad(tr('Эту версию моста больше не ставят: с ней нашли неполадки'));
   job.to = now.previous;
   await needCrm(w);
   const online = (await needsOf(b, job.net))?.online ?? 0;
@@ -585,6 +590,8 @@ export async function tendBridges(h: Hands, b: BridgeHands): Promise<void> {
     try {
       // Запрещённый не должен пытаться запуститься и после перезагрузки сервера.
       if (was !== b.off) await b.keep(net, !b.off);
+      // Исправление присмотра и перечня закрытых чатов до работающего моста само не дойдёт. CRM лежит: подождём, мост держит непереданное.
+      if (!b.off && (await b.outdated?.(net)) && (await crmHears(b.at(net).door.crm))) await b.stop(net);
       // Запуск не ждём: мост сам дождётся CRM, а не поднялся, это покажет пульс.
       await (b.off ? b.stop(net) : b.start(net));
     } catch (e) {

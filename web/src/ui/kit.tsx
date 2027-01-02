@@ -189,18 +189,20 @@ export function NumberField({
   );
 }
 
-/** Кнопки, из которых можно выбрать несколько. */
+/** Кнопки, из которых можно выбрать несколько. label: о чём этот выбор, для тех, кто слушает экран: подпись рядом с кнопками сама к ним не относится. */
 export function Chips<T extends string>({
+  label,
   options,
   value,
   onChange,
 }: {
+  label?: string;
   options: Option<T>[];
   value: T[];
   onChange: (value: T[]) => void;
 }) {
   return (
-    <div className="chips">
+    <div className="chips" role={label && 'group'} aria-label={label}>
       {options.map((o) => {
         const on = value.includes(o.value);
         return (

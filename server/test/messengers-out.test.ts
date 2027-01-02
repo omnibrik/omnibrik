@@ -111,6 +111,26 @@ test('мост остановлен: сообщение ждёт с понятн
   await become(d.id, id, 'delivered');
 });
 
+test('мост вернулся, а ответов накопилось больше предела: уходят по очереди, отправка не остановлена', async () => {
+  const list = [];
+  for (let i = 60; i < 65; i++) list.push(await hello(i));
+  await ok(w.t.admin.patch(`/channels/accounts/${number}`, { perMinute: 3 }));
+  await b.stop();
+  for (const d of list) await reply(d.id, { text: 'Всё готово' });
+  await settle(w.t);
+  await b.start();
+  const gone = () => b.got.filter((e) => e.content?.body === 'Всё готово').length;
+  const next = async () => { await w.t.sql`update hits set until = now() - interval '1 second' where key = ${`channel:whatsapp_bridge:${number}`}`; await w.t.sql`update client_messages set next_at = now() where status = 'queued'`; };
+  await next();
+  await until(w.t, async () => gone() >= 3);
+  await settle(w.t);
+  assert.equal(gone(), 3);
+  assert.equal((await w.t.sql`select paused_at from channel_accounts where id = ${number}`)[0].paused_at, null);
+  await next();
+  await until(w.t, async () => gone() === 5);
+  await ok(w.t.admin.patch(`/channels/accounts/${number}`, { perMinute: 1000 }));
+});
+
 test('отказ WhatsApp назван по-русски, английских слов моста нет', async () => {
   const d = await hello(6);
   for (const [info, text] of [['WhatsApp has restricted your account from messaging new contacts until Jan 2', /временно не даёт/], ['not connected to WhatsApp', /не на связи/], ['no response from WhatsApp', /неизвестно, дошло ли/], ['qwerty', /не принял сообщение/]] as const) {

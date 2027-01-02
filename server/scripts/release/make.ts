@@ -12,11 +12,13 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { PROJECT_REPO } from '@crm/shared/project';
+import { BRIDGES_FILE, readBridgeList } from '@crm/shared/upgrade/bridges';
 import { RELEASE_KEYS } from '@crm/shared/upgrade/keys';
 import type { Lang } from '@crm/shared/i18n';
 import { compareVersions, NEWS_FILES, parseNews, sameNews, VERSION, type AllNews } from '@crm/shared/upgrade/system';
 import { needWhole, openRelease, publicOf, readFeed, unpack, writeFeed, type Feed } from '../../src/modules/system/release.ts';
 import { unpackBase } from './base.ts';
+import { LIST } from './bridges.ts';
 import { packRelease } from './pack.ts';
 import { gitToken, send } from './send.ts';
 import { FEED, fileOf } from './signed.ts';
@@ -143,6 +145,13 @@ export function needPages(version: string): void {
   });
   if (old.length) stop(`Команды установки называют не ${version}: ${old.join(', ')}. Поправьте номер и соберите справку в PDF заново`);
 }
+/** Список проверенных мостов уходит вместе с CRM. Забыли подписать: WhatsApp, Телеграм и Instagram с обычного аккаунта не поставились бы ни у кого. */
+export async function needBridges(text: string | null, keys: readonly string[] = RELEASE_KEYS, no = LIST.no): Promise<void> {
+  const { list, wrong } = text === null ? { list: null, wrong: null } : await readBridgeList(text, keys);
+  if (list && list.no >= no) return;
+  const why = wrong?.text ?? (list ? `Подписан список мостов ${list.no}, а в LIST уже ${no}` : 'Список мостов не подписан');
+  stop(`${why}. Запустите node server/scripts/release/bridges.ts --send и запишите deploy/files/${BRIDGES_FILE} в историю`);
+}
 
 // ——— Сборка ———
 
@@ -189,7 +198,11 @@ async function make(version: string, trial: boolean, OUT = resolve(root, 'releas
   const { date } = news.en![0];
   const migrations = readdirSync(resolve(root, 'server/migrations')).filter((f) => f.endsWith('.sql')).sort((a, b) => number(a) - number(b) || (a < b ? -1 : 1));
   needNumbers(migrations, before);
-  if (!trial) needPages(version);
+  if (!trial) {
+    needPages(version);
+    const list = resolve(root, 'deploy/files', BRIDGES_FILE);
+    await needBridges(existsSync(list) ? readFileSync(list, 'utf8') : null);
+  }
   const key = trial ? trialKey() : await loadKey();
   const open = publicOf(key);
   const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8', windowsHide: true }).stdout?.trim();

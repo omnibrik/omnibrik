@@ -13,6 +13,7 @@ import { bad, conflict, missing } from '../../core/errors.ts';
 import { audit } from '../../core/events.ts';
 import { read } from '../../core/read.ts';
 import type { Db } from '../../db.ts';
+import { needFresh } from '../auth/session.ts';
 import { bridgesOff, doorOf } from '../bridges/state.ts';
 import { atomic } from '../engine/run.ts';
 import { addressCover } from '../guard/address.ts';
@@ -112,7 +113,7 @@ export default async function routes(app: FastifyInstance) {
       const prior = priorOf(net, m.login);
       const login: Login = { step: 'starting', by: u.id, startedAt: new Date().toISOString(), ...(open ? { open } : {}), ...(m.own && m.since ? { lost: m.since.toISOString() } : {}), ...(prior ? { prior } : {}) };
       await tx`update messenger_accounts set login = ${tx.json(login as never)}, agreed_version = ${b.agree}, agreed_by = ${u.id}, agreed_at = now() where account_id = ${n.id}`;
-      await addPeople(tx, n, list, u.id);
+      await addPeople(tx, n, list, u);
       await audit(tx, { userId: u.id, action: 'change', entity: 'channel', entityId: n.id, title: n.name, data: { fields: ['auth'] } });
       await numbersChanged(tx);
       await tell(tx, 'messengers');
@@ -197,13 +198,11 @@ export default async function routes(app: FastifyInstance) {
   app.post('/messengers/:id/personal', async (req): Promise<AddedPersonal> => {
     const u = need(req, 'settings');
     const b = read(z.object({ phones: people.optional(), nicks: people.optional(), contacts: z.array(z.string().max(200)).max(200).optional(), wipe: z.boolean().optional() }), req.body);
+    if (b.wipe) needFresh(req);
     const n = await numberAt(sql, req.params);
-    const { added, chats, known } = await addPersonal(sql, n, b, u.id);
-    if (known) {
-      const cover = await addressCover(sql, u);
-      return { added, known: known.map((c) => { const { name, label, phone } = cover.contact({ ...c, channel: n.channel, address: '', phone: c.phone ? `+${c.phone}` : '' }); return { name: name || label, phone }; }) };
-    }
-    await audit(sql, { userId: u.id, action: b.wipe ? 'delete' : 'change', entity: 'channel', entityId: n.id, title: n.name, data: { fields: ['personal'] } });
+    const { added, chats, known } = await addPersonal(sql, n, b, u);
+    if (known) return { added, known };
+    await audit(sql, { userId: u.id, action: 'change', entity: 'channel', entityId: n.id, title: n.name, data: { fields: ['personal'] } });
     await teachAll('deny', n, chats);
     return { added };
   });
@@ -221,6 +220,7 @@ export default async function routes(app: FastifyInstance) {
   app.post('/messengers/personal', async (req) => {
     const u = need(req, 'settings');
     const b = read(z.object({ dialogId: uuid, wipe: z.boolean() }), req.body);
+    if (b.wipe) needFresh(req);
     const done = await atomic(sql, async (tx) => {
       await openDialog(tx, u, b.dialogId, true);
       const list = await tx<{ account: string; address: string }[]>`select account, address from contacts where dialog_id = ${b.dialogId} and channel = any(${channels()})`;
@@ -228,9 +228,9 @@ export default async function routes(app: FastifyInstance) {
       const out: { n: Num; chats: string[] }[] = [];
       for (const c of list) {
         const n = await findNumber(tx, c.account);
-        if (n) out.push({ n, chats: (await addDialog(tx, n, c.address, { wipe: b.wipe, userId: u.id })).chats });
+        if (n) out.push({ n, chats: (await addDialog(tx, n, c.address, { wipe: b.wipe, u })).chats });
       }
-      await audit(tx, { userId: u.id, action: b.wipe ? 'delete' : 'archive', entity: 'dialog', entityId: b.dialogId });
+      if (!b.wipe) await audit(tx, { userId: u.id, action: 'archive', entity: 'dialog', entityId: b.dialogId });
       return out;
     });
     for (const { n, chats } of done) if (!n.archived_at) await teachAll('deny', n, chats);

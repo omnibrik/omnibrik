@@ -97,6 +97,26 @@ test('звонок узнаём исключением, а слова тольк
   assert.equal(ig.rings!('m.room.message', { msgtype: 'm.text', body: 'Missed call' }), null, 'слова клиента звонком не станут');
 });
 
+test('кнопка под сообщением называет сайт, на который ведёт: «Открыть в Instagram» бывает только у самого Instagram', () => {
+  const button = (c: Wire) => { const l = ig.plain!('m.room.message', c, { out: false, mine: 'shop', theirs: 'anna.k' }).link; return l && [told(l.name), l.url, ...(l.note ? [told(l.note)] : [])]; };
+  const text = (body: string, url: string) => button({ msgtype: 'm.text', body, 'com.beeper.linkpreviews': [{ matched_url: url }] });
+  const photo = (url: string) => button({ msgtype: 'm.image', body: 'a.jpg', url: 'mxc://crm.local/x', info: { mimetype: 'image/jpeg' }, external_url: url });
+  const card = (url: string) => button({ msgtype: 'm.text', body: 'Заголовок', 'com.beeper.meta.full_post_title': 'Заголовок', formatted_body: `<a href="${url.replaceAll('&', '&amp;')}">Заголовок</a>` });
+  const evil = 'https://instagram-help.example/login';
+  const wrapped = (host: string, to = evil) => `https://${host}/?u=${encodeURIComponent(to)}&e=AT0`;
+  for (const [name, show] of Object.entries({ text: (url: string) => text('Подтвердите аккаунт: instagram-help.example', url), photo, card })) {
+    for (const url of [evil, wrapped('l.instagram.com'), wrapped('L.Facebook.com/l.php'), wrapped('l.instagram.com', wrapped('l.facebook.com'))]) assert.deepEqual(show(url), ['Открыть instagram-help.example', evil], `${name}: ${url}`);
+    assert.deepEqual(show('https://instagram.com.evil.example/p/A/'), ['Открыть instagram.com.evil.example', 'https://instagram.com.evil.example/p/A/']);
+    assert.deepEqual(show('https://instagram.com@evil.example/'), ['Открыть evil.example', 'https://instagram.com@evil.example/']);
+    assert.deepEqual(show('https://l.instagram.com/?e=AT0'), ['Открыть l.instagram.com', 'https://l.instagram.com/?e=AT0'], 'куда она ведёт, неизвестно');
+    assert.deepEqual(show('https://www.instagram.com/p/AAA/'), ['Открыть в Instagram', 'https://www.instagram.com/p/AAA/']);
+    assert.deepEqual(show(wrapped('l.instagram.com', 'https://www.instagram.com/p/AAA/')), ['Открыть в Instagram', 'https://www.instagram.com/p/AAA/']);
+  }
+  assert.deepEqual(photo('https://www.instagram.com/stories/anna.k/35/'), ['Открыть в Instagram', 'https://www.instagram.com/stories/anna.k/35/', 'Автор может увидеть, что вы её открыли']);
+  assert.equal(text(`Смотрите ${evil}`, wrapped('l.instagram.com')), undefined, 'адрес и так виден в словах клиента');
+  assert.equal(text('Смотрите', 'не адрес'), undefined);
+});
+
 test('@имя по правилам Instagram, ссылка на чужую сеть не подходит', () => {
   assert.deepEqual(['@Anna.K', '7mebel', '_shop_', 'https://www.instagram.com/Anna_K/?hl=ru', 'instagram.com/anna'].map((x) => nickOf(x, 'ig')), ['anna.k', '7mebel', '_shop_', 'anna_k', 'anna']);
   assert.deepEqual(['+7 701 000 00 00', '77010000000', 't.me/anna', 'https://instagram.com/p/DAbCd/', 'два слова', ''].map((x) => nickOf(x, 'ig')), [null, null, null, null, null, null]);

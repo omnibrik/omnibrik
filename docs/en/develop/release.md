@@ -32,17 +32,26 @@ The command creates a key in `~/.crm-release`, outside the project, and writes i
 ## Every time
 
 1. Write what is new in `CHANGELOG.md` and `CHANGELOG.ru.md`, in plain words, for people. The versions, the sections and the number of items must be the same in both. The sections are “New”, “Changed”, “To do”, “Fixed”. If the first number grows, “To do” is required.
-2. Send this to `main` and wait for the checks to turn green.
-3. Put the new number into the installation commands: `docs/en/server.md`, `docs/ru/server.md`, `deploy/README.md`, `deploy/README.ru.md`. Not earlier: the help would send people for a version that does not exist yet. Then build the file on your own computer, in a folder without uncommitted changes:
+2. Sign and publish [the list of bridges](#the-list-of-bridges) if it has changed or does not exist yet:
+
+   ```sh
+   node server/scripts/release/bridges.ts --send
+   git add deploy/files/bridges.json
+   ```
+
+   Then a commit. The list ships with the CRM: without it, or with an old one, the release is not built.
+3. Send all of this to `main`, without a tag yet, and wait for the checks to turn green. Then open the “Actions” page on GitHub, the “Мосты” (Bridges) check, press “Run workflow” and wait until every bridge and Docker are green. It does not start before a release by itself, and only checks that are already in `main` have the button.
+4. Install a bridge with the button in Docker, as a person would: the code from `main`, your own `CRM_DB_PASSWORD` in `.env`, `docker compose build`, then `docker compose up -d`, the **Channels** page. Did it fail? Fix it now: a release built before the fix would have to be made again.
+5. Put the new number into the installation commands: `docs/en/server.md`, `docs/ru/server.md`, `deploy/README.md`, `deploy/README.ru.md`. Not earlier: the help would send people for a version that does not exist yet. Then build the file on your own computer, in a folder without uncommitted changes:
 
    ```sh
    npm run release -- 1.4.2
    ```
 
    The command checks the texts, the types and all the tests, takes a snapshot of the version, builds the file and signs it. `crm-1.4.2.tar` and `versions.json` appear in the `releases` folder.
-4. Commit the snapshot: `git add server/test/fixtures/1.4.2` and a commit.
-5. Put the file on a trial server: `sudo crm update main --file crm-1.4.2.tar`, or use the **Upload release file** button.
-6. Send the release:
+6. Commit the snapshot: `git add server/test/fixtures/1.4.2` and a commit.
+7. Put the file on a trial server: `sudo crm update main --file crm-1.4.2.tar`, or use the **Upload release file** button.
+8. Send the release:
 
    ```sh
    npm run release -- 1.4.2 --send
@@ -55,8 +64,8 @@ GitHub does the rest: it runs all the checks once more, compares the signature o
 A check has failed, the tag differs from `CHANGELOG.md`, or the free minutes have run out? The release stays a draft, and nobody sees it. Read the reason on the “Actions” page:
 
 - the check itself or a GitHub machine let you down: the “Re-run failed jobs” button repeats only what has failed, and the release opens by itself;
-- you have fixed a check or the help: repeat step 6, the file stays the same;
-- you have fixed the program itself: delete the folder `server/test/fixtures/1.4.2`, commit that and start from step 3.
+- you have fixed a check or the help: repeat step 8, the file stays the same;
+- you have fixed the program itself: delete the folder `server/test/fixtures/1.4.2`, commit that and start from step 5.
 
 Are you sure of the build without the checks? Open the draft by hand: the “Releases” page, “Edit”, “Publish release”.
 
@@ -90,10 +99,11 @@ A snapshot is a made-up company that uses every feature of the version, with req
 
 [WhatsApp from a regular number](../admin/whatsapp.md), and [Telegram](../admin/telegram.md) and [Instagram](../admin/instagram.md) from a regular account work through third-party programs. Their new versions come out about once a month, sometimes urgently, and without your signature no CRM installs them. So once a month:
 
-1. Every week GitHub itself installs the latest version of each program next to the CRM and goes as far as the code on the screen. For Telegram, where the code needs real keys, it stops when the program is ready, and for Instagram at the question about the username and password: it never enters them. If all is well, an issue appears with a ready entry for the list.
+1. Every week GitHub itself installs the latest version of each program next to the CRM, on Ubuntu and in Docker, and goes as far as the code on the screen. For Telegram, where the code needs real keys, it stops when the program is ready, and for Instagram at the question about the username and password: it never enters them. If all is well, an issue appears with a ready entry for the list.
 2. Check this version on a trial server with a real number or account.
 3. Add the entry to the top of `LIST` in `server/scripts/release/bridges.ts` and raise `no`.
 4. `node server/scripts/release/bridges.ts --send`. The command compares the checksum with GitHub, signs the list with the release key and publishes it. This needs no new CRM release, working systems see it by themselves.
+5. Commit `deploy/files/bridges.json`: with the next release it also reaches the servers that cannot reach GitHub.
 
 A version turned out to have a problem: `mark: 'stop'`, the reason in `why`, and a bigger `no`. Administrators get a warning. Do not remove lines from the list. Do not publish the program itself anywhere: we do not distribute it.
 
@@ -109,6 +119,6 @@ A version turned out to have a problem: `mark: 'stop'`, the reason in `why`, and
 | Secrets | Looks for keys and passwords in the changes |
 | Dependencies | Known vulnerabilities and licenses: free ones only |
 | Sign-off | Every commit has a `Signed-off-by` line |
-| Bridges | Every week and with the button: whether the signed list is intact, whether the bridge installs on a clean Ubuntu, whether everything it does not need is closed to it, whether the sign-in gets as far as the code, or, for Instagram, the question about the username and password. Does not hold up a CRM release |
+| Bridges | Every week and with the button: whether the signed list is intact, whether the bridge installs with the button and with the command on a clean Ubuntu and with the button in Docker, whether everything it does not need is closed to it, whether the sign-in gets as far as the code, or, for Instagram, the question about the username and password, whether the bridge comes back by itself after a restart. Does not hold up a CRM release, so before a release you start it by hand |
 
 In a public repository they run on every push. A private one has few free minutes, so the tests, Docker, the button and the installation run only on a release tag and with the “Run workflow” button on the “Actions” page, the others as usual. The button asks what to run: everything or one part.

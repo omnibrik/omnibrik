@@ -13,6 +13,7 @@ import { botFailed, botWorks, findBot, tokenOf, type Bot } from './bots.ts';
 import { businessDeleted, businessEdited, businessMessage, sift } from './business.ts';
 import { clientEdited, clientMessage, clientPress } from './client.ts';
 import { joined, moved } from './groups.ts';
+import { freshHook } from './hook.ts';
 import { appOf } from './live.ts';
 import { callApi, TelegramError, UPDATES, withoutToken, type TgUpdate } from './net.ts';
 import { stopped } from './people.ts';
@@ -95,13 +96,22 @@ export async function telegramReadTick(sql: Sql): Promise<void> {
   await sql`delete from telegram_updates where done_at < now() - interval '2 days'`;
   await sql`delete from telegram_links where expires_at < now()`;
   await sql`delete from telegram_talks where updated_at < now() - interval '1 day'`;
+  // Базу могли восстановить из копии с другим словом. Ответа не ждём: один бот не должен держать остальных.
+  for (const bot of await sql<Bot[]>`select * from telegram_bots where mode = 'hook' and archived_at is null and secret is not null`) void freshHook(sql, bot, null).catch((e) => console.error(tr('Телеграм, бот {id}:', { id: bot.id }), safe(e)));
 }
-/** Веб-хук: Телеграм принёс сообщение сам. */
-export async function takeUpdate(sql: Sql, bot: Bot, u: TgUpdate): Promise<void> {
+/** Каким ботам этот процесс уже сверил список событий: после обновления CRM он остаётся от прежней версии. */
+const checked = new Set<string>();
+/** Веб-хук: Телеграм принёс сообщение сам и назвал слово. */
+export async function takeUpdate(sql: Sql, bot: Bot, u: TgUpdate, word: string): Promise<void> {
   if ((await sift(sql, bot, [u])).length) await sql`insert into telegram_updates ${sql(rowOf(bot.id, u, sql))} on conflict do nothing`;
   await botWorks(sql, bot.id);
   handleUpdates(sql);
+  if (checked.has(bot.id)) return;
+  checked.add(bot.id);
+  void freshHook(sql, bot, word).catch((e) => { checked.delete(bot.id); console.error(tr('Телеграм, бот {id}:', { id: bot.id }), safe(e)); });
 }
+/** Для проверок: как после запуска новой версии. */
+export const forgetHooks = (): void => checked.clear();
 
 // ——— Разбор ———
 

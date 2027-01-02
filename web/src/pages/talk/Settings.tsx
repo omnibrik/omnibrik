@@ -18,9 +18,19 @@ export function Words({ label, value, onChange }: { label: string; value: string
   return <input className="input" aria-label={label} placeholder={tr('Через запятую: цена, доставка')} value={text} onChange={(e) => { setText(e.target.value); onChange(e.target.value.split(',').map((w) => w.trim()).filter(Boolean)); }} />;
 }
 
+/** Из каких каналов: для правила раздачи и для старта процесса. Мессенджер подключают двумя способами, поэтому названы они полностью, а тот, которого здесь не подключить, виден, только если его уже выбрали. */
+export function ChannelChips({ label, sends, value, onChange }: { label: string; /** Только те, в которые можно писать. */ sends?: boolean; value: string[]; onChange: (channels: string[]) => void }) {
+  const { list, title } = useChannels();
+  if (!list.length) return null;
+  const ids = [...new Set([...list.filter((c) => value.includes(c.id) || (!c.hidden && (c.sends || !sends))).map((c) => c.id), ...value])];
+  return <Chips label={label} options={ids.map((id) => ({ value: id, label: title(id) }))} value={value} onChange={onChange} />;
+}
+
 function Rules({ rules, onChange }: { rules: AssignRule[]; onChange: (rules: AssignRule[]) => void }) {
   const d = useDirectory();
   const channels = useChannels();
+  /** Каналы правила, у которых нет ни одного подключения: оно не сработает, и узнать об этом больше неоткуда. */
+  const idle = (r: AssignRule) => r.channels.filter((id) => !channels.find(id) || channels.find(id)!.off).map((id) => tr('«{name}»', { name: channels.title(id) })).join(', ');
   /** Меняется, когда правила меняются местами: поле со словами держит набранный текст у себя. */
   const [order, setOrder] = useState(0);
   const reorder = (next: AssignRule[]) => { setOrder(order + 1); onChange(next); };
@@ -42,7 +52,7 @@ function Rules({ rules, onChange }: { rules: AssignRule[]; onChange: (rules: Ass
             <IconButton label={tr('Выше')} disabled={!i} onClick={() => reorder(rules.map((x, k) => (k === i - 1 ? r : k === i ? rules[i - 1] : x)))}><ArrowUp size={16} /></IconButton>
             <IconButton label={tr('Убрать правило')} onClick={() => reorder(rules.filter((_, k) => k !== i))}><X size={16} /></IconButton>
           </header>
-          {channels.list.length > 1 && <div className="input-field"><span>{tr('Канал. Не выбрано: любой')}</span><Chips options={channels.list.map((c) => ({ value: c.id, label: c.name }))} value={r.channels} onChange={(v) => set(i, { channels: v })} /></div>}
+          {channels.list.length > 1 && <div className="input-field"><span>{tr('Канал. Не выбрано: любой')}</span><ChannelChips label={tr('Канал')} value={r.channels} onChange={(v) => set(i, { channels: v })} />{idle(r) && <p className="hint" role="status">{tr('Не подключено: {list}. Сообщений оттуда не будет. Подключают в «Настройках», «Каналы».', { list: idle(r) })}</p>}</div>}
           <div className="input-field"><span>{tr('Слова в сообщении. Пусто: любые')}</span><Words key={order} label={tr('Слова в сообщении')} value={r.words} onChange={(words) => set(i, { words })} /></div>
           <div className="input-field"><span>{tr('Кому отдать')}</span><Select label={tr('Кому отдать')} value={value(r.to)} options={targets} onChange={(v) => set(i, { to: parse(v) })} /></div>
         </div>
@@ -83,7 +93,7 @@ function Main({ saved }: { saved: InboxSettings }) {
             {field('emailField', tr('Почта'), ['email', 'text'])}
             {field('nickField', tr('Ник'), ['text'])}
           </div>
-          <small className="hint">{tr('По телефону и нику клиенту можно написать первым, если подключению это разрешено. Ник в Телеграме и Instagram это @имя.')}</small>
+          <small className="hint">{tr('По телефону и нику клиенту можно написать первыми, если подключению это разрешено. Ник в Телеграме и Instagram это @имя.')}</small>
         </>)}
       </section>
       <section className="inbox-section">

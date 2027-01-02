@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import type { DialogDetail } from '@crm/shared/talk';
-import { changeAddress, ChannelError, setStatus } from '../src/core/channels.ts';
+import { hear, openBus } from '../src/core/bus.ts';
+import { changeAddress, ChannelError, patience, setStatus } from '../src/core/channels.ts';
 import { choiceOf } from '../src/core/choices.ts';
 import { connectOne, does, net, ok, says, settle, world, type World } from './channels-kit.ts';
 import type { TestApp } from './talk-kit.ts';
@@ -125,6 +126,37 @@ test('не ушедшее сообщение отменяется у себя, �
   await ok(w.seller.post(`/inbox/${d.dialogId}/messages`, { text: 'Следующее' }));
   await settle(t);
   assert.equal((await last(d.dialogId)).status, 'sent', 'отменённое не держит очередь');
+});
+
+test('отправку отменили, а сообщение всё-таки дошло: в переписке оно есть, и удалить его можно у клиента', async () => {
+  const d = await client();
+  net.answer = () => { throw new ChannelError('Связь оборвалась'); };
+  const sent = await ok(w.seller.post(`/inbox/${d.dialogId}/messages`, { text: 'Ошиблась чатом' }));
+  await settle(t);
+  net.answer = null;
+  await ok(w.seller.del(`/inbox/messages/${sent.id}`));
+  assert.equal((await last(d.dialogId)).removed, true);
+  await t.sql.begin((tx) => setStatus(tx, { channel: 'own', account: own, id: sent.id, externalId: 'late-gone', status: 'sent' }));
+  let m = await last(d.dialogId);
+  assert.deepEqual([m.status, m.removed, m.may], ['sent', false, ['edit', 'remove']]);
+  await ok(w.seller.del(`/inbox/messages/${sent.id}`));
+  await settle(t);
+  assert.equal((await last(d.dialogId)).removed, true, 'удалили уже у клиента');
+  await t.sql.begin((tx) => setStatus(tx, { channel: 'own', account: own, id: sent.id, status: 'read' }));
+  assert.equal((await last(d.dialogId)).removed, true, 'и обратно оно не возвращается');
+  // То же, когда завис сам канал: сообщение уже сочли неотправленным и отменили, а он его всё-таки отправил.
+  const was = { ...patience };
+  Object.assign(patience, { send: 100, grace: 100 });
+  let done = () => {};
+  net.answer = async () => { await new Promise<void>((go) => { done = go; }); return { externalId: 'slow-gone' }; };
+  const slow = await ok(w.seller.post(`/inbox/${d.dialogId}/messages`, { text: 'Долго' }));
+  await settle(t);
+  Object.assign(patience, was);
+  net.answer = null;
+  await ok(w.seller.del(`/inbox/messages/${slow.id}`));
+  done();
+  for (let i = 0; i < 50 && (m = await last(d.dialogId)).status !== 'sent'; i++) await new Promise((go) => setTimeout(go, 20));
+  assert.deepEqual([m.text, m.status, m.removed], ['Долго', 'sent', false]);
 });
 
 test('клиент правит, удаляет и ставит отклики: повтор и опоздание ничего не портят, чужой номер не найден', async () => {
@@ -306,6 +338,24 @@ test('внутренний номер клиента: показывается �
   await move({ from: 'lid-2', to: 'jid-2' });
   assert.equal((await w.seller.get(`/inbox/${e.dialogId}`)).status, 404);
   assert.equal((await open(f.dialogId)).messages.length, 2);
+});
+
+test('диалоги свелись сами: уведомления ведут в тот, что остался, и открытая страница узнаёт, куда перейти', async () => {
+  const pushed: string[] = [];
+  hear('push', (p: { topic: string } | null) => void (p && pushed.push(p.topic)));
+  const close = await openBus(t.sql);
+  const [from, into] = [await client({ address: 'twin-a', externalId: 'twin-a' }), await client({ address: 'twin-b', externalId: 'twin-b' })];
+  await settle(t);
+  const links = async (id: string) => (await t.sql`select link from notifications where link like ${`/inbox/${id}%`}`).length;
+  const [a, b] = [await links(from.dialogId), await links(into.dialogId)];
+  assert.ok(a > 0 && b > 0);
+  await t.sql.begin((tx) => changeAddress(tx, { channel: 'own', account: own, from: 'twin-a', to: 'twin-b' }));
+  assert.equal((await w.seller.get(`/inbox/${from.dialogId}`)).status, 404);
+  assert.deepEqual([await links(from.dialogId), await links(into.dialogId)], [0, a + b]);
+  const topic = `inbox:${into.dialogId}:${from.dialogId}`;
+  for (let i = 0; i < 100 && !pushed.includes(topic); i++) await new Promise((go) => setTimeout(go, 20));
+  assert.ok(pushed.includes(topic));
+  await close();
 });
 
 test('у каждого подключения своя очередь: номер без связи не держит остальные', async () => {

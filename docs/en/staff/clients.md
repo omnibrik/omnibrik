@@ -28,7 +28,7 @@ This is how WhatsApp from a regular number, and Telegram and Instagram from a re
 
 - **From the phone**: someone replied from the app, not from the CRM. The system doesn’t know who, but the conversation no longer waits for a reply.
 - **Sent** and then right away **Read**: Telegram and Instagram don’t report delivery, this isn’t an error.
-- **Not confirmed**: the messenger didn’t say whether the message got through. Click **Retry**: if it did get through, the client won’t get a second one.
+- **Not confirmed**: the messenger didn’t say whether the message got through. In WhatsApp and Telegram click **Retry**: if it did get through, the client won’t get a second one. In Instagram check the phone first, and retry only if the message isn’t there.
 - “A message that can only be seen in WhatsApp” or “…in Telegram”: for example, a view-once photo. Open it on the company’s phone.
 
 ### What’s special about Instagram

@@ -69,6 +69,8 @@ export async function askBridge(tx: Db, o: { net: BridgeNet; do: BridgeDo; versi
   if (o.do !== 'install' && !stands) throw bad('Мост не поставлен');
   if ((o.do === 'update' || o.do === 'back') && !stands!.on) throw bad('Мост выключен. Сначала включите его');
   if (o.do === 'back' && !stands!.previous) throw bad('Прежней версии моста на сервере нет');
+  // Списка может не быть: вернуться нужно и там, где интернета нет.
+  if (o.do === 'back' && bridgeIn(await bridgeList(known), o.net, stands!.previous!)?.mark === 'stop') throw bad('Эту версию моста больше не ставят: с ней нашли неполадки');
   if (o.do === 'remove') await needNoNumbers(tx, o.net);
   const rest = o.do === 'restart' ? await restsTill(o.net) : null;
   if (rest) throw conflict(tr('Программа запущена недавно и работает. Перезапустить её можно с {time}: каждый запуск это новые запросы к сервису, а частые он не прощает', { time: formatInZone(rest.toISOString(), companyZone()) }));
@@ -288,6 +290,8 @@ async function viewOf(db: Db, net: BridgeNet, known: Known, list: Awaited<Return
   const state = job ? 'busy' : !now ? 'none' : !now.on || bridgesOff()?.id === 'closed' ? 'off' : works ? 'on' : 'down';
   const r = now ? bridgeIn(list, net, now.version) : null;
   const next = bridgeFor(list, net, here(), now?.version ?? null);
+  // К отозванной не возвращаются, и кнопки нет.
+  const previous = now?.previous && bridgeIn(list, net, now.previous)?.mark !== 'stop' ? now.previous : null;
   const last = file?.last[net];
   // Запуск не удался, но мост потом поднялся сам: прежняя жалоба уже неправда.
   const stale = state === 'on' && last && ['install', 'start', 'restart'].includes(last.do);
@@ -299,7 +303,7 @@ async function viewOf(db: Db, net: BridgeNet, known: Known, list: Awaited<Return
   const near = !now && Object.keys(file?.nets ?? {}).some((n) => n !== net);
   return {
     net, channel: b.channel, program: { name: b.program, version: now?.version ?? next?.version ?? null, license: BRIDGE_LICENSE.name, licenseUrl: BRIDGE_LICENSE.url, home: b.home, source: shown?.source ?? null },
-    state, version: now?.version ?? null, previous: now?.previous ?? null, memory: works && pulse.memory ? pulse.memory : null, ...(near ? { room: { free: Math.floor(freemem() / 1024 ** 2), usual: b.usual, most: BRIDGE_MEMORY } } : {}), ...(rest ? { rest: rest.toISOString() } : {}), job,
+    state, version: now?.version ?? null, previous, memory: works && pulse.memory ? pulse.memory : null, ...(near ? { room: { free: Math.floor(freemem() / 1024 ** 2), usual: b.usual, most: BRIDGE_MEMORY } } : {}), ...(rest ? { rest: rest.toISOString() } : {}), job,
     error: wish?.stage === 'failed' ? told(wish.error ?? '') : fault && told(fault.error!),
     failed: wish?.stage !== 'failed' && fault && (fault.do === 'update' || fault.do === 'back') && fault.to ? { do: fault.do, version: fault.to, at: fault.finishedAt ?? fault.startedAt } : null,
     next: next && { version: next.version, date: next.date, bytes: next.files[here().arch!]!.size, urgent: next.urgent, why: next.why[lang()] ?? null },

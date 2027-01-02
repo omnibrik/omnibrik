@@ -261,7 +261,7 @@ export function Inbox({ id }: { id?: string }) {
   // Пока листали, диалог мог подняться выше и попасть на две страницы.
   const items = [...new Map(data?.pages.flatMap((p) => p.items).map((d) => [d.id, d])).values()];
   const waiting = data?.pages[0].waiting;
-  const live = channels.list.some((c) => c.sends);
+  const live = !channels.list.length || channels.list.some((c) => c.sends && !c.off);
   const pulls = usePulls();
   const [pulling, setPulling] = useState(false);
   const lost = pulls.filter((x) => x.missed);
@@ -294,7 +294,7 @@ export function Inbox({ id }: { id?: string }) {
           {!data && !error && <Loading />}
           {data && !items.length && (
             <p className="hint pad">
-              {search ? tr('Ничего не нашлось.') : sift.failed && !sift.channel && !sift.assignee && !sift.unread ? tr('Все сообщения ушли.') : everywhere ? tr('Таких диалогов нет.') : isSifted(sift) ? tr('Таких диалогов на этой вкладке нет.') : tab === 'waiting' && live ? tr('Всем ответили. Новые сообщения появятся здесь сами.') : tab === 'mine' ? tr('Вы пока не ведёте ни одного диалога. Возьмите любой из вкладки «Все».') : live ? tr('Здесь пока пусто.') : tr('Каналы ещё не подключены. Когда администратор подключит почту, Телеграм или другой мессенджер, сообщения клиентов появятся здесь.')}
+              {search ? tr('Ничего не нашлось.') : sift.failed && !sift.channel && !sift.assignee && !sift.unread ? tr('Все сообщения ушли.') : everywhere ? tr('Таких диалогов нет.') : isSifted(sift) ? tr('Таких диалогов на этой вкладке нет.') : tab === 'waiting' && live ? tr('Всем ответили. Новые сообщения появятся здесь сами.') : tab === 'mine' ? tr('Вы пока не ведёте ни одного диалога. Возьмите любой из вкладки «Все».') : live ? tr('Здесь пока пусто.') : <>{tr('Ни один канал пока не подключён. Когда администратор подключит почту, WhatsApp, Телеграм или другой канал, сообщения клиентов появятся здесь.')} {settings && <Link className="link" href="/settings/channels">{tr('Открыть «Каналы»')}</Link>}</>}
             </p>
           )}
           {items.map((d) => <Item key={d.id} d={d} open={d.id === id} search={search} />)}

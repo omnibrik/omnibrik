@@ -1,7 +1,7 @@
 // Список мостов у владельца проекта: сверка с авторами, подпись, отправка на GitHub. Ключ временный, GitHub свой.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
@@ -126,6 +126,20 @@ test('отправка: выпуск не последний, прежний с�
   assert.deepEqual(assets.map((a) => [a.name, a.text]), [['bridges.json', 'второй']]);
   const [up, gone] = [asked.findLastIndex((x) => x.startsWith('POST')), asked.findLastIndex((x) => x.startsWith('DELETE'))];
   assert.ok(up < gone, asked.join('\n'));
+});
+
+test('проверка «Мосты» ставит их кнопкой и на Ubuntu, и в Docker, а список попадает в программу до сборки', () => {
+  const read = (path: string) => readFileSync(resolve(root, '.github', path), 'utf8');
+  const yml = read('workflows/bridges.yml');
+  const order = (text: string, ...words: string[]) => assert.deepEqual(words.map((w) => text.indexOf(w)), words.map((w) => text.indexOf(w)).filter((x) => x >= 0).sort((x, y) => x - y), words.join(' → '));
+  const [ubuntu, docker] = [yml.slice(yml.indexOf('\n  try:'), yml.indexOf('\n  docker:')), yml.slice(yml.indexOf('\n  docker:'), yml.indexOf('\n  tell:'))];
+  order(ubuntu, 'openssl genpkey', 'bridges.mjs sign', 'deploy/files/bridges.json', '--trial', 'bridges.sh');
+  order(docker, 'box.mjs key', 'bridges.mjs signall deploy/files/bridges.json', 'CRM_DB_PASSWORD=', 'docker compose up --detach --build', 'bridges.mjs box');
+  const steps = read('scripts/bridges.mjs');
+  const walk = steps.slice(steps.indexOf('async function walk('), steps.indexOf('async function box('));
+  for (const what of ['install', 'start', 'stop', 'remove']) assert.ok(walk.includes(`press('${what}'`), `${what}: службой crm-tend@, а не командой из оболочки root`);
+  // Заявка «прошёл проверку» ждёт и Docker, поэтому новая версия авторов должна поработать и там.
+  assert.ok(steps.slice(steps.indexOf('async function box(')).includes("press('update', next)"));
 });
 
 test('чужим ключом команда не подписывает и файл не трогает', () => {
