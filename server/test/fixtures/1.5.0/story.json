@@ -1,0 +1,671 @@
+{
+ "version": "1.5.0",
+ "draft": false,
+ "logins": [
+  "admin",
+  "lead",
+  "junior",
+  "finance"
+ ],
+ "open": {
+  "5": "big",
+  "6": "big",
+  "7": "big",
+  "8": "big",
+  "9": "big",
+  "10": "big",
+  "11": "big",
+  "12": "big",
+  "13": "big",
+  "14": "big",
+  "15": "big",
+  "16": "big",
+  "17": "big",
+  "18": "big",
+  "19": "big",
+  "20": "big",
+  "21": "big",
+  "22": "big",
+  "23": "big",
+  "24": "big",
+  "26": "big",
+  "27": "big",
+  "29": "big",
+  "31": "big",
+  "33": "big",
+  "37": "big",
+  "39": "talk",
+  "40": "talk",
+  "41": "talk",
+  "43": "talk",
+  "44": "broken",
+  "46": "broken",
+  "48": "big"
+ },
+ "ends": {
+  "big": {
+   "issued": [
+    {
+     "n": 2,
+     "status": "done",
+     "step_id": "take"
+    }
+   ],
+   "money": [
+    {
+     "amount": 8080,
+     "currency": "EUR",
+     "kind": "income",
+     "n": 1
+    }
+   ],
+   "papers": [
+    {
+     "n": 1
+    }
+   ],
+   "requests": [
+    {
+     "data": {
+      "again": "no",
+      "day": "2027-01-15",
+      "double": 20000,
+      "euro": 8080,
+      "file": [
+       "id"
+      ],
+      "got": 10000,
+      "mood": "Хорошее",
+      "note": "Последний раз",
+      "of": [
+       "id"
+      ],
+      "off": 1000,
+      "outer": 1,
+      "percent": 10,
+      "reserved": "Пример: Ответ склада",
+      "sum": 10000,
+      "tail": 3,
+      "used": 0.808,
+      "weight": 6
+     },
+     "error": null,
+     "result": "Готово",
+     "status": "done"
+    },
+    {
+     "data": {
+      "mark": 5,
+      "what": "Упаковка"
+     },
+     "error": null,
+     "result": "Заявка выполнена",
+     "status": "done"
+    }
+   ],
+   "rows": [
+    {
+     "changes": {
+      "p7fctfba": [
+       null,
+       "Начато"
+      ],
+      "uu78f4ky": [
+       null,
+       10000
+      ]
+     },
+     "event": "create",
+     "n": 1
+    },
+    {
+     "changes": {
+      "p7fctfba": [
+       null,
+       "Отправить"
+      ]
+     },
+     "event": "create",
+     "n": 1
+    },
+    {
+     "changes": {
+      "p7fctfba": [
+       null,
+       "Проверить"
+      ]
+     },
+     "event": "create",
+     "n": 1
+    },
+    {
+     "changes": {
+      "p7fctfba": [
+       null,
+       "Упаковать"
+      ]
+     },
+     "event": "create",
+     "n": 1
+    }
+   ]
+  },
+  "talk": {
+   "issued": [],
+   "money": [],
+   "papers": [
+    {
+     "n": 0
+    }
+   ],
+   "requests": [
+    {
+     "data": {
+      "number": "Номер 17",
+      "word": "Спасибо, нашли"
+     },
+     "error": null,
+     "result": "Заявка выполнена",
+     "status": "done"
+    }
+   ],
+   "rows": []
+  },
+  "broken": {
+   "issued": [],
+   "money": [],
+   "papers": [
+    {
+     "n": 0
+    }
+   ],
+   "requests": [
+    {
+     "data": {},
+     "error": "Ошибка в коде, строка 1: Так задумано",
+     "result": null,
+     "status": "error"
+    }
+   ],
+   "rows": []
+  }
+ },
+ "stood": [
+  "answer:paid",
+  "child:quality",
+  "code:code",
+  "code:fall",
+  "http:send",
+  "reply:ask",
+  "step:inner",
+  "task:agree",
+  "task:cost",
+  "task:inner",
+  "task:one",
+  "task:pack",
+  "task:reply",
+  "task:think",
+  "task:try",
+  "time:pause",
+  "tool:reserve"
+ ],
+ "measure": {
+  "tables": {
+   "accounts": 2,
+   "accruals": 1,
+   "advance_returns": 0,
+   "advances": 0,
+   "agent_asks": 0,
+   "agent_codes": 0,
+   "agent_copies": 0,
+   "agent_links": 0,
+   "agent_programs": 0,
+   "agent_tokens": 0,
+   "ai_calls": 0,
+   "ai_settings": 1,
+   "answer_links": 27,
+   "answers": 0,
+   "api_keys": 0,
+   "audit_log": 142,
+   "away_more": 0,
+   "bases": 11,
+   "budgets": 0,
+   "calculator_versions": 1,
+   "calculators": 1,
+   "calendar_links": 0,
+   "categories": 6,
+   "channel_accounts": 0,
+   "channel_parts": 0,
+   "chat_members": 0,
+   "chats": 12,
+   "chats_open": 0,
+   "client_acts": 0,
+   "client_files": 0,
+   "client_messages": 23,
+   "closed_months": 0,
+   "commission_rule_versions": 0,
+   "commission_rules": 0,
+   "commissions": 0,
+   "companies": 1,
+   "company_cards": 0,
+   "config_history": 27,
+   "config_keys": 142,
+   "config_templates": 0,
+   "connection_logins": 0,
+   "connection_tools": 1,
+   "connections": 1,
+   "contacts": 7,
+   "counted_requests": 10,
+   "crashes": 0,
+   "currencies": 6,
+   "currency_pegs": 0,
+   "date_checks": 0,
+   "date_runs": 0,
+   "deductions": 0,
+   "dialog_notes": 0,
+   "dialog_reads": 0,
+   "dialogs": 7,
+   "dismissals": 0,
+   "document_consents": 0,
+   "documents": 10,
+   "drafts": 2,
+   "each_passes": 6,
+   "each_rows": 0,
+   "fields": 61,
+   "file_links": 10,
+   "files": 10,
+   "give_permits": 0,
+   "grade_hours": 0,
+   "grade_lines": 0,
+   "grades": 0,
+   "grants": 65,
+   "growth_days": 1,
+   "guide_files": 0,
+   "guide_state": 0,
+   "hits": 0,
+   "hook_keys": 0,
+   "hook_log": 0,
+   "hook_samples": 0,
+   "imports": 0,
+   "inbox_people": 0,
+   "issued_rows": 60,
+   "kb_articles": 0,
+   "kb_duties": 0,
+   "kb_musts": 0,
+   "kb_reads": 0,
+   "kb_sections": 0,
+   "kb_versions": 0,
+   "link_files": 0,
+   "login_attempts": 2,
+   "mail_box_offs": 0,
+   "mail_jobs": 0,
+   "mail_letters": 0,
+   "mail_notices": 0,
+   "mail_people": 0,
+   "mail_seen": 0,
+   "mail_sent": 0,
+   "mailboxes": 1,
+   "messenger_accounts": 0,
+   "messenger_events": 0,
+   "messenger_media": 0,
+   "messenger_people": 0,
+   "messenger_rooms": 0,
+   "messenger_skip": 0,
+   "meta_accounts": 0,
+   "meta_events": 0,
+   "migrations": 93,
+   "news": 0,
+   "news_reads": 0,
+   "notifications": 184,
+   "operation_replies": 0,
+   "operations": 9,
+   "outbox": 394,
+   "outside_answers": 0,
+   "outside_log": 108,
+   "page_files": 0,
+   "paper_counters": 1,
+   "paper_versions": 1,
+   "papers": 1,
+   "password_slips": 0,
+   "pay_companies": 0,
+   "pay_schemes": 0,
+   "pay_terms": 0,
+   "payout_currencies": 0,
+   "payroll_items": 1,
+   "payrolls": 1,
+   "plugin_objects": 0,
+   "plugin_runs": 0,
+   "plugin_schedule": 0,
+   "plugin_secrets": 0,
+   "plugin_store": 0,
+   "plugin_versions": 0,
+   "plugin_waits": 0,
+   "plugins": 0,
+   "portal_clients": 0,
+   "portal_flows": 0,
+   "portal_sealed": 0,
+   "portal_sessions": 0,
+   "process_kinds": 5,
+   "process_links": 0,
+   "process_versions": 17,
+   "process_visits": 2,
+   "processes": 16,
+   "profile_changes": 0,
+   "projects": 0,
+   "promotion_rules": 0,
+   "promotions": 0,
+   "rate_doubts": 0,
+   "rate_pairs": 0,
+   "rate_sets": 3,
+   "rate_sources": 0,
+   "rates": 5,
+   "reactions": 0,
+   "reply_templates": 0,
+   "reports": 11,
+   "request_log": 972,
+   "request_rows": 120,
+   "request_stays": 406,
+   "request_sums": 10,
+   "request_watchers": 0,
+   "requests": 49,
+   "roles": 9,
+   "row_comments": 0,
+   "row_history": 135,
+   "row_merges": 0,
+   "row_turns": 0,
+   "rows": 134,
+   "sandbox_copy": 0,
+   "sealed_messages": 0,
+   "sealed_values": 80,
+   "secret_handouts": 0,
+   "secrets": 0,
+   "sections": 2,
+   "server_problems": 0,
+   "server_processes": 0,
+   "sessions": 2,
+   "settings": 2,
+   "shift_asks": 0,
+   "shift_cuts": 0,
+   "shift_drafts": 0,
+   "shift_edits": 0,
+   "shift_kinds": 0,
+   "shift_needs": 0,
+   "shift_wishes": 0,
+   "shifts": 0,
+   "sight_done": 0,
+   "sight_titles": 0,
+   "signin_backups": 0,
+   "signin_codes": 0,
+   "signin_contacts": 0,
+   "signin_devices": 2,
+   "signin_flows": 0,
+   "signin_ways": 0,
+   "site_checks": 0,
+   "site_visitors": 0,
+   "slot_bookings": 0,
+   "system_asks": 0,
+   "talk_files": 0,
+   "talk_messages": 0,
+   "talk_state": 0,
+   "tasks": 233,
+   "teams": 11,
+   "telegram_bots": 0,
+   "telegram_business": 0,
+   "telegram_events": 0,
+   "telegram_groups": 0,
+   "telegram_jobs": 0,
+   "telegram_links": 0,
+   "telegram_parts": 0,
+   "telegram_people": 0,
+   "telegram_talks": 0,
+   "telegram_updates": 0,
+   "timers": 140,
+   "user_grades": 0,
+   "user_roles": 4,
+   "users": 4,
+   "view_alerts": 0,
+   "view_counts": 0,
+   "view_limits": 0,
+   "view_lists": 0,
+   "view_log": 0,
+   "view_seen": 0,
+   "views": 0,
+   "watch_cases": 2,
+   "watch_steps": 0,
+   "watch_told": 0,
+   "webhook_deliveries": 0,
+   "webhook_events": 0,
+   "webhooks": 0,
+   "whatsapp_templates": 0,
+   "wishes": 0,
+   "withholdings": 0,
+   "work_approvals": 0,
+   "work_days": 0,
+   "work_fixes": 0,
+   "work_shifts": 0
+  },
+  "processes": {
+   "01a2d693-30bb-7f21-8edc-02f167b20cef": [],
+   "01a2d693-30f0-7e26-a458-98af96c5cf07": [],
+   "01a2d693-3102-7aa6-88f5-bea9cde34344": [],
+   "01a2d693-310c-709a-9b53-ff68586f4f93": [],
+   "01a2d693-3113-77f2-8bbf-dfc726b53571": [],
+   "01a2d693-311e-7a85-a781-d097ef6da041": [],
+   "01a2d693-312a-7c5f-908b-f6082d5aa623": [],
+   "01a2d693-3131-7eb3-8d90-038de2b65cc7": [],
+   "01a2d693-314a-7cbd-a517-e311f7eeaa43": [],
+   "01a2d693-315a-7eed-b4d6-a3de0445764b": [],
+   "01a2d693-3169-7c5e-8e2e-2f12cf76ab6f": [],
+   "01a2d693-317d-7532-8287-b20f9aa29b09": [],
+   "01a2d693-37db-7e6a-8419-49ca87e2ed7d": [],
+   "01a2d693-3852-7e0b-8496-0d40b38a8a2b": [],
+   "01a2d693-3974-7657-a686-652d75b22304": [],
+   "01a2d693-39d4-701a-b8b0-9cbb20920028": []
+  },
+  "lost": [],
+  "rows": {
+   "01a2d693-34dc-7001-9faf-bbdcc0660a8c": 1,
+   "01a2d693-3527-7a9f-8ca2-440a52ac189f": 1,
+   "01a2d693-3577-7581-a9a7-16b670489cb1": 80,
+   "01a2d693-3591-7f43-9cf6-2d63647fc179": 3,
+   "01a2d693-35a9-7002-9e1e-1def23dd2cff": 48
+  },
+  "requests": {
+   "active": 33,
+   "cancelled": 1,
+   "done": 13,
+   "error": 2
+  },
+  "balances": {
+   "01a2d693-34c0-7a46-bc76-92fdd44783ab": 172720,
+   "01a2d693-30b4-753d-a290-c6ebeff5e262": 0
+  },
+  "people": {
+   "01a2d693-3199-7d3e-bc3f-f54bbb1e0a5c": [
+    "01a2d693-30a7-7e5d-b6c8-0ecd7227523a"
+   ],
+   "01a2d693-33bd-78ae-91fb-14ad1e470669": [
+    "01a2d693-30ab-779f-93d5-25c59efef058"
+   ],
+   "01a2d693-33c0-7293-9f29-42eef116e617": [
+    "01a2d693-30a8-771f-bf1e-6fd3cd29eca4"
+   ],
+   "01a2d693-33c0-7f22-9cf6-29b7db9118cc": [
+    "01a2d693-30ad-7dc6-aa0d-f1215fab4fae"
+   ]
+  },
+  "grants": {
+   "01a2d693-30a8-7b1e-8411-75544590c69b|base|01a2d693-3093-7b06-a716-c44f1d8caafa": "{\"create\":true,\"edit\":\"all\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30a8-7b1e-8411-75544590c69b|base|01a2d693-3099-7da1-8cd4-853c926bb7b8": "{\"create\":false,\"edit\":\"none\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30a8-7b1e-8411-75544590c69b|kind|01a2d693-309f-7be3-a6ff-c98daa9954da": "{\"edit\":false,\"start\":true,\"watch\":\"all\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|base|01a2d693-3093-7b06-a716-c44f1d8caafa": "{\"create\":true,\"edit\":\"all\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|base|01a2d693-3099-7da1-8cd4-853c926bb7b8": "{\"create\":true,\"edit\":\"team\",\"export\":false,\"hidden\":[],\"import\":true,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|base|01a2d693-309c-77ae-ab33-98d8bbd899a5": "{\"create\":false,\"edit\":\"none\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"team\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|base|01a2d693-309b-7050-ac61-faf08a30513c": "{\"create\":false,\"edit\":\"none\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"team\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|kind|01a2d693-309f-7be3-a6ff-c98daa9954da": "{\"edit\":false,\"start\":true,\"watch\":\"team\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|kind|01a2d693-30a1-77b9-be5a-00fe4bf35691": "{\"edit\":false,\"start\":true,\"watch\":\"team\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|kind|01a2d693-30a1-7e03-a7fd-9d0e6bb96ff0": "{\"edit\":false,\"start\":true,\"watch\":\"team\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|kind|01a2d693-30a2-70f1-b2c6-931ac870db39": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30ad-76a2-9324-19ab3942435e|base|01a2d693-309b-7050-ac61-faf08a30513c": "{\"create\":true,\"edit\":\"own\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"own\"}",
+   "01a2d693-30ad-76a2-9324-19ab3942435e|kind|01a2d693-30a1-77b9-be5a-00fe4bf35691": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30ad-76a2-9324-19ab3942435e|kind|01a2d693-30a1-7e03-a7fd-9d0e6bb96ff0": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30ad-7dc6-aa0d-f1215fab4fae|cap|finance_view": "true",
+   "01a2d693-30ad-7dc6-aa0d-f1215fab4fae|cap|finance_operate": "true",
+   "01a2d693-30ad-7dc6-aa0d-f1215fab4fae|cap|payroll_prepare": "true",
+   "01a2d693-30ad-7dc6-aa0d-f1215fab4fae|base|01a2d693-309e-79bb-ad77-913fd0fcd012": "{\"create\":true,\"edit\":\"all\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30ad-7dc6-aa0d-f1215fab4fae|kind|01a2d693-30a2-70f1-b2c6-931ac870db39": "{\"edit\":false,\"start\":true,\"watch\":\"all\"}",
+   "01a2d693-30ae-79a1-9498-55f28174e822|cap|finance_view": "true",
+   "01a2d693-30ae-79a1-9498-55f28174e822|cap|finance_settings": "true",
+   "01a2d693-30ae-79a1-9498-55f28174e822|cap|finance_close": "true",
+   "01a2d693-30ae-79a1-9498-55f28174e822|cap|payroll_approve": "true",
+   "01a2d693-30ae-79a1-9498-55f28174e822|cap|reports": "true",
+   "01a2d693-30ae-79a1-9498-55f28174e822|base|*": "{\"create\":false,\"edit\":\"none\",\"export\":true,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30ae-79a1-9498-55f28174e822|kind|*": "{\"edit\":false,\"start\":false,\"watch\":\"all\"}",
+   "01a2d693-30ae-79a1-9498-55f28174e822|kind|01a2d693-30a2-70f1-b2c6-931ac870db39": "{\"edit\":true,\"start\":true,\"watch\":\"all\"}",
+   "01a2d693-30af-7b9b-9582-65550a3c03d3|cap|users": "true",
+   "01a2d693-30af-7b9b-9582-65550a3c03d3|cap|teams": "true",
+   "01a2d693-30af-7b9b-9582-65550a3c03d3|cap|personal": "true",
+   "01a2d693-30af-7b9b-9582-65550a3c03d3|base|01a2d693-309c-77ae-ab33-98d8bbd899a5": "{\"create\":true,\"edit\":\"all\",\"export\":true,\"hidden\":[],\"import\":true,\"readonly\":[],\"remove\":\"all\",\"reveal\":\"all\",\"view\":\"all\"}",
+   "01a2d693-30af-7b9b-9582-65550a3c03d3|kind|01a2d693-30a2-730a-be04-b4bfe8f1ed25": "{\"edit\":true,\"start\":true,\"watch\":\"all\"}",
+   "01a2d693-30a8-771f-bf1e-6fd3cd29eca4|process|01a2d693-3102-7aa6-88f5-bea9cde34344": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30a8-771f-bf1e-6fd3cd29eca4|base|01a2d693-3093-7b06-a716-c44f1d8caafa": "{\"create\":false,\"edit\":\"none\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30a8-7b1e-8411-75544590c69b|process|01a2d693-310c-709a-9b53-ff68586f4f93": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|process|01a2d693-310c-709a-9b53-ff68586f4f93": "{\"edit\":false,\"start\":true,\"watch\":\"team\"}",
+   "01a2d693-30ad-76a2-9324-19ab3942435e|process|01a2d693-310c-709a-9b53-ff68586f4f93": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30ad-7dc6-aa0d-f1215fab4fae|process|01a2d693-310c-709a-9b53-ff68586f4f93": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30ae-79a1-9498-55f28174e822|process|01a2d693-310c-709a-9b53-ff68586f4f93": "{\"edit\":false,\"start\":true,\"watch\":\"all\"}",
+   "01a2d693-30af-7b9b-9582-65550a3c03d3|process|01a2d693-310c-709a-9b53-ff68586f4f93": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30a8-771f-bf1e-6fd3cd29eca4|process|01a2d693-3131-7eb3-8d90-038de2b65cc7": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30a8-7b1e-8411-75544590c69b|process|01a2d693-3131-7eb3-8d90-038de2b65cc7": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|process|01a2d693-3131-7eb3-8d90-038de2b65cc7": "{\"edit\":false,\"start\":true,\"watch\":\"team\"}",
+   "01a2d693-30ad-76a2-9324-19ab3942435e|process|01a2d693-3131-7eb3-8d90-038de2b65cc7": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30af-7b9b-9582-65550a3c03d3|process|01a2d693-3131-7eb3-8d90-038de2b65cc7": "{\"edit\":false,\"start\":true,\"watch\":\"own\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|process|01a2d693-3169-7c5e-8e2e-2f12cf76ab6f": "{\"edit\":false,\"start\":false,\"watch\":\"team\"}",
+   "01a2d693-30af-7b9b-9582-65550a3c03d3|process|01a2d693-317d-7532-8287-b20f9aa29b09": "{\"edit\":true,\"start\":false,\"watch\":\"all\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|report|01a2d693-318c-76c4-b38e-114666a439ad": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|report|01a2d693-318e-7b2b-85bd-5734b39ded2f": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|report|01a2d693-318f-75eb-8d64-ae2b572089ef": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|report|01a2d693-318f-7d72-a50c-327006ce5011": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|report|01a2d693-3190-760d-a495-ccc6cd189cd3": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|report|01a2d693-3193-709a-b7e4-5de0ad7ee474": "{\"view\":true}",
+   "01a2d693-30ad-76a2-9324-19ab3942435e|report|01a2d693-3193-709a-b7e4-5de0ad7ee474": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|report|01a2d693-3194-751d-bd3e-6a551f1617ef": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|section|01a2d693-3195-785b-9a03-a73e93e4009b": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|section|01a2d693-3197-7c16-b937-34be1a2df29e": "{\"view\":true}",
+   "01a2d693-30ad-76a2-9324-19ab3942435e|section|01a2d693-3197-7c16-b937-34be1a2df29e": "{\"view\":true}",
+   "01a2d693-30ae-79a1-9498-55f28174e822|report|*": "{\"view\":true}",
+   "01a2d693-30ae-79a1-9498-55f28174e822|section|*": "{\"view\":true}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|base|01a2d693-34dc-7001-9faf-bbdcc0660a8c": "{\"create\":true,\"edit\":\"all\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|base|01a2d693-3527-7a9f-8ca2-440a52ac189f": "{\"create\":true,\"edit\":\"all\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|base|01a2d693-3591-7f43-9cf6-2d63647fc179": "{\"create\":true,\"edit\":\"all\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-30ab-779f-93d5-25c59efef058|base|01a2d693-35a9-7002-9e1e-1def23dd2cff": "{\"create\":true,\"edit\":\"all\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"all\"}",
+   "01a2d693-64ae-7f6a-8975-4a2f18903440|base|01a2d693-3527-7a9f-8ca2-440a52ac189f": "{\"create\":false,\"edit\":\"none\",\"export\":false,\"hidden\":[],\"import\":false,\"readonly\":[],\"remove\":\"none\",\"view\":\"own\"}"
+  },
+  "caps": [
+   "users",
+   "teams",
+   "roles",
+   "bases",
+   "processes",
+   "code",
+   "sections",
+   "reports",
+   "personal",
+   "finance_view",
+   "finance_operate",
+   "finance_settings",
+   "finance_close",
+   "payroll_prepare",
+   "payroll_approve",
+   "audit",
+   "settings",
+   "sandbox",
+   "agents",
+   "motivation",
+   "telegram",
+   "time",
+   "schedule",
+   "news",
+   "knowledge",
+   "modules"
+  ],
+  "objects": [
+   "cap",
+   "base",
+   "kind",
+   "process",
+   "section",
+   "report",
+   "calculator",
+   "inbox",
+   "companies",
+   "lead"
+  ]
+ },
+ "answers": {
+  "one": [
+   {
+    "data": {
+     "note": "Первый раз",
+     "again": "yes"
+    }
+   },
+   {
+    "data": {
+     "note": "После отказа",
+     "again": "yes"
+    }
+   },
+   {
+    "data": {
+     "note": "Последний раз",
+     "again": "no"
+    }
+   }
+  ],
+  "agree": [
+   {
+    "ok": false,
+    "comment": "Переделать"
+   },
+   {
+    "ok": true
+   }
+  ],
+  "cost": [
+   {
+    "data": {
+     "percent": 10
+    }
+   }
+  ],
+  "think": [
+   {
+    "data": {
+     "mood": "Хорошее"
+    }
+   }
+  ],
+  "inner": [
+   {
+    "data": {
+     "mark": 5
+    }
+   }
+  ],
+  "reply": [
+   {
+    "data": {
+     "word": "Спасибо, нашли"
+    }
+   }
+  ]
+ },
+ "outside": {
+  "paid": {
+   "status": "paid",
+   "amount": 100
+  },
+  "ask": "Номер 17"
+ }
+}
