@@ -4,7 +4,7 @@ This is written for the people who work with CRM, not for programmers. The same 
 
 A version number has three parts. The third one grows: fixes, install them without a second thought. The second one grows: there are new features. The first one grows: the version needs attention, read the “To do” section.
 
-## 1.5.0, 2027-01-03
+## 1.5.0, 2027-01-02
 
 Clients write to a regular WhatsApp number or to a Telegram or Instagram account, and you reply right in the CRM, in the Inbox. The connection is unofficial: the messenger may block the number or the account. That’s why the CRM first shows a warning and asks you to agree.
 
