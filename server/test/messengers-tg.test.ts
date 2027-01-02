@@ -1,8 +1,10 @@
 // Телеграм с обычного аккаунта: вход по QR, облачный пароль, чаты с кодами входа, состояние аккаунта, люди и «Личное». Переписка в messengers-tg-in и messengers-tg-out.
 import assert from 'node:assert/strict';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { LoginView, NumberView, PersonalChat, PhoneContact } from '@crm/shared/messengers';
-import { BRIDGE_NEVER } from '@crm/shared/upgrade/bridges';
+import { BRIDGE_NEVER, BRIDGES_FILE } from '@crm/shared/upgrade/bridges';
 import { patience } from '../src/modules/messengers/login.ts';
 import { tg } from '../src/modules/messengers/nets/tg.ts';
 import { forgetIdle } from '../src/modules/messengers/people.ts';
@@ -126,8 +128,30 @@ test('отказы входа сказаны словами, а ключи пр�
   await drop(id);
 });
 
+test('мост перезапустили посреди входа: сказано о нём, а не об отказе Телеграма', async () => {
+  const id = await made('Прерванный');
+  const file = join(b.dir, 'state', BRIDGES_FILE);
+  // Так настоящий мост прощается, когда его останавливает служба.
+  const bye = () => (b as unknown as { drop: (x: unknown) => void }).drop([500, { errcode: 'M_UNKNOWN' }]);
+  const cut = async (job: object | null) => {
+    await begin(id);
+    await until(w.t, async () => (await login(id)).qr && b.waiting());
+    writeFileSync(file, JSON.stringify({ job }));
+    bye();
+    return step(id, 'failed');
+  };
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const l = await cut({ net: 'tg', do: 'restart', startedAt: at(1000) });
+  assert.deepEqual([l.why, l.fix], ['Вход прервался: программу моста в это время перезапустили или остановили. Когда она заработает, покажите код ещё раз', undefined]);
+  // Занята она мостом другой сети, взялась за этот ещё до входа или свободна: дело не в ней.
+  for (const job of [{ net: 'wa', do: 'restart', startedAt: at(1000) }, { net: 'tg', do: 'install', startedAt: at(-60_000) }, null]) assert.equal((await cut(job)).why, 'Телеграм отказал. Код: M_UNKNOWN');
+  rmSync(file);
+  await drop(id);
+});
+
 test('запрета в настройке моста нет: вход не начат, и вторая попытка тоже, пока мост не запустят заново', async () => {
-  const OPEN = /^Настройка моста неполная: чаты, куда приходят коды входа, в ней не закрыты/;
+  // Настройку служба собирает перед каждым запуском, поэтому сначала советуем перезапустить, а не переставлять.
+  const OPEN = /^Настройка моста неполная: чаты, куда приходят коды входа, в ней не закрыты\. Перезапустите программу/;
   const [id, other] = [await made('Открытый'), await made('Другой')];
   b.closed = BRIDGE_NEVER.tg!.filter((x) => x !== 'user:777000');
   await b.stop();

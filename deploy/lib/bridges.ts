@@ -325,7 +325,8 @@ async function launch(w: Work, seconds: number, online: number | null, stages = 
     if ((await knock(w.at.door.bridge, READY)) !== 200) {
       ready = 0;
       // Упал посреди работы. В Docker его никто другой не поднимет: коробка ждёт, чем работа закончится. Три секунды нужны присмотру, чтобы уйти. Не поднялся и так: решат счёт падений и срок.
-      if (falls.length && Date.now() - raised > 3000) {
+      // Сам присмотр тоже могут убить, например когда кончилась память, и записать падение будет некому. Поэтому просим и без записи, только реже: работающему это не мешает.
+      if (Date.now() - raised > (falls.length ? 3000 : 10_000)) {
         raised = Date.now();
         await w.b.start(w.job.net).catch(() => {});
       }

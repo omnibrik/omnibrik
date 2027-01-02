@@ -162,6 +162,17 @@ test('помощника убили посреди обновления мост
   await until('работает прежний мост', () => pulse()?.version === '0.2612.0');
 });
 
+test('присмотр убили посреди работы с мостом: записать падение некому, но мост поднимают, не дожидаясь всего срока', linux, async () => {
+  const id = begin({ do: 'update', version: '0.2701.0' });
+  await until('новая версия запущена', () => state()?.job?.stage === 'wait' && pulse()?.version === '0.2701.0');
+  const { startedAt } = pulse()!;
+  process.kill(json<{ parent: number }>(at('data/system/bridge-data/wa/seen.json'))!.parent, 'SIGKILL');
+  await until('её подняли снова', () => pulse()?.version === '0.2701.0' && pulse()!.startedAt !== startedAt, 18);
+  assert.equal(state()!.job?.id, id, 'работа ещё идёт');
+  await until('служба закончила', () => state()?.last.wa?.id === id);
+  await until('работает прежний мост', () => pulse()?.version === '0.2612.0');
+});
+
 test('новая версия падает: мост поднимают снова и несколько раз, а потом возвращают прежний, не дожидаясь всего срока', linux, async () => {
   const job = await ask({ do: 'update', version: '0.2702.0' });
   assert.equal(job.result, 'undone');

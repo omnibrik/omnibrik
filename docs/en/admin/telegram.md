@@ -20,7 +20,7 @@ If in doubt, ask a lawyer: your company is responsible for conversations with cl
 
 - A server where the CRM was installed with the [install command](../server.md), or [Docker](../docker.md). This way doesn’t work if the CRM runs from a folder or on Windows: instead of a button you’ll see why.
 - An Intel or AMD processor (x86-64). This connection hasn’t been tested on ARM servers yet, so the CRM won’t offer it there.
-- Free memory. The bridge program usually needs 50–60 MB, but it can take up to 400: check that this much is free.
+- Free memory. The bridge program, together with the process that watches over it, usually needs 100 MB, but it can take up to 400: check that this much is free.
 - Internet access on the server. Telegram itself must be reachable from it.
 - The phone with this account and a second screen, for example a computer: the code is scanned with the phone’s camera.
 - Two keys from Telegram. You get them once for the whole company. It’s free and takes about three minutes.
@@ -30,7 +30,7 @@ If in doubt, ask a lawyer: your company is responsible for conversations with cl
 Telegram asks every program to have its own keys. The CRM has no shared ones: if everyone used the same keys, one stranger’s mailing would stop everybody. The connection wizard walks you through the steps, here they are:
 
 1. Open [my.telegram.org](https://my.telegram.org/auth?to=apps). Enter your account’s phone number with a plus and the country code. The code comes as a message in Telegram itself, not by SMS.
-2. Open API development tools. You won’t have to program anything: you only need two values from that page.
+2. Open API development tools. You won’t have to program anything: you only need two values from that page. Has this phone number already been used to get keys? The site shows them right away, and you can skip steps 3 and 4.
 3. In App title enter your company’s name, without the word Telegram. In Short name, any word of 5 or more Latin letters. Platform: Desktop. Leave the rest alone.
 4. Press Create application. The site answered ERROR and explained nothing? Turn off your VPN, wait a few minutes or open the page in another browser.
 5. Copy App api_id (a number) and App api_hash (32 characters) into the CRM.

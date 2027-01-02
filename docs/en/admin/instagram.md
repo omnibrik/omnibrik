@@ -22,7 +22,7 @@ If in doubt, ask a lawyer: your company is responsible for conversations with cl
 
 - A server where the CRM was installed with the [install command](../server.md), or [Docker](../docker.md). This way doesn’t work if the CRM runs from a folder or on Windows: instead of a button you’ll see why.
 - An Intel or AMD processor (x86-64). This connection hasn’t been tested on ARM servers yet, so the CRM won’t offer it there.
-- Free memory. The bridge program usually needs 50–90 MB, but it can take up to 400: check that this much is free.
+- Free memory. The bridge program, together with the process that watches over it, usually needs 80–120 MB, but it can take up to 400: check that this much is free.
 - Internet access on the server. Instagram itself must be reachable from it.
 - The username and password of the account and the phone where it’s open. Not sure about the password? Check it in the app first.
 

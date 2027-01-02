@@ -56,7 +56,7 @@ export function KeysForm({ b, again, onDone, onBack }: { b: BridgeView; again: b
   const steps = (
     <ol className="channel-steps">
       <li><h3>{tr('Войдите на сайт Телеграма для программ')}</h3><p>{tr('Сайт официальный, на английском. Впишите телефон своего аккаунта с плюсом и кодом страны и нажмите Next. Код придёт сообщением в сам Телеграм, не по SMS: впишите его на том же сайте.')}</p>{site}</li>
-      <li><h3>{tr('Откройте API development tools')}</h3><p>{tr('Если форма из следующего шага открылась сама, нажимать ничего не нужно.')}</p></li>
+      <li><h3>{tr('Откройте API development tools')}</h3><p>{tr('Если форма из следующего шага открылась сама, нажимать ничего не нужно.')}</p><p>{tr('На этот телефон ключи уже получали? Сайт сразу их покажет: пропустите шаги 3 и 4.')}</p></li>
       <li><h3>{tr('Заполните три поля')}</h3><p>{tr('App title: название компании или «{name}», но без слова Telegram.', { name: PROJECT })}</p><p>{tr('Short name: любое слово латиницей от 5 букв, например companycrm.')}</p><p>{tr('Platform: Desktop. Остальное оставьте как есть.')}</p></li>
       <li><h3>{tr('Нажмите Create application')}</h3><p>{tr('Сайт ответил ERROR и ничего не объяснил? Отключите VPN, подождите несколько минут или откройте страницу в другом браузере.')}</p></li>
       {!again && <li data-wrong={mixed || !!why('id') || !!why('hash') || !!save.error || undefined}><h3>{tr('Скопируйте сюда два значения')}</h3>{fields}</li>}
@@ -73,7 +73,7 @@ export function KeysForm({ b, again, onDone, onBack }: { b: BridgeView; again: b
           {fields}
           <details className="channel-how"><summary>{tr('Где взять ключи')}</summary>{steps}</details>
         </>
-      ) : <><p>{tr('Телеграм просит, чтобы у каждой программы были свои ключи. Они бесплатные, получить их может владелец любого аккаунта. Нужны один раз, на все аккаунты компании, и займёт это минуты три.')}</p>{steps}</>}
+      ) : <><p>{tr('Телеграм просит, чтобы у каждой программы были свои ключи. Они бесплатные, получить их может владелец любого аккаунта. Нужны один раз, на все аккаунты компании, и займёт это минуты три.')}</p><p className="hint">{tr('Потом останется поставить программу моста и снять код телефоном.')}</p>{steps}</>}
       <div className="dialog-actions">
         {onBack && <button type="button" className="btn" onClick={onBack}>{tr('Не менять')}</button>}
         <button type="submit" className="btn primary" disabled={save.isPending || mixed}>{save.isPending ? tr('Сохраняем…') : again ? tr('Заменить ключи') : tr('Дальше')}</button>

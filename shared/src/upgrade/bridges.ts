@@ -27,10 +27,10 @@ export interface BridgeKind {
   pause?: number;
 }
 export const BRIDGES: Record<BridgeNet, BridgeKind> = {
-  wa: { channel: 'whatsapp_bridge', name: mark('WhatsApp'), page: mark('WhatsApp с обычного номера'), program: 'mautrix-whatsapp', home: 'https://github.com/mautrix/whatsapp', usual: '50–60' },
-  tg: { channel: 'telegram_bridge', name: mark('Телеграм'), of: mark('Телеграма'), page: mark('Телеграм с обычного аккаунта'), program: 'mautrix-telegram', home: 'https://github.com/mautrix/telegram', usual: '50–60' },
-  ig: { channel: 'instagram_bridge', name: mark('Instagram'), page: mark('Instagram с обычного аккаунта'), program: 'mautrix-instagram', home: 'https://github.com/mautrix/meta', usual: '50–90', pause: 60 },
-  x: { channel: 'x_bridge', name: mark('X (Твиттер)'), page: mark('X с обычного аккаунта'), program: 'mautrix-twitter', home: 'https://github.com/mautrix/twitter', usual: '50–60' },
+  wa: { channel: 'whatsapp_bridge', name: mark('WhatsApp'), page: mark('WhatsApp с обычного номера'), program: 'mautrix-whatsapp', home: 'https://github.com/mautrix/whatsapp', usual: '100' },
+  tg: { channel: 'telegram_bridge', name: mark('Телеграм'), of: mark('Телеграма'), page: mark('Телеграм с обычного аккаунта'), program: 'mautrix-telegram', home: 'https://github.com/mautrix/telegram', usual: '100' },
+  ig: { channel: 'instagram_bridge', name: mark('Instagram'), page: mark('Instagram с обычного аккаунта'), program: 'mautrix-instagram', home: 'https://github.com/mautrix/meta', usual: '80–120', pause: 60 },
+  x: { channel: 'x_bridge', name: mark('X (Твиттер)'), page: mark('X с обычного аккаунта'), program: 'mautrix-twitter', home: 'https://github.com/mautrix/twitter', usual: '100' },
 };
 /**
  * Чаты, которых CRM не берёт никогда: статусы, объявления сервиса и его помощники. Перечень один на службу и CRM: служба вписывает его в настройку моста до первого запуска, CRM проверяет сама.
@@ -296,7 +296,7 @@ export interface BridgePulse {
   at: string;
   startedAt: string;
   version: string;
-  /** Память моста, МБ. */
+  /** Память моста, МБ. 0: ещё не известна, он только что запустился. */
   memory: number;
   /** Когда это было в последний раз. */
   signs: Partial<Record<BridgeSign, string>>;
